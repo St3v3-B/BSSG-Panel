@@ -175,7 +175,9 @@ describe("evacueren", () => {
     const ft = fakeTransfer({ fail: new Set([uuids[1]!]), delayMs: 400 });
     await setMaint(h.localNodeId);
     const ev = await admin.api.admin.maintenance.evacuate({ id: h.localNodeId, concurrency: 2, items: [{ uuid: uuids[0]!, nodeId: node3 }, ...uuids.slice(1).map((uuid) => ({ uuid, nodeId: null }))] });
-    expect(ev.items.map((i) => i.status)).toEqual(["queued", "queued", "queued", "queued"]);
+    // De wachtrij start op de achtergrond: op een trage machine (CI) loopt de eerste verhuizing soms al. Wel: niets klaar, hooguit 2 tegelijk.
+    expect(ev.items.every((i) => i.status === "queued" || i.status === "running")).toBe(true);
+    expect(ev.items.filter((i) => i.status === "running").length).toBeLessThanOrEqual(2);
     await expect(admin.api.admin.maintenance.evacuate({ id: h.localNodeId, items: [{ uuid: uuids[0]!, nodeId: null }] })).rejects.toThrow(/EVACUATION_RUNNING/);
     await waitEvacuations();
     await flushNotify();
