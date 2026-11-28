@@ -287,7 +287,7 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
         <div className="col-span-2 bg-card px-5 py-3.5 sm:col-span-1">
           <dt className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>{t.domains.quota}</span>
-            <span className="tabular-nums text-foreground">{d.maxQuotaMb > 0 ? t.domains.quotaOf(formatMb(d.quotaAllocatedMb), formatMb(d.maxQuotaMb)) : `${formatMb(d.quotaAllocatedMb)} · ${t.unlimited.toLowerCase()}`}</span>
+            <span className="tabular-nums text-foreground">{d.maxQuotaMb > 0 ? t.domains.quotaOf(formatMb(d.quotaAllocatedMb), formatMb(d.maxQuotaMb)) : isAdmin ? `${formatMb(d.quotaAllocatedMb)} · ${t.unlimited.toLowerCase()}` : formatMb(d.quotaAllocatedMb)}</span>
           </dt>
           {pct != null && (
             <dd className="mt-2.5">

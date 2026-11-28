@@ -72,7 +72,7 @@ function DomainCard({ d }: { d: MailDomain }) {
         <div className="relative mt-3 space-y-1.5">
           <div className="flex items-baseline justify-between gap-2 text-xs">
             <span className="text-muted-foreground">{t.domains.quota}</span>
-            <span className="tabular-nums">{d.maxQuotaMb > 0 ? t.domains.quotaOf(formatMb(d.quotaAllocatedMb), formatMb(d.maxQuotaMb)) : `${formatMb(d.quotaAllocatedMb)} · ${t.unlimited.toLowerCase()}`}</span>
+            <span className="tabular-nums">{d.maxQuotaMb > 0 ? t.domains.quotaOf(formatMb(d.quotaAllocatedMb), formatMb(d.maxQuotaMb)) : isAdmin ? `${formatMb(d.quotaAllocatedMb)} · ${t.unlimited.toLowerCase()}` : formatMb(d.quotaAllocatedMb)}</span>
           </div>
           {pct != null && <QuotaBar pct={pct} label={t.domains.quota} />}
         </div>

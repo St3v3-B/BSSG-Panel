@@ -20,7 +20,7 @@ function Row({ label, value, copy }: { label: string; value: string; copy?: bool
   const t = useT().mail;
   return (
     <div className="flex min-w-0 items-center gap-2 py-1.5">
-      <dt className="w-28 shrink-0 text-xs text-muted-foreground">{label}</dt>
+      <dt className="w-24 shrink-0 text-xs text-muted-foreground sm:w-28">{label}</dt>
       <dd className="flex min-w-0 flex-1 items-center gap-2">
         <code className="min-w-0 truncate font-mono text-sm" title={value}>
           {value}
@@ -33,7 +33,7 @@ function Row({ label, value, copy }: { label: string; value: string; copy?: bool
 
 function Block({ icon: Icon, title, children, testId }: { icon: LucideIcon; title: string; children: React.ReactNode; testId: string }) {
   return (
-    <div className="rounded-xl border border-border bg-muted/20 p-4" data-testid={testId}>
+    <div className="min-w-0 rounded-xl border border-border bg-muted/20 p-4" data-testid={testId}>
       <h4 className="mb-2 flex items-center gap-2 text-sm font-semibold">
         <span className="grid size-7 place-items-center rounded-lg bg-primary/12 text-primary">
           <Icon className="size-3.5" aria-hidden />

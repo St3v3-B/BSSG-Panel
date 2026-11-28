@@ -110,7 +110,6 @@ export function MyMailPage() {
   return (
     <div className="space-y-6" data-testid="my-mail">
       <PageHeader
-        className="mb-0 sm:mb-0"
         title={t.title}
         description={t.description}
         actions={

@@ -394,7 +394,7 @@ function UpcomingRecords({ records }: { records: MailDnsRecord[] }) {
       </div>
       <ul className="grid gap-2 sm:grid-cols-2">
         {records.map((r) => (
-          <li key={r.id} className="flex items-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
+          <li key={r.id} className="flex min-w-0 items-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
             <span className={cn("inline-flex h-6 min-w-11 items-center justify-center rounded-md px-1.5 font-mono text-[11px] font-bold ring-1 ring-inset opacity-70", TYPE_STYLE[r.type])}>{r.type}</span>
             <span className="truncate">{purpose[r.id]}</span>
           </li>
