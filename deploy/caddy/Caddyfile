@@ -39,7 +39,10 @@
 	}
 
 	handle {
-		reverse_proxy panel:3000
+		# Never pass on an X-Panel-Site from the client: only the mail site sets it (mail/on-site.caddy).
+		reverse_proxy panel:3000 {
+			header_up -X-Panel-Site
+		}
 	}
 }
 
@@ -48,6 +51,7 @@
 	# Websockets werken vanzelf; flush_interval -1 voor de log-streams.
 	reverse_proxy unix//run/panel/daemon.sock {
 		flush_interval -1
+		header_up -X-Panel-Site
 		# Websockets (console, relay-tunnels van andere nodes) niet direct sluiten bij elke
 		# config-wijziging via de admin-API (nieuwe route), maar pas na een uur.
 		stream_close_delay 1h

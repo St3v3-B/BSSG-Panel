@@ -1,10 +1,15 @@
-# Mail module: site for MAIL_HOSTNAME, so Caddy obtains (and renews) its certificate. Postfix and Dovecot read
+# Mail module: site for MAIL_HOSTNAME. Caddy obtains (and renews) its certificate here; Postfix and Dovecot read
 # it read-only from caddy_data (/data/caddy/certificates/<issuer>/<host>/<host>.{crt,key}).
+# The site itself is the webmail: everything goes to the panel (panel:3000 on the network frontend) with
+# X-Panel-Site: webmail. header_up replaces any X-Panel-Site the client sent, so only this site can set it;
+# the panel (apps/web/server/proxy.ts) then only serves /webmail/** and /api/webmail/** here. The live
+# websocket of the webmail does not go via this site but via wss://$NODE_DOMAIN/api/webmail/ws (daemon).
 #
 # Imported by the Caddyfile as /etc/caddy/mail/{$MAIL_CADDY}-site*.caddy: compose sets MAIL_CADDY=on only when
 # MAIL_HOSTNAME is set. Otherwise the pattern is "-site*.caddy", which matches nothing (an empty glob is fine).
 # Later: MTA-STS (/.well-known/mta-sts.txt) and autoconfig.
 {$MAIL_HOSTNAME} {
-	header Content-Type "text/plain; charset=utf-8"
-	respond "Mail server {$MAIL_HOSTNAME}" 200
+	reverse_proxy panel:3000 {
+		header_up X-Panel-Site webmail
+	}
 }
