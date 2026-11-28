@@ -8,6 +8,13 @@
  * `MAIL_NO_DNS_PROVIDER` / `MAIL_ZONE_NOT_FOUND` (applyDns), BAD_REQUEST `MAIL_INVALID_TARGET` (aliasdoel),
  * `MAIL_POSTMASTER_TARGET_REQUIRED`, BAD_GATEWAY `CLOUDFLARE_ERROR: …`, NOT_FOUND `MAIL_DOMAIN_NOT_FOUND` /
  * `MAIL_MAILBOX_NOT_FOUND` / `MAIL_ALIAS_NOT_FOUND`, INTERNAL_SERVER_ERROR `DAEMON_UNREACHABLE`, NOT_FOUND `MAIL_QUEUE_ITEM_NOT_FOUND`.
+ *
+ * Mailhosting voor klanten (`myMail.*`, en de quota van een domeineigenaar die ook voor admins gelden):
+ * FORBIDDEN `MAIL_NOT_ENABLED` (geen MAIL_HOSTNAME of geen quota met enabled), PRECONDITION_FAILED
+ * `MAIL_QUOTA_DOMAINS` / `MAIL_QUOTA_MAILBOXES` / `MAIL_QUOTA_ALIASES` / `MAIL_QUOTA_STORAGE`, CONFLICT `MAIL_DOMAIN_TAKEN`
+ * (bestaat al, ook bij een ander), BAD_REQUEST `MAIL_DOMAIN_FORBIDDEN` (panel-/node-/maildomein of een subdomein
+ * daarvan, freemail), PRECONDITION_FAILED `MAIL_DOMAIN_UNVERIFIED` (mailbox/alias/DNS-check vóór de verificatie).
+ * Andermans domein/mailbox/alias → NOT_FOUND (zelfde als niet bestaand).
  */
 import { z } from "zod";
 
@@ -110,6 +117,10 @@ export const MailDomain = z.object({
   dnsCheckedAt: z.date().nullable(),
   active: z.boolean(),
   ownerUserId: Id.nullable(),
+  /** Eigenaar (klant); null = van de beheerder. */
+  owner: z.object({ id: Id, name: z.string() }).nullable(),
+  /** null = eigendom nog niet bewezen: het domein werkt pas na de verificatie (TXT-record). */
+  verifiedAt: z.date().nullable(),
   createdAt: z.date(),
   mailboxCount: z.number().int(),
   aliasCount: z.number().int(),
@@ -150,6 +161,14 @@ export const MailDomainUpdateInput = z.object({
   maxMailboxes: z.number().int().min(0).max(100_000).optional(),
   maxQuotaMb: QuotaMb.optional(),
   active: z.boolean().optional(),
+  /** Andere eigenaar (null = beheerder). De quota van de nieuwe eigenaar moet het domein (met inhoud) toelaten. */
+  ownerUserId: Id.nullable().optional(),
+});
+
+/** Klant: domein toevoegen. Het domein is pas actief na de verificatie (zie MailVerification). */
+export const MyMailDomainCreateInput = z.object({
+  domain: MailDomainName,
+  description: z.string().trim().max(200).nullable().default(null),
 });
 
 // ---------- DNS-records ----------
@@ -175,6 +194,16 @@ export const MailDnsRecord = z.object({
 });
 export type MailDnsRecord = z.infer<typeof MailDnsRecord>;
 
+/** Eigendomsbewijs: TXT-record `name` met precies `value`. */
+export const MailVerification = z.object({
+  name: z.string(),
+  value: z.string(),
+  status: MailDnsRecordStatus,
+  actual: z.array(z.string()),
+  checkedAt: z.date().nullable(),
+});
+export type MailVerification = z.infer<typeof MailVerification>;
+
 export const MailDnsRecords = z.object({
   domainId: Id,
   domain: z.string(),
@@ -182,8 +211,10 @@ export const MailDnsRecords = z.object({
   dnsStatus: MailDnsStatus,
   checkedAt: z.date().nullable(),
   records: z.array(MailDnsRecord),
-  /** Cloudflare-provider die de zone van het domein beheert (dan kan `applyDns`). */
+  /** Cloudflare-provider die de zone van het domein beheert (dan kan `applyDns`). Altijd null voor klanten. */
   cloudflare: z.object({ providerId: Id, zone: z.string() }).nullable(),
+  /** Alleen bij een ongeverifieerd domein: het verificatierecord (eerste stap). */
+  verification: MailVerification.nullable(),
 });
 export type MailDnsRecords = z.infer<typeof MailDnsRecords>;
 
@@ -261,3 +292,44 @@ export const MailQueueItem = z.object({
   reason: z.string().nullable(),
 });
 export type MailQueueItem = z.infer<typeof MailQueueItem>;
+
+// ---------- mailhosting voor klanten (quota) ----------
+
+/** Limieten; 0 = niets toegestaan. Opslag = som van de quota (quota_mb) van alle mailboxen in de eigen domeinen. */
+export const MailQuotaLimits = z.object({
+  maxDomains: z.number().int().min(0).max(10_000),
+  maxMailboxes: z.number().int().min(0).max(1_000_000),
+  /** postmaster@ en abuse@ tellen niet mee. */
+  maxAliases: z.number().int().min(0).max(1_000_000),
+  maxStorageMb: z.number().int().min(0).max(100_000_000),
+});
+export type MailQuotaLimits = z.infer<typeof MailQuotaLimits>;
+
+export const MailQuotaUsage = z.object({
+  domains: z.number().int(),
+  mailboxes: z.number().int(),
+  aliases: z.number().int(),
+  /** Toegewezen: som van quota_mb. */
+  storageAllocatedMb: z.number().int(),
+  /** Werkelijk gebruik volgens Dovecot (daemon, best effort); null = onbekend. */
+  storageUsedBytes: z.number().int().nullable(),
+});
+export type MailQuotaUsage = z.infer<typeof MailQuotaUsage>;
+
+export const MailQuotaOverview = z.object({
+  /** Effectief: mail aan voor deze gebruiker (MAIL_HOSTNAME gezet en quota met enabled). */
+  enabled: z.boolean(),
+  /** Waar de effectieve limieten vandaan komen: eigen instelling van de admin, de pakketten, of nergens (geen mail). */
+  source: z.enum(["override", "plan", "none"]),
+  /** Effectieve limieten (null = geen mail). */
+  limits: MailQuotaLimits.nullable(),
+  /** Instelling van de admin (null = geen; dan gelden de pakketten). */
+  override: MailQuotaLimits.extend({ enabled: z.boolean() }).nullable(),
+  /** Som van de mail-limieten van de lopende pakketten (null = geen pakket met mail). */
+  plan: MailQuotaLimits.nullable(),
+  usage: MailQuotaUsage,
+  mailHostname: z.string().nullable(),
+});
+export type MailQuotaOverview = z.infer<typeof MailQuotaOverview>;
+
+export const MailUserQuotaInput = MailQuotaLimits.extend({ userId: Id, enabled: z.boolean() });

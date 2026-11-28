@@ -300,7 +300,7 @@ export function createMock(): Implementation {
   const publish = createPublishMock({ servers: () => db.servers, id, clone: (o) => cm.servers.clone(o), hostOf: (uuid) => db.domains.find((x) => x.serverUuid === uuid && !x.redirectTo)?.hostname ?? null });
   return {
     deploy,
-    mail: createMailMock({ id }),
+    ...createMailMock({ id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null }),
     publish,
     auth: {
       me: ({ ctx }) => (ctx.session ? me(ctx.session) : null),

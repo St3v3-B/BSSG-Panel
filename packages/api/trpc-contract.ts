@@ -646,8 +646,13 @@ export const contract = {
        * `MAIL_POSTMASTER_TARGET_REQUIRED`). Bestaat al → CONFLICT `MAIL_DOMAIN_EXISTS`.
        */
       create: mutation("admin", s.MailDomainCreateInput, s.MailDomainDetail),
-      /** Een lagere max_quota_mb/max_mailboxes dan nu in gebruik → PRECONDITION_FAILED `MAIL_DOMAIN_QUOTA` / `MAIL_MAILBOX_LIMIT`. */
+      /**
+       * Een lagere max_quota_mb/max_mailboxes dan nu in gebruik → PRECONDITION_FAILED `MAIL_DOMAIN_QUOTA` / `MAIL_MAILBOX_LIMIT`.
+       * `ownerUserId`: het domein met alles erin moet in de mailquota van de nieuwe eigenaar passen (`MAIL_QUOTA_*`).
+       */
       update: mutation("admin", s.MailDomainUpdateInput, s.MailDomain),
+      /** Handmatig als geverifieerd markeren (zonder TXT-record); daarna is het domein actief en gaat DKIM naar de daemon. */
+      markVerified: mutation("admin", byId, s.MailDomain),
       /** Verwijdert domein, mailboxen (ook de Maildirs via de daemon), aliassen en DKIM. */
       delete: mutation("admin", byId, s.Ok),
       /** Te zetten records met de status van de laatste controle (geen live lookup). */
@@ -677,10 +682,58 @@ export const contract = {
       update: mutation("admin", s.MailAliasUpdateInput, s.MailAlias),
       delete: mutation("admin", byId, s.Ok),
     },
+    /**
+     * Mailhosting per klant. Effectief = eigen instelling (override) ?? som van de lopende pakketten ?? geen mail.
+     * Ook admin-acties in een domein met een eigenaar moeten binnen de quota van die eigenaar blijven.
+     */
+    quotas: {
+      get: query("admin", z.object({ userId: s.Id }), s.MailQuotaOverview),
+      set: mutation("admin", s.MailUserQuotaInput, s.MailQuotaOverview),
+      /** Eigen instelling weg: dan gelden de pakketten weer. */
+      clear: mutation("admin", z.object({ userId: s.Id }), s.MailQuotaOverview),
+    },
     queue: {
       list: query("admin", none, z.array(s.MailQueueItem)),
       flush: mutation("admin", none, s.Ok),
       delete: mutation("admin", z.object({ queueId: s.MailQueueId }), s.Ok),
+    },
+  },
+
+  /**
+   * Mailhosting voor klanten: eigen maildomeinen, mailboxen en aliassen binnen de mailquota (zie `mail.quotas`).
+   * Alles behalve `quota` geeft FORBIDDEN `MAIL_NOT_ENABLED` als MAIL_HOSTNAME leeg is of de gebruiker geen mailquota met
+   * enabled heeft. Elk domein-/mailbox-/alias-id wordt gecontroleerd op eigendom (andermans id → NOT_FOUND). Een nieuw domein
+   * is pas actief (in de views, dus bij Postfix/Dovecot) na `domains.verify` met het TXT-record `_bssg-verify.<domein>`.
+   * Fouten: zie packages/api/mail-schemas.ts. Activiteitenlog: `mail.<onderdeel>.<actie>`.
+   */
+  myMail: {
+    /** null = geen mail voor deze gebruiker (navigatie verbergt de pagina). Gooit niet. */
+    quota: query("user", none, s.MailQuotaOverview.nullable()),
+    domains: {
+      list: query("user", none, z.array(s.MailDomain)),
+      get: query("user", byId, s.MailDomainDetail),
+      /** Maakt het domein ongeverifieerd, met een verificatietoken en een DKIM-sleutel (pas na de verificatie naar de daemon). */
+      create: mutation("user", s.MyMailDomainCreateInput, s.MailDomainDetail),
+      delete: mutation("user", byId, s.Ok),
+      dnsRecords: query("user", byId, s.MailDnsRecords),
+      /** Live controleren; vóór de verificatie PRECONDITION_FAILED `MAIL_DOMAIN_UNVERIFIED`. */
+      checkDns: mutation("user", byId, s.MailDnsRecords),
+      /** TXT-record controleren; klopt het, dan is het domein vanaf nu actief (anders blijft `verification.status` missing/wrong). */
+      verify: mutation("user", byId, s.MailDnsRecords),
+    },
+    mailboxes: {
+      list: query("user", z.object({ domainId: s.Id, search: z.string().trim().max(100).optional() }), z.array(s.MailMailbox)),
+      /** De eerste mailbox van een domein krijgt ook postmaster@ en abuse@ (tellen niet mee voor de aliasquota). */
+      create: mutation("user", s.MailMailboxCreateInput, s.MailMailbox),
+      update: mutation("user", s.MailMailboxUpdateInput, s.MailMailbox),
+      setPassword: mutation("user", byId.extend({ password: s.MailPassword }), s.Ok),
+      delete: mutation("user", byId, s.Ok),
+    },
+    aliases: {
+      list: query("user", z.object({ domainId: s.Id }), z.array(s.MailAlias)),
+      create: mutation("user", s.MailAliasCreateInput, s.MailAlias),
+      update: mutation("user", s.MailAliasUpdateInput, s.MailAlias),
+      delete: mutation("user", byId, s.Ok),
     },
   },
 
