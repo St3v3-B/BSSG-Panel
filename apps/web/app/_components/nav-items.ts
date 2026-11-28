@@ -67,6 +67,9 @@ export function useNav(isAdmin: boolean) {
   const b = billing.data;
   if (b?.plansEnabled) panelItems.push(mk("/plans", t.billing.nav.plans, Package, under("/plans")));
   if (b && (b.billingEnabled || b.hasSubscriptions)) panelItems.push(mk("/billing", t.billing.nav.billing, Receipt, under("/billing")));
+  // Mail: alleen als de gebruiker mailhosting heeft (myMail.quota is dan niet null).
+  const myMail = trpc.myMail.quota.useQuery(undefined, { staleTime: 60_000, retry: false });
+  if (myMail.data) panelItems.push(mk("/mail", t.mail.my.nav, Mail, under("/mail")));
   const sections: NavSection[] = [{ id: "panel", title: t.nav.panelSection, items: panelItems }];
   if (isAdmin) {
     sections.push({

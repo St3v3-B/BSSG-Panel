@@ -3,7 +3,7 @@ import { Asterisk, AtSign, CornerDownRight, Forward, Pencil, Plus, ShieldCheck, 
 import { useState, type KeyboardEvent } from "react";
 import type { MailAlias, MailDomainDetail } from "@panel/api";
 import { MailAddress, MailLocalPart } from "@panel/api/schemas";
-import { trpc } from "@/lib/trpc";
+import { useMailScope } from "./scope";
 import { QueryError } from "@/app/_components/query-error";
 import { Badge } from "@/app/_components/ui/badge";
 import { Button } from "@/app/_components/ui/button";
@@ -91,10 +91,10 @@ export function AddressChips({ id, value, onChange, suggestions = [] }: { id: st
 
 function AliasRow({ a, onEdit, onDelete }: { a: MailAlias; onEdit: () => void; onDelete: () => void }) {
   const t = useT().mail.aliases;
-  const utils = trpc.useUtils();
-  const update = trpc.mail.aliases.update.useMutation({
-    onMutate: ({ active }) => utils.mail.aliases.list.setData({ domainId: a.domainId }, (old) => old?.map((x) => (x.id === a.id ? { ...x, active: active ?? x.active } : x))),
-    onSettled: () => void utils.mail.aliases.list.invalidate({ domainId: a.domainId }),
+  const { api, u: mu, invalidateSummary } = useMailScope();
+  const update = api.aliases.update.useMutation({
+    onMutate: ({ active }) => mu.aliases.list.setData({ domainId: a.domainId }, (old) => old?.map((x) => (x.id === a.id ? { ...x, active: active ?? x.active } : x))),
+    onSettled: () => void mu.aliases.list.invalidate({ domainId: a.domainId }),
   });
   const system = !a.catchAll && SYSTEM.has(localOf(a.address));
   return (
@@ -152,17 +152,18 @@ function AliasRow({ a, onEdit, onDelete }: { a: MailAlias; onEdit: () => void; o
 function AliasDialog({ domain, alias, hasCatchAll, suggestions, onClose }: { domain: MailDomainDetail; alias: MailAlias | null; hasCatchAll: boolean; suggestions: string[]; onClose: () => void }) {
   const tm = useT().mail;
   const t = tm.aliases;
-  const utils = trpc.useUtils();
+  const { api, u: mu, invalidateSummary } = useMailScope();
   const [kind, setKind] = useState<"alias" | "catchall">("alias");
   const [lp, setLp] = useState("");
   const [goto, setGoto] = useState<string[]>(alias?.goto ?? []);
   const done = () => {
-    void utils.mail.aliases.list.invalidate({ domainId: domain.id });
-    void utils.mail.domains.list.invalidate();
+    void mu.aliases.list.invalidate({ domainId: domain.id });
+    void mu.domains.list.invalidate();
+    void invalidateSummary();
     onClose();
   };
-  const create = trpc.mail.aliases.create.useMutation({ onSuccess: done });
-  const update = trpc.mail.aliases.update.useMutation({ onSuccess: done });
+  const create = api.aliases.create.useMutation({ onSuccess: done });
+  const update = api.aliases.update.useMutation({ onSuccess: done });
   const mut = alias ? update : create;
   const lpValid = kind === "catchall" || MailLocalPart.safeParse(lp).success;
   const valid = goto.length > 0 && (alias ? true : lpValid);
@@ -225,16 +226,17 @@ function AliasDialog({ domain, alias, hasCatchAll, suggestions, onClose }: { dom
 
 export function AliasesPanel({ domain }: { domain: MailDomainDetail }) {
   const t = useT().mail.aliases;
-  const utils = trpc.useUtils();
-  const q = trpc.mail.aliases.list.useQuery({ domainId: domain.id });
-  const boxes = trpc.mail.mailboxes.list.useQuery({ domainId: domain.id });
+  const { api, u: mu, invalidateSummary } = useMailScope();
+  const q = api.aliases.list.useQuery({ domainId: domain.id });
+  const boxes = api.mailboxes.list.useQuery({ domainId: domain.id });
   const [dialog, setDialog] = useState<{ alias: MailAlias | null } | null>(null);
   const [deleting, setDeleting] = useState<MailAlias | null>(null);
-  const del = trpc.mail.aliases.delete.useMutation({
+  const del = api.aliases.delete.useMutation({
     onSuccess: () => {
       setDeleting(null);
-      void utils.mail.aliases.list.invalidate({ domainId: domain.id });
-      void utils.mail.domains.list.invalidate();
+      void mu.aliases.list.invalidate({ domainId: domain.id });
+      void mu.domains.list.invalidate();
+      void invalidateSummary();
     },
   });
   if (q.error) return <QueryError error={q.error} />;

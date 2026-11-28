@@ -1,8 +1,8 @@
 "use client";
-import { ArrowLeft, ArrowRight, AtSign, Check, Globe, Inbox, Plus, Search, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, AtSign, Check, Globe, Inbox, Plus, Search, UserRound, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { MailDomain, MailDomainDetail } from "@panel/api";
 import { MailAddress, MailDomainName, MailLocalPart } from "@panel/api/schemas";
 import { trpc } from "@/lib/trpc";
@@ -14,6 +14,7 @@ import { Card } from "@/app/_components/ui/card";
 import { EmptyState } from "@/app/_components/ui/empty-state";
 import { Input } from "@/app/_components/ui/input";
 import { Label } from "@/app/_components/ui/label";
+import { Select } from "@/app/_components/ui/select";
 import { Skeleton } from "@/app/_components/ui/skeleton";
 import { Spinner } from "@/app/_components/ui/spinner";
 import { errorText } from "@/app/_lib/errors";
@@ -22,15 +23,18 @@ import { useT } from "@/app/_lib/i18n";
 import { cn } from "@/lib/utils";
 import { DnsRecords, DnsStatusBadge } from "./dns-records";
 import { PasswordField } from "./forms";
+import { UnverifiedBadge } from "./domain-detail";
 import { QuotaBar, RelativeTime, Switch } from "./primitives";
+import { useMailScope } from "./scope";
 
 function DomainCard({ d }: { d: MailDomain }) {
   const t = useT().mail;
+  const { domainHref, isAdmin } = useMailScope();
   const pct = d.maxQuotaMb > 0 ? (d.quotaAllocatedMb / d.maxQuotaMb) * 100 : null;
   const initial = d.domain[0]?.toUpperCase() ?? "?";
   return (
     <Link
-      href={`/admin/mail/domains/${d.id}`}
+      href={domainHref(d.id)}
       className="group block rounded-2xl outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring/50"
       data-testid="mail-domain-card"
     >
@@ -47,8 +51,13 @@ function DomainCard({ d }: { d: MailDomain }) {
           </div>
         </div>
         <div className="relative mt-3 flex flex-wrap gap-1.5">
-          <DnsStatusBadge status={d.dnsStatus} />
+          {d.verifiedAt ? <DnsStatusBadge status={d.dnsStatus} /> : <UnverifiedBadge />}
           {!d.active && <Badge variant="secondary">{t.domains.inactive}</Badge>}
+          {isAdmin && d.owner && (
+            <Badge variant="outline" data-testid="domain-card-owner">
+              <UserRound /> {d.owner.name}
+            </Badge>
+          )}
         </div>
         <div className="relative mt-4 grid grid-cols-2 gap-3 text-sm">
           <div className="flex items-center gap-2">
@@ -78,14 +87,34 @@ function DomainCard({ d }: { d: MailDomain }) {
   );
 }
 
+/** Filter op eigenaar (admin): alles, alleen van de beheerder, of van één klant. */
+type OwnerFilter = "all" | "admin" | `u${number}`;
+
 export function MailDomainList() {
   const t = useT().mail.domains;
-  const q = trpc.mail.domains.list.useQuery();
+  const to = useT().mail.owner;
+  const { api, isAdmin, newHref } = useMailScope();
+  const q = api.domains.list.useQuery();
   const [search, setSearch] = useState("");
+  const [owner, setOwner] = useState<OwnerFilter>("all");
+  // ?owner=<id> (link vanaf Admin > Gebruikers): meteen op die eigenaar filteren.
+  useEffect(() => {
+    const o = new URLSearchParams(window.location.search).get("owner");
+    if (isAdmin && o && /^\d+$/.test(o)) setOwner(`u${Number(o)}`);
+  }, [isAdmin]);
+  const owners = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const d of q.data ?? []) if (d.owner) m.set(d.owner.id, d.owner.name);
+    return [...m].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [q.data]);
   const list = useMemo(() => {
     const s = search.trim().toLowerCase();
-    return (q.data ?? []).filter((d) => !s || d.domain.includes(s) || (d.description ?? "").toLowerCase().includes(s));
-  }, [q.data, search]);
+    return (q.data ?? []).filter(
+      (d) =>
+        (!s || d.domain.includes(s) || (d.description ?? "").toLowerCase().includes(s) || (d.owner?.name.toLowerCase().includes(s) ?? false)) &&
+        (owner === "all" || (owner === "admin" ? d.ownerUserId === null : d.ownerUserId === Number(owner.slice(1)))),
+    );
+  }, [q.data, search, owner]);
   if (q.error) return <QueryError error={q.error} />;
   if (!q.data)
     return (
@@ -103,7 +132,7 @@ export function MailDomainList() {
           title={t.emptyTitle}
           action={
             <Button asChild>
-              <Link href="/admin/mail/domains/new">
+              <Link href={newHref}>
                 <Plus /> {t.add}
               </Link>
             </Button>
@@ -115,10 +144,23 @@ export function MailDomainList() {
     );
   return (
     <div className="space-y-4" data-testid="mail-domains">
-      {q.data.length > 3 && (
-        <div className="relative max-w-sm">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t.search} aria-label={t.search} className="pl-9" />
+      {(q.data.length > 3 || (isAdmin && owners.length > 0)) && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="relative w-full max-w-sm">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t.search} aria-label={t.search} className="pl-9" />
+          </div>
+          {isAdmin && owners.length > 0 && (
+            <Select value={owner} onChange={(e) => setOwner(e.target.value as OwnerFilter)} aria-label={to.filter} className="sm:w-56" data-testid="mail-owner-filter">
+              <option value="all">{to.filterAll}</option>
+              <option value="admin">{to.none}</option>
+              {owners.map(([id, name]) => (
+                <option key={id} value={`u${id}`}>
+                  {name}
+                </option>
+              ))}
+            </Select>
+          )}
         </div>
       )}
       {list.length === 0 ? (
@@ -136,11 +178,11 @@ export function MailDomainList() {
 
 // ---------- wizard ----------
 
-type Step = 0 | 1 | 2;
+export type Step = 0 | 1 | 2;
 
-function Stepper({ step }: { step: Step }) {
+export function Stepper({ step, labels }: { step: Step; labels?: [string, string, string] }) {
   const t = useT().mail.wizard;
-  const steps = [t.steps.domain, t.steps.limits, t.steps.dns];
+  const steps = labels ?? [t.steps.domain, t.steps.limits, t.steps.dns];
   return (
     <ol className="flex items-center gap-2 sm:gap-3" aria-label={t.stepsLabel} data-testid="wizard-steps">
       {steps.map((label, i) => {

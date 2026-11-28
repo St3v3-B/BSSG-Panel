@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import type { MailDomainDetail, MailMailbox } from "@panel/api";
 import { MailLocalPart } from "@panel/api/schemas";
 import { trpc } from "@/lib/trpc";
+import { useMailScope } from "./scope";
 import { QueryError } from "@/app/_components/query-error";
 import { Alert, AlertDescription } from "@/app/_components/ui/alert";
 import { Button } from "@/app/_components/ui/button";
@@ -37,12 +38,12 @@ function Avatar({ text, muted }: { text: string; muted?: boolean }) {
 
 function MailboxRow({ m, onEdit, onReset, onDelete }: { m: MailMailbox; onEdit: () => void; onReset: () => void; onDelete: () => void }) {
   const t = useT().mail.mailboxes;
-  const utils = trpc.useUtils();
-  const update = trpc.mail.mailboxes.update.useMutation({
+  const { api, u: mu, invalidateSummary } = useMailScope();
+  const update = api.mailboxes.update.useMutation({
     onMutate: async ({ active }) => {
-      utils.mail.mailboxes.list.setData({ domainId: m.domainId }, (old) => old?.map((x) => (x.id === m.id ? { ...x, active: active ?? x.active } : x)));
+      mu.mailboxes.list.setData({ domainId: m.domainId }, (old) => old?.map((x) => (x.id === m.id ? { ...x, active: active ?? x.active } : x)));
     },
-    onSettled: () => void utils.mail.mailboxes.list.invalidate({ domainId: m.domainId }),
+    onSettled: () => void mu.mailboxes.list.invalidate({ domainId: m.domainId }),
   });
   const limit = m.quotaMb * MB;
   const pct = m.usedBytes == null ? null : (m.usedBytes / limit) * 100;
@@ -94,18 +95,19 @@ function MailboxRow({ m, onEdit, onReset, onDelete }: { m: MailMailbox; onEdit: 
 function CreateMailboxDialog({ domain, open, onOpenChange }: { domain: MailDomainDetail; open: boolean; onOpenChange: (o: boolean) => void }) {
   const all = useT();
   const t = all.mail.mailboxes;
-  const utils = trpc.useUtils();
+  const { api, u: mu, invalidateSummary, isAdmin } = useMailScope();
   const [lp, setLp] = useState("");
   const [name, setName] = useState("");
   const [pw, setPw] = useState("");
   const [quota, setQuota] = useState("1024");
   const [done, setDone] = useState<{ address: string; password: string } | null>(null);
-  const create = trpc.mail.mailboxes.create.useMutation({
+  const create = api.mailboxes.create.useMutation({
     onSuccess: (m) => {
       setDone({ address: m.address, password: pw });
-      void utils.mail.mailboxes.list.invalidate({ domainId: domain.id });
-      void utils.mail.domains.get.invalidate({ id: domain.id });
-      void utils.mail.domains.list.invalidate();
+      void mu.mailboxes.list.invalidate({ domainId: domain.id });
+      void mu.domains.get.invalidate({ id: domain.id });
+      void mu.domains.list.invalidate();
+      void invalidateSummary();
     },
   });
   const reset = () => {
@@ -118,7 +120,11 @@ function CreateMailboxDialog({ domain, open, onOpenChange }: { domain: MailDomai
   };
   const lpValid = MailLocalPart.safeParse(lp).success;
   const q = /^\d+$/.test(quota) ? Number(quota) : NaN;
-  const left = domain.maxQuotaMb > 0 ? domain.maxQuotaMb - domain.quotaAllocatedMb : null;
+  // Klant: ook de opslag die zijn mailquota nog toelaat.
+  const mq = trpc.myMail.quota.useQuery(undefined, { enabled: !isAdmin });
+  const userLeft = !isAdmin && mq.data?.limits ? mq.data.limits.maxStorageMb - mq.data.usage.storageAllocatedMb : null;
+  const domainLeft = domain.maxQuotaMb > 0 ? domain.maxQuotaMb - domain.quotaAllocatedMb : null;
+  const left = domainLeft === null ? userLeft : userLeft === null ? domainLeft : Math.min(domainLeft, userLeft);
   const valid = lpValid && pw.length >= 12 && q >= 1;
   return (
     <FormDialog
@@ -193,14 +199,15 @@ function CreateMailboxDialog({ domain, open, onOpenChange }: { domain: MailDomai
 
 function EditMailboxDialog({ m, onClose }: { m: MailMailbox; onClose: () => void }) {
   const t = useT().mail.mailboxes;
-  const utils = trpc.useUtils();
+  const { api, u: mu, invalidateSummary } = useMailScope();
   const [name, setName] = useState(m.name);
   const [quota, setQuota] = useState(String(m.quotaMb));
   const q = /^\d+$/.test(quota) ? Number(quota) : NaN;
-  const update = trpc.mail.mailboxes.update.useMutation({
+  const update = api.mailboxes.update.useMutation({
     onSuccess: () => {
-      void utils.mail.mailboxes.list.invalidate({ domainId: m.domainId });
-      void utils.mail.domains.get.invalidate({ id: m.domainId });
+      void mu.mailboxes.list.invalidate({ domainId: m.domainId });
+      void mu.domains.get.invalidate({ id: m.domainId });
+      void invalidateSummary();
       onClose();
     },
   });
@@ -222,7 +229,8 @@ function ResetPasswordDialog({ m, onClose }: { m: MailMailbox; onClose: () => vo
   const all = useT();
   const t = all.mail.mailboxes;
   const [pw, setPw] = useState("");
-  const set = trpc.mail.mailboxes.setPassword.useMutation();
+  const { api } = useMailScope();
+  const set = api.mailboxes.setPassword.useMutation();
   return (
     <FormDialog
       open
@@ -248,19 +256,20 @@ function ResetPasswordDialog({ m, onClose }: { m: MailMailbox; onClose: () => vo
 
 export function MailboxesPanel({ domain }: { domain: MailDomainDetail }) {
   const t = useT().mail.mailboxes;
-  const utils = trpc.useUtils();
-  const q = trpc.mail.mailboxes.list.useQuery({ domainId: domain.id });
+  const { api, u: mu, invalidateSummary } = useMailScope();
+  const q = api.mailboxes.list.useQuery({ domainId: domain.id });
   const [search, setSearch] = useState("");
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<MailMailbox | null>(null);
   const [resetting, setResetting] = useState<MailMailbox | null>(null);
   const [deleting, setDeleting] = useState<MailMailbox | null>(null);
-  const del = trpc.mail.mailboxes.delete.useMutation({
+  const del = api.mailboxes.delete.useMutation({
     onSuccess: () => {
       setDeleting(null);
-      void utils.mail.mailboxes.list.invalidate({ domainId: domain.id });
-      void utils.mail.domains.get.invalidate({ id: domain.id });
-      void utils.mail.domains.list.invalidate();
+      void mu.mailboxes.list.invalidate({ domainId: domain.id });
+      void mu.domains.get.invalidate({ id: domain.id });
+      void mu.domains.list.invalidate();
+      void invalidateSummary();
     },
   });
   const list = useMemo(() => {

@@ -8,6 +8,7 @@ import { metadataText } from "@/app/_components/admin/activity";
 import { AdminError } from "@/app/_components/admin/nodes";
 import { CopyButton } from "@/app/_components/copy-button";
 import { QuotaEditor } from "@/app/_components/quota/quota-editor";
+import { UserMailSection } from "@/app/_components/mail/user-mail";
 import { QueryError } from "@/app/_components/query-error";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/app/_components/ui/alert";
@@ -149,6 +150,8 @@ export function UserDetail({ id }: { id: number }) {
           <PasskeysSection id={id} />
 
           <QuotaEditor userId={id} />
+
+          <UserMailSection userId={id} />
 
           <Card>
             <CardHeader>

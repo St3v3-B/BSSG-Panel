@@ -31,6 +31,10 @@ const empty = (): Form => ({
   diskMb: 10_240,
   maxDatabases: 1,
   maxBackups: 3,
+  mailDomains: 0,
+  mailMailboxes: 0,
+  mailAliases: 0,
+  mailStorageMb: 0,
   allocations: 1,
   price: "0.00",
   currency: "EUR",
@@ -68,7 +72,7 @@ function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; o
   const price = parsePrice(f.price);
   const tpls = (templates.data ?? []).filter((x) => x.type === f.type);
   const valid = !!f.name.trim() && f.templateIds.length > 0 && price !== null;
-  const num = (k: "ramMb" | "cpuPct" | "diskMb" | "maxDatabases" | "maxBackups" | "allocations" | "sortOrder", label: string) => (
+  const num = (k: "ramMb" | "cpuPct" | "diskMb" | "maxDatabases" | "maxBackups" | "mailDomains" | "mailMailboxes" | "mailAliases" | "mailStorageMb" | "allocations" | "sortOrder", label: string) => (
     <Field id={`plan-${k}`} label={label}>
       <Input id={`plan-${k}`} type="number" value={Number.isNaN(f[k]) ? "" : f[k]} onChange={(e) => set(k, e.target.value === "" ? NaN : Number(e.target.value))} />
     </Field>
@@ -138,6 +142,15 @@ function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; o
             {num("maxBackups", t.maxBackups)}
             {f.type === "game" && num("allocations", t.allocations)}
           </div>
+          <fieldset className="space-y-2" data-testid="plan-mail">
+            <legend className="text-sm font-medium">{t.mailTitle}</legend>
+            <div className="grid gap-4 sm:grid-cols-4">
+              {num("mailDomains", t.mailDomains)}
+              {num("mailMailboxes", t.mailMailboxes)}
+              {num("mailAliases", t.mailAliases)}
+              {num("mailStorageMb", t.mailStorageMb)}
+            </div>
+          </fieldset>
           <div className="grid gap-4 sm:grid-cols-3">
             <Field id="plan-price" label={t.price}>
               <Input id="plan-price" inputMode="decimal" value={f.price} onChange={(e) => set("price", e.target.value)} aria-invalid={price === null} />

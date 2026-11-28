@@ -1,7 +1,7 @@
 "use client";
-import { AlertTriangle, CheckCircle2, CircleDashed, Cloud, RefreshCw, Server, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleDashed, Cloud, RefreshCw, Server, ShieldCheck, XCircle } from "lucide-react";
 import { useEffect, useRef } from "react";
-import type { MailDnsRecord, MailDnsRecords } from "@panel/api";
+import type { MailDnsRecord, MailDnsRecords, MailVerification } from "@panel/api";
 import { trpc } from "@/lib/trpc";
 import { QueryError } from "@/app/_components/query-error";
 import { Alert, AlertDescription } from "@/app/_components/ui/alert";
@@ -14,6 +14,7 @@ import { errorText } from "@/app/_lib/errors";
 import { useT } from "@/app/_lib/i18n";
 import { cn } from "@/lib/utils";
 import { CopyPill, CopyValue, ProgressRing, RelativeTime } from "./primitives";
+import { useMailScope } from "./scope";
 
 const TYPE_STYLE: Record<MailDnsRecord["type"], string> = {
   MX: "bg-primary/15 text-primary ring-primary/25",
@@ -25,7 +26,7 @@ const TYPE_STYLE: Record<MailDnsRecord["type"], string> = {
 
 export const AUTO_CHECK_MS = 20_000;
 
-function StatusPill({ status, animate }: { status: MailDnsRecord["status"]; animate: boolean }) {
+export function StatusPill({ status, animate }: { status: MailDnsRecord["status"]; animate: boolean }) {
   const t = useT().mail.dns.status;
   const cls = {
     ok: "border-success/30 bg-success/10 text-success",
@@ -137,22 +138,133 @@ function useJustOk(data: MailDnsRecords | undefined) {
   return just.current;
 }
 
+/**
+ * Eerste stap voor een klantdomein: het TXT-record dat bewijst dat het domein van jou is. Tot dan werkt het domein
+ * niet. Controleert vanzelf elke 20 s zolang de kaart zichtbaar is.
+ */
+export function VerificationCard({ domainId, v, auto = true }: { domainId: number; v: MailVerification; auto?: boolean }) {
+  const t = useT().mail.verify;
+  const d = useT().mail.dns;
+  const { u, isAdmin, invalidateSummary } = useMailScope();
+  const my = trpc.myMail.domains.verify.useMutation({
+    onSuccess: (r) => {
+      u.domains.dnsRecords.setData({ id: domainId }, r);
+      void u.domains.get.invalidate({ id: domainId });
+      void u.domains.list.invalidate();
+      void invalidateSummary();
+    },
+  });
+  const mark = trpc.mail.domains.markVerified.useMutation({
+    onSuccess: () => {
+      void u.domains.dnsRecords.invalidate({ id: domainId });
+      void u.domains.get.invalidate({ id: domainId });
+      void u.domains.list.invalidate();
+    },
+  });
+  const ref = useRef(my);
+  ref.current = my;
+  useEffect(() => {
+    if (!auto || isAdmin) return;
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible" && !ref.current.isPending) ref.current.mutate({ id: domainId });
+    }, AUTO_CHECK_MS);
+    return () => clearInterval(id);
+  }, [auto, isAdmin, domainId]);
+  return (
+    <Card className="relative overflow-hidden border-primary/30 p-4 sm:p-5" data-testid="mail-verification">
+      <span aria-hidden className="pointer-events-none absolute -right-12 -top-16 size-48 rounded-full bg-primary/12 blur-3xl" />
+      <div className="relative flex items-start gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/12 text-primary">
+          <ShieldCheck className="size-5" aria-hidden />
+        </span>
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-semibold">{t.title}</h3>
+            <StatusPill status={v.status} animate={false} />
+          </div>
+          <p className="text-sm text-muted-foreground">{isAdmin ? t.adminText : t.text}</p>
+        </div>
+      </div>
+      <dl className="relative mt-4 space-y-2.5">
+        <div className="grid gap-1 sm:grid-cols-[5.5rem_1fr] sm:items-center sm:gap-3">
+          <dt className="text-xs text-muted-foreground">{d.name}</dt>
+          <dd className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex h-7 min-w-12 shrink-0 items-center justify-center rounded-lg px-2 font-mono text-xs font-bold ring-1 ring-inset bg-info/12 text-info ring-info/25">TXT</span>
+            <code className="min-w-0 flex-1 truncate rounded-lg border border-border bg-muted/50 px-2.5 py-1.5 font-mono text-xs" title={v.name} data-testid="verify-name">
+              {v.name}
+            </code>
+            <CopyPill value={v.name} label={d.copyName(v.name)} />
+          </dd>
+        </div>
+        <div className="grid gap-1 sm:grid-cols-[5.5rem_1fr] sm:items-start sm:gap-3">
+          <dt className="text-xs text-muted-foreground sm:pt-2">{d.value}</dt>
+          <dd className="min-w-0" data-testid="verify-value">
+            <CopyValue value={v.value} label={d.copyValue("TXT")} clampAt={80} />
+          </dd>
+        </div>
+        {v.status === "wrong" && v.actual.length > 0 && (
+          <div className="grid gap-1 sm:grid-cols-[5.5rem_1fr] sm:gap-3">
+            <dt className="text-xs text-warning">{d.found}</dt>
+            <dd className="min-w-0 space-y-1">
+              {v.actual.map((a) => (
+                <code key={a} className="block truncate font-mono text-xs text-muted-foreground line-through decoration-warning/60" title={a}>
+                  {a}
+                </code>
+              ))}
+            </dd>
+          </div>
+        )}
+      </dl>
+      <div className="relative mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+        <p className="flex-1 text-xs text-muted-foreground">
+          {v.checkedAt ? (
+            <>
+              {d.lastChecked} <RelativeTime date={v.checkedAt} />
+            </>
+          ) : (
+            d.notChecked
+          )}
+          {!isAdmin && auto && <> · {d.autoCheck}</>}
+        </p>
+        {isAdmin ? (
+          <Button variant="outline" onClick={() => mark.mutate({ id: domainId })} disabled={mark.isPending} data-testid="verify-mark">
+            {mark.isPending ? <Spinner /> : <ShieldCheck />} {t.markVerified}
+          </Button>
+        ) : (
+          <Button onClick={() => my.mutate({ id: domainId })} disabled={my.isPending} data-testid="verify-check">
+            {my.isPending ? <Spinner label={t.checking} /> : <RefreshCw />} {my.isPending ? t.checking : t.check}
+          </Button>
+        )}
+      </div>
+      {(my.error || mark.error) && <p className="relative mt-3 text-sm text-destructive">{errorText(my.error ?? mark.error)}</p>}
+      {my.isSuccess && my.data.verification && my.data.verification.status !== "ok" && (
+        <p className="relative mt-3 text-sm text-warning" role="status">
+          {t.notYet}
+        </p>
+      )}
+    </Card>
+  );
+}
+
 /** DNS-records van een maildomein met kopieerknoppen, live status en automatische hercontrole. */
 export function DnsRecords({ domainId, auto = true, compact = false }: { domainId: number; auto?: boolean; compact?: boolean }) {
   const t = useT().mail.dns;
-  const utils = trpc.useUtils();
-  const q = trpc.mail.domains.dnsRecords.useQuery({ id: domainId });
+  const { api, u, isAdmin } = useMailScope();
+  const q = api.domains.dnsRecords.useQuery({ id: domainId });
   const onData = (d: MailDnsRecords) => {
-    utils.mail.domains.dnsRecords.setData({ id: domainId }, d);
-    void utils.mail.domains.list.invalidate();
-    void utils.mail.domains.get.invalidate({ id: domainId });
+    u.domains.dnsRecords.setData({ id: domainId }, d);
+    void u.domains.list.invalidate();
+    void u.domains.get.invalidate({ id: domainId });
   };
-  const check = trpc.mail.domains.checkDns.useMutation({ onSuccess: onData });
+  const check = api.domains.checkDns.useMutation({ onSuccess: onData });
   const apply = trpc.mail.domains.applyDns.useMutation({ onSuccess: onData });
   const data = q.data;
   const just = useJustOk(data);
-  const dnsRecs = data?.records.filter((r) => r.where === "dns") ?? [];
-  const hostRecs = data?.records.filter((r) => r.where === "hosting") ?? [];
+  const unverified = !!data?.verification;
+  // Klanten zien alleen de records van hun eigen domein; A/AAAA/PTR van de mailserver zijn zaak van de beheerder.
+  const visible = data?.records.filter((r) => isAdmin || r.required) ?? [];
+  const dnsRecs = visible.filter((r) => r.where === "dns");
+  const hostRecs = visible.filter((r) => r.where === "hosting");
   const okCount = dnsRecs.filter((r) => r.status === "ok").length;
   const allOk = dnsRecs.length > 0 && okCount === dnsRecs.length;
 
@@ -161,13 +273,13 @@ export function DnsRecords({ domainId, auto = true, compact = false }: { domainI
   checkRef.current = check;
   const neverChecked = data?.checkedAt === null;
   useEffect(() => {
-    if (!auto || !data || allOk) return;
+    if (!auto || !data || allOk || unverified) return;
     if (neverChecked && !checkRef.current.isPending) checkRef.current.mutate({ id: domainId });
     const id = setInterval(() => {
       if (document.visibilityState === "visible" && !checkRef.current.isPending) checkRef.current.mutate({ id: domainId });
     }, AUTO_CHECK_MS);
     return () => clearInterval(id);
-  }, [auto, allOk, domainId, !!data, neverChecked]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [auto, allOk, domainId, !!data, neverChecked, unverified]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (q.error) return <QueryError error={q.error} />;
   if (!data)
@@ -180,8 +292,17 @@ export function DnsRecords({ domainId, auto = true, compact = false }: { domainI
       </div>
     );
 
+  if (data.verification && !isAdmin)
+    return (
+      <div className="space-y-4" data-testid="dns-records">
+        <VerificationCard domainId={domainId} v={data.verification} auto={auto} />
+        <UpcomingRecords records={dnsRecs} />
+      </div>
+    );
+
   return (
     <div className="space-y-4" data-testid="dns-records">
+      {data.verification && <VerificationCard domainId={domainId} v={data.verification} auto={false} />}
       <Card className={cn("relative overflow-hidden p-4 sm:p-5", compact && "shadow-none")}>
         <span aria-hidden className={cn("pointer-events-none absolute -right-10 -top-16 size-48 rounded-full blur-3xl transition-colors duration-700", allOk ? "bg-success/15" : "bg-primary/10")} />
         <div className="relative flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -218,7 +339,7 @@ export function DnsRecords({ domainId, auto = true, compact = false }: { domainI
         {(check.error || apply.error) && <p className="relative mt-3 text-sm text-destructive">{errorText(check.error ?? apply.error)}</p>}
       </Card>
 
-      {data.cloudflare && !allOk && (
+      {isAdmin && data.cloudflare && !allOk && (
         <Alert variant="info" data-testid="dns-cloudflare">
           <Cloud />
           <div className="flex-1">
@@ -258,6 +379,28 @@ export function DnsRecords({ domainId, auto = true, compact = false }: { domainI
         </section>
       )}
     </div>
+  );
+}
+
+/** Vóór de verificatie: alvast laten zien welke records daarna volgen (gedimd, nog niet te controleren). */
+function UpcomingRecords({ records }: { records: MailDnsRecord[] }) {
+  const t = useT().mail.verify;
+  const purpose = useT().mail.dns.purpose;
+  return (
+    <section className="space-y-2" data-testid="dns-upcoming">
+      <div>
+        <h3 className="text-sm font-semibold">{t.nextTitle}</h3>
+        <p className="text-xs text-muted-foreground">{t.nextText}</p>
+      </div>
+      <ul className="grid gap-2 sm:grid-cols-2">
+        {records.map((r) => (
+          <li key={r.id} className="flex items-center gap-2 rounded-xl border border-dashed border-border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
+            <span className={cn("inline-flex h-6 min-w-11 items-center justify-center rounded-md px-1.5 font-mono text-[11px] font-bold ring-1 ring-inset opacity-70", TYPE_STYLE[r.type])}>{r.type}</span>
+            <span className="truncate">{purpose[r.id]}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
