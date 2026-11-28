@@ -7,7 +7,7 @@ const ctx = (role: "admin" | "user"): Ctx => ({ session: mockSession(role), ip: 
 describe("mail-mock via de echte router (output-validatie)", () => {
   const caller = createCallerFactory(buildRouter(createMock()))(ctx("admin"));
 
-  it("voorbeelddata: 3 domeinen, ~15 mailboxen, catch-all, rode checks, wachtrij", async () => {
+  it("voorbeelddata: 5 domeinen (2 van een klant), ~17 mailboxen, catch-all, rode checks, wachtrij", async () => {
     const st = await caller.mail.status();
     expect(st.containers.length).toBeGreaterThanOrEqual(6);
     const domains = await caller.mail.domains.list();
@@ -19,7 +19,8 @@ describe("mail-mock via de echte router (output-validatie)", () => {
       boxes += (await caller.mail.mailboxes.list({ domainId: d.id })).length;
       await caller.mail.aliases.list({ domainId: d.id });
     }
-    expect(boxes).toBe(15);
+    expect(boxes).toBe(17);
+    expect(domains.filter((d) => d.ownerUserId === 2).map((d) => d.domain)).toEqual(["blokgenoot.test", "bakkerij.test"]);
     expect((await caller.mail.aliases.list({ domainId: 1 })).some((a) => a.catchAll)).toBe(true);
     expect((await caller.mail.checks.last())!.checks.filter((c) => !c.ok).length).toBeGreaterThan(1);
     expect(await caller.mail.queue.list()).toHaveLength(4);
@@ -53,5 +54,26 @@ describe("mail-mock via de echte router (output-validatie)", () => {
   it("niet-admin: FORBIDDEN", async () => {
     const user = createCallerFactory(buildRouter(createMock()))(ctx("user"));
     await expect(user.mail.domains.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("myMail: klant ziet alleen eigen domeinen; quota, verificatie en eigendom", async () => {
+    const user = createCallerFactory(buildRouter(createMock()))(ctx("user"));
+    const q = (await user.myMail.quota())!;
+    expect(q).toMatchObject({ enabled: true, source: "override", limits: { maxDomains: 3 }, usage: { domains: 2 } });
+    expect((await user.myMail.domains.list()).map((d) => d.id)).toEqual([4, 5]);
+    await expect(user.myMail.domains.get({ id: 1 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(user.myMail.mailboxes.update({ id: 1, name: "x" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(user.myMail.mailboxes.create({ domainId: 5, localPart: "x", password: "123456789012" })).rejects.toMatchObject({ message: "MAIL_DOMAIN_UNVERIFIED" });
+    await expect(user.myMail.domains.create({ domain: "gmail.com" })).rejects.toMatchObject({ message: "MAIL_DOMAIN_FORBIDDEN" });
+    const d = await user.myMail.domains.create({ domain: "nieuw.test" });
+    await expect(user.myMail.domains.create({ domain: "nog.test" })).rejects.toMatchObject({ message: "MAIL_QUOTA_DOMAINS" });
+    expect((await user.myMail.domains.verify({ id: d.id })).verification).not.toBeNull();
+    expect((await user.myMail.domains.verify({ id: d.id })).verification).toBeNull();
+    await user.myMail.mailboxes.create({ domainId: d.id, localPart: "info", password: "123456789012", quotaMb: 1024 });
+    expect((await user.myMail.aliases.list({ domainId: d.id })).map((a) => a.address).sort()).toEqual(["abuse@nieuw.test", "postmaster@nieuw.test"]);
+    await expect(user.myMail.mailboxes.create({ domainId: d.id, localPart: "groot", password: "123456789012", quotaMb: 5000 })).rejects.toMatchObject({ message: "MAIL_QUOTA_STORAGE" });
+    const admin = createCallerFactory(buildRouter(createMock()))(ctx("admin"));
+    expect(await admin.mail.quotas.get({ userId: 3 })).toMatchObject({ enabled: false, source: "none" });
+    expect((await admin.mail.domains.markVerified({ id: 5 })).verifiedAt).toBeInstanceOf(Date);
   });
 });
