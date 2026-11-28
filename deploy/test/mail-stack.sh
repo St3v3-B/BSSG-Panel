@@ -92,6 +92,7 @@ DB_PASS="$(openssl rand -hex 16)"
 ALICE_PW="alice-$(openssl rand -hex 6)"
 BOB_PW="bob-$(openssl rand -hex 6)"
 MASTER_PW="$(openssl rand -hex 24)"
+CAROL_PW="carol-$(openssl rand -hex 6)"
 docker network create "${LABELS[@]}" --internal "$INSTANCE-db" >/dev/null
 docker network create "${LABELS[@]}" "$INSTANCE-mail" >/dev/null
 docker run -d "${LABELS[@]}" --name "$INSTANCE-postgres" --network "$INSTANCE-db" --network-alias postgres \
@@ -113,26 +114,29 @@ hash() { # password -> {ARGON2ID}$argon2id$...
 }
 ALICE_HASH="$(hash "$ALICE_PW")"
 BOB_HASH="$(hash "$BOB_PW")"
+CAROL_HASH="$(hash "$CAROL_PW")"
 # shellcheck disable=SC2016 # literal $ in the expected prefix
 case "$ALICE_HASH" in '{ARGON2ID}$argon2id$v=19$m=65536,t=3,p=1$'*) pass "doveadm pw -s ARGON2ID: ${ALICE_HASH:0:40}..." ;;
   *) fail "unexpected hash format: $ALICE_HASH" ;; esac
 
 docker exec -i "$INSTANCE-postgres" psql -v ON_ERROR_STOP=1 -q -U panel -d panel \
-  -v dbpass="$DB_PASS" -v alice="$ALICE_HASH" -v bob="$BOB_HASH" >/dev/null <<'SQL' || fail "test data"
+  -v dbpass="$DB_PASS" -v alice="$ALICE_HASH" -v bob="$BOB_HASH" -v carol="$CAROL_HASH" >/dev/null <<'SQL' || fail "test data"
 ALTER ROLE mail_reader PASSWORD :'dbpass';
 INSERT INTO mail.domains (domain) VALUES ('panel.test'), ('node1.test'), ('inactive.test');
 UPDATE mail.domains SET active = false WHERE domain = 'inactive.test';
 INSERT INTO mail.mailboxes (domain_id, local_part, address, name, password_hash, quota_mb)
   SELECT id, 'alice', 'alice@panel.test', 'Alice', :'alice', 50 FROM mail.domains WHERE domain = 'panel.test';
 INSERT INTO mail.mailboxes (domain_id, local_part, address, name, password_hash, quota_mb)
-  SELECT id, 'bob', 'bob@panel.test', 'Bob', :'bob', 0 FROM mail.domains WHERE domain = 'panel.test';
+  SELECT id, 'bob', 'bob@panel.test', 'Bøb Ünïcode', :'bob', 0 FROM mail.domains WHERE domain = 'panel.test';
+INSERT INTO mail.mailboxes (domain_id, local_part, address, name, password_hash, quota_mb)
+  SELECT id, 'carol', 'carol@panel.test', NULL, :'carol', 0 FROM mail.domains WHERE domain = 'panel.test';
 INSERT INTO mail.aliases (domain_id, address, goto)
   SELECT id, 'info@panel.test', 'alice@panel.test' FROM mail.domains WHERE domain = 'panel.test';
 INSERT INTO mail.aliases (domain_id, address, goto)
   SELECT id, '@node1.test', 'bob@panel.test' FROM mail.domains WHERE domain = 'node1.test';
 SQL
 docker exec -e PGPASSWORD="$DB_PASS" "$INSTANCE-postgres" psql -h 127.0.0.1 -U mail_reader -d panel -tAc \
-  "SELECT count(*) FROM mail.v_senders" | grep -qx 4 || fail "mail_reader cannot read mail.v_senders (expected 4 rows)"
+  "SELECT count(*) FROM mail.v_senders" | grep -qx 5 || fail "mail_reader cannot read mail.v_senders (expected 5 rows)"
 if docker exec -e PGPASSWORD="$DB_PASS" "$INSTANCE-postgres" psql -h 127.0.0.1 -U mail_reader -d panel -tAc \
   "SELECT count(*) FROM mail.mailboxes" >/dev/null 2>&1; then fail "mail_reader can read the table mail.mailboxes"; fi
 pass "domains panel.test + node1.test, mailboxes alice (50 MB) + bob, alias info@, catch-all @node1.test; mail_reader only sees the views"
@@ -337,5 +341,12 @@ PY
 )"
 grep -q '^refused' <<<"$out" || fail "port 10025 relays for the host (gateway): $out"
 pass "port 10025 refuses relaying for the host/gateway ($PF_IP:10025)"
+
+# ------------------------------------------------------------------ display name from the panel in From
+step "display name in From (Postfix check_sasl_access -> Rspamd prefilter, before DKIM)"
+DKIM_N="$(openssl rsa -in "$WORK/dkim.key" -noout -modulus 2>/dev/null | sed 's/^Modulus=//')"
+SMTP_PORT="$P25" SUBMISSION_PORT="$P587" SUBMISSIONS_PORT="$P465" IMAPS_PORT="$P993" \
+  CA_FILE="$CERTDIR/$MAIL_HOSTNAME.crt" ALICE_PW="$ALICE_PW" BOB_PW="$BOB_PW" MASTER_PW="$MASTER_PW" \
+  CAROL_PW="$CAROL_PW" DKIM_N="$DKIM_N" python3 -I "$REPO/deploy/test/mail-client.py" names || fail "display name checks"
 
 printf '\nmail stack: all checks passed\n'

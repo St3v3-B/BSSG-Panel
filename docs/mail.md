@@ -201,6 +201,22 @@ Het panel maakt per domein een RSA-2048-sleutel (selector `dkim`) en geeft hem a
 `selectors.map`) en Rspamd herlaadt. Rspamd ondertekent alle mail van ingelogde gebruikers voor domeinen met een
 sleutel (`use_domain = header`: het domein uit de From-regel).
 
+## Afzendernaam
+
+Bij ingelogd versturen (465/587, ook de webmail) zet de mailserver de naam van de mailbox uit het panel
+(`mail.mailboxes.name`) in de From-regel, als de From-regel het eigen adres of een eigen alias bevat (gelijk aan de
+login of aan de envelope-afzender, die Postfix al tegen `mail.v_senders` controleerde) en het programma zelf geen
+naam meegaf (of de naam gelijk is aan het adres): `From: "Alice" <alice@voorbeeld.nl>`, bij niet-ASCII als
+RFC 2047 (`=?UTF-8?B?…?=`). Een eigen naam van het mailprogramma blijft staan; een mailbox zonder naam ook.
+
+Zo werkt het: Postfix zoekt bij `MAIL FROM` met `check_sasl_access` (`postfix/pgsql/display_names.cf`, view
+`mail.v_display_names`) de naam van de ingelogde mailbox op en zet hem als `X-Panel-Sender-Name: b64:<base64>`
+bovenaan het bericht. Rspamd (`rspamd/rspamd.local.lua`, prefilter `PANEL_SENDER_NAME`) herschrijft From en haalt
+die header weg (ook uit binnenkomende mail, zodat niemand hem kan meesturen). Omdat dat een prefilter is en de
+DKIM-ondertekening een gewone regel, ondertekent Rspamd altijd het al herschreven bericht; `lua_mime.modify_headers`
+past zowel Rspamd's eigen kopie als het milter-antwoord aan Postfix aan, dus het afgeleverde bericht klopt met de
+handtekening. `deploy/test/mail-stack.sh` controleert de DKIM-handtekening van elk afgeleverd bericht.
+
 ## Back-up
 
 Belangrijk zijn de volumes `panel-vmail` (alle mail), `panel-mail-dkim` (DKIM-sleutels; zonder deze kloppen de
@@ -243,5 +259,6 @@ docker exec panel-rspamd rspamc stat                   # statistieken van het sp
 aflevering via SMTP, IMAPS met een Argon2id-wachtwoord, geen open relay, submission met inloggen (587 en 465), de
 controle op het afzenderadres, catch-all, DKIM-ondertekening, quota uit SQL en `mail-reload`, en daarna de webmail:
 master-login via IMAP en SMTP (goed/fout wachtwoord, ander netwerk, afzender van een ander), de speciale mappen,
-`rspamc learn_spam/learn_ham` via `docker exec` en een Sieve-afwezigheidsmelding met automatisch antwoord. Daarna
+`rspamc learn_spam/learn_ham` via `docker exec`, een Sieve-afwezigheidsmelding met automatisch antwoord en de
+afzendernaam uit het panel in From (met een eigen DKIM-controle van het afgeleverde bericht). Daarna
 ruimt het alles op. `deploy/test.sh` controleert de compose-configuratie van het profiel, de Caddy-import en `deploy/mail.sh`.

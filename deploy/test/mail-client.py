@@ -2,11 +2,16 @@
 
 Environment: SMTP_PORT, SUBMISSION_PORT, SUBMISSIONS_PORT, IMAPS_PORT (on 127.0.0.1), CA_FILE (the
 self-signed test certificate, verified for MAIL_HOSTNAME), MAIL_HOSTNAME, ALICE_PW, BOB_PW; for the argument
-"webmail" also MASTER_PW (the checks of the Dovecot master user, as the daemon uses it).
+"webmail" also MASTER_PW (the checks of the Dovecot master user, as the daemon uses it), CAROL_PW (mailbox
+without a display name) and DKIM_N (hex modulus of the test DKIM key, for the signature check).
 Prints "ok <check>" per check; exits 1 at the first failure.
 """
+import base64
 import email
+import email.header
 import email.utils
+import hashlib
+import re
 import imaplib
 import os
 import smtplib
@@ -211,6 +216,131 @@ def main():
         ok("IMAPS: wrong password refused")
 
 
+def message_from_header(from_header, to, subject, extra=""):
+    return (
+        f"From: {from_header}\r\nTo: {to}\r\nSubject: {subject}\r\n{extra}"
+        f"Date: {email.utils.formatdate()}\r\nMessage-ID: <{uuid.uuid4()}@panel.test>\r\n"
+        "MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+        "Hello, this is a test message for the display name.\r\n"
+    )
+
+
+def dkim_verify(raw, n_hex, domain="panel.test", selector="dkim"):
+    """Verifies the (first) DKIM-Signature of raw (rsa-sha256, relaxed/relaxed) against the RSA modulus n_hex
+    (e = 65537). Returns None when valid, otherwise the reason. Stdlib only (RFC 6376)."""
+    raw = raw.replace("\r\n", "\n").replace("\n", "\r\n")
+    head, _, body = raw.partition("\r\n\r\n")
+    fields = []  # (name, full raw field incl. folding, without the final CRLF)
+    for line in head.split("\r\n"):
+        if line[:1] in (" ", "\t") and fields:
+            fields[-1] = (fields[-1][0], fields[-1][1] + "\r\n" + line)
+        else:
+            fields.append((line.split(":", 1)[0].strip().lower(), line))
+    sigs = [f for f in fields if f[0] == "dkim-signature"]
+    if not sigs:
+        return "no DKIM-Signature"
+    sig_field = sigs[0][1]
+    tags = {}
+    for part in sig_field.split(":", 1)[1].split(";"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            tags[k.strip()] = re.sub(r"\s+", "", v)
+    if tags.get("a") != "rsa-sha256" or tags.get("c", "simple/simple") != "relaxed/relaxed":
+        return f"unsupported a={tags.get('a')} c={tags.get('c')}"
+    if tags.get("d") != domain or tags.get("s") != selector or "l" in tags:
+        return f"unexpected d={tags.get('d')} s={tags.get('s')} l={tags.get('l')}"
+
+    def relax_header(field):
+        name, value = field.split(":", 1)
+        value = re.sub(r"[ \t]+", " ", value.replace("\r\n", "")).strip()
+        return name.strip().lower() + ":" + value
+
+    lines = [re.sub(r"[ \t]+", " ", ln).rstrip(" ") for ln in body.split("\r\n")]
+    while lines and lines[-1] == "":
+        lines.pop()
+    cbody = "".join(ln + "\r\n" for ln in lines)
+    bh = base64.b64encode(hashlib.sha256(cbody.encode()).digest()).decode()
+    if bh != tags.get("bh"):
+        return f"body hash mismatch ({bh} != {tags.get('bh')})"
+
+    used = set()
+    data = ""
+    for name in tags["h"].lower().split(":"):
+        for i in range(len(fields) - 1, -1, -1):  # bottom-up, each instance once
+            if fields[i][0] == name and i not in used:
+                used.add(i)
+                data += relax_header(fields[i][1]) + "\r\n"
+                break
+    data += re.sub(r"(;\s*b=)[^;]*", r"\1", relax_header(sig_field), count=1)
+    n = int(n_hex, 16)
+    k = (n.bit_length() + 7) // 8
+    em = pow(int.from_bytes(base64.b64decode(tags["b"]), "big"), 65537, n).to_bytes(k, "big")
+    digest = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(data.encode()).digest()
+    if em != b"\x00\x01" + b"\xff" * (k - 3 - len(digest)) + b"\x00" + digest:
+        return "signature does not verify"
+    return None
+
+
+def from_parts(raw):
+    msg = email.message_from_string(raw)
+    hdr = msg.get_all("From") or []
+    name, addr = email.utils.parseaddr(str(email.header.make_header(email.header.decode_header(hdr[0])))) if hdr else ("", "")
+    return msg, hdr, name, addr
+
+
+def names():
+    """Display name from the panel in From (Postfix check_sasl_access -> Rspamd prefilter -> DKIM)."""
+    run = uuid.uuid4().hex[:8]
+    n_hex = os.environ["DKIM_N"]
+    carol = ("carol@panel.test", os.environ["CAROL_PW"])
+    alice_m = (ALICE[0] + "*panel-webmail", os.environ["MASTER_PW"])
+    cases = [
+        # (login, envelope, From header, recipient, expected name, expected address, what)
+        (ALICE, ALICE[0], ALICE[0], BOB, "Alice", ALICE[0], "From without a name gets the panel name"),
+        (ALICE, ALICE[0], f"{ALICE[0]} <{ALICE[0]}>", BOB, "Alice", ALICE[0], "display name equal to the address is replaced"),
+        (ALICE, ALICE[0], f'"Alice Custom" <{ALICE[0]}>', BOB, "Alice Custom", ALICE[0], "own display name of the client stays"),
+        (ALICE, "info@panel.test", "info@panel.test", BOB, "Alice", "info@panel.test", "alias From gets the name of the mailbox"),
+        (alice_m, ALICE[0], f"<{ALICE[0]}>", BOB, "Alice", ALICE[0], "webmail master login: From gets the panel name"),
+        (BOB, BOB[0], BOB[0], ALICE, "Bøb Ünïcode", BOB[0], "non-ASCII name as RFC 2047 encoded word"),
+        (carol, carol[0], carol[0], BOB, "", carol[0], "mailbox without a name: From untouched"),
+    ]
+    for i, (login, env, from_header, rcpt, want_name, want_addr, what) in enumerate(cases):
+        subj = f"name {i} {run}"
+        s = SMTP(P587)
+        s.starttls()
+        s.login(*login)
+        s.sendmail(env, [rcpt[0]], message_from_header(from_header, rcpt[0], subj).encode())
+        s.quit()
+        raw = fetch(rcpt, subj)
+        msg, hdr, name, addr = from_parts(raw)
+        if len(hdr) != 1 or name != want_name or addr != want_addr:
+            fail(f"{what}: From is {hdr!r} (name {name!r}), expected {want_name!r} <{want_addr}>")
+        if msg.get("X-Panel-Sender-Name") is not None:
+            fail(f"{what}: X-Panel-Sender-Name reached the recipient")
+        if want_name and want_name != "Alice Custom" and not want_name.isascii() and "=?UTF-8?B?" not in hdr[0]:
+            fail(f"{what}: non-ASCII name not RFC 2047-encoded: {hdr[0]!r}")
+        err = dkim_verify(raw, n_hex)
+        if err:
+            fail(f"{what}: DKIM invalid: {err}; From {hdr[0]!r}")
+        if i == 0:  # the verifier itself must notice a changed From (as a rewrite after signing would cause)
+            if dkim_verify(raw.replace(f"From: {hdr[0]}", f"From: Mallory <{ALICE[0]}>", 1), n_hex) is None:
+                fail("dkim_verify accepts a message with a changed From")
+            ok("dkim_verify rejects the same message with a different From display name")
+        ok(f"{what}: From = {hdr[0]!r}, DKIM-Signature valid")
+
+    # Incoming mail (port 25) with a smuggled X-Panel-Sender-Name: removed, From untouched.
+    subj = f"name smuggled {run}"
+    s = SMTP(P25)
+    s.starttls()
+    s.sendmail("someone@outside.test", [ALICE[0]], message_from_header(
+        "someone@outside.test", ALICE[0], subj, "X-Panel-Sender-Name: b64:" + base64.b64encode(b"Evil").decode() + "\r\n"))
+    s.quit()
+    msg, hdr, name, addr = from_parts(fetch(ALICE, subj))
+    if msg.get("X-Panel-Sender-Name") is not None or name or addr != "someone@outside.test":
+        fail(f"incoming mail with X-Panel-Sender-Name: header kept or From changed: {hdr!r}")
+    ok("incoming mail: smuggled X-Panel-Sender-Name removed, From untouched")
+
+
 def webmail():
     """What the daemon does for the webmail: IMAP + SMTP submission as <address>*panel-webmail."""
     run = uuid.uuid4().hex[:8]
@@ -299,5 +429,7 @@ def webmail():
 if __name__ == "__main__":
     if sys.argv[1:] == ["webmail"]:
         webmail()
+    elif sys.argv[1:] == ["names"]:
+        names()
     else:
         main()

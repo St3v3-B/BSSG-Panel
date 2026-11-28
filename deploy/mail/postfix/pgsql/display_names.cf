@@ -1,0 +1,9 @@
+# check_sasl_access on submission (465/587): for the logged-in mailbox (SASL login = the address, also with the
+# webmail master login) prepend "X-Panel-Sender-Name: b64:<base64 UTF-8 name>" (empty after b64: = no name).
+# Rspamd (rspamd.local.lua) puts that name in From when the client sent none, before DKIM signing, and removes
+# the header. __PLACEHOLDERS__ are filled in by the entrypoint (password from MAIL_DB_PASSWORD).
+hosts = __MAIL_DB_HOST__
+dbname = __MAIL_DB_NAME__
+user = mail_reader
+password = __MAIL_DB_PASSWORD__
+query = SELECT 'PREPEND X-Panel-Sender-Name: b64:' || coalesce(replace(encode(convert_to(n.name, 'UTF8'), 'base64'), chr(10), ''), '') FROM mail.v_mailboxes m LEFT JOIN mail.v_display_names n ON n.address = m.address WHERE m.address = '%s'
