@@ -37,6 +37,11 @@ export function useHotkeys(map: HotkeyMap, enabled = true) {
       if (e.defaultPrevented || e.isComposing) return;
       const k = keyOf(e);
       if (!k.startsWith("mod+") && (typing(e) || e.altKey)) return;
+      // Enter/spatie op een knop of link: die knop doet het werk (toetsenbordgebruikers).
+      const el = e.target as HTMLElement | null;
+      if ((k === "Enter" || k === " ") && el?.closest?.("button, a[href], select, [role=button], [role=checkbox], [role=menuitem], [role=tab], [role=switch], [role=radio]")) return;
+      // Esc in een venster of menu: dat venster sluit zelf.
+      if (k === "Escape" && el?.closest?.("[role=dialog], [role=menu], [role=listbox]:not([data-testid])")) return;
       const fn = ref.current[k];
       if (!fn) return;
       e.preventDefault();

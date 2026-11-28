@@ -9,7 +9,6 @@ import {
   Trash2,
   Command as CommandIcon,
   FilePen,
-  Inbox,
   Keyboard,
   LogOut,
   Moon,
@@ -114,6 +113,19 @@ function ShellInner() {
     const unseen = m.folderInfo?.role === "inbox" || !m.folderInfo ? (inbox?.unseen ?? 0) : m.folderInfo.unseen;
     document.title = `${w.docTitle(curName, unseen)} · ${m.me.address}`;
   }, [curName, inbox?.unseen, m.folderInfo, m.me.address, w]);
+
+  // Mobiel: de terugknop van de browser/telefoon gaat van het bericht terug naar de lijst.
+  const openFn = m.open;
+  useEffect(() => {
+    if (m.mobileView !== "reader" || window.matchMedia?.("(min-width: 768px)").matches) return;
+    history.pushState({ wmReader: true }, "");
+    const on = () => openFn(null);
+    window.addEventListener("popstate", on);
+    return () => {
+      window.removeEventListener("popstate", on);
+      if ((history.state as { wmReader?: boolean } | null)?.wmReader) history.back();
+    };
+  }, [m.mobileView, openFn]);
 
   // ---------- live ----------
   const liveToken = wm.liveToken.useMutation();
@@ -306,7 +318,7 @@ function ShellInner() {
       <header className="hidden h-16 shrink-0 items-center gap-4 px-4 md:flex xl:px-5">
         <div className="flex w-[52px] shrink-0 items-center gap-2.5 xl:w-[236px]">
           <div className="brand-gradient grid size-9 shrink-0 place-items-center rounded-xl text-white shadow-md shadow-primary/25">
-            <Inbox className="size-[18px]" strokeWidth={2} />
+            <Mail className="size-[18px]" strokeWidth={2} />
           </div>
           <div className="hidden min-w-0 leading-tight xl:block">
             <p className="text-[15px] font-semibold tracking-tight">{w.appName}</p>

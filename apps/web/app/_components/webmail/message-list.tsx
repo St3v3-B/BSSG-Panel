@@ -129,7 +129,7 @@ export function MessageList({ onOpenNav, ownAddresses }: { onOpenNav: () => void
           <EmptyState kind={search ? "search" : (role ?? "other")} />
         ) : (
           <>
-            <ul role="listbox" aria-multiselectable="true" aria-label={title} className="py-1">
+            <ul aria-label={title} className="py-1">
               {rows.map((r) => (
                 <ListRow key={r.key} row={r} ownAddresses={ownAddresses} />
               ))}
@@ -202,15 +202,23 @@ const ListRow = memo(function ListRow({ row, ownAddresses }: { row: Row; ownAddr
 
   return (
     <li
-      role="option"
-      aria-selected={isOpen || isSel}
+      tabIndex={0}
+      aria-current={isOpen ? "true" : undefined}
+      aria-label={`${unread ? `${t.list.unread}, ` : ""}${senderLine(row, ownAddresses, t.list.me, role)}: ${subject}`}
+      onFocus={(e) => e.target === e.currentTarget && m.setFocusKey(row.key)}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        open(row.key);
+      }}
       data-key={row.key}
       data-testid="webmail-row"
       data-unread={unread ? "true" : "false"}
       data-focus={isFocus ? "true" : undefined}
       onClick={onClick}
       className={cn(
-        "group relative mx-1.5 flex cursor-pointer select-none gap-3 rounded-xl px-2.5 outline-none transition-colors md:mx-2",
+        "group relative mx-1.5 flex cursor-pointer select-none gap-3 rounded-xl px-2.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60 md:mx-2",
         compact ? "py-1.5" : "py-2.5",
         isOpen ? "bg-primary/10 dark:bg-primary/14" : isSel ? "bg-primary/8" : "hover:bg-accent/60",
         isFocus && !isOpen && "ring-1 ring-inset ring-primary/40",
