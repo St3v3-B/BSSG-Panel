@@ -1,0 +1,20 @@
+/** Typen uit het webmail-contract (één plek, zodat componenten niet elk het pad kennen). */
+export type {
+  WebmailMe,
+  WebmailFolder,
+  WebmailFolderRole,
+  WebmailMessageSummary,
+  WebmailMessage,
+  WebmailMessagePage,
+  WebmailThread,
+  WebmailAttachment,
+  WebmailIdentity,
+  WebmailSettings,
+  WebmailVacation,
+  WebmailUpload,
+  WebmailAddressOut,
+  WebmailRecipient,
+  WebmailSendInput,
+  WebmailDraftInput,
+  WebmailLiveToken,
+} from "@panel/api/webmail";
