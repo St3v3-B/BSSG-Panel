@@ -17,6 +17,7 @@ import (
 	"panel/daemon/internal/auth"
 	"panel/daemon/internal/server"
 	"panel/daemon/internal/spec"
+	"panel/daemon/internal/webmail"
 )
 
 // SystemInfo is het SystemInfo-schema.
@@ -68,6 +69,7 @@ type API struct {
 	relay    Relay
 	npm      NPM
 	mail     Mail
+	webmail  *webmail.Service
 	system   func(ctx context.Context) SystemInfo
 	log      *slog.Logger
 
@@ -77,6 +79,7 @@ type API struct {
 
 	wsMu   sync.Mutex
 	wsConn map[*session]struct{}
+	wmConn map[*wmSession]struct{}
 }
 
 // New maakt de API.
@@ -186,6 +189,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("PUT /api/db/databases/{name}/import", p(a.dbImport))
 
 	a.mailRoutes(mux)
+	a.webmailRoutes(mux)
 
 	mux.Handle("GET /api/relay", p(a.relayState))
 	mux.Handle("POST /api/relay/refresh", p(a.relayRefresh))

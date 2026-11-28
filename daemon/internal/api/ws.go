@@ -95,6 +95,9 @@ func (a *API) CloseAll() {
 	for s := range a.wsConn {
 		s.sub.Close(websocket.CloseGoingAway, "daemon stopt")
 	}
+	for s := range a.wmConn {
+		go s.close(websocket.CloseGoingAway, "daemon stopt")
+	}
 }
 
 func (s *session) writer() {

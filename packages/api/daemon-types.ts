@@ -26,6 +26,15 @@ export type DaemonMailCheck = D["schemas"]["MailCheck"];
 export type DaemonMailStatus = D["schemas"]["MailStatus"];
 export type DaemonMailQueueItem = D["schemas"]["MailQueueItem"];
 export type DaemonMailQuotaItem = D["schemas"]["MailQuotaItem"];
+export type DaemonWebmailFolder = D["schemas"]["WebmailFolder"];
+export type DaemonWebmailAddress = D["schemas"]["WebmailAddress"];
+export type DaemonMessageSummary = D["schemas"]["MessageSummary"];
+export type DaemonMessageList = D["schemas"]["WebmailMessageList"];
+export type DaemonMessage = D["schemas"]["Message"];
+export type DaemonWebmailAttachment = D["schemas"]["WebmailAttachment"];
+export type DaemonWebmailOutgoing = D["schemas"]["WebmailOutgoing"];
+export type DaemonWebmailSendResult = D["schemas"]["WebmailSendResult"];
+export type DaemonWebmailVacation = D["schemas"]["WebmailVacation"];
 export type WsClientMessage = D["schemas"]["WsClientMessage"];
 export type WsServerMessage = D["schemas"]["WsServerMessage"];
 
@@ -44,6 +53,19 @@ export interface BrowserJwtClaims {
   archive?: { root: string; paths: string[]; format: "zip" | "tar.gz" };
   /** Alleen bij de webterminal (`/terminal`): "terminal". Andere tokens worden daar geweigerd. */
   purpose?: "terminal";
+  jti: string;
+  iat: number;
+  exp: number;
+}
+
+/** Claims in de webmail-JWT voor `/api/webmail/ws` (zie openapi.yaml, Webmail-websocket). */
+export interface WebmailJwtClaims {
+  iss: string;
+  aud: string;
+  sub: string;
+  purpose: "webmail";
+  /** Lowercase mailadres van de ingelogde webmailgebruiker. */
+  mailbox: string;
   jti: string;
   iat: number;
   exp: number;

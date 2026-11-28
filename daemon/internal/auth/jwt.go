@@ -37,7 +37,10 @@ type Claims struct {
 	// Archive staat alleen in archief-downloadtokens: wat er ingepakt wordt.
 	Archive *ArchiveClaim `json:"archive,omitempty"`
 	// Purpose is "terminal" bij een webterminal-token; die tokens gelden alleen voor /terminal.
+	// "webmail" bij een webmail-token (alleen /api/webmail/ws, zie VerifyWebmail).
 	Purpose string `json:"purpose,omitempty"`
+	// Mailbox staat alleen in webmail-tokens: het mailadres van de ingelogde webmailgebruiker.
+	Mailbox string `json:"mailbox,omitempty"`
 }
 
 // ArchiveClaim beschrijft een archief-download (GET /files/archive).
@@ -121,8 +124,42 @@ func (v *Verifier) key(ctx context.Context, kid string) (ed25519.PublicKey, erro
 	return nil, fmt.Errorf("unknown kid %q", kid)
 }
 
-// Verify controleert handtekening, alg, aud, exp en de maximale levensduur.
+// Verify controleert handtekening, alg, aud, exp en de maximale levensduur van een server-token.
+// Webmail-tokens (purpose "webmail") worden hier altijd geweigerd.
 func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
+	claims, err := v.parse(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	if claims.Purpose == "webmail" {
+		return nil, errors.New("webmail token is not valid here")
+	}
+	if claims.ServerUUID == "" {
+		return nil, errors.New("server_uuid is missing")
+	}
+	return claims, nil
+}
+
+// VerifyWebmail controleert een webmail-token: zoals Verify, maar met purpose "webmail" en een mailbox-claim
+// in plaats van server_uuid. Eenmalig gebruik (jti) controleert de aanroeper.
+func (v *Verifier) VerifyWebmail(ctx context.Context, token string) (*Claims, error) {
+	claims, err := v.parse(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	if claims.Purpose != "webmail" {
+		return nil, errors.New("not a webmail token")
+	}
+	if claims.Mailbox == "" {
+		return nil, errors.New("mailbox is missing")
+	}
+	if claims.ServerUUID != "" {
+		return nil, errors.New("webmail token must not have server_uuid")
+	}
+	return claims, nil
+}
+
+func (v *Verifier) parse(ctx context.Context, token string) (*Claims, error) {
 	claims := &Claims{}
 	parser := jwt.NewParser(
 		jwt.WithValidMethods([]string{"EdDSA"}),
@@ -137,9 +174,6 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 	})
 	if err != nil {
 		return nil, err
-	}
-	if claims.ServerUUID == "" {
-		return nil, errors.New("server_uuid is missing")
 	}
 	if claims.ExpiresAt.Sub(v.Now()) > MaxLifetime {
 		return nil, errors.New("token is te lang geldig")
