@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "emergency": "tsx server/cli/emergency.ts",
-    "build:cli": "esbuild server/cli/emergency.ts --bundle --platform=node --format=esm --target=node22 --outfile=emergency-cli.mjs --external:@node-rs/* --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\""
+    "build:cli": "esbuild server/cli/emergency.ts --bundle --platform=node --format=esm --target=node22 --outfile=emergency-cli.mjs --external:@node-rs/* --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" && esbuild server/cli/setup-code.ts --bundle --platform=node --format=esm --target=node22 --outfile=setup-cli.mjs --external:@node-rs/* --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\""
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

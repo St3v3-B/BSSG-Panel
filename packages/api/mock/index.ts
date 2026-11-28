@@ -22,6 +22,7 @@ import { createHostopsMock } from "./hostops";
 import { createDeployMock } from "./deploy";
 import { createMailMock } from "./mail";
 import { createPublishMock } from "./publish";
+import { createSetupMock } from "./setup";
 
 const MOCK_HITS: s.ContentHit[] = [
   { source: "modrinth", projectId: "fabric-api", name: "Fabric API", description: "Core API for Fabric mods", author: "modmuss50", downloads: 100000000, iconUrl: null, url: "https://modrinth.com/mod/fabric-api" },
@@ -298,8 +299,10 @@ export function createMock(): Implementation {
   const hostops = createHostopsMock({ nodes: () => db.nodes, servers: () => db.servers, users: () => db.users, templates: () => db.templates, id });
   const deploy = createDeployMock({ servers: () => db.servers, nextId: id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null });
   const publish = createPublishMock({ servers: () => db.servers, id, clone: (o) => cm.servers.clone(o), hostOf: (uuid) => db.domains.find((x) => x.serverUuid === uuid && !x.redirectTo)?.hostname ?? null });
+  const sm = createSetupMock({ recoveryCodes: () => mockRecoveryCodes() });
   return {
     deploy,
+    setup: sm.setup,
     mail: createMailMock({ id }),
     publish,
     auth: {
@@ -1030,6 +1033,7 @@ export function createMock(): Implementation {
       settings: {
         get: () => db.settings,
         update: ({ input }) => Object.assign(db.settings, input),
+        ...sm.settings,
       },
     },
   };

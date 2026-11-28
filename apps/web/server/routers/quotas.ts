@@ -1,4 +1,5 @@
 /** Quota's per gebruiker: zelf servers maken/wijzigen/verwijderen binnen het quotum, en het beheer ervan door admins. */
+import { assertServerTypeEnabled } from "../setup/features";
 import { randomUUID } from "node:crypto";
 import { ALL_PERMISSIONS, minTemplatePorts, type Implementation, type QuotaInput, type QuotaUsage } from "@panel/api";
 import { TRPCError } from "@trpc/server";
@@ -119,6 +120,7 @@ export const quotaServers: Pick<Implementation["servers"], "create" | "updateOwn
     if (!template) throw bad("TEMPLATE_NOT_FOUND");
     if (!node) throw bad("NODE_NOT_FOUND");
     if (template.type === "web" && !node.supportsDomains) throw bad("NODE_HAS_NO_DOMAINS: this node does not support websites");
+    await assertServerTypeEnabled(template.type);
     assertNotInMaintenance(node);
     const errors = validateVariables(template.variables, input.variables, { onlyUserEditable: true });
     if (errors.length) throw bad(`INVALID_VARIABLES: ${errors.join("; ")}`);

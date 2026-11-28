@@ -70,6 +70,7 @@ type API struct {
 	npm      NPM
 	mail     Mail
 	webmail  *webmail.Service
+	panelEnv PanelEnv
 	system   func(ctx context.Context) SystemInfo
 	log      *slog.Logger
 
@@ -120,6 +121,8 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/update", p(a.updateDaemon))
 	mux.Handle("GET /api/panel-upgrade/status", p(a.panelUpgradeStatus))
 	mux.Handle("POST /api/panel-upgrade", p(a.startPanelUpgrade))
+	mux.Handle("GET /api/panel-env", p(a.getPanelEnv))
+	mux.Handle("PUT /api/panel-env", p(a.putPanelEnv))
 	mux.Handle("GET /api/servers", p(a.listServers))
 	mux.Handle("POST /api/servers", p(a.createServer))
 	mux.Handle("GET /api/servers/{uuid}", p(a.withServer(a.getServer)))

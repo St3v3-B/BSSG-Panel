@@ -1367,6 +1367,63 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /api/panel-env:
+    get:
+      tags: [system]
+      operationId: getPanelEnv
+      summary: Toegestane sleutels uit panel.env (alleen lokale node)
+      description: |
+        Alleen op de lokale node (`PANEL_REPO_DIR` gezet); elders 404 `not_local`. Geeft alleen de sleutels uit de
+        allowlist (MAIL_HOSTNAME, MAIL_PUBLIC_IPV4, MAIL_PUBLIC_IPV6, ACME_EMAIL), nooit geheimen.
+      responses:
+        "200":
+          description: Waarden
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [values]
+                properties:
+                  values: { type: object, additionalProperties: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [system]
+      operationId: putPanelEnv
+      summary: Sleutels van panel.env wijzigen en toepassen (installatiewizard, Admin > Instellingen); alleen lokale node
+      description: |
+        Allowlist: `MAIL_HOSTNAME` (hostnaam in kleine letters, niet gelijk aan PANEL_DOMAIN/NODE_DOMAIN; leeg = uit),
+        `MAIL_PUBLIC_IPV4`, `MAIL_PUBLIC_IPV6` (leeg = automatisch), `ACME_EMAIL` (verplicht e-mailadres). Elke andere
+        sleutel of een ongeldige waarde → 400 `bad_request` (er wordt dan niets geschreven). Het bestand wordt atomisch
+        herschreven (rechten 600, commentaar en volgorde blijven; een ontbrekende sleutel komt achteraan).
+        Veranderde er iets, dan start de daemon `deploy/panel-env-apply.sh <sleutels>` gedetacheerd (systemd-run
+        `panel-env-apply-<ts>`): `docker compose up -d --no-deps` van het panel (herstart over ~2 s), Caddy (bij
+        MAIL_HOSTNAME/ACME_EMAIL) en de mailstack als die aan staat. De mailmodule van de daemon leest MAIL_* live uit het bestand.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [values]
+              properties:
+                values: { type: object, additionalProperties: { type: string }, description: "sleutel → nieuwe waarde (leeg = leegmaken)" }
+      responses:
+        "200":
+          description: Geschreven
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [changed, values, applying]
+                properties:
+                  changed: { type: array, items: { type: string } }
+                  values: { type: object, additionalProperties: { type: string } }
+                  applying: { type: boolean, description: "het apply-script is gestart" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/db/status:
     get:
       tags: [databases]

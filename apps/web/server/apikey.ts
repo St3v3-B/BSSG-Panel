@@ -54,7 +54,7 @@ export async function loadApiKeySession(key: string, resHeaders: Headers): Promi
     userId: row.u.id,
     discordId: row.u.discordId ?? "",
     isAdmin: false, // nooit admin-toegang via een sleutel
-    isOwner: row.u.discordId === getEnv().OWNER_DISCORD_ID,
+    isOwner: !!getEnv().OWNER_DISCORD_ID && row.u.discordId === getEnv().OWNER_DISCORD_ID,
     isEmergency: row.u.isEmergency,
     blocked: row.u.blocked,
     totpEnabled: row.u.totpEnabled,

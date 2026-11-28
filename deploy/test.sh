@@ -45,9 +45,9 @@ done
 docker run --rm "${LABELS[@]}" \
   -v "$DEPLOY:/deploy:ro" -v "$WORK/sc:/templates:ro" \
   koalaman/shellcheck:stable -x /deploy/install.sh /deploy/test.sh /deploy/join/join.sh /deploy/uninstall.sh /deploy/test-uninstall.sh \
-    /deploy/mail.sh /deploy/test/mail-stack.sh \
+    /deploy/mail.sh /deploy/test/mail-stack.sh /deploy/panel-env-apply.sh \
   || fail "shellcheck deploy/*.sh"
-pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/test/mail-stack.sh"
+pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/test/mail-stack.sh, deploy/panel-env-apply.sh"
 docker run --rm "${LABELS[@]}" -v "$DEPLOY/mail:/mail:ro" koalaman/shellcheck:stable -s sh \
   /mail/tls.sh /mail/postfix/entrypoint.sh /mail/postfix/mail-reload.sh /mail/dovecot/entrypoint.sh /mail/dovecot/mail-reload.sh \
   /mail/rspamd/entrypoint.sh /mail/rspamd/mail-reload.sh || fail "shellcheck deploy/mail (POSIX sh)"
@@ -191,6 +191,18 @@ sed -i 's/^MAIL_HOSTNAME=.*/MAIL_HOSTNAME=/' "$MS_ENV"
 rc=0; PATH="$WORK/stubbin:$PATH" PANEL_ENV_FILE="$MS_ENV" bash "$DEPLOY/mail.sh" enable >/dev/null 2>&1 || rc=$?
 [ "$rc" = 3 ] && grep -qx 'COMPOSE_PROFILES=other' "$MS_ENV" && pass "mail.sh enable without MAIL_HOSTNAME: exit 3 (mail_not_configured), nothing changed" || fail "mail.sh enable without MAIL_HOSTNAME: rc=$rc"
 
+# deploy/panel-env-apply.sh (started by the daemon after PUT /api/panel-env): dry run, commands only printed.
+PE_ENV="$WORK/panelenv.env"; cp "$MAIL_ENV" "$PE_ENV"
+pe() { PANEL_ENV_FILE="$PE_ENV" PANEL_ENV_APPLY_DRY_RUN=1 bash "$DEPLOY/panel-env-apply.sh" "$@"; }
+out="$(pe MAIL_PUBLIC_IPV4)" && grep -q 'up -d --no-deps --no-build panel$' <<<"$out" && grep -q 'up -d --no-deps --no-build postfix dovecot rspamd$' <<<"$out" \
+  && grep -q 'docker exec panel-postfix mail-reload' <<<"$out" && ! grep -q caddy <<<"$out" && ! grep -q systemctl <<<"$out" \
+  && pass "panel-env-apply.sh MAIL_PUBLIC_IPV4: panel + mail stack recreated (mail profile on), caddy untouched" || { echo "$out"; fail "panel-env-apply.sh MAIL_PUBLIC_IPV4"; }
+out="$(pe ACME_EMAIL)" && grep -q 'up -d --no-deps --no-build panel caddy$' <<<"$out" && ! grep -q postfix <<<"$out" && ! grep -q systemctl <<<"$out" \
+  && pass "panel-env-apply.sh ACME_EMAIL: panel + caddy, no daemon restart without DAEMON_TLS_PORT" || { echo "$out"; fail "panel-env-apply.sh ACME_EMAIL"; }
+echo DAEMON_TLS_PORT=8443 >> "$PE_ENV"
+out="$(pe ACME_EMAIL)" && grep -q 'systemctl restart panel-daemon.service' <<<"$out" && pass "panel-env-apply.sh ACME_EMAIL with DAEMON_TLS_PORT: daemon restarted" || fail "panel-env-apply.sh daemon restart"
+pe >/dev/null 2>&1 && fail "panel-env-apply.sh without keys should fail" || pass "panel-env-apply.sh without keys fails"
+
 # ------------------------------------------------------------------ systemd-unit
 step "systemd-unit"
 UNIT="$DEPLOY/systemd/panel-daemon.service"
@@ -262,6 +274,24 @@ fi
 pass "--non-interactive without required values fails"
 env "${inst_env[@]}" PANEL_DOMAIN='bad domain' bash "$DEPLOY/install.sh" --dry-run --non-interactive --root "$WORK/root3" --daemon-bin "$BIN_STUB" >/dev/null 2>&1 \
   && fail "invalid domain accepted" || pass "invalid domain rejected"
+
+# Without Discord values and owner (the installation wizard sets them up): install works, values stay empty,
+# the setup code is fetched from the panel at the end.
+WROOT="$WORK/root-wizard"
+env -u OWNER_DISCORD_ID -u DISCORD_CLIENT_ID -u DISCORD_CLIENT_SECRET -u DISCORD_BOT_TOKEN \
+  PANEL_DOMAIN=panel.test NODE_DOMAIN=node1.test ACME_EMAIL=it@panel.test \
+  bash "$DEPLOY/install.sh" --dry-run --non-interactive --root "$WROOT" --daemon-bin "$BIN_STUB" > "$WORK/install-wizard.log" 2>&1 \
+  || { cat "$WORK/install-wizard.log"; fail "install.sh without Discord values"; }
+WE="$WROOT/etc/panel/panel.env"
+[ -z "$(sed -n 's/^OWNER_DISCORD_ID=//p' "$WE")" ] && [ -z "$(sed -n 's/^DISCORD_CLIENT_ID=//p' "$WE")" ] && [ -z "$(sed -n 's/^DISCORD_CLIENT_SECRET=//p' "$WE")" ] \
+  && pass "install.sh without Discord values: OWNER_DISCORD_ID/DISCORD_* empty" || fail "Discord values not empty"
+grep -q 'installation wizard (https://panel.test/setup)' "$WORK/install-wizard.log" && grep -q '^\[dry-run\] docker exec panel-web node apps/web/setup-cli.mjs code --if-setup$' "$WORK/install-wizard.log" \
+  && grep -q 'Installation wizard: https://panel.test/setup' "$WORK/install-wizard.log" \
+  && pass "install.sh: points to the wizard and fetches the setup code at the end" || { cat "$WORK/install-wizard.log"; fail "setup code / wizard message"; }
+env PANEL_DOMAIN=panel.test OWNER_DISCORD_ID=abc NODE_DOMAIN=node1.test ACME_EMAIL=it@panel.test bash "$DEPLOY/install.sh" --dry-run --non-interactive --root "$WORK/root-badowner" --daemon-bin "$BIN_STUB" >/dev/null 2>&1 \
+  && fail "invalid OWNER_DISCORD_ID accepted" || pass "invalid OWNER_DISCORD_ID still rejected"
+out="$(bash "$DEPLOY/install.sh" --dry-run --root "$WROOT" --reset-setup-code 2>&1)" && grep -q '^\[dry-run\] docker exec panel-web node apps/web/setup-cli.mjs code$' <<<"$out" \
+  && pass "install.sh --reset-setup-code: only the panel CLI" || { echo "$out"; fail "--reset-setup-code"; }
 
 # ------------------------------------------------------------------ install.sh --node-only
 step "install.sh --node-only --dry-run"

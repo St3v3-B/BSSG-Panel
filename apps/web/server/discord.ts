@@ -1,6 +1,6 @@
 /** Discord OAuth2 (authorization code, scope identify). */
 import { allowPerIp } from "./http-limits";
-import { getEnv } from "./env";
+import { discordLoginConfigured, getDiscordConfig } from "./setup/discord-config";
 import { randomToken, safeEqual } from "./lib/crypto";
 import { loginWithProfile, type DiscordProfile } from "./login";
 import { cookie, cookieSecure, parseCookies } from "./session";
@@ -9,7 +9,8 @@ export const DISCORD_AUTHORIZE = "https://discord.com/oauth2/authorize";
 export const DISCORD_API = "https://discord.com/api/v10";
 export const STATE_COOKIE = "panel_oauth_state";
 
-export const redirectUri = () => `https://${getEnv().PANEL_DOMAIN}/api/auth/discord/callback`;
+export { redirectUri } from "./setup/discord-config";
+import { redirectUri } from "./setup/discord-config";
 
 /**
  * Alleen een strikt relatief pad binnen het panel (geen open redirect): begint met één `/`, geen
@@ -45,14 +46,16 @@ export function loginUrl(redirectTo?: string): string {
   return r === "/" ? "/api/auth/discord/login" : `/api/auth/discord/login?redirectTo=${encodeURIComponent(r)}`;
 }
 
-export function startLogin(req: Request): Response {
-  const env = getEnv();
+export async function startLogin(req: Request): Promise<Response> {
+  const cfg = await getDiscordConfig();
+  // Discord nog niet gekoppeld (wizard overgeslagen): terug naar de loginpagina met een melding.
+  if (!discordLoginConfigured(cfg)) return redirect("/login?error=discord_off", []);
   const url = new URL(req.url);
   const state = randomToken(24);
   const redirectTo = safeRedirect(url.searchParams.get("redirectTo"));
   const target = new URL(DISCORD_AUTHORIZE);
   target.search = new URLSearchParams({
-    client_id: env.DISCORD_CLIENT_ID,
+    client_id: cfg.clientId!,
     redirect_uri: redirectUri(),
     response_type: "code",
     scope: "identify",
@@ -86,13 +89,14 @@ export function profileFrom(u: DiscordUser): DiscordProfile {
 }
 
 async function fetchProfile(code: string): Promise<DiscordProfile> {
-  const env = getEnv();
+  const cfg = await getDiscordConfig();
+  if (!discordLoginConfigured(cfg)) throw new Error("Discord login is not configured");
   const tok = await fetch(`${DISCORD_API}/oauth2/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body: new URLSearchParams({
-      client_id: env.DISCORD_CLIENT_ID,
-      client_secret: env.DISCORD_CLIENT_SECRET,
+      client_id: cfg.clientId!,
+      client_secret: cfg.clientSecret!,
       grant_type: "authorization_code",
       code,
       redirect_uri: redirectUri(),

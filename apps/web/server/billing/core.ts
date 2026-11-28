@@ -11,6 +11,7 @@
  * 6. (facturatie aan) past_due ≥ suspendAfterDays → server stoppen + opschorten (`BILLING_OVERDUE`)
  * 7. deleteAfterDays ingesteld: opgeschort ≥ zoveel dagen achterstand, of zoveel dagen na beëindiging → server verwijderen
  */
+import { assertServerTypeEnabled } from "../setup/features";
 import { randomUUID } from "node:crypto";
 import { minTemplatePorts, type Ctx, type Invoice, type InvoiceDetail, type Subscription, type TemplatePort } from "@panel/api";
 import { TRPCError } from "@trpc/server";
@@ -254,6 +255,7 @@ export async function provisionPlanServer(i: ProvisionInput): Promise<ProvisionR
   if (!plan.templateIds.includes(i.templateId)) throw new TRPCError({ code: "FORBIDDEN", message: "TEMPLATE_NOT_ALLOWED" });
   const [template] = await db.select().from(schema.templates).where(eq(schema.templates.id, i.templateId));
   if (!template || template.type !== plan.type) throw new TRPCError({ code: "FORBIDDEN", message: "TEMPLATE_NOT_ALLOWED" });
+  await assertServerTypeEnabled(template.type);
   const errors = validateVariables(template.variables, i.variables, { onlyUserEditable: i.grantedBy === null });
   if (errors.length) throw new TRPCError({ code: "BAD_REQUEST", message: `INVALID_VARIABLES: ${errors.join("; ")}` });
   const name = i.name.trim();

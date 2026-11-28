@@ -33,6 +33,7 @@ DAEMON_BIN_SRC="${PANEL_DAEMON_BIN:-}"
 SKIP_START=0
 NODE_ONLY=0
 SET_EMERGENCY=0
+RESET_SETUP_CODE=0
 
 usage() {
   cat <<'EOF'
@@ -46,6 +47,8 @@ Usage: install.sh [options]
   --set-emergency-password
                       set the password + TOTP of the emergency account (for when Discord is down) in the
                       running panel container; prints a QR code once. Changes nothing else.
+  --reset-setup-code  print a new setup code for the installation wizard (https://$PANEL_DOMAIN/setup); only while
+                      the wizard is not finished. Changes nothing else.
   --node-only         install a remote node only: daemon + systemd unit + Caddy + its own MariaDB (docker-compose.node.yml).
                       Needs PANEL_URL, NODE_DOMAIN, NODE_TOKEN, ACME_EMAIL (environment or the flags below)
   --panel-url URL, --node-domain HOST, --node-token TOKEN, --acme-email MAIL, --daemon-port N,
@@ -70,6 +73,7 @@ while [ $# -gt 0 ]; do
     --no-start) SKIP_START=1 ;;
     --node-only) NODE_ONLY=1 ;;
     --set-emergency-password) SET_EMERGENCY=1 ;;
+    --reset-setup-code) RESET_SETUP_CODE=1 ;;
     --panel-url) export PANEL_URL="${2:?--panel-url needs a value}"; shift ;;
     --node-domain) export NODE_DOMAIN="${2:?--node-domain needs a value}"; shift ;;
     --node-token) export NODE_TOKEN="${2:?--node-token needs a value}"; shift ;;
@@ -218,12 +222,13 @@ validate() {
       [[ "$v" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || { echo "not a valid domain (lowercase)"; return 1; } ;;
     ACME_EMAIL)
       [[ "$v" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] || { echo "not a valid email address"; return 1; } ;;
+    # Discord is optional: empty = set it up in the installation wizard (https://$PANEL_DOMAIN/setup).
     OWNER_DISCORD_ID)
-      [[ "$v" =~ ^[0-9]{15,21}$ ]] || { echo "Discord ID is 15-21 digits"; return 1; } ;;
+      [ -z "$v" ] || [[ "$v" =~ ^[0-9]{15,21}$ ]] || { echo "Discord ID is 15-21 digits"; return 1; } ;;
     DISCORD_CLIENT_ID)
-      [[ "$v" =~ ^[0-9]{15,21}$|^[A-Za-z0-9_-]+$ ]] || { echo "invalid client ID"; return 1; } ;;
-    DISCORD_CLIENT_SECRET)
-      [ -n "$v" ] || { echo "must not be empty"; return 1; } ;;
+      [ -z "$v" ] || [[ "$v" =~ ^[0-9]{15,21}$|^[A-Za-z0-9_-]+$ ]] || { echo "invalid client ID"; return 1; } ;;
+    DISCORD_CLIENT_SECRET|DISCORD_BOT_TOKEN)
+      [ -z "$v" ] || [[ "$v" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid characters"; return 1; } ;;
     PANEL_ENCRYPTION_KEY)
       [ "$(printf '%s' "$v" | base64 -d 2>/dev/null | wc -c)" = 32 ] || { echo "must be 32 bytes of base64"; return 1; } ;;
     NODE_TOKEN)
@@ -285,6 +290,16 @@ ask() {
   done
 }
 
+# Waarde die de installatiewizard ook kan zetten (Discord, eigenaar): omgeving > bestaand > leeg. Interactief wordt er
+# niet naar gevraagd; de wizard (https://$PANEL_DOMAIN/setup) of Admin > Settings stelt het in.
+wizard_value() {
+  local key="$1" v="" err
+  if [ -n "${!key+x}" ] && [ -n "${!key}" ]; then v="${!key}"
+  elif [ -n "${OLD[$key]+x}" ]; then v="${OLD[$key]}"; fi
+  err=$(validate "$key" "$v") || die "$key: $err"
+  VAL[$key]="$v"
+}
+
 # Optionele waarde: omgeving > bestaand > standaard uit het voorbeeld.
 keep_or_default() {
   local key="$1" v err
@@ -316,9 +331,14 @@ collect_values() {
   ask NODE_DOMAIN "Domain of this node/daemon (e.g. node1.example.com)"
   [ "${VAL[PANEL_DOMAIN]}" != "${VAL[NODE_DOMAIN]}" ] || die "PANEL_DOMAIN en NODE_DOMAIN must differ"
   ask ACME_EMAIL "Email address for Let's Encrypt"
-  ask OWNER_DISCORD_ID "Your Discord ID (owner)"
-  ask DISCORD_CLIENT_ID "Discord OAuth2 client ID"
-  ask DISCORD_CLIENT_SECRET "Discord OAuth2 client secret" secret
+  # Admin account and Discord: the installation wizard sets them up (values from the environment still work).
+  wizard_value OWNER_DISCORD_ID
+  wizard_value DISCORD_CLIENT_ID
+  wizard_value DISCORD_CLIENT_SECRET
+  wizard_value DISCORD_BOT_TOKEN
+  if [ -z "${VAL[OWNER_DISCORD_ID]}" ] && [ -z "${VAL[DISCORD_CLIENT_ID]}" ]; then
+    log "admin account, Discord and features: set them up in the installation wizard (https://${VAL[PANEL_DOMAIN]}/setup) after the installation"
+  fi
 
   keep_or_generate PANEL_ENCRYPTION_KEY gen_encryption_key
   keep_or_generate NODE_TOKEN gen_node_token
@@ -521,8 +541,39 @@ EOF
       "$(if [ -n "${VAL[NPM_URL]:-}" ]; then echo "The daemon creates the proxy hosts for ${VAL[PANEL_DOMAIN]} and ${VAL[NODE_DOMAIN]} in NPM (${VAL[NPM_URL]}) and requests their certificates."; else echo "Set NPM_URL, NPM_EMAIL and NPM_PASSWORD (or run again with --npm-url/--npm-email/--npm-password) so the panel can create its proxy hosts in NPM."; fi)" \
       "Afterwards the settings are in Admin > Nodes > ${VAL[NODE_DOMAIN]} > Nginx Proxy Manager."
   fi
+  show_setup_code
   [ "$DRY_RUN" = 1 ] && echo "(dry-run: everything is under $ROOT)"
   return 0
+}
+
+# Setup code of the installation wizard: the panel CLI makes a new one while the wizard is not finished (the
+# previous one, also in the panel log, stops working). Prints nothing when the panel is already set up.
+SETUP_CLI=(node apps/web/setup-cli.mjs code --if-setup)
+show_setup_code() {
+  local url="https://${VAL[PANEL_DOMAIN]:-${OLD[PANEL_DOMAIN]:-\$PANEL_DOMAIN}}/setup" code=""
+  if [ "$SKIP_START" = 1 ]; then return 0; fi
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '[dry-run] docker exec panel-web %s\n' "${SETUP_CLI[*]}"
+    printf '\nInstallation wizard: %s (the setup code is printed here after a real installation)\n' "$url"
+    return 0
+  fi
+  code="$(docker exec panel-web "${SETUP_CLI[@]}" 2>/dev/null || true)"
+  [ -n "$code" ] || return 0
+  printf '\n\033[1mFinish the installation in your browser:\033[0m\n  %s\n  setup code: \033[1m%s\033[0m\n' "$url" "$code"
+  printf '  (a new code: sudo deploy/install.sh --reset-setup-code)\n'
+}
+
+reset_setup_code() {
+  [ "$NODE_ONLY" = 1 ] && die "--reset-setup-code is for the panel host, not for --node-only"
+  [ -f "$ENV_FILE" ] || die "$ENV_FILE not found: install the panel first"
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '[dry-run] docker exec panel-web node apps/web/setup-cli.mjs code\n'
+    return 0
+  fi
+  command -v docker >/dev/null || die "docker is missing"
+  local code
+  code="$(docker exec panel-web node apps/web/setup-cli.mjs code)" || die "no new setup code (is the panel running, and is the wizard not finished yet?)"
+  printf 'Setup code: %s\nOpen https://%s/setup\n' "$code" "$(sed -n 's/^PANEL_DOMAIN=//p' "$ENV_FILE" | tail -1)"
 }
 
 main() {
@@ -654,4 +705,5 @@ set_emergency_password() {
 }
 
 if [ "$SET_EMERGENCY" = 1 ]; then set_emergency_password
+elif [ "$RESET_SETUP_CODE" = 1 ]; then reset_setup_code
 elif [ "$NODE_ONLY" = 1 ]; then node_main; else main; fi

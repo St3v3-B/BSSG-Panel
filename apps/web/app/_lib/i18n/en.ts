@@ -3,6 +3,7 @@
  * Values are strings or small functions for interpolation.
  */
 import { webmailEn } from "./webmail-en";
+import { setupEn } from "./setup-en";
 
 export const en = {
   common: {
@@ -67,6 +68,7 @@ export const en = {
       ratelimit: { title: "Too many attempts", text: "Too many sign-in attempts from your network. Wait a minute and try again." },
       denied: { title: "Sign-in cancelled", text: "You declined access in Discord." },
       state: { title: "Sign-in session expired", text: "Signing in took too long or the link was invalid. Please try again." },
+      discord_off: { title: "Discord sign-in is not set up", text: "An administrator can connect Discord in Admin > Settings. Sign in with your username and password instead." },
     },
     totpTitle: "Two-factor authentication",
     totpText: (name: string | null) => `${name ? `Hi ${name}! ` : ""}Enter the 6-digit code from your authenticator app.`,
@@ -3280,6 +3282,7 @@ export const en = {
     },
   },
   webmail: webmailEn,
+  setup: setupEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

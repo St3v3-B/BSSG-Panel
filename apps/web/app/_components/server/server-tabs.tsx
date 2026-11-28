@@ -10,6 +10,7 @@ import { playersPlatform } from "@panel/api/players";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { getT, useT } from "@/app/_lib/i18n";
+import { featureAllows, useFeatures } from "@/app/_components/setup/use-features";
 
 export interface ServerTab {
   key: string;
@@ -54,7 +55,8 @@ export function ServerTabs({ server }: { server: ServerDetail }) {
   }, [pathname]);
   const hasFiles = server.type === "game" && server.permissions.includes("files.read");
   const info = trpc.content.info.useQuery({ uuid: server.uuid }, { enabled: hasFiles, staleTime: 5 * 60_000, retry: false });
-  const tabs = serverTabs({ ...server, content: info.data?.supported ? info.data.kind : null, bedrock: server.type === "game" && !!bedrockPlatform(server.templateSlug), players: server.type === "game" && !!playersPlatform(server.templateSlug) });
+  const features = useFeatures();
+  const tabs = serverTabs({ ...server, content: info.data?.supported ? info.data.kind : null, bedrock: server.type === "game" && !!bedrockPlatform(server.templateSlug), players: server.type === "game" && !!playersPlatform(server.templateSlug) }).filter((x) => featureAllows(features, x.key));
   return (
     <nav ref={nav} className="scrollbar-none -mx-4 flex snap-x gap-1 overflow-x-auto border-b border-border px-4 sm:mx-0 sm:px-0" aria-label={t.server.tabsLabel}>
       {tabs.map((t) => {

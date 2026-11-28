@@ -81,6 +81,30 @@ export const contract = {
     verifyEmail: mutation("public", z.object({ token: z.string().min(20).max(200) }), z.object({ ok: z.literal(true), email: z.string() })),
   },
 
+  /**
+   * Installatiewizard (/setup). In setup-modus (state ≠ complete) zijn alleen `setup.*` en `auth.*` bereikbaar,
+   * behalve voor een volledige admin (in_progress). Zie packages/api/setup-schemas.ts voor de fouten.
+   */
+  setup: {
+    /** Openbaar: staat van de wizard, of Discord-login bruikbaar is en welke functies aan staan. */
+    status: query("public", none, s.SetupStatus),
+    /**
+     * Setup-code uit de installatie (panel-log / install.sh). Goed → cookie `panel_setup` (2 uur). Alleen in
+     * state needs_admin (anders FORBIDDEN `SETUP_COMPLETE`); fout → BAD_REQUEST `INVALID_SETUP_CODE`;
+     * te vaak fout (per IP en globaal) → TOO_MANY_REQUESTS `TOO_MANY_ATTEMPTS`.
+     */
+    verifyCode: mutation("public", z.object({ code: s.SetupCode }), s.Ok),
+    /** Nieuw TOTP-secret voor de nog aan te maken admin (vereist het setup-cookie: anders FORBIDDEN `SETUP_CODE_REQUIRED`). */
+    adminTotp: mutation("public", none, z.object({ secret: z.string(), otpauthUrl: z.string() })),
+    /**
+     * Maakt de eerste admin (gebruikersnaam + wachtwoord + TOTP verplicht, `is_admin`), logt hem in (geverifieerde
+     * sessie) en geeft de herstelcodes. Vereist het setup-cookie en een geldige TOTP-code voor het secret uit adminTotp.
+     */
+    createAdmin: mutation("public", z.object({ username: s.LoginUsername, password: s.LoginPassword, code: z.string().regex(/^\d{6}$/) }), s.RecoveryCodes),
+    /** Wizard afronden: setup_completed = true, setup-code vervalt, /setup wordt 404. */
+    complete: mutation("admin", none, s.Ok),
+  },
+
   account: {
     get: query("user", none, s.Me),
     /** Start 2FA-instelling: geeft een nieuw secret (nog niet actief). */
@@ -996,6 +1020,21 @@ export const contract = {
     settings: {
       get: query("admin", none, s.Settings),
       update: mutation("admin", s.Settings.partial(), s.Settings),
+      /** Discord-koppeling (instellingen boven panel.env). Secret en bot-token worden nooit teruggegeven. */
+      discord: query("admin", none, s.DiscordSettings),
+      setDiscord: mutation("admin", s.DiscordSettingsInput, s.DiscordSettings),
+      /** Probeert client-id/secret (client_credentials) en het bot-token bij Discord; weggelaten = bewaarde waarde. */
+      testDiscord: mutation("admin", s.DiscordTestInput, s.DiscordTestResult),
+      /** Functies aan/uit; de server dwingt ze af (FORBIDDEN `FEATURE_DISABLED: <functie>`). */
+      features: query("admin", none, s.FeatureFlags),
+      setFeatures: mutation("admin", s.FeatureFlags.partial(), s.FeatureFlags),
+      /** Toegestane sleutels uit panel.env zoals het panel ze nu ziet. */
+      panelEnv: query("admin", none, s.PanelEnvValues),
+      /**
+       * Schrijft de sleutels via de lokale daemon (PUT /api/panel-env) en laat de daemon ze toepassen; het panel
+       * herstart daarna. BAD_REQUEST `INVALID_PANEL_ENV: <sleutel>`, PRECONDITION_FAILED `PANEL_ENV_NOT_LOCAL`.
+       */
+      setPanelEnv: mutation("admin", s.PanelEnvInput, s.PanelEnvResult),
     },
   },
 } as const;

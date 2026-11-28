@@ -63,6 +63,8 @@ COPY --from=build /repo/apps/web/.next/static ./apps/web/.next/static
 COPY --from=build /repo/apps/web/public ./apps/web/public
 # CLI voor het noodaccount: deploy/install.sh --set-emergency-password
 COPY --from=build /repo/apps/web/emergency-cli.mjs ./apps/web/emergency-cli.mjs
+# CLI voor de setup-code van de installatiewizard: deploy/install.sh (aan het eind) en --reset-setup-code
+COPY --from=build /repo/apps/web/setup-cli.mjs ./apps/web/setup-cli.mjs
 # argon2 staat in de standalone alleen in de pnpm-opslag; de CLI-bundel vindt hem via deze link.
 RUN mkdir -p apps/web/node_modules && ln -s /app/node_modules/.pnpm/node_modules/@node-rs apps/web/node_modules/@node-rs
 COPY --from=build /repo/packages/db/migrations ./packages/db/migrations

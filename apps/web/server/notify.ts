@@ -16,7 +16,7 @@
  * E-mail en Discord gaan via de wachtrij met retries; de eerste poging gebeurt direct.
  */
 import { ADMIN_NOTIFICATION_EVENTS, DEFAULT_NOTIFICATION_PREFS, type Branding, type ChannelPrefs, type NotificationEvent, type NotificationPrefs } from "@panel/api";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, isNotNull, or } from "drizzle-orm";
 import { getDb, schema } from "./db";
 import { hookStatus, isWebhookUrl, sendWebhook, transport, type Embed, type SendResult } from "./discord-webhook";
 import { renderMail, type MailField, type MailLevel } from "./email-render";
@@ -420,7 +420,8 @@ export async function recipients(e: NotifyEvent, t: Target): Promise<Map<number,
   const adminRows = await db
     .select({ id: schema.users.id })
     .from(schema.users)
-    .innerJoin(schema.adminDiscordIds, eq(schema.adminDiscordIds.discordId, schema.users.discordId));
+    .leftJoin(schema.adminDiscordIds, eq(schema.adminDiscordIds.discordId, schema.users.discordId))
+    .where(or(isNotNull(schema.adminDiscordIds.discordId), eq(schema.users.isAdmin, true)));
   adminIds = new Set(adminRows.map((a) => a.id));
   if (adminKey) for (const a of adminIds) ids.add(a);
   if (!ids.size) return new Map();

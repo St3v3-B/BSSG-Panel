@@ -82,6 +82,8 @@ async function setCredentials(u: UserRow, username: string, password: string, se
 async function clearCredentials(u: UserRow): Promise<PasswordLoginStatus> {
   // Nooit het wachtwoord van het noodaccount wissen.
   if (u.isEmergency) throw emergencyForbidden();
+  // Een admin uit de installatiewizard heeft geen Discord: dan is dit zijn enige login.
+  if (!u.discordId) throw new TRPCError({ code: "FORBIDDEN", message: "LAST_LOGIN_METHOD" });
   const [row] = await getDb()
     .update(schema.users)
     .set({ loginUsername: null, passwordHash: null, passwordSetAt: null, passwordSetByAdmin: false })
