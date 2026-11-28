@@ -67,9 +67,9 @@ describe("webmail-mock via de echte router (output-validatie)", () => {
     const sent = await api.compose.send({ from: "info@panel.test", to: [{ address: "x@example.com" }], subject: "Hoi", text: "hallo", attachmentIds: ["upload-aaaaaaaaaaaaaaaa"] });
     expect(sent.messageId).toMatch(/^<.*>$/);
     await expect(api.compose.send({ from: "ceo@panel.test", to: [{ address: "x@example.com" }] })).rejects.toMatchObject({ message: "FROM_NOT_ALLOWED" });
-    await expect(api.compose.send({ from: "steve@panel.test", to: [] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    const d = await api.compose.saveDraft({ from: "steve@panel.test", subject: "concept" });
-    await api.compose.saveDraft({ from: "steve@panel.test", subject: "concept 2", replaceUid: d.uid });
+    await expect(api.compose.send({ from: "sanne@panel.test", to: [] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const d = await api.compose.saveDraft({ from: "sanne@panel.test", subject: "concept" });
+    await api.compose.saveDraft({ from: "sanne@panel.test", subject: "concept 2", replaceUid: d.uid });
     await api.identities.setSignature({ address: "info@panel.test", html: "<p>Info</p>" });
     expect((await api.identities.list()).find((i) => i.address === "info@panel.test")!.signatureHtml).toBe("<p>Info</p>");
     await api.vacation.set({ enabled: true, subject: "Weg", body: "Tot later", fromDate: "2026-12-20", toDate: "2027-01-02" });
@@ -78,7 +78,7 @@ describe("webmail-mock via de echte router (output-validatie)", () => {
     await api.attachments.remove({ id: "upload-aaaaaaaaaaaaaaaa" });
     expect((await api.liveToken()).socketUrl).toMatch(/^wss:\/\//);
     expect((await api.account.changePassword({ currentPassword: MOCK_WEBMAIL_PASSWORD, newPassword: "nieuw-wachtwoord-1" })).ok).toBe(true);
-    expect((await api.auth.login({ address: "steve@panel.test", password: MOCK_WEBMAIL_PASSWORD })).me.address).toBe("steve@panel.test");
+    expect((await api.auth.login({ address: "sanne@panel.test", password: MOCK_WEBMAIL_PASSWORD })).me.address).toBe("sanne@panel.test");
   });
 
   it("zonder sessie: alleen public", async () => {

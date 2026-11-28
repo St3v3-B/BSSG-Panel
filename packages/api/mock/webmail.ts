@@ -1,5 +1,5 @@
 /**
- * Mock voor webmail.* (in-memory): mailbox steve@panel.test met aliassen info@ en support@, zeven mappen,
+ * Mock voor webmail.* (in-memory): mailbox sanne@panel.test met aliassen info@ en support@, zeven mappen,
  * ~40 berichten in gesprekken, HTML-mails (nieuwsbrief met List-Unsubscribe en externe afbeeldingen, een
  * phishing-achtige met mislukte DKIM/SPF/DMARC en een link waarvan tekst ≠ doel), bijlagen (pdf/png, ook inline via cid:)
  * en concepten. Login in de mock: elk adres van de mock met wachtwoord `webmail-demo-123`.
@@ -12,7 +12,7 @@ import type * as w from "../webmail-schemas";
 import { WEBMAIL_MAX_ATTACHMENTS_BYTES } from "../webmail-schemas";
 import { folderView, groupThreads, parseAuthResults, parseListUnsubscribe, senderAllowed, sortFolders, threadIdOf } from "../webmail-util";
 
-export const MOCK_WEBMAIL_ADDRESS = "steve@panel.test";
+export const MOCK_WEBMAIL_ADDRESS = "sanne@panel.test";
 export const MOCK_WEBMAIL_PASSWORD = "webmail-demo-123";
 const MAIL_HOSTNAME = "mail.panel.test";
 
@@ -67,7 +67,7 @@ export function mockAttachmentContent(m: WebmailImplementation, folder: string, 
 const H = 3600_000;
 const D = 24 * H;
 const ago = (ms: number) => new Date(Date.now() - ms);
-const me: w.WebmailAddressOut = { name: "Steve de Vries", address: MOCK_WEBMAIL_ADDRESS };
+const me: w.WebmailAddressOut = { name: "Sanne Visser", address: MOCK_WEBMAIL_ADDRESS };
 const P = {
   anna: { name: "Anna Jansen", address: "anna@studio-noord.example" },
   bram: { name: "Bram Visser", address: "bram.visser@example.org" },
@@ -135,35 +135,35 @@ const PHISH_HTML = htmlWrap(`
   <img src="https://cdn.panel-test-beveiliging.example/logo.png" alt="panel.test" height="40">
   <h2 style="color:#c00">Uw mailbox is 98% vol</h2>
   <p>Beste gebruiker,</p>
-  <p>Uw mailbox <b>steve@panel.test</b> heeft de opslaglimiet bijna bereikt. Binnenkomende berichten worden binnen
+  <p>Uw mailbox <b>sanne@panel.test</b> heeft de opslaglimiet bijna bereikt. Binnenkomende berichten worden binnen
   <b>24 uur</b> geweigerd. Verifieer uw account om 10 GB extra opslag te ontvangen.</p>
-  <p style="text-align:center"><a href="http://panel-test-beveiliging.example/verify.php?id=steve%40panel.test" style="background:#0a66c2;color:#fff;padding:10px 18px;text-decoration:none">https://mail.panel.test/account/verify</a></p>
+  <p style="text-align:center"><a href="http://panel-test-beveiliging.example/verify.php?id=sanne%40panel.test" style="background:#0a66c2;color:#fff;padding:10px 18px;text-decoration:none">https://mail.panel.test/account/verify</a></p>
   <p>Met vriendelijke groet,<br>IT Helpdesk</p>
 </div>`);
 
 const INVOICE_HTML = htmlWrap(`
 <h2>Factuur 2026-1187</h2>
-<p>Beste Steve,</p>
+<p>Beste Sanne,</p>
 <p>In de bijlage vind je factuur <b>2026-1187</b> voor de maand november.</p>
 <table style="border-collapse:collapse"><tr><td style="padding:4px 12px 4px 0">VPS 4 GB</td><td>€ 12,00</td></tr>
 <tr><td style="padding:4px 12px 4px 0">Extra IPv4</td><td>€ 2,50</td></tr><tr><td style="padding:4px 12px 4px 0"><b>Totaal</b></td><td><b>€ 17,55</b> (incl. btw)</td></tr></table>
 <p>Het bedrag wordt rond 1 december automatisch afgeschreven.</p>`);
 
-const PHOTO_HTML = htmlWrap(`<p>Hoi Steve,</p><p>Hier de foto van de stand op de beurs, de rest staat in de bijlage.</p>
+const PHOTO_HTML = htmlWrap(`<p>Hoi Sanne,</p><p>Hier de foto van de stand op de beurs, de rest staat in de bijlage.</p>
 <p><img src="cid:stand@studio-noord.example" alt="Stand" width="320"></p><p>Groet,<br>Anna</p>`);
 
 const RAW: Raw[] = [
   // --- gesprek: offerte (INBOX + Sent) ---
   { folder: "INBOX", thread: "offerte", from: P.anna, subject: "Offerte herontwerp website", at: 6 * D, seen: true, answered: true,
-    text: para("Hoi Steve,", "Zoals besproken stuur ik je hierbij de offerte voor het herontwerp van de website van Bakkerij Bakker.", "Laat maar weten of je vragen hebt!", "Groet,\nAnna Jansen\nStudio Noord"),
+    text: para("Hoi Sanne,", "Zoals besproken stuur ik je hierbij de offerte voor het herontwerp van de website van Bakkerij Bakker.", "Laat maar weten of je vragen hebt!", "Groet,\nAnna Jansen\nStudio Noord"),
     attachments: [{ filename: "Offerte-2026-042.pdf", contentType: "application/pdf", size: 184_233 }], auth: AUTH_OK },
   { folder: "Sent", thread: "offerte", from: me, to: [P.anna], subject: "Re: Offerte herontwerp website", at: 5 * D + 20 * H, seen: true,
-    text: para("Hoi Anna,", "Dank je! Ziet er goed uit. Is de hosting (PHP 8.4 + MariaDB) bij de prijs inbegrepen, of rekenen jullie dat apart?", "Groet,\nSteve") },
+    text: para("Hoi Anna,", "Dank je! Ziet er goed uit. Is de hosting (PHP 8.4 + MariaDB) bij de prijs inbegrepen, of rekenen jullie dat apart?", "Groet,\nSanne") },
   { folder: "INBOX", thread: "offerte", from: P.anna, subject: "Re: Offerte herontwerp website", at: 5 * D + 2 * H, seen: true,
-    text: para("Hoi Steve,", "De hosting rekenen we apart: € 15 per maand. Ik heb de offerte aangepast, zie bijlage.", "Groet,\nAnna"),
+    text: para("Hoi Sanne,", "De hosting rekenen we apart: € 15 per maand. Ik heb de offerte aangepast, zie bijlage.", "Groet,\nAnna"),
     attachments: [{ filename: "Offerte-2026-042-v2.pdf", contentType: "application/pdf", size: 186_901 }], auth: AUTH_OK },
   { folder: "Sent", thread: "offerte", from: me, to: [P.anna], cc: [P.carla], subject: "Re: Offerte herontwerp website", at: 4 * D, seen: true,
-    text: para("Top, akkoord. Carla zet ik in de cc voor de facturatie.", "Steve") },
+    text: para("Top, akkoord. Carla zet ik in de cc voor de facturatie.", "Sanne") },
   { folder: "INBOX", thread: "offerte", from: P.carla, to: [me, P.anna], subject: "Re: Offerte herontwerp website", at: 3 * D + 5 * H, seen: false,
     text: para("Prima! Stuur de factuur maar naar administratie@bakkerij-bakker.example.", "Groetjes,\nCarla"), auth: AUTH_OK },
 
@@ -173,7 +173,7 @@ const RAW: Raw[] = [
   { folder: "INBOX", thread: "storing", from: P.dirk, to: [me], subject: "Re: [ALERT] node1.test: schijf 92% vol", at: 29 * H, seen: true,
     text: para("Ik kijk ernaar. Lijkt erop dat de back-ups van de Minecraft-server niet opgeruimd worden.", "Dirk") },
   { folder: "Sent", thread: "storing", from: me, to: [P.dirk], subject: "Re: [ALERT] node1.test: schijf 92% vol", at: 28 * H, seen: true,
-    text: para("Klopt, de retentie stond uit. Heb hem op 7 dagen gezet en handmatig opgeruimd.", "Steve") },
+    text: para("Klopt, de retentie stond uit. Heb hem op 7 dagen gezet en handmatig opgeruimd.", "Sanne") },
   { folder: "INBOX", thread: "storing", from: P.ops, subject: "[RESOLVED] node1.test: schijf 92% vol", at: 27 * H, seen: false,
     text: para("Resolved: disk_usage_high", "Host: node1.test\nGebruik: 61%"), auth: AUTH_OK },
 
@@ -202,7 +202,7 @@ const RAW: Raw[] = [
   { folder: "INBOX", from: P.bank, subject: "Factuur 2026-1187 van november", at: 20 * H, seen: true, html: INVOICE_HTML, attachments: [{ filename: "Factuur-2026-1187.pdf", contentType: "application/pdf", size: 52_118 }], auth: AUTH_OK },
   { folder: "INBOX", from: P.bank, subject: "Betaling ontvangen: factuur 2026-1102", at: 31 * D, seen: true, text: "We hebben je betaling van € 17,55 ontvangen. Bedankt!", auth: AUTH_OK },
   { folder: "INBOX", thread: "pr", from: P.code, subject: "[bssg/panel] webmail: eerste versie (PR #412)", at: 50 * 60_000, seen: false,
-    html: htmlWrap(`<p><b>steve</b> opende een pull request: <a href="https://codehub.example/bssg/panel/pull/412">#412 webmail: eerste versie</a></p><p>+2.341 −87 in 38 bestanden</p>`), auth: AUTH_OK },
+    html: htmlWrap(`<p><b>sanne</b> opende een pull request: <a href="https://codehub.example/bssg/panel/pull/412">#412 webmail: eerste versie</a></p><p>+2.341 −87 in 38 bestanden</p>`), auth: AUTH_OK },
   { folder: "INBOX", thread: "pr", from: P.code, subject: "Re: [bssg/panel] webmail: eerste versie (PR #412)", at: 20 * 60_000, seen: false,
     html: htmlWrap(`<p><b>dirk</b> gaf een review: <i>Approved</i></p><blockquote>Ziet er netjes uit, alleen de image-proxy nog even naar SSRF kijken.</blockquote>`), auth: AUTH_OK },
   { folder: "INBOX", thread: "lunch", from: P.eva, subject: "Lunch vrijdag?", at: 26 * H, seen: true, answered: true, text: "Zin om vrijdag te lunchen bij het nieuwe café op de hoek? 12:30?" },
@@ -242,8 +242,8 @@ const RAW: Raw[] = [
   { folder: "Drafts", from: me, to: [], subject: "Ideeën kerstborrel", at: 3 * D, seen: true, draft: true, text: "- locatie?\n- datum: 19 of 20 december\n- budget p.p." },
 
   // --- Sent extra ---
-  { folder: "Sent", from: me, to: [P.carla], subject: "Inloggegevens nieuwe website", at: 2 * D + 6 * H, seen: true, text: "Hoi Carla, de inloggegevens stuur ik je apart via sms. Groet, Steve" },
-  { folder: "Sent", from: { name: "Steve de Vries", address: "support@panel.test" }, to: [P.bram], subject: "Re: Bedankt voor de snelle hulp", at: 17 * D, seen: true, text: "Graag gedaan!" },
+  { folder: "Sent", from: me, to: [P.carla], subject: "Inloggegevens nieuwe website", at: 2 * D + 6 * H, seen: true, text: "Hoi Carla, de inloggegevens stuur ik je apart via sms. Groet, Sanne" },
+  { folder: "Sent", from: { name: "Sanne Visser", address: "support@panel.test" }, to: [P.bram], subject: "Re: Bedankt voor de snelle hulp", at: 17 * D, seen: true, text: "Graag gedaan!" },
 ];
 
 type State = {
@@ -333,7 +333,7 @@ function buildState(): State {
       conversationView: true,
       defaultIdentity: null,
       externalImagesAllowlist: ["codehub.example"],
-      signatures: { [MOCK_WEBMAIL_ADDRESS]: "<p>Met vriendelijke groet,<br><b>Steve de Vries</b><br>BSSG Hosting</p>", "support@panel.test": "<p>— Team Support, BSSG Hosting</p>" },
+      signatures: { [MOCK_WEBMAIL_ADDRESS]: "<p>Met vriendelijke groet,<br><b>Sanne Visser</b><br>BSSG Hosting</p>", "support@panel.test": "<p>— Team Support, BSSG Hosting</p>" },
     },
     uploads: new Map(),
   };

@@ -19,7 +19,7 @@ function renderWebmail(opts: { session?: WebmailSessionCtx | null; patch?: (m: W
   const mock = createWebmailMock();
   opts.patch?.(mock);
   const router = buildWebmailRouter(mock);
-  let session = opts.session === undefined ? mockWebmailSession("steve") : opts.session;
+  let session = opts.session === undefined ? mockWebmailSession("sanne") : opts.session;
   const bodies: Array<{ path: string; input: unknown }> = [];
   const client = wm.createClient({
     links: [
@@ -40,7 +40,7 @@ function renderWebmail(opts: { session?: WebmailSessionCtx | null; patch?: (m: W
             createContext: ({ resHeaders }) => ({ session, ip: null, userAgent: null, resHeaders }),
           });
           // Na een geslaagde login heeft de "browser" een sessie.
-          if (path.split(",").includes("auth.login") && res.ok) session = mockWebmailSession("steve");
+          if (path.split(",").includes("auth.login") && res.ok) session = mockWebmailSession("sanne");
           return res;
         },
       }),
@@ -105,12 +105,12 @@ describe("hulpfuncties", () => {
     expect(replySubject("RE: Offerte")).toBe("RE: Offerte");
     expect(initials("Anna de Vries", "a@x.nl")).toBe("AV");
     expect(initials(null, "info@x.nl")).toBe("I");
-    const own = new Set(["steve@panel.test"]);
-    const m = { from: { name: "Anna", address: "anna@x.nl" }, to: [{ name: null, address: "steve@panel.test" }, { name: null, address: "bram@x.nl" }], cc: [{ name: null, address: "carla@x.nl" }], replyTo: [] };
+    const own = new Set(["sanne@panel.test"]);
+    const m = { from: { name: "Anna", address: "anna@x.nl" }, to: [{ name: null, address: "sanne@panel.test" }, { name: null, address: "bram@x.nl" }], cc: [{ name: null, address: "carla@x.nl" }], replyTo: [] };
     expect(replyRecipients(m, own, false)).toEqual({ to: [{ name: "Anna", address: "anna@x.nl" }], cc: [] });
     expect(replyRecipients(m, own, true)).toEqual({ to: [{ name: "Anna", address: "anna@x.nl" }], cc: [{ name: null, address: "bram@x.nl" }, { name: null, address: "carla@x.nl" }] });
     // eigen verzonden bericht: antwoord gaat naar de oorspronkelijke ontvanger
-    expect(replyRecipients({ ...m, from: { name: null, address: "steve@panel.test" }, to: [{ name: null, address: "bram@x.nl" }], cc: [] }, own, false).to).toEqual([{ name: null, address: "bram@x.nl" }]);
+    expect(replyRecipients({ ...m, from: { name: null, address: "sanne@panel.test" }, to: [{ name: null, address: "bram@x.nl" }], cc: [] }, own, false).to).toEqual([{ name: null, address: "bram@x.nl" }]);
     expect(htmlToText("<p>Hoi <b>Anna</b></p><ul><li>een</li></ul><blockquote>oud</blockquote>")).toBe("Hoi Anna\n\n• een\n\n> oud");
     expect(cleanPastedHtml('<p class=MsoNormal style="mso-line-height:1">Hoi<o:p></o:p></p><!--[if gte mso 9]>x<![endif]-->')).toBe('<p style="">Hoi</p>');
   });
@@ -121,7 +121,7 @@ describe("Webmail", () => {
     const r = renderWebmail({ session: null });
     const addr = await screen.findByTestId("webmail-login-address");
     expect(screen.getByRole("heading", { name: "Inloggen op je mailbox" })).toBeTruthy();
-    fireEvent.change(addr, { target: { value: "steve@panel.test" } });
+    fireEvent.change(addr, { target: { value: "sanne@panel.test" } });
     fireEvent.change(screen.getByTestId("webmail-login-password"), { target: { value: "fout-wachtwoord" } });
     fireEvent.click(screen.getByTestId("webmail-login-submit"));
     expect((await screen.findByTestId("webmail-login-error")).textContent).toBe("Dat e-mailadres en wachtwoord horen niet bij elkaar.");
@@ -129,8 +129,8 @@ describe("Webmail", () => {
     fireEvent.click(screen.getByTestId("webmail-login-submit"));
     expect(await screen.findByTestId("webmail-shell")).toBeTruthy();
     expect(r.calls("auth.login")).toEqual([
-      { address: "steve@panel.test", password: "fout-wachtwoord" },
-      { address: "steve@panel.test", password: MOCK_WEBMAIL_PASSWORD },
+      { address: "sanne@panel.test", password: "fout-wachtwoord" },
+      { address: "sanne@panel.test", password: MOCK_WEBMAIL_PASSWORD },
     ]);
     await waitFor(() => expect(rows().length).toBeGreaterThan(5));
   });
@@ -144,7 +144,7 @@ describe("Webmail", () => {
     const inbox = await screen.findAllByTestId("webmail-folder-inbox");
     const unseen = Number(within(inbox[0]!).getByTestId("webmail-folder-count").textContent);
     expect(unseen).toBeGreaterThan(0);
-    await waitFor(() => expect(document.title).toBe(`(${unseen}) Inbox · steve@panel.test`));
+    await waitFor(() => expect(document.title).toBe(`(${unseen}) Inbox · sanne@panel.test`));
     fireEvent.click(screen.getAllByTestId("webmail-folder-trash")[0]!);
     await waitFor(() => expect(screen.getByTestId("webmail-list-title").textContent).toMatch(/Prullenbak/));
     await waitFor(() => expect(rowWith(/Kubernetes voor beginners/)).toBeTruthy());
@@ -215,8 +215,8 @@ describe("Webmail", () => {
     const sent = r.calls("compose.send")[0] as { to: Array<{ address: string }>; subject: string; from: string; html: string; text: string };
     expect(sent.to.map((x) => x.address)).toEqual(["anna@studio-noord.example"]);
     expect(sent.subject).toBe("Planning");
-    expect(sent.from).toBe("steve@panel.test");
-    expect(sent.html).toContain("Steve de Vries"); // handtekening
+    expect(sent.from).toBe("sanne@panel.test");
+    expect(sent.html).toContain("Sanne Visser"); // handtekening
     expect(await screen.findByTestId("webmail-toast-sent")).toBeTruthy();
   });
 

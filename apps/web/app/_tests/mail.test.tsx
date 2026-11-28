@@ -207,9 +207,9 @@ describe("Domeindetail", () => {
     const dialog = await screen.findByTestId("confirm-delete");
     const go = within(dialog).getByTestId("confirm-go") as HTMLButtonElement;
     expect(go.disabled).toBe(true);
-    fireEvent.change(within(dialog).getByTestId("confirm-input"), { target: { value: "steve@panel" } });
+    fireEvent.change(within(dialog).getByTestId("confirm-input"), { target: { value: "sanne@panel" } });
     expect(go.disabled).toBe(true);
-    fireEvent.change(within(dialog).getByTestId("confirm-input"), { target: { value: "steve@panel.test" } });
+    fireEvent.change(within(dialog).getByTestId("confirm-input"), { target: { value: "sanne@panel.test" } });
     expect(go.disabled).toBe(false);
     fireEvent.click(go);
     await waitFor(() => expect(inputs(bodies, "mail.mailboxes.delete")[0]).toEqual({ id: 1 }));
