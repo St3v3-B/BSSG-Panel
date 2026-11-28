@@ -530,6 +530,8 @@ func TestMariaDBContainerFromEnv(t *testing.T) {
 	if n == nil || !n.Connected["it-mariadb"] || n.Connected["panel-mariadb"] {
 		t.Fatalf("%+v", n)
 	}
+	// De installatie loopt op de achtergrond door en schrijft state in de tempdir; eerst afwachten, anders faalt het opruimen (CI).
+	h.waitState(u1, "offline", 10*time.Second)
 }
 
 func TestFilesSearchChmodArchive(t *testing.T) {
