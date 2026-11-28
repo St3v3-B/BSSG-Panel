@@ -337,7 +337,7 @@ func (s *Service) with(ctx context.Context, mailbox string, fn func(c *imapclien
 		}
 	} else {
 		// Een geselecteerde map niet laten hangen (en geen \Deleted-berichten per ongeluk later expungen).
-		if cn.c.Mailbox() != nil {
+		if cn.c.Mailbox() != nil && (cn.c.Caps().Has(imap.CapUnselect) || cn.c.Caps().Has(imap.CapIMAP4rev2)) {
 			if uerr := cn.c.Unselect().Wait(); uerr != nil {
 				_ = cn.c.Close()
 				broken = true

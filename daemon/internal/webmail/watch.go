@@ -124,7 +124,6 @@ func (w *watcher) session(ctx context.Context) error {
 	}
 	w.c = c
 	defer func() {
-		_ = c.Logout().Wait()
 		_ = c.Close()
 		w.c = nil
 	}()
@@ -149,8 +148,12 @@ func (w *watcher) session(ctx context.Context) error {
 	hasIdle := c.Caps().Has(imap.CapIdle) || c.Caps().Has(imap.CapIMAP4rev2)
 	tick := time.NewTicker(w.s.cfg.StatusInterval)
 	defer tick.Stop()
-	poll := time.NewTicker(15 * time.Second)
-	defer poll.Stop()
+	var poll <-chan time.Time // zonder IDLE: elke 15 s NOOP
+	if !hasIdle {
+		pt := time.NewTicker(15 * time.Second)
+		defer pt.Stop()
+		poll = pt.C
+	}
 	for {
 		var idle *imapclient.IdleCommand
 		if hasIdle {
@@ -166,7 +169,7 @@ func (w *watcher) session(ctx context.Context) error {
 		case <-w.wake:
 		case <-tick.C:
 			statusDue = true
-		case <-poll.C:
+		case <-poll:
 		}
 		if idle != nil {
 			if err := idle.Close(); err != nil {
