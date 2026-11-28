@@ -27,7 +27,7 @@ const PNG_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAoCAIAAADBrGu+AAAAPUlEQVR42u3PQQkAAAgEsIttDMMY0Aw+hcEKLNXzWgQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQELhb5iVkAbFjCPQAAAABJRU5ErkJggg==";
 
 /** Kleine geldige PDF met één regel tekst. */
-export function mockPdf(title: string): Uint8Array {
+export function mockPdf(title: string): Uint8Array<ArrayBuffer> {
   const text = title.replace(/[()\\]/g, "");
   const stream = `BT /F1 18 Tf 72 720 Td (${text}) Tj ET`;
   const objs = [
@@ -46,15 +46,15 @@ export function mockPdf(title: string): Uint8Array {
   const xref = out.length;
   out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
   out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return new TextEncoder().encode(out);
+  return new Uint8Array(new TextEncoder().encode(out));
 }
 
-export function mockPng(): Uint8Array {
+export function mockPng(): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(PNG_B64), (c) => c.charCodeAt(0));
 }
 
 /** Inhoud van een mock-bijlage; null = bestaat niet. */
-export function mockAttachmentContent(m: WebmailImplementation, folder: string, uid: number, part: string): { filename: string; contentType: string; data: Uint8Array } | null {
+export function mockAttachmentContent(m: WebmailImplementation, folder: string, uid: number, part: string): { filename: string; contentType: string; data: Uint8Array<ArrayBuffer> } | null {
   const st = (m as unknown as { __state: State }).__state;
   const msg = st?.folders.get(folder)?.find((x) => x.uid === uid);
   const a = msg?.attachments.find((x) => x.part === part);
