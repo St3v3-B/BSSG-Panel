@@ -62,6 +62,12 @@ function LoginFlow() {
   const me = trpc.auth.me.useQuery(undefined, { retry: false });
   const [step, setStep] = useState<"discord" | "password" | "emergency">("discord");
   const done = !!me.data && (!me.data.totpEnabled || me.data.totpVerified);
+  // Discord nog niet gekoppeld (installatiewizard overgeslagen): meteen gebruikersnaam + wachtwoord.
+  const setupStatus = trpc.setup.status.useQuery(undefined, { retry: false, staleTime: 60_000 });
+  const discordOn = setupStatus.data?.discordConfigured ?? true;
+  useEffect(() => {
+    if (!discordOn) setStep((s) => (s === "discord" ? "password" : s));
+  }, [discordOn]);
 
   useEffect(() => {
     if (done) router.replace(redirectTo);
@@ -94,17 +100,19 @@ function LoginFlow() {
         </Alert>
       )}
       {step === "emergency" ? (
-        <EmergencyStep redirectTo={redirectTo} onBack={() => setStep("discord")} />
+        <EmergencyStep redirectTo={redirectTo} onBack={() => setStep(discordOn ? "discord" : "password")} />
       ) : step === "password" ? (
-        <PasswordStep redirectTo={redirectTo} onBack={() => setStep("discord")} />
+        <PasswordStep redirectTo={redirectTo} onBack={discordOn ? () => setStep("discord") : undefined} />
       ) : (
         <DiscordStep redirectTo={redirectTo} />
       )}
-      {step === "discord" && (
+      {(step === "discord" || (!discordOn && step === "password")) && (
         <div className="flex flex-col items-center gap-1.5">
-          <button type="button" data-testid="password-link" className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" onClick={() => setStep("password")}>
-            {t.login.passwordLink}
-          </button>
+          {step === "discord" && (
+            <button type="button" data-testid="password-link" className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" onClick={() => setStep("password")}>
+              {t.login.passwordLink}
+            </button>
+          )}
           <button type="button" data-testid="emergency-link" className="text-xs text-muted-foreground underline-offset-4 hover:underline" onClick={() => setStep("emergency")}>
             {t.login.emergencyLink}
           </button>
@@ -149,7 +157,7 @@ function DiscordStep({ redirectTo }: { redirectTo: string }) {
 }
 
 /** Backup-login met eigen gebruikersnaam + wachtwoord. Met 2FA aan is de sessie daarna pending: LoginFlow toont dan TotpStep. */
-function PasswordStep({ redirectTo, onBack }: { redirectTo: string; onBack: () => void }) {
+function PasswordStep({ redirectTo, onBack }: { redirectTo: string; onBack?: () => void }) {
   const router = useRouter();
   const utils = trpc.useUtils();
   const t = useT();
@@ -199,9 +207,11 @@ function PasswordStep({ redirectTo, onBack }: { redirectTo: string; onBack: () =
           <Button type="submit" className="w-full" disabled={!valid || login.isPending}>
             {login.isPending && <Spinner />} {t.login.passwordSubmit}
           </Button>
-          <Button type="button" variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={onBack}>
-            {t.login.backToDiscord}
-          </Button>
+          {onBack && (
+            <Button type="button" variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={onBack}>
+              {t.login.backToDiscord}
+            </Button>
+          )}
         </form>
       </CardContent>
     </Card>

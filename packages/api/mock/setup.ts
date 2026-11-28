@@ -1,7 +1,7 @@
 /**
  * Mock van de installatiewizard (`setup.*`) en de gedeelde instellingen (Discord, functies, panel.env).
  * Standaard is de setup voltooid; met PANEL_MOCK_SETUP=1 begint de mock in setup-modus (zonder admin), zodat
- * /setup te bekijken is. Setup-code in de mock: ABCD-EFGH-JKMN; TOTP-code: 123456.
+ * /setup te bekijken is (dan ook zonder Discord-koppeling). Setup-code in de mock: ABCD-EFGH-JKMN; TOTP-code: 123456.
  */
 import { TRPCError } from "@trpc/server";
 import type * as s from "../schemas";
@@ -15,7 +15,8 @@ export function createSetupMock(o: { recoveryCodes: () => string[] }) {
     codeVerified: false,
     failures: 0,
     features: { games: true, websites: true, databases: true, backups: true, gitDeploy: true, statusPages: true, mail: false } as s.FeatureFlags,
-    discord: { clientId: null as string | null, secret: false, bot: false },
+    // Gewone mock: Discord gekoppeld (loginknop zichtbaar); in setup-modus nog niet.
+    discord: process.env.PANEL_MOCK_SETUP === "1" ? { clientId: null as string | null, secret: false, bot: false } : { clientId: "123456789012345678" as string | null, secret: true, bot: false },
     env: { mailHostname: null, mailPublicIpv4: null, mailPublicIpv6: null, acmeEmail: "admin@panel.test" } as s.PanelEnvValues,
   };
   const ok = { ok: true as const };

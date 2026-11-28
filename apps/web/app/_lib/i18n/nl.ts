@@ -1,5 +1,6 @@
 /** Nederlandse UI-teksten. Het type `Dict` dwingt dezelfde sleutels af als `en.ts`. */
 import type { Dict } from "./en";
+import { setupNl } from "./setup-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -66,6 +67,7 @@ export const nl: Dict = {
       ratelimit: { title: "Te veel pogingen", text: "Te veel inlogpogingen vanaf jouw netwerk. Wacht een minuut en probeer het opnieuw." },
       denied: { title: "Inloggen geannuleerd", text: "Je hebt de toegang in Discord geweigerd." },
       state: { title: "Inlogsessie verlopen", text: "Het inloggen duurde te lang of de link was ongeldig. Probeer het opnieuw." },
+      discord_off: { title: "Inloggen met Discord is niet ingesteld", text: "Een beheerder kan Discord koppelen bij Admin > Instellingen. Log in met je gebruikersnaam en wachtwoord." },
     },
     totpTitle: "Tweestapsverificatie",
     totpText: (name) => `${name ? `Hoi ${name}! ` : ""}Voer de 6-cijferige code uit je authenticator-app in.`,
@@ -3279,5 +3281,6 @@ export const nl: Dict = {
     },
   },
   webmail: webmailNl,
+  setup: setupNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

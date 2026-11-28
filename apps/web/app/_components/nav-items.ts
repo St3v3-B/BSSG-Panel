@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { usePhpMyAdmin } from "@/app/_hooks/use-phpmyadmin";
 import { useT } from "@/app/_lib/i18n";
 import { useUpdatesSummary } from "@/app/_components/admin/version-notices";
+import { useFeatures } from "@/app/_components/setup/use-features";
 
 export interface NavItem {
   href: string;
@@ -33,12 +34,13 @@ export function useNav(isAdmin: boolean) {
   const under = (href: string) => is(href) || pathname.startsWith(`${href}/`);
   const mk = (href: string, label: string, icon: LucideIcon, active: boolean, children?: NavItem[]): NavItem => ({ href, label, icon, active, current: is(href), children });
 
+  const features = useFeatures();
   const sub = t.admin2.sub;
   const settingsChildren = [
     mk("/admin/settings", sub.general, Settings, is("/admin/settings")),
-    mk("/admin/settings/database-hosts", sub.databaseHosts, Settings, under("/admin/settings/database-hosts")),
+    ...(features.databases ? [mk("/admin/settings/database-hosts", sub.databaseHosts, Settings, under("/admin/settings/database-hosts"))] : []),
     mk("/admin/settings/dns-providers", sub.dnsProviders, Settings, under("/admin/settings/dns-providers")),
-    mk("/admin/settings/backup-storage", sub.s3Targets, Settings, under("/admin/settings/backup-storage")),
+    ...(features.backups ? [mk("/admin/settings/backup-storage", sub.s3Targets, Settings, under("/admin/settings/backup-storage"))] : []),
     mk("/admin/settings/image-updates", sub.imageUpdates, Settings, under("/admin/settings/image-updates")),
     mk("/admin/settings/email", t.notif2.smtpNav, Settings, under("/admin/settings/email")),
     mk("/admin/settings/updates", sub.updates, Settings, under("/admin/settings/updates")),
@@ -57,9 +59,9 @@ export function useNav(isAdmin: boolean) {
   if (updatesChild) updatesChild.dot = dot(!!upd?.panelUpdates);
   const pma = usePhpMyAdmin();
   const panelItems: NavItem[] = [{ ...mk("/", t.nav.myServers, Server, pathname === "/" || under("/servers")), current: pathname === "/" }];
-  panelItems.push(mk("/status-pages", t.statusPage.navTitle, Globe, under("/status-pages")));
+  if (features.statusPages) panelItems.push(mk("/status-pages", t.statusPage.navTitle, Globe, under("/status-pages")));
   panelItems.push(mk("/developers", t.devaccess.developers.nav, BookOpen, under("/developers")));
-  if (pma.info?.visible) {
+  if (pma.info?.visible && features.databases) {
     panelItems.push(mk("/databases", t.phpmyadmin.nav, Database, under("/databases")));
   }
   // Pakketten/facturatie: alleen tonen als ze aanstaan (of de gebruiker al abonnementen/facturen heeft).
@@ -81,7 +83,7 @@ export function useNav(isAdmin: boolean) {
         mk("/admin/import", t.hostops.imp.nav, Import, under("/admin/import")),
         ...(b?.plansEnabled ? [mk("/admin/plans", t.billing.nav.adminPlans, Package, under("/admin/plans"))] : []),
         ...(b?.plansEnabled || b?.billingEnabled ? [mk("/admin/billing", t.billing.nav.adminBilling, Receipt, under("/admin/billing"))] : []),
-        mk("/admin/mail", mn.mail, Mail, under("/admin/mail"), mailChildren),
+        ...(features.mail ? [mk("/admin/mail", mn.mail, Mail, under("/admin/mail"), mailChildren)] : []),
         mk("/admin/activity", n.activity, Activity, under("/admin/activity")),
         { ...mk("/admin/settings", n.settings, Settings, under("/admin/settings"), settingsChildren), dot: dot(!!upd?.panelUpdates) },
       ],
