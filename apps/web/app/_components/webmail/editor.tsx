@@ -74,7 +74,7 @@ export function Toolbar({ editor, onPickImage, className }: { editor: Editor | n
   const t = useT().webmail.compose;
   const [linkOpen, setLinkOpen] = useState(false);
   const [url, setUrl] = useState("");
-  const st = useEditorState({
+  const live = useEditorState({
     editor,
     selector: ({ editor: e }) =>
       e
@@ -93,6 +93,7 @@ export function Toolbar({ editor, onPickImage, className }: { editor: Editor | n
           }
         : null,
   });
+  const st = live ?? (editor ? { bold: false, italic: false, underline: false, strike: false, bullet: false, ordered: false, quote: false, code: false, link: false, canUndo: false, canRedo: false } : null);
   useEffect(() => {
     if (linkOpen && editor) setUrl((editor.getAttributes("link").href as string | undefined) ?? "");
   }, [linkOpen, editor]);

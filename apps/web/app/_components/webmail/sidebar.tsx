@@ -57,7 +57,7 @@ export function Sidebar({ onCompose, rail = false, onNavigate }: { onCompose: ()
           {!rail && <span className="min-w-0 flex-1 truncate">{name}</span>}
           {count > 0 &&
             (rail ? (
-              <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-bold leading-none text-primary-foreground tabular-nums">{count > 99 ? "99+" : count}</span>
+              <span data-testid="webmail-folder-count" className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-bold leading-none text-primary-foreground tabular-nums">{count > 99 ? "99+" : count}</span>
             ) : (
               <span
                 className={cn("ml-auto shrink-0 text-xs tabular-nums", f.role === "drafts" ? "text-muted-foreground" : "rounded-full bg-primary/15 px-2 py-0.5 font-semibold text-primary")}

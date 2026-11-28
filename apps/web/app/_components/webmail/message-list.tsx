@@ -9,6 +9,8 @@ import { MoveMenu } from "./move-menu";
 import { useMail, useFolderLabel, type Row } from "./store";
 import { folderIcon } from "./sidebar";
 import { SearchBox } from "./search";
+import { useComposer } from "./composer-context";
+import { wm } from "./trpc";
 
 /** Toolbar + lijst + oneindig scrollen. */
 export function MessageList({ onOpenNav, ownAddresses }: { onOpenNav: () => void; ownAddresses: Set<string> }) {
@@ -36,14 +38,14 @@ export function MessageList({ onOpenNav, ownAddresses }: { onOpenNav: () => void
 
   // Nieuwe map: bovenaan beginnen.
   useEffect(() => {
-    scroller.current?.scrollTo({ top: 0 });
+    scroller.current?.scrollTo?.({ top: 0 });
   }, [m.folder, search]);
 
   // Focus (j/k) zichtbaar houden.
   useEffect(() => {
     if (!m.focusKey) return;
-    const el = scroller.current?.querySelector<HTMLElement>(`[data-key="${CSS.escape(m.focusKey)}"]`);
-    el?.scrollIntoView({ block: "nearest" });
+    const el = scroller.current?.querySelector<HTMLElement>(`[data-key="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(m.focusKey) : m.focusKey}"]`);
+    el?.scrollIntoView?.({ block: "nearest" });
   }, [m.focusKey]);
 
   const title = search ? t.search.results(rows.length, !!listQuery.hasNextPage) : label(folderInfo, m.folder);
@@ -177,11 +179,18 @@ const ListRow = memo(function ListRow({ row, ownAddresses }: { row: Row; ownAddr
   const compact = settings?.density === "compact";
   const isNew = row.messages.some((x) => arrived.has(x.uid));
   const hasDraft = row.messages.some((x) => x.draft);
+  const composer = useComposer();
+  const utils = wm.useUtils();
 
   const onClick = (e: MouseEvent) => {
     if (e.shiftKey || e.metaKey || e.ctrlKey) {
       e.preventDefault();
       toggleSelect(row.key, e.shiftKey);
+      return;
+    }
+    // Concepten openen meteen in het opstelvenster.
+    if (role === "drafts" && row.latest.draft) {
+      void utils.messages.get.fetch({ folder: row.latest.folder, uid: row.latest.uid, markSeen: false }).then((msg) => composer.openDraft(msg));
       return;
     }
     open(row.key);

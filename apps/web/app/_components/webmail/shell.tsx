@@ -1,6 +1,12 @@
 "use client";
 import {
+  Archive,
   CircleHelp,
+  Forward,
+  Mail,
+  Reply,
+  Star,
+  Trash2,
   Command as CommandIcon,
   FilePen,
   Inbox,
@@ -248,11 +254,24 @@ function ShellInner() {
       { id: "shortcuts", label: p.shortcuts, group: p.groupActions, icon: Keyboard, hint: "?", run: () => setHelp(true) },
       { id: "logout", label: p.logout, group: p.groupActions, icon: LogOut, run: () => logout.mutate() },
     ];
+    const cur = target();
+    if (cur.length) {
+      const one_ = cur[0]!;
+      list.unshift(
+        { id: "reply", label: w.actions.reply, group: p.groupActions, icon: Reply, hint: "R", run: () => void composer.openReply("reply", one_.latest) },
+        { id: "forward", label: w.actions.forward, group: p.groupActions, icon: Forward, hint: "F", run: () => void composer.openReply("forward", one_.latest) },
+        ...(m.role !== "archive" ? [{ id: "archive", label: w.actions.archive, group: p.groupActions, icon: Archive, hint: "E", run: () => m.act.archive(cur) }] : []),
+        { id: "delete", label: w.actions.delete, group: p.groupActions, icon: Trash2, hint: "#", run: () => m.act.trash(cur) },
+        { id: "star", label: cur.some((r) => !r.flagged) ? w.actions.star : w.actions.unstar, group: p.groupActions, icon: Star, hint: "S", run: () => m.act.setFlagged(cur, cur.some((r) => !r.flagged)) },
+        { id: "unread", label: w.actions.markUnread, group: p.groupActions, icon: Mail, hint: "U", run: () => m.act.setSeen(cur, false) },
+      );
+    }
     for (const f of m.folders) {
       list.push({ id: `folder:${f.name}`, label: label(f), group: p.groupFolders, icon: folderIcon(f), keywords: f.name, run: () => m.setFolder(f.name) });
     }
     return list;
-  }, [w, composer, m, theme, label, logout]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [w, composer, m, theme, label, logout, palette]);
 
   // ---------- kolombreedte ----------
   const startResize = (e: React.PointerEvent) => {

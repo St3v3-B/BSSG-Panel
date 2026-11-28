@@ -90,7 +90,7 @@ function ThreadView({ row, ownAddresses, onPrev, onNext }: { row: Row; ownAddres
   }, []);
 
   useEffect(() => {
-    scroller.current?.scrollTo({ top: 0 });
+    scroller.current?.scrollTo?.({ top: 0 });
   }, [row.key]);
 
   const subject = msgs[0]!.subject || t.list.noSubject;
