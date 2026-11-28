@@ -1083,6 +1083,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/panel-env": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Toegestane sleutels uit panel.env (alleen lokale node)
+         * @description Alleen op de lokale node (`PANEL_REPO_DIR` gezet); elders 404 `not_local`. Geeft alleen de sleutels uit de
+         *     allowlist (MAIL_HOSTNAME, MAIL_PUBLIC_IPV4, MAIL_PUBLIC_IPV6, ACME_EMAIL), nooit geheimen.
+         */
+        get: operations["getPanelEnv"];
+        /**
+         * Sleutels van panel.env wijzigen en toepassen (installatiewizard, Admin > Instellingen); alleen lokale node
+         * @description Allowlist: `MAIL_HOSTNAME` (hostnaam in kleine letters, niet gelijk aan PANEL_DOMAIN/NODE_DOMAIN; leeg = uit),
+         *     `MAIL_PUBLIC_IPV4`, `MAIL_PUBLIC_IPV6` (leeg = automatisch), `ACME_EMAIL` (verplicht e-mailadres). Elke andere
+         *     sleutel of een ongeldige waarde → 400 `bad_request` (er wordt dan niets geschreven). Het bestand wordt atomisch
+         *     herschreven (rechten 600, commentaar en volgorde blijven; een ontbrekende sleutel komt achteraan).
+         *     Veranderde er iets, dan start de daemon `deploy/panel-env-apply.sh <sleutels>` gedetacheerd (systemd-run
+         *     `panel-env-apply-<ts>`): `docker compose up -d --no-deps` van het panel (herstart over ~2 s), Caddy (bij
+         *     MAIL_HOSTNAME/ACME_EMAIL) en de mailstack als die aan staat. De mailmodule van de daemon leest MAIL_* live uit het bestand.
+         */
+        put: operations["putPanelEnv"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/db/status": {
         parameters: {
             query?: never;
@@ -4659,6 +4690,71 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getPanelEnv: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Waarden */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        values: {
+                            [key: string]: string;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    putPanelEnv: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description sleutel → nieuwe waarde (leeg = leegmaken) */
+                    values: {
+                        [key: string]: string;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Geschreven */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        changed: string[];
+                        values: {
+                            [key: string]: string;
+                        };
+                        /** @description het apply-script is gestart */
+                        applying: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     getDbStatus: {

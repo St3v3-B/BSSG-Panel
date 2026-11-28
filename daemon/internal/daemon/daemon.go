@@ -32,6 +32,7 @@ import (
 	"panel/daemon/internal/panel"
 	"panel/daemon/internal/selfupdate"
 	"panel/daemon/internal/server"
+	"panel/daemon/internal/setupenv"
 	"panel/daemon/internal/sftpd"
 	"panel/daemon/internal/tlscert"
 	"panel/daemon/internal/upgrade"
@@ -213,6 +214,13 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 	d.api.SetNPM(d.npm)
 	if cfg.PanelRepoDir != "" {
 		d.api.SetUpgrade(&upgrade.Service{RepoDir: cfg.PanelRepoDir, UpgradeDir: filepath.Join(cfg.DataDir, "upgrade")})
+		// panel.env vanuit het panel (wizard / Admin > Instellingen). De mailmodule leest MAIL_* zelf live uit het
+		// bestand; de rest van de daemonconfig zet het apply-script zo nodig door met een herstart.
+		d.api.SetPanelEnv(&setupenv.Service{EnvFile: cfg.Mail.EnvFile, RepoDir: cfg.PanelRepoDir, OnChange: func(ch map[string]string) {
+			for k, v := range ch {
+				deps.Log.Info("panel.env changed by the panel", "key", k, "value", v)
+			}
+		}})
 	}
 	if dk, ok := deps.Engine.(*engine.Docker); ok && cfg.PanelRepoDir != "" {
 		// Mail alleen op de lokale node (die heeft de panel-checkout en de compose-stack).
