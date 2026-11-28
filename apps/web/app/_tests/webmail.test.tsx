@@ -195,6 +195,9 @@ describe("Webmail", () => {
     await waitFor(() => expect(rows().length).toBeGreaterThan(5));
     fireEvent.click(screen.getAllByTestId("webmail-compose")[0]!);
     const win = await screen.findByTestId("webmail-composer");
+    // De handtekening staat als eigen, bewerkbaar veld in het venster (gevuld met die van de afzender).
+    await waitFor(() => expect(within(win).getByTestId("webmail-signature-editor").textContent).toContain("Sanne Visser"));
+    expect(within(win).getByTestId("webmail-signature-editor").getAttribute("contenteditable")).toBe("true");
     const to = within(win).getByTestId("webmail-to-input");
     fireEvent.change(to, { target: { value: "anna@studio-noord.example," } });
     expect(within(win).getAllByTestId("webmail-chip")).toHaveLength(1);

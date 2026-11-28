@@ -50,6 +50,10 @@ export interface ComposeState {
   html: string;
   /** Citaat of doorgestuurd bericht, onder de handtekening. */
   quoteHtml: string;
+  /** Handtekening zoals in dit venster bewerkt ("" = geen); alleen geldig als signatureEdited. */
+  signatureHtml?: string;
+  /** De gebruiker heeft de handtekening in dit venster aangepast: niet meer meewisselen met de afzender. */
+  signatureEdited?: boolean;
   uploads: UploadItem[];
   forwards: ForwardItem[];
   inReplyTo: string | null;
@@ -226,7 +230,7 @@ export function ComposerProvider({ children, folder }: { children: ReactNode; fo
 
   const reallySend = useCallback(
     async (s: ComposeState) => {
-      const sig = signatureFor(s.from);
+      const sig = s.signatureEdited ? s.signatureHtml || null : signatureFor(s.from);
       const html = finalHtml(s, sig);
       try {
         await sendM.mutateAsync({

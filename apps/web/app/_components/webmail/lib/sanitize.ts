@@ -213,7 +213,7 @@ export function sanitizeMail(html: string, opts: SanitizeOptions): SanitizeResul
     const clean = DOMPurify.sanitize(html, PURIFY_CONFIG) as unknown as string;
     const { blocked, deceptive, styled } = state;
     const dark = !!opts.dark && !styled;
-    const srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${cspFor(opts.origin)}"><meta name="referrer" content="no-referrer"><base target="_blank"><style>${BASE_CSS(dark)}</style></head><body>${clean}</body></html>`;
+    const srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${cspFor(opts.origin)}"><meta name="referrer" content="no-referrer"><meta name="color-scheme" content="${dark ? "dark" : "light"}"><base target="_blank"><style>:root{color-scheme:${dark ? "dark" : "light"}}${BASE_CSS(dark)}</style></head><body>${clean}</body></html>`;
     return { srcdoc, blocked, deceptive, styled };
   } finally {
     state = null;

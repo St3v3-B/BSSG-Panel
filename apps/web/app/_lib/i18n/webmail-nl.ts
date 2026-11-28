@@ -253,6 +253,7 @@ export const webmailNl: typeof webmailEn = {
     toLabel: "Aan",
     windows: "Berichten in bewerking",
     signature: "Handtekening",
+    signaturePlaceholder: "Handtekening toevoegen",
   },
   palette: {
     placeholder: "Typ een opdracht of zoek…",

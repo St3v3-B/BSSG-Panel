@@ -251,6 +251,7 @@ export const webmailEn = {
     toLabel: "To",
     windows: "Drafts being written",
     signature: "Signature",
+    signaturePlaceholder: "Add a signature",
   },
   palette: {
     placeholder: "Type a command or search…",

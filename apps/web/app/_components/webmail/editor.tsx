@@ -21,7 +21,7 @@ function readAsDataUrl(f: File): Promise<string> {
   });
 }
 
-export function useMailEditor({ initial, placeholder, onChange, onFiles, autofocus }: { initial: string; placeholder: string; onChange: (html: string) => void; onFiles: (files: File[]) => void; autofocus?: boolean }) {
+export function useMailEditor({ initial, placeholder, onChange, onFiles, autofocus, testId = "webmail-editor", contentClass = "text-[14px] leading-relaxed" }: { initial: string; placeholder: string; onChange: (html: string) => void; onFiles: (files: File[]) => void; autofocus?: boolean; testId?: string; contentClass?: string }) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onFilesRef = useRef(onFiles);
@@ -43,7 +43,7 @@ export function useMailEditor({ initial, placeholder, onChange, onFiles, autofoc
     ],
     content: initial,
     editorProps: {
-      attributes: { class: "wm-editor-content text-[14px] leading-relaxed", "aria-label": placeholder, "aria-multiline": "true", role: "textbox", "data-testid": "webmail-editor" },
+      attributes: { class: `wm-editor-content ${contentClass}`, "aria-label": placeholder, "aria-multiline": "true", role: "textbox", "data-testid": testId },
       transformPastedHTML: cleanPastedHtml,
       handlePaste: (_view, event) => {
         const files = [...(event.clipboardData?.files ?? [])];

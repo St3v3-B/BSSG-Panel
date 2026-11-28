@@ -113,6 +113,23 @@ function ComposeWindow({ state: s }: { state: ComposeState }) {
     autofocus: s.kind === "reply" || s.kind === "replyAll" || (s.kind === "forward" ? false : s.to.length > 0),
   });
 
+  // Handtekening: eigen bewerkbaar veld, gevuld met die van de afzender. Wisselt mee met de afzender (en met
+  // later geladen instellingen) zolang de gebruiker hem in dit venster niet heeft aangepast.
+  const defaultSig = c.signatureFor(s.from) ?? "";
+  const sigEditor = useMailEditor({
+    initial: s.signatureEdited ? (s.signatureHtml ?? "") : defaultSig,
+    placeholder: w.signaturePlaceholder,
+    onChange: (html) => set({ signatureHtml: html, signatureEdited: true }),
+    onFiles: addFiles,
+    testId: "webmail-signature-editor",
+    contentClass: "text-[13px] leading-relaxed text-muted-foreground",
+  });
+  useEffect(() => {
+    const ed = sigEditor.editor;
+    if (!ed || latest.current.signatureEdited) return;
+    if (ed.getHTML() !== defaultSig && !(ed.isEmpty && !defaultSig)) ed.commands.setContent(defaultSig, { emitUpdate: false });
+  }, [defaultSig, sigEditor.editor]);
+
   // Concept automatisch opslaan (2,5 s na de laatste wijziging).
   const doSave = useCallback(async () => {
     const cur = latest.current;
@@ -180,7 +197,6 @@ function ComposeWindow({ state: s }: { state: ComposeState }) {
 
   const title = s.subject.trim() || w.newMessage;
   const fromOptions = c.identities;
-  const sig = c.signatureFor(s.from);
   const quote = s.quoteHtml ? sanitizeMail(s.quoteHtml, { allowRemote: false, origin: typeof window !== "undefined" ? window.location.origin : "", dark, proxy: () => "", cid: () => null }) : null;
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -324,12 +340,10 @@ function ComposeWindow({ state: s }: { state: ComposeState }) {
       {/* tekst */}
       <div className="wm-scroll min-h-0 flex-1 overflow-y-auto px-4 py-3" onClick={(e) => e.target === e.currentTarget && editor?.commands.focus("end")}>
         <EditorArea editor={editor} />
-        {sig && (
-          <div className="mt-3 border-t border-dashed border-border pt-2 text-[13px] text-muted-foreground" aria-label={w.signature} data-testid="webmail-signature-preview">
-            <span className="mb-1 block select-none text-[11px] uppercase tracking-wider opacity-70">{w.signature}</span>
-            <div className="[&_a]:text-primary" dangerouslySetInnerHTML={{ __html: sanitizeMail(sig, { allowRemote: false, origin: "", proxy: () => "", cid: () => null }).srcdoc.replace(/^[\s\S]*<body>|<\/body>[\s\S]*$/g, "") }} />
-          </div>
-        )}
+        <div className="mt-3 border-t border-dashed border-border pt-2" aria-label={w.signature} data-testid="webmail-signature">
+          <span className="mb-1 block select-none text-[11px] uppercase tracking-wider text-muted-foreground opacity-70">{w.signature}</span>
+          <EditorArea editor={sigEditor.editor} />
+        </div>
         {quote && (
           <div className="mt-3">
             <button type="button" onClick={() => setShowQuote((v) => !v)} aria-expanded={showQuote} aria-label={t.webmail.reader.showTrimmed} title={t.webmail.reader.showTrimmed} className="grid h-5 w-9 place-items-center rounded-full bg-muted text-muted-foreground hover:bg-accent hover:text-foreground">
