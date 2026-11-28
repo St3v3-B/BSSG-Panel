@@ -259,6 +259,14 @@ export const WebmailUpload = z.object({
 });
 export type WebmailUpload = z.infer<typeof WebmailUpload>;
 
+/**
+ * JSON-antwoord van de upload-route: `{uploads: [...]}` (expiresAt als ISO-tekst; `WebmailUploadResponse.parse`
+ * maakt er weer een Date van). Fouten: 401 UNAUTHORIZED, 413 `{error:"ATTACHMENTS_TOO_LARGE"}` (samen > 25 MB per
+ * sessie), 415 MULTIPART_REQUIRED, 400 NO_FILE / INVALID_MULTIPART, 403 bij een andere Origin.
+ */
+export const WebmailUploadResponse = z.object({ uploads: z.array(WebmailUpload.extend({ expiresAt: z.coerce.date() })) });
+export type WebmailUploadResponse = z.infer<typeof WebmailUploadResponse>;
+
 export const WebmailVacation = z
   .object({
     enabled: z.boolean(),
