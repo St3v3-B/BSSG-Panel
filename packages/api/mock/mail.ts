@@ -2,6 +2,8 @@
  * Mock voor mail.*: drie domeinen (ok / in afwachting / fout), ~15 mailboxen, aliassen met catch-all,
  * een systeemcheck met een paar rode checks, een wachtrij met vier berichten en de containerstatus.
  * In de mock slaagt `checks.run` altijd voor PTR/FCrDNS (de "provider heeft het opgelost").
+ * Ook myMail.*: gebruiker 2 (MOCK_ROLE=user) heeft een mailquota met een geverifieerd en een ongeverifieerd domein;
+ * `verify` slaagt in de mock bij de tweede poging.
  */
 import { TRPCError } from "@trpc/server";
 import type * as s from "../schemas";
@@ -70,6 +72,10 @@ interface MockDomain {
   dnsCheckedAt: Date | null;
   active: boolean;
   createdAt: Date;
+  ownerUserId: number | null;
+  verifiedAt: Date | null;
+  verifyToken: string | null;
+  verifyTries: number;
   dkim: s.MailDkim | null;
   /** Welke records in de mock "kloppen". */
   okRecords: Set<string>;
@@ -79,14 +85,17 @@ interface MockMailbox extends Omit<s.MailMailbox, "usedBytes"> {
   usedBytes: number | null;
 }
 
-export function createMailMock(d: { id: () => number }): Implementation["mail"] {
+export function createMailMock(d: { id: () => number; userName: (id: number) => string | null }): { mail: Implementation["mail"]; myMail: Implementation["myMail"] } {
   let enabled = true;
   let report: s.MailCheckReport | null = { ...sampleReport(false), checkedAt: ago(25 * 60_000) };
   const domains: MockDomain[] = [
-    { id: 1, domain: "panel.test", description: "Main domain", maxMailboxes: 0, maxQuotaMb: 0, dnsStatus: "ok", dnsCheckedAt: ago(40 * 60_000), active: true, createdAt: ago(120 * D), dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: ago(120 * D), rotatedAt: null }, okRecords: new Set(["a", "aaaa", "mx", "spf", "dkim", "dmarc"]) },
-    { id: 2, domain: "shop.panel.test", description: "Webshop", maxMailboxes: 10, maxQuotaMb: 20_480, dnsStatus: "pending", dnsCheckedAt: ago(2 * H), active: true, createdAt: ago(3 * D), dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: ago(3 * D), rotatedAt: null }, okRecords: new Set(["a", "aaaa", "mx"]) },
-    { id: 3, domain: "node1.test", description: null, maxMailboxes: 5, maxQuotaMb: 5_120, dnsStatus: "error", dnsCheckedAt: ago(5 * H), active: false, createdAt: ago(30 * D), dkim: { selector: "dkim20260901", publicKey: PUBKEY, createdAt: ago(30 * D), rotatedAt: ago(10 * D) }, okRecords: new Set(["a", "mx", "dkim"]) },
+    { id: 1, domain: "panel.test", description: "Main domain", maxMailboxes: 0, maxQuotaMb: 0, dnsStatus: "ok", dnsCheckedAt: ago(40 * 60_000), active: true, createdAt: ago(120 * D), ownerUserId: null, verifiedAt: ago(120 * D), verifyToken: null, verifyTries: 0, dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: ago(120 * D), rotatedAt: null }, okRecords: new Set(["a", "aaaa", "mx", "spf", "dkim", "dmarc"]) },
+    { id: 2, domain: "shop.panel.test", description: "Webshop", maxMailboxes: 10, maxQuotaMb: 20_480, dnsStatus: "pending", dnsCheckedAt: ago(2 * H), active: true, createdAt: ago(3 * D), ownerUserId: null, verifiedAt: ago(3 * D), verifyToken: null, verifyTries: 0, dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: ago(3 * D), rotatedAt: null }, okRecords: new Set(["a", "aaaa", "mx"]) },
+    { id: 3, domain: "node1.test", description: null, maxMailboxes: 5, maxQuotaMb: 5_120, dnsStatus: "error", dnsCheckedAt: ago(5 * H), active: false, createdAt: ago(30 * D), ownerUserId: null, verifiedAt: ago(30 * D), verifyToken: null, verifyTries: 0, dkim: { selector: "dkim20260901", publicKey: PUBKEY, createdAt: ago(30 * D), rotatedAt: ago(10 * D) }, okRecords: new Set(["a", "mx", "dkim"]) },
+    { id: 4, domain: "blokgenoot.test", description: "Eigen domein", maxMailboxes: 0, maxQuotaMb: 0, dnsStatus: "ok", dnsCheckedAt: ago(20 * 60_000), active: true, createdAt: ago(14 * D), ownerUserId: 2, verifiedAt: ago(14 * D), verifyToken: "q2x8VtYc1wEo6mRbN0pLz3Ua", verifyTries: 0, dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: ago(14 * D), rotatedAt: null }, okRecords: new Set(["a", "aaaa", "mx", "spf", "dkim", "dmarc"]) },
+    { id: 5, domain: "bakkerij.test", description: "Voor de bakkerij", maxMailboxes: 0, maxQuotaMb: 0, dnsStatus: "pending", dnsCheckedAt: null, active: true, createdAt: ago(2 * H), ownerUserId: 2, verifiedAt: null, verifyToken: "Hk4sP0dWq9ZrT2mYc7LxBn5e", verifyTries: 0, dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: ago(2 * H), rotatedAt: null }, okRecords: new Set() },
   ];
+  const quotas = new Map<number, s.MailQuotaLimits & { enabled: boolean }>([[2, { enabled: true, maxDomains: 3, maxMailboxes: 10, maxAliases: 20, maxStorageMb: 10_240 }]]);
   const mb = (id: number, domainId: number, localPart: string, name: string, quotaMb: number, usedPct: number | null, lastLogin: Date | null, active = true, created = 60 * D): MockMailbox => {
     const dom = domains.find((x) => x.id === domainId)!;
     return { id, domainId, localPart, address: `${localPart}@${dom.domain}`, name, quotaMb, usedBytes: usedPct === null ? null : Math.round(quotaMb * 1024 * 1024 * usedPct), lastLogin, active, createdAt: ago(created) };
@@ -107,6 +116,8 @@ export function createMailMock(d: { id: () => number }): Implementation["mail"] 
     mb(13, 3, "admin", "Node admin", 1_024, 0.02, ago(9 * D), true, 30 * D),
     mb(14, 3, "alerts", "Alerts", 2_048, 0.48, ago(30 * D), true, 30 * D),
     mb(15, 3, "test.user", "Test user", 512, 0, null, false, 20 * D),
+    mb(16, 4, "jij", "Blokgenoot", 4_096, 0.36, ago(25 * 60_000), true, 14 * D),
+    mb(17, 4, "familie", "Familie", 2_048, 0.08, ago(3 * D), true, 10 * D),
   ];
   const al = (id: number, domainId: number, local: string | null, goto: string[], active = true): s.MailAlias => {
     const dom = domains.find((x) => x.id === domainId)!;
@@ -124,6 +135,9 @@ export function createMailMock(d: { id: () => number }): Implementation["mail"] 
     al(9, 3, "postmaster", ["admin@node1.test"]),
     al(10, 3, "abuse", ["admin@node1.test"]),
     al(11, 3, null, ["alerts@node1.test"], false),
+    al(12, 4, "postmaster", ["jij@blokgenoot.test"]),
+    al(13, 4, "abuse", ["jij@blokgenoot.test"]),
+    al(14, 4, "hallo", ["jij@blokgenoot.test", "familie@blokgenoot.test"]),
   ];
   let queue: s.MailQueueItem[] = [
     { queueId: "4F2A31C0B1", sender: "orders@shop.panel.test", recipients: ["klant@example.com"], size: 18_240, arrivalTime: ago(35 * 60_000), reason: "connect to mx.example.com[192.0.2.25]:25: Connection timed out" },
@@ -132,7 +146,8 @@ export function createMailMock(d: { id: () => number }): Implementation["mail"] 
     { queueId: "A0B1C2D3E4", sender: "sanne@panel.test", recipients: ["friend@example.com"], size: 1_204_880, arrivalTime: ago(30_000), reason: null },
   ];
 
-  const domain = (id: number) => domains.find((x) => x.id === id) ?? notFound("MAIL_DOMAIN_NOT_FOUND");
+  /** `owner` = klant (alleen eigen domeinen), null = admin. */
+  const domain = (id: number, owner: number | null = null) => domains.find((x) => x.id === id && (owner === null || x.ownerUserId === owner)) ?? notFound("MAIL_DOMAIN_NOT_FOUND");
   const toDomain = (x: MockDomain): s.MailDomain => ({
     id: x.id,
     domain: x.domain,
@@ -142,7 +157,9 @@ export function createMailMock(d: { id: () => number }): Implementation["mail"] 
     dnsStatus: x.dnsStatus,
     dnsCheckedAt: x.dnsCheckedAt,
     active: x.active,
-    ownerUserId: null,
+    ownerUserId: x.ownerUserId,
+    owner: x.ownerUserId === null ? null : { id: x.ownerUserId, name: d.userName(x.ownerUserId) ?? `#${x.ownerUserId}` },
+    verifiedAt: x.verifiedAt,
     createdAt: x.createdAt,
     mailboxCount: mailboxes.filter((m) => m.domainId === x.id).length,
     aliasCount: aliases.filter((a) => a.domainId === x.id).length,
@@ -164,7 +181,11 @@ export function createMailMock(d: { id: () => number }): Implementation["mail"] 
       { id: "dmarc", type: "TXT", name: `_dmarc.${x.domain}`, value: `v=DMARC1; p=none; rua=mailto:dmarc@${x.domain}`, priority: null, required: true, where: "dns", ...st("dmarc", true, [`v=DMARC1; p=none; rua=mailto:dmarc@${x.domain}`], []) },
       { id: "ptr", type: "PTR", name: IPV4, value: MAIL_HOSTNAME, priority: null, required: false, where: "hosting", status: ptrOk ? "ok" : "wrong", actual: [ptrOk ? MAIL_HOSTNAME : "static.10.113.0.203.example.net"] },
     ];
-    return { domainId: x.id, domain: x.domain, mailHostname: MAIL_HOSTNAME, dnsStatus: x.dnsStatus, checkedAt: x.dnsCheckedAt, records: recs, cloudflare: x.id === 1 ? { providerId: 1, zone: "panel.test" } : null };
+    const verification: s.MailVerification | null =
+      x.verifiedAt || !x.verifyToken
+        ? null
+        : { name: `_bssg-verify.${x.domain}`, value: `bssg-verify=${x.verifyToken}`, status: x.verifyTries === 0 ? "unchecked" : "missing", actual: [], checkedAt: x.verifyTries === 0 ? null : new Date() };
+    return { domainId: x.id, domain: x.domain, mailHostname: MAIL_HOSTNAME, dnsStatus: x.dnsStatus, checkedAt: x.dnsCheckedAt, records: recs, cloudflare: x.id === 1 ? { providerId: 1, zone: "panel.test" } : null, verification };
   };
 
   const dnsStatusOf = (x: MockDomain): s.MailDnsStatus => (["mx", "spf", "dkim", "dmarc"].every((r) => x.okRecords.has(r)) ? "ok" : x.okRecords.has("mx") ? "pending" : "error");
@@ -175,8 +196,197 @@ export function createMailMock(d: { id: () => number }): Implementation["mail"] 
     if (used + extraMb > dom.maxQuotaMb) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "MAIL_DOMAIN_QUOTA" });
   };
   const addressTaken = (address: string) => mailboxes.some((m) => m.address === address) || aliases.some((a) => a.address === address);
+  const fail = (code: TRPCError["code"], message: string): never => {
+    throw new TRPCError({ code, message });
+  };
 
-  return {
+  // ---------- mailquota ----------
+  const ownerUsage = (uid: number) => {
+    const own = domains.filter((x) => x.ownerUserId === uid).map((x) => x.id);
+    const boxes = mailboxes.filter((m) => own.includes(m.domainId));
+    return {
+      domains: own.length,
+      mailboxes: boxes.length,
+      aliases: aliases.filter((a) => own.includes(a.domainId) && !/^(postmaster|abuse)@/.test(a.address)).length,
+      storageAllocatedMb: boxes.reduce((n, m) => n + m.quotaMb, 0),
+      storageUsedBytes: boxes.reduce((n, m) => n + (m.usedBytes ?? 0), 0),
+    };
+  };
+  const overview = (uid: number): s.MailQuotaOverview => {
+    const o = quotas.get(uid) ?? null;
+    const limits = o?.enabled ? { maxDomains: o.maxDomains, maxMailboxes: o.maxMailboxes, maxAliases: o.maxAliases, maxStorageMb: o.maxStorageMb } : null;
+    return { enabled: !!limits, source: o ? "override" : "none", limits, override: o ? { ...o } : null, plan: null, usage: ownerUsage(uid), mailHostname: MAIL_HOSTNAME };
+  };
+  const room = (uid: number | null, g: { domains?: number; mailboxes?: number; aliases?: number; storageMb?: number }) => {
+    if (uid === null) return;
+    const l = overview(uid).limits;
+    const u = ownerUsage(uid);
+    if (g.domains && u.domains + g.domains > (l?.maxDomains ?? 0)) fail("PRECONDITION_FAILED", "MAIL_QUOTA_DOMAINS");
+    if (g.mailboxes && u.mailboxes + g.mailboxes > (l?.maxMailboxes ?? 0)) fail("PRECONDITION_FAILED", "MAIL_QUOTA_MAILBOXES");
+    if (g.aliases && u.aliases + g.aliases > (l?.maxAliases ?? 0)) fail("PRECONDITION_FAILED", "MAIL_QUOTA_ALIASES");
+    if (g.storageMb && g.storageMb > 0 && u.storageAllocatedMb + g.storageMb > (l?.maxStorageMb ?? 0)) fail("PRECONDITION_FAILED", "MAIL_QUOTA_STORAGE");
+  };
+  const ownerOf = (domainId: number) => domains.find((x) => x.id === domainId)?.ownerUserId ?? null;
+
+  // ---------- gedeeld (admin: owner = null, klant: owner = eigen id) ----------
+  const shared = (owner: (ctx: { session: { userId: number } | null }) => number | null) => {
+    const box = (id: number, o: number | null) => {
+      const m = mailboxes.find((x) => x.id === id) ?? notFound("MAIL_MAILBOX_NOT_FOUND");
+      domain(m.domainId, o);
+      return m;
+    };
+    const alias = (id: number, o: number | null) => {
+      const a = aliases.find((x) => x.id === id) ?? notFound("MAIL_ALIAS_NOT_FOUND");
+      domain(a.domainId, o);
+      return a;
+    };
+    const unverified = (x: MockDomain) => {
+      if (!x.verifiedAt) fail("PRECONDITION_FAILED", "MAIL_DOMAIN_UNVERIFIED");
+    };
+    return {
+      domains: {
+        list: ({ ctx }) => domains.filter((x) => owner(ctx) === null || x.ownerUserId === owner(ctx)).map(toDomain),
+        get: ({ input, ctx }) => detail(domain(input.id, owner(ctx))),
+        delete: ({ input, ctx }) => {
+          const x = domain(input.id, owner(ctx));
+          domains.splice(domains.indexOf(x), 1);
+          for (let i = mailboxes.length - 1; i >= 0; i--) if (mailboxes[i]!.domainId === x.id) mailboxes.splice(i, 1);
+          for (let i = aliases.length - 1; i >= 0; i--) if (aliases[i]!.domainId === x.id) aliases.splice(i, 1);
+          return ok;
+        },
+        dnsRecords: ({ input, ctx }) => {
+          const r = records(domain(input.id, owner(ctx)));
+          return owner(ctx) === null ? r : { ...r, cloudflare: null };
+        },
+        checkDns: async ({ input, ctx }) => {
+          const x = domain(input.id, owner(ctx));
+          if (owner(ctx) !== null) unverified(x);
+          await new Promise((r) => setTimeout(r, 600));
+          // In de mock komt er bij elke controle een record bij, tot alles klopt.
+          const next = ["a", "aaaa", "mx", "spf", "dkim", "dmarc"].find((r) => !x.okRecords.has(r));
+          if (next) x.okRecords.add(next);
+          x.dnsCheckedAt = new Date();
+          x.dnsStatus = dnsStatusOf(x);
+          const r = records(x);
+          return owner(ctx) === null ? r : { ...r, cloudflare: null };
+        },
+      } satisfies Pick<Implementation["mail"]["domains"], "list" | "get" | "delete" | "dnsRecords" | "checkDns">,
+      mailboxes: {
+        list: ({ input, ctx }) => {
+          domain(input.domainId, owner(ctx));
+          const q = input.search?.toLowerCase();
+          return mailboxes.filter((m) => m.domainId === input.domainId && (!q || m.address.includes(q) || m.name.toLowerCase().includes(q))).map((m) => ({ ...m }));
+        },
+        create: ({ input, ctx }) => {
+          const dom = domain(input.domainId, owner(ctx));
+          unverified(dom);
+          const address = `${input.localPart}@${dom.domain}`;
+          if (addressTaken(address)) fail("CONFLICT", "MAIL_ADDRESS_EXISTS");
+          room(dom.ownerUserId, { mailboxes: 1, storageMb: input.quotaMb });
+          if (dom.maxMailboxes > 0 && mailboxes.filter((m) => m.domainId === dom.id).length >= dom.maxMailboxes) fail("PRECONDITION_FAILED", "MAIL_MAILBOX_LIMIT");
+          checkQuota(dom, input.quotaMb);
+          const m: MockMailbox = { id: d.id(), domainId: dom.id, localPart: input.localPart, address, name: input.name, quotaMb: input.quotaMb, usedBytes: null, lastLogin: null, active: input.active, createdAt: new Date() };
+          mailboxes.push(m);
+          for (const lp of ["postmaster", "abuse"]) {
+            const a = `${lp}@${dom.domain}`;
+            if (lp !== input.localPart && !addressTaken(a)) aliases.push({ id: d.id(), domainId: dom.id, address: a, catchAll: false, goto: [address], active: true, createdAt: new Date() });
+          }
+          return { ...m };
+        },
+        update: ({ input, ctx }) => {
+          const m = box(input.id, owner(ctx));
+          if (input.quotaMb !== undefined) {
+            if (input.quotaMb > m.quotaMb) room(ownerOf(m.domainId), { storageMb: input.quotaMb - m.quotaMb });
+            checkQuota(domain(m.domainId), input.quotaMb, m.id);
+          }
+          if (input.name !== undefined) m.name = input.name;
+          if (input.quotaMb !== undefined) m.quotaMb = input.quotaMb;
+          if (input.active !== undefined) m.active = input.active;
+          return { ...m };
+        },
+        setPassword: ({ input, ctx }) => {
+          box(input.id, owner(ctx));
+          return ok;
+        },
+        delete: ({ input, ctx }) => {
+          const m = box(input.id, owner(ctx));
+          mailboxes.splice(mailboxes.indexOf(m), 1);
+          return ok;
+        },
+      } satisfies Implementation["mail"]["mailboxes"],
+      aliases: {
+        list: ({ input, ctx }) => {
+          domain(input.domainId, owner(ctx));
+          return aliases.filter((a) => a.domainId === input.domainId).map((a) => ({ ...a, goto: [...a.goto] }));
+        },
+        create: ({ input, ctx }) => {
+          const dom = domain(input.domainId, owner(ctx));
+          unverified(dom);
+          const address = `${input.localPart ?? ""}@${dom.domain}`;
+          if (addressTaken(address)) fail("CONFLICT", "MAIL_ADDRESS_EXISTS");
+          if (input.goto.includes(address)) fail("BAD_REQUEST", "MAIL_INVALID_TARGET");
+          if (!/^(postmaster|abuse)@/.test(address)) room(dom.ownerUserId, { aliases: 1 });
+          const a: s.MailAlias = { id: d.id(), domainId: dom.id, address, catchAll: input.localPart === null, goto: [...new Set(input.goto)], active: input.active, createdAt: new Date() };
+          aliases.push(a);
+          return { ...a };
+        },
+        update: ({ input, ctx }) => {
+          const a = alias(input.id, owner(ctx));
+          if (input.goto) {
+            if (input.goto.includes(a.address)) fail("BAD_REQUEST", "MAIL_INVALID_TARGET");
+            a.goto = [...new Set(input.goto)];
+          }
+          if (input.active !== undefined) a.active = input.active;
+          return { ...a, goto: [...a.goto] };
+        },
+        delete: ({ input, ctx }) => {
+          const a = alias(input.id, owner(ctx));
+          aliases.splice(aliases.indexOf(a), 1);
+          return ok;
+        },
+      } satisfies Implementation["mail"]["aliases"],
+    };
+  };
+  const admin = shared(() => null);
+  const customer = shared((ctx) => {
+    const uid = ctx.session?.userId ?? 0;
+    if (!overview(uid).enabled) fail("FORBIDDEN", "MAIL_NOT_ENABLED");
+    return uid;
+  });
+
+  const myMail: Implementation["myMail"] = {
+    quota: ({ ctx }) => {
+      const o = overview(ctx.session!.userId);
+      return o.enabled ? o : null;
+    },
+    domains: {
+      ...customer.domains,
+      create: ({ input, ctx }) => {
+        const uid = ctx.session!.userId;
+        if (!overview(uid).enabled) fail("FORBIDDEN", "MAIL_NOT_ENABLED");
+        if (/(^|\.)(panel\.test|node1\.test|gmail\.com|outlook\.com|hotmail\.com|yahoo\.com|icloud\.com|proton\.me)$/.test(input.domain)) fail("BAD_REQUEST", "MAIL_DOMAIN_FORBIDDEN");
+        room(uid, { domains: 1 });
+        if (domains.some((x) => x.domain === input.domain)) fail("CONFLICT", "MAIL_DOMAIN_TAKEN");
+        const x: MockDomain = { id: d.id(), domain: input.domain, description: input.description, maxMailboxes: 0, maxQuotaMb: 0, dnsStatus: "pending", dnsCheckedAt: null, active: true, createdAt: new Date(), ownerUserId: uid, verifiedAt: null, verifyToken: Math.random().toString(36).slice(2, 14) + Math.random().toString(36).slice(2, 14), verifyTries: 0, dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: new Date(), rotatedAt: null }, okRecords: new Set() };
+        domains.push(x);
+        return detail(x);
+      },
+      verify: async ({ input, ctx }) => {
+        const uid = ctx.session!.userId;
+        if (!overview(uid).enabled) fail("FORBIDDEN", "MAIL_NOT_ENABLED");
+        const x = domain(input.id, uid);
+        await new Promise((r) => setTimeout(r, 500));
+        x.verifyTries++;
+        // In de mock lukt de verificatie bij de tweede poging.
+        if (x.verifyTries >= 2) x.verifiedAt = new Date();
+        return { ...records(x), cloudflare: null };
+      },
+    },
+    mailboxes: customer.mailboxes,
+    aliases: customer.aliases,
+  };
+
+  const mail: Implementation["mail"] = {
     status: () => {
       const containers: s.MailContainer[] = enabled
         ? [
@@ -222,12 +432,11 @@ export function createMailMock(d: { id: () => number }): Implementation["mail"] 
       return ok;
     },
     domains: {
-      list: () => domains.map(toDomain),
-      get: ({ input }) => detail(domain(input.id)),
+      ...admin.domains,
       create: ({ input }) => {
         if (domains.some((x) => x.domain === input.domain)) throw new TRPCError({ code: "CONFLICT", message: "MAIL_DOMAIN_EXISTS" });
         if (!input.firstMailbox && !input.postmasterTo) throw new TRPCError({ code: "BAD_REQUEST", message: "MAIL_POSTMASTER_TARGET_REQUIRED" });
-        const x: MockDomain = { id: d.id(), domain: input.domain, description: input.description, maxMailboxes: input.maxMailboxes, maxQuotaMb: input.maxQuotaMb, dnsStatus: "pending", dnsCheckedAt: null, active: true, createdAt: new Date(), dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: new Date(), rotatedAt: null }, okRecords: new Set() };
+        const x: MockDomain = { id: d.id(), domain: input.domain, description: input.description, maxMailboxes: input.maxMailboxes, maxQuotaMb: input.maxQuotaMb, dnsStatus: "pending", dnsCheckedAt: null, active: true, createdAt: new Date(), ownerUserId: null, verifiedAt: new Date(), verifyToken: null, verifyTries: 0, dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: new Date(), rotatedAt: null }, okRecords: new Set() };
         domains.push(x);
         let target = input.postmasterTo!;
         if (input.firstMailbox) {
@@ -247,25 +456,19 @@ export function createMailMock(d: { id: () => number }): Implementation["mail"] 
         if (input.maxMailboxes !== undefined) x.maxMailboxes = input.maxMailboxes;
         if (input.maxQuotaMb !== undefined) x.maxQuotaMb = input.maxQuotaMb;
         if (input.active !== undefined) x.active = input.active;
+        if (input.ownerUserId !== undefined && input.ownerUserId !== x.ownerUserId) {
+          if (input.ownerUserId !== null) {
+            const boxes = mailboxes.filter((m) => m.domainId === x.id);
+            room(input.ownerUserId, { domains: 1, mailboxes: boxes.length, aliases: aliases.filter((a) => a.domainId === x.id && !/^(postmaster|abuse)@/.test(a.address)).length, storageMb: boxes.reduce((n, m) => n + m.quotaMb, 0) });
+          }
+          x.ownerUserId = input.ownerUserId;
+        }
         return toDomain(x);
       },
-      delete: ({ input }) => {
+      markVerified: ({ input }) => {
         const x = domain(input.id);
-        domains.splice(domains.indexOf(x), 1);
-        for (let i = mailboxes.length - 1; i >= 0; i--) if (mailboxes[i]!.domainId === x.id) mailboxes.splice(i, 1);
-        for (let i = aliases.length - 1; i >= 0; i--) if (aliases[i]!.domainId === x.id) aliases.splice(i, 1);
-        return ok;
-      },
-      dnsRecords: ({ input }) => records(domain(input.id)),
-      checkDns: async ({ input }) => {
-        const x = domain(input.id);
-        await new Promise((r) => setTimeout(r, 600));
-        // In de mock komt er bij elke controle een record bij, tot alles klopt.
-        const next = ["a", "aaaa", "mx", "spf", "dkim", "dmarc"].find((r) => !x.okRecords.has(r));
-        if (next) x.okRecords.add(next);
-        x.dnsCheckedAt = new Date();
-        x.dnsStatus = dnsStatusOf(x);
-        return records(x);
+        x.verifiedAt ??= new Date();
+        return toDomain(x);
       },
       rotateDkim: ({ input }) => {
         const x = domain(input.id);
@@ -285,69 +488,18 @@ export function createMailMock(d: { id: () => number }): Implementation["mail"] 
         return records(x);
       },
     },
-    mailboxes: {
-      list: ({ input }) => {
-        domain(input.domainId);
-        const q = input.search?.toLowerCase();
-        return mailboxes.filter((m) => m.domainId === input.domainId && (!q || m.address.includes(q) || m.name.toLowerCase().includes(q))).map((m) => ({ ...m }));
+    mailboxes: admin.mailboxes,
+    aliases: admin.aliases,
+    quotas: {
+      get: ({ input }) => overview(input.userId),
+      set: ({ input }) => {
+        const { userId, ...q } = input;
+        quotas.set(userId, q);
+        return overview(userId);
       },
-      create: ({ input }) => {
-        const dom = domain(input.domainId);
-        const address = `${input.localPart}@${dom.domain}`;
-        if (addressTaken(address)) throw new TRPCError({ code: "CONFLICT", message: "MAIL_ADDRESS_EXISTS" });
-        if (dom.maxMailboxes > 0 && mailboxes.filter((m) => m.domainId === dom.id).length >= dom.maxMailboxes) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "MAIL_MAILBOX_LIMIT" });
-        checkQuota(dom, input.quotaMb);
-        const m: MockMailbox = { id: d.id(), domainId: dom.id, localPart: input.localPart, address, name: input.name, quotaMb: input.quotaMb, usedBytes: null, lastLogin: null, active: input.active, createdAt: new Date() };
-        mailboxes.push(m);
-        return { ...m };
-      },
-      update: ({ input }) => {
-        const m = mailboxes.find((x) => x.id === input.id) ?? notFound("MAIL_MAILBOX_NOT_FOUND");
-        if (input.quotaMb !== undefined) checkQuota(domain(m.domainId), input.quotaMb, m.id);
-        if (input.name !== undefined) m.name = input.name;
-        if (input.quotaMb !== undefined) m.quotaMb = input.quotaMb;
-        if (input.active !== undefined) m.active = input.active;
-        return { ...m };
-      },
-      setPassword: ({ input }) => {
-        mailboxes.find((x) => x.id === input.id) ?? notFound("MAIL_MAILBOX_NOT_FOUND");
-        return ok;
-      },
-      delete: ({ input }) => {
-        const i = mailboxes.findIndex((x) => x.id === input.id);
-        if (i < 0) notFound("MAIL_MAILBOX_NOT_FOUND");
-        mailboxes.splice(i, 1);
-        return ok;
-      },
-    },
-    aliases: {
-      list: ({ input }) => {
-        domain(input.domainId);
-        return aliases.filter((a) => a.domainId === input.domainId).map((a) => ({ ...a, goto: [...a.goto] }));
-      },
-      create: ({ input }) => {
-        const dom = domain(input.domainId);
-        const address = `${input.localPart ?? ""}@${dom.domain}`;
-        if (addressTaken(address)) throw new TRPCError({ code: "CONFLICT", message: "MAIL_ADDRESS_EXISTS" });
-        if (input.goto.includes(address)) throw new TRPCError({ code: "BAD_REQUEST", message: "MAIL_INVALID_TARGET" });
-        const a: s.MailAlias = { id: d.id(), domainId: dom.id, address, catchAll: input.localPart === null, goto: [...new Set(input.goto)], active: input.active, createdAt: new Date() };
-        aliases.push(a);
-        return { ...a };
-      },
-      update: ({ input }) => {
-        const a = aliases.find((x) => x.id === input.id) ?? notFound("MAIL_ALIAS_NOT_FOUND");
-        if (input.goto) {
-          if (input.goto.includes(a.address)) throw new TRPCError({ code: "BAD_REQUEST", message: "MAIL_INVALID_TARGET" });
-          a.goto = [...new Set(input.goto)];
-        }
-        if (input.active !== undefined) a.active = input.active;
-        return { ...a, goto: [...a.goto] };
-      },
-      delete: ({ input }) => {
-        const i = aliases.findIndex((x) => x.id === input.id);
-        if (i < 0) notFound("MAIL_ALIAS_NOT_FOUND");
-        aliases.splice(i, 1);
-        return ok;
+      clear: ({ input }) => {
+        quotas.delete(input.userId);
+        return overview(input.userId);
       },
     },
     queue: {
@@ -363,4 +515,5 @@ export function createMailMock(d: { id: () => number }): Implementation["mail"] 
       },
     },
   };
+  return { mail, myMail };
 }

@@ -28,6 +28,11 @@ export const PlanInput = z.object({
   diskMb: z.number().int().min(64).max(10_485_760),
   maxDatabases: z.number().int().min(0).max(100),
   maxBackups: z.number().int().min(0).max(1000),
+  /** Mailhosting bij het pakket (0 = geen); telt op over alle lopende abonnementen, tenzij de admin de gebruiker een eigen mailquota gaf. */
+  mailDomains: z.number().int().min(0).max(1000).default(0),
+  mailMailboxes: z.number().int().min(0).max(100_000).default(0),
+  mailAliases: z.number().int().min(0).max(100_000).default(0),
+  mailStorageMb: z.number().int().min(0).max(10_485_760).default(0),
   /** Poorten van een game-server (≥ 1); 0 voor websites. */
   allocations: z.number().int().min(0).max(100),
   /** Prijs per maand in centen; 0 = gratis. */

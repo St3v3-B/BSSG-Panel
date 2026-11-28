@@ -817,6 +817,11 @@ export const plans = pgTable("plans", {
   diskMb: integer("disk_mb").notNull(),
   maxDatabases: integer("max_databases").notNull().default(0),
   maxBackups: integer("max_backups").notNull().default(0),
+  /** Mailhosting die bij het pakket hoort (opgeteld over de lopende abonnementen; 0 = geen). Zie mail.user_quotas. */
+  mailDomains: integer("mail_domains").notNull().default(0),
+  mailMailboxes: integer("mail_mailboxes").notNull().default(0),
+  mailAliases: integer("mail_aliases").notNull().default(0),
+  mailStorageMb: integer("mail_storage_mb").notNull().default(0),
   /** Aantal poorten (allocations) van een game-server; 0 voor websites. */
   allocations: integer("allocations").notNull().default(1),
   /** Prijs per maand in centen; 0 = gratis. */
@@ -1013,7 +1018,28 @@ export const mailDomains = mail.table("domains", {
   dnsLastCheck: jsonb("dns_last_check").$type<Record<string, { status: string; actual: string[]; value?: string }>>(),
   active: boolean("active").notNull().default(true),
   ownerUserId: integer("owner_user_id").references(() => users.id, { onDelete: "set null" }),
+  /**
+   * Eigendom bewezen (TXT `_bssg-verify.<domein>` = `bssg-verify=<verify_token>`), of door een admin gemaakt/gemarkeerd.
+   * null = ongeverifieerd: het domein staat dan in geen enkele view, dus Postfix/Dovecot kennen het niet.
+   */
+  verifiedAt: ts("verified_at"),
+  verifyToken: text("verify_token"),
   createdAt: createdAt(),
+}, (t) => [index("mail_domains_owner_idx").on(t.ownerUserId)]);
+
+/**
+ * Mailhosting per klant (override): staat er een rij, dan geldt die (ook `enabled = false`); anders de som van de
+ * mail-limieten van de lopende pakketten van de gebruiker; anders geen mail. Opslag = som van mailboxes.quota_mb.
+ */
+export const mailUserQuotas = mail.table("user_quotas", {
+  userId: integer("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull().default(true),
+  maxDomains: integer("max_domains").notNull().default(0),
+  maxMailboxes: integer("max_mailboxes").notNull().default(0),
+  maxAliases: integer("max_aliases").notNull().default(0),
+  maxStorageMb: integer("max_storage_mb").notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
 export const mailMailboxes = mail.table("mailboxes", {
@@ -1054,8 +1080,8 @@ export const mailDkimKeys = mail.table("dkim_keys", {
   rotatedAt: ts("rotated_at"),
 }, (t) => [index("mail_dkim_domain_idx").on(t.domainId)]);
 
-/** Actieve domeinen. */
-export const mailVDomains = mail.view("v_domains", { domain: text("domain").notNull() }).as(sql`select domain from mail.domains where active`);
+/** Actieve, geverifieerde domeinen (een ongeverifieerd klantdomein bestaat voor Postfix/Dovecot niet). */
+export const mailVDomains = mail.view("v_domains", { domain: text("domain").notNull() }).as(sql`select domain from mail.domains where active and verified_at is not null`);
 
 /** Actieve mailboxen van actieve domeinen; maildir relatief t.o.v. /var/vmail. */
 export const mailVMailboxes = mail
@@ -1067,7 +1093,7 @@ export const mailVMailboxes = mail
     quotaMb: integer("quota_mb").notNull(),
     maildir: text("maildir").notNull(),
   })
-  .as(sql`select m.address, d.domain, m.local_part, m.password_hash, m.quota_mb, d.domain || '/' || m.local_part || '/' as maildir from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active`);
+  .as(sql`select m.address, d.domain, m.local_part, m.password_hash, m.quota_mb, d.domain || '/' || m.local_part || '/' as maildir from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null`);
 
 /**
  * Weergavenaam per actieve mailbox (mail.mailboxes.name, alleen als die gezet is). Postfix voegt hem bij ingelogde
@@ -1075,12 +1101,12 @@ export const mailVMailboxes = mail
  */
 export const mailVDisplayNames = mail
   .view("v_display_names", { address: text("address").notNull(), name: text("name").notNull() })
-  .as(sql`select m.address, btrim(m.name) as name from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and btrim(coalesce(m.name, '')) <> ''`);
+  .as(sql`select m.address, btrim(m.name) as name from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null and btrim(coalesce(m.name, '')) <> ''`);
 
 /** Actieve aliassen van actieve domeinen (goto komma-gescheiden). */
 export const mailVAliases = mail
   .view("v_aliases", { address: text("address").notNull(), goto: text("goto").notNull() })
-  .as(sql`select a.address, a.goto from mail.aliases a join mail.domains d on d.id = a.domain_id where a.active and d.active`);
+  .as(sql`select a.address, a.goto from mail.aliases a join mail.domains d on d.id = a.domain_id where a.active and d.active and d.verified_at is not null`);
 
 /**
  * smtpd_sender_login_maps: elke mailbox mag als zichzelf versturen; een aliasadres mag versturen door elke actieve
@@ -1089,7 +1115,7 @@ export const mailVAliases = mail
 export const mailVSenders = mail
   .view("v_senders", { sender: text("sender").notNull(), login: text("login").notNull() })
   .as(
-    sql`select m.address as sender, m.address as login from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active union select a.address as sender, mb.address as login from mail.aliases a join mail.domains d on d.id = a.domain_id cross join lateral unnest(string_to_array(a.goto, ',')) as g(target) join mail.mailboxes mb on mb.address = lower(trim(g.target)) and mb.active join mail.domains md on md.id = mb.domain_id and md.active where a.active and d.active and a.address not like '@%'`,
+    sql`select m.address as sender, m.address as login from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null union select a.address as sender, mb.address as login from mail.aliases a join mail.domains d on d.id = a.domain_id cross join lateral unnest(string_to_array(a.goto, ',')) as g(target) join mail.mailboxes mb on mb.address = lower(trim(g.target)) and mb.active join mail.domains md on md.id = mb.domain_id and md.active and md.verified_at is not null where a.active and d.active and d.verified_at is not null and a.address not like '@%'`,
   );
 
 // ---------- webmail (schema `mail`) ----------

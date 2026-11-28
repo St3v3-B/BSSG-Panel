@@ -1,6 +1,6 @@
 "use client";
 import type { Plan } from "@panel/api";
-import { Cpu, Database, HardDrive, MemoryStick, Package, Plug, Save } from "lucide-react";
+import { Cpu, Database, HardDrive, Mail, MemoryStick, Package, Plug, Save } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
@@ -35,6 +35,7 @@ function PlanCard({ plan, onChoose, disabled }: { plan: Plan; onChoose: () => vo
     ...(plan.type === "game" ? [{ icon: Plug, text: t.ports(plan.allocations) }] : []),
     { icon: Database, text: t.databases(plan.maxDatabases) },
     { icon: Save, text: t.backups(plan.maxBackups) },
+    ...(plan.mailDomains > 0 ? [{ icon: Mail, text: t.mail(plan.mailDomains, plan.mailMailboxes) }] : []),
   ];
   return (
     <Card className="flex flex-col" data-testid="plan-card">

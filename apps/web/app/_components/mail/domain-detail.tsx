@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, AtSign, CheckCircle2, Fingerprint, Globe, KeyRound, RotateCw, SlidersHorizontal, Trash2, Users } from "lucide-react";
+import { ArrowLeft, AtSign, CheckCircle2, Fingerprint, Globe, KeyRound, MonitorSmartphone, RotateCw, ShieldAlert, SlidersHorizontal, Trash2, UserRound, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -23,15 +23,39 @@ import { AliasesPanel } from "./aliases";
 import { DnsRecords, DnsStatusBadge } from "./dns-records";
 import { ConfirmDialog, FormDialog, TypeToConfirmDialog } from "./forms";
 import { MailboxesPanel } from "./mailboxes";
+import { ConnectionInfo } from "./connection-info";
+import { OwnerDialog } from "./owner";
 import { CopyPill, CopyValue, QuotaBar, RelativeTime, Switch, TabPanel, Tabs } from "./primitives";
+import { useMailScope } from "./scope";
 
-type TabKey = "mailboxes" | "aliases" | "dns" | "dkim";
-const TAB_KEYS: TabKey[] = ["mailboxes", "aliases", "dns", "dkim"];
+type TabKey = "mailboxes" | "aliases" | "dns" | "dkim" | "apps";
+const TAB_KEYS: TabKey[] = ["mailboxes", "aliases", "dns", "dkim", "apps"];
+
+/** Ongeverifieerd domein: mailboxen en aliassen pas na de verificatie (DNS-tab). */
+function VerifyFirst({ onShowDns }: { onShowDns: () => void }) {
+  const t = useT().mail.verify;
+  return (
+    <Card data-testid="mail-verify-first">
+      <EmptyState
+        icon={ShieldAlert}
+        title={t.firstTitle}
+        action={
+          <Button onClick={onShowDns}>
+            <Globe /> {t.toDns}
+          </Button>
+        }
+      >
+        {t.firstText}
+      </EmptyState>
+    </Card>
+  );
+}
 
 function DkimPanel({ domain, onShowDns }: { domain: MailDomainDetail; onShowDns: () => void }) {
   const tm = useT().mail;
   const t = tm.dkim;
   const utils = trpc.useUtils();
+  const { isAdmin } = useMailScope();
   const [confirm, setConfirm] = useState(false);
   const [selector, setSelector] = useState("");
   const rotate = trpc.mail.domains.rotateDkim.useMutation({
@@ -76,9 +100,11 @@ function DkimPanel({ domain, onShowDns }: { domain: MailDomainDetail; onShowDns:
             <h3 className="text-base font-semibold">{t.title}</h3>
             <p className="text-sm text-muted-foreground">{t.description}</p>
           </div>
-          <Button variant="outline" onClick={() => (rotate.reset(), setConfirm(true))} data-testid="dkim-rotate">
-            <RotateCw /> {t.rotate}
-          </Button>
+          {isAdmin && (
+            <Button variant="outline" onClick={() => (rotate.reset(), setConfirm(true))} data-testid="dkim-rotate">
+              <RotateCw /> {t.rotate}
+            </Button>
+          )}
         </div>
         <dl className="relative grid gap-4 p-5 sm:grid-cols-3">
           <div>
@@ -183,7 +209,9 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
   const t = useT().mail;
   const router = useRouter();
   const utils = trpc.useUtils();
+  const { api, u, isAdmin, listHref, invalidateSummary } = useMailScope();
   const [limits, setLimits] = useState(false);
+  const [owner, setOwner] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const toggle = trpc.mail.domains.update.useMutation({
     onSuccess: () => {
@@ -191,11 +219,11 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
       void utils.mail.domains.list.invalidate();
     },
   });
-  const del = trpc.mail.domains.delete.useMutation({
+  const del = api.domains.delete.useMutation({
     onSuccess: () => {
-      void utils.mail.domains.list.invalidate();
-      void utils.mail.status.invalidate();
-      router.push("/admin/mail/domains");
+      void u.domains.list.invalidate();
+      void invalidateSummary();
+      router.push(listHref);
     },
   });
   const pct = d.maxQuotaMb > 0 ? (d.quotaAllocatedMb / d.maxQuotaMb) * 100 : null;
@@ -208,20 +236,32 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
           <div className="min-w-0">
             <h1 className="truncate text-2xl font-bold tracking-tight sm:text-3xl">{d.domain}</h1>
             <div className="mt-1 flex flex-wrap items-center gap-2">
-              <DnsStatusBadge status={d.dnsStatus} />
+              {d.verifiedAt ? <DnsStatusBadge status={d.dnsStatus} /> : <UnverifiedBadge />}
               {!d.active && <Badge variant="secondary">{t.domains.inactive}</Badge>}
+              {isAdmin && d.owner && (
+                <Badge variant="outline" data-testid="domain-owner">
+                  <UserRound /> {d.owner.name}
+                </Badge>
+              )}
               {d.description && <span className="text-sm text-muted-foreground">{d.description}</span>}
             </div>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="mr-2 flex items-center gap-2.5 text-sm" title={t.detail.activeHint}>
-            <Switch checked={d.active} onCheckedChange={(v) => toggle.mutate({ id: d.id, active: v })} disabled={toggle.isPending} label={t.detail.active} data-testid="domain-active" />
-            {t.detail.active}
-          </label>
-          <Button variant="outline" onClick={() => setLimits(true)}>
-            <SlidersHorizontal /> {t.detail.editLimits}
-          </Button>
+          {isAdmin && (
+            <>
+              <label className="mr-2 flex items-center gap-2.5 text-sm" title={t.detail.activeHint}>
+                <Switch checked={d.active} onCheckedChange={(v) => toggle.mutate({ id: d.id, active: v })} disabled={toggle.isPending} label={t.detail.active} data-testid="domain-active" />
+                {t.detail.active}
+              </label>
+              <Button variant="outline" onClick={() => setOwner(true)} data-testid="domain-owner-change">
+                <UserRound /> {t.owner.change}
+              </Button>
+              <Button variant="outline" onClick={() => setLimits(true)}>
+                <SlidersHorizontal /> {t.detail.editLimits}
+              </Button>
+            </>
+          )}
           <Button variant="outline" className="text-destructive hover:bg-destructive/10" onClick={() => (del.reset(), setDeleting(true))} data-testid="domain-delete">
             <Trash2 /> <span className="max-sm:sr-only">{t.detail.deleteDomain}</span>
           </Button>
@@ -247,7 +287,7 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
         <div className="col-span-2 bg-card px-5 py-3.5 sm:col-span-1">
           <dt className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>{t.domains.quota}</span>
-            <span className="tabular-nums text-foreground">{d.maxQuotaMb > 0 ? t.domains.quotaOf(formatMb(d.quotaAllocatedMb), formatMb(d.maxQuotaMb)) : `${formatMb(d.quotaAllocatedMb)} · ${t.unlimited.toLowerCase()}`}</span>
+            <span className="tabular-nums text-foreground">{d.maxQuotaMb > 0 ? t.domains.quotaOf(formatMb(d.quotaAllocatedMb), formatMb(d.maxQuotaMb)) : isAdmin ? `${formatMb(d.quotaAllocatedMb)} · ${t.unlimited.toLowerCase()}` : formatMb(d.quotaAllocatedMb)}</span>
           </dt>
           {pct != null && (
             <dd className="mt-2.5">
@@ -257,27 +297,43 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
         </div>
       </dl>
       {limits && <LimitsDialog domain={d} onClose={() => setLimits(false)} />}
+      {owner && <OwnerDialog domain={d} onClose={() => setOwner(false)} />}
       <TypeToConfirmDialog open={deleting} onOpenChange={setDeleting} title={t.detail.deleteTitle(d.domain)} description={t.detail.deleteText} confirmText={d.domain} actionLabel={t.detail.deleteGo} pending={del.isPending} error={del.error} onConfirm={() => del.mutate({ id: d.id })} />
     </Card>
   );
 }
 
+export function UnverifiedBadge() {
+  const t = useT().mail.verify;
+  return (
+    <Badge variant="warning" data-testid="domain-unverified">
+      <ShieldAlert /> {t.badge}
+    </Badge>
+  );
+}
+
 export function MailDomainDetailView({ id }: { id: number }) {
   const t = useT().mail;
-  const q = trpc.mail.domains.get.useQuery({ id }, { retry: false });
+  const { api, listHref, isAdmin } = useMailScope();
+  const q = api.domains.get.useQuery({ id }, { retry: false });
   const [tab, setTab] = useState<TabKey>("mailboxes");
   useDocumentTitle(q.data?.domain ?? t.domains.docTitle);
+  const unverified = q.data ? !q.data.verifiedAt : false;
   useEffect(() => {
     const h = window.location.hash.slice(1) as TabKey;
     if (TAB_KEYS.includes(h)) setTab(h);
   }, []);
+  // Ongeverifieerd: begin bij de DNS-tab (daar staat de verificatie als eerste stap).
+  useEffect(() => {
+    if (unverified && !window.location.hash) setTab("dns");
+  }, [unverified]);
   const change = (k: TabKey) => {
     setTab(k);
     window.history.replaceState(null, "", `#${k}`);
   };
   const back = (
-    <Link href="/admin/mail/domains" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-      <ArrowLeft className="size-4" /> {t.detail.back}
+    <Link href={listHref} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      <ArrowLeft className="size-4" /> {isAdmin ? t.detail.back : t.my.back}
     </Link>
   );
   if (q.error)
@@ -302,6 +358,7 @@ export function MailDomainDetailView({ id }: { id: number }) {
     { key: "aliases" as const, label: t.detail.tabs.aliases, icon: AtSign, count: d.aliasCount },
     { key: "dns" as const, label: t.detail.tabs.dns, icon: Globe },
     { key: "dkim" as const, label: t.detail.tabs.dkim, icon: Fingerprint },
+    { key: "apps" as const, label: t.detail.tabs.apps, icon: MonitorSmartphone },
   ];
   return (
     <div className="space-y-5" data-testid="mail-domain-detail">
@@ -310,10 +367,11 @@ export function MailDomainDetailView({ id }: { id: number }) {
       <Tabs tabs={tabs} value={tab} onChange={change} label={t.detail.tabsLabel} idBase="mail-domain" />
       <TabPanel idBase="mail-domain" k={tab}>
         <div key={tab} className="animate-fade">
-          {tab === "mailboxes" && <MailboxesPanel domain={d} />}
-          {tab === "aliases" && <AliasesPanel domain={d} />}
+          {tab === "mailboxes" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <MailboxesPanel domain={d} />)}
+          {tab === "aliases" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <AliasesPanel domain={d} />)}
           {tab === "dns" && <DnsRecords domainId={d.id} />}
           {tab === "dkim" && <DkimPanel domain={d} onShowDns={() => change("dns")} />}
+          {tab === "apps" && <ConnectionInfo example={`info@${d.domain}`} />}
         </div>
       </TabPanel>
     </div>

@@ -117,11 +117,14 @@ describe("Domeinen", () => {
   it("lijst met DNS-badges en mailboxtellers", async () => {
     renderWithTrpc(<MailDomainList />, nl);
     const cards = await screen.findAllByTestId("mail-domain-card");
-    expect(cards).toHaveLength(3);
+    expect(cards).toHaveLength(5);
     expect(within(cards[0]!).getByText("DNS klopt")).toBeTruthy();
     expect(within(cards[1]!).getByText("Wacht op DNS")).toBeTruthy();
     expect(within(cards[1]!).getByText("4 / 10 mailboxen")).toBeTruthy();
     expect(within(cards[2]!).getByText("Inactief")).toBeTruthy();
+    // klantdomeinen: eigenaar en verificatie zichtbaar
+    expect(within(cards[3]!).getByTestId("domain-card-owner").textContent).toContain("blokgenoot");
+    expect(within(cards[4]!).getByTestId("domain-unverified").textContent).toContain("Niet geverifieerd");
   });
 
   it("wizard: domein → limieten → DNS-records met kopiëren en opnieuw controleren", async () => {
@@ -267,6 +270,9 @@ describe("Domeindetail", () => {
     const tab = await screen.findByRole("tab", { name: /Mailboxen/ });
     tab.focus();
     fireEvent.keyDown(tab, { key: "End" });
+    const apps = screen.getByRole("tab", { name: /Mailprogramma/ });
+    expect(apps.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(apps, { key: "ArrowLeft" });
     expect(screen.getByRole("tab", { name: /DKIM/ }).getAttribute("aria-selected")).toBe("true");
     expect((await screen.findByTestId("dkim-selector")).textContent).toBe("dkim20260901");
     fireEvent.click(screen.getByTestId("dkim-rotate"));

@@ -12,6 +12,8 @@ CREATE TABLE mail.domains (
   dns_checked_at timestamptz,
   active boolean NOT NULL DEFAULT true,
   owner_user_id int,
+  -- Ongeverifieerde klantdomeinen (NULL) staan in geen enkele view; de test maakt alleen geverifieerde.
+  verified_at timestamptz DEFAULT now(),
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -39,18 +41,18 @@ CREATE TABLE mail.aliases (
 );
 
 CREATE VIEW mail.v_domains AS
-  SELECT domain FROM mail.domains WHERE active;
+  SELECT domain FROM mail.domains WHERE active AND verified_at IS NOT NULL;
 
 CREATE VIEW mail.v_mailboxes AS
   SELECT m.address, d.domain, m.local_part, m.password_hash, m.quota_mb,
          d.domain || '/' || m.local_part || '/' AS maildir
   FROM mail.mailboxes m JOIN mail.domains d ON d.id = m.domain_id
-  WHERE m.active AND d.active;
+  WHERE m.active AND d.active AND d.verified_at IS NOT NULL;
 
 CREATE VIEW mail.v_aliases AS
   SELECT a.address, a.goto
   FROM mail.aliases a JOIN mail.domains d ON d.id = a.domain_id
-  WHERE a.active AND d.active;
+  WHERE a.active AND d.active AND d.verified_at IS NOT NULL;
 
 CREATE VIEW mail.v_senders AS
   SELECT address AS sender, address AS login FROM mail.v_mailboxes
@@ -63,7 +65,7 @@ CREATE VIEW mail.v_senders AS
 CREATE VIEW mail.v_display_names AS
   SELECT m.address, btrim(m.name) AS name
   FROM mail.mailboxes m JOIN mail.domains d ON d.id = m.domain_id
-  WHERE m.active AND d.active AND btrim(coalesce(m.name, '')) <> '';
+  WHERE m.active AND d.active AND d.verified_at IS NOT NULL AND btrim(coalesce(m.name, '')) <> '';
 
 CREATE ROLE mail_reader LOGIN PASSWORD 'replaced-by-the-test';
 GRANT USAGE ON SCHEMA mail TO mail_reader;

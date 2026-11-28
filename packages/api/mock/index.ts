@@ -303,7 +303,7 @@ export function createMock(): Implementation {
   return {
     deploy,
     setup: sm.setup,
-    mail: createMailMock({ id }),
+    ...createMailMock({ id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null }),
     publish,
     auth: {
       me: ({ ctx }) => (ctx.session ? me(ctx.session) : null),

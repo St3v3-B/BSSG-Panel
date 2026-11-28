@@ -306,7 +306,7 @@ export async function webmailLogin(c: WebmailLoginCtx, input: { address: string;
   }
   const db = getDb();
   const [m] = await db
-    .select({ id: schema.mailMailboxes.id, address: schema.mailMailboxes.address, passwordHash: schema.mailMailboxes.passwordHash, active: schema.mailMailboxes.active, domainId: schema.mailDomains.id, domainActive: schema.mailDomains.active })
+    .select({ id: schema.mailMailboxes.id, address: schema.mailMailboxes.address, passwordHash: schema.mailMailboxes.passwordHash, active: schema.mailMailboxes.active, domainId: schema.mailDomains.id, domainActive: schema.mailDomains.active, domainVerifiedAt: schema.mailDomains.verifiedAt })
     .from(schema.mailMailboxes)
     .innerJoin(schema.mailDomains, eq(schema.mailDomains.id, schema.mailMailboxes.domainId))
     .where(eq(schema.mailMailboxes.address, address));
@@ -319,7 +319,8 @@ export async function webmailLogin(c: WebmailLoginCtx, input: { address: string;
     throw err("UNAUTHORIZED", "INVALID_CREDENTIALS");
   }
   // Pas na een juist wachtwoord, zodat het geen adres-orakel is.
-  if (!m.active || !m.domainActive) {
+  // Ongeverifieerde klantdomeinen staan niet in de mail-views; ook geen webmail (extra slot naast de views).
+  if (!m.active || !m.domainActive || !m.domainVerifiedAt) {
     await logActivity({ action: "webmail.login.disabled", ip: c.ip, metadata: { address } });
     throw err("FORBIDDEN", "MAILBOX_DISABLED");
   }

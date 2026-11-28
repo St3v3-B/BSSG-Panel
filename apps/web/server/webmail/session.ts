@@ -4,7 +4,7 @@
  * Een sessie telt alleen zolang mailbox én domein actief zijn.
  */
 import type { WebmailSessionCtx } from "@panel/api/webmail";
-import { and, eq, gt, lt, ne, or } from "drizzle-orm";
+import { and, eq, gt, isNotNull, lt, ne, or } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { randomToken, sha256 } from "../lib/crypto";
 import { parseCookies } from "../session";
@@ -73,6 +73,7 @@ export async function loadWebmailSession(token: string): Promise<WebmailSessionC
         gt(s.lastSeenAt, new Date(Date.now() - WEBMAIL_IDLE_MS)),
         eq(schema.mailMailboxes.active, true),
         eq(schema.mailDomains.active, true),
+        isNotNull(schema.mailDomains.verifiedAt),
       ),
     );
   if (!row) return null;

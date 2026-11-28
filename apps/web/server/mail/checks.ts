@@ -120,8 +120,9 @@ export async function mailTick(now = new Date()): Promise<void> {
   try {
     const last = await lastReport();
     if (!last || now.getTime() - last.checkedAt.getTime() >= REPORT_MAX_AGE_MS) await runChecks().catch((e) => console.warn(`[mail] check: ${(e as Error).message}`));
-    const { recheckStaleDomains } = await import("./router");
+    const { recheckStaleDomains, purgeUnverifiedDomains } = await import("./router");
     await recheckStaleDomains(now).catch((e) => console.warn(`[mail] dns: ${(e as Error).message}`));
+    await purgeUnverifiedDomains(now).catch((e) => console.warn(`[mail] unverified: ${(e as Error).message}`));
     await dailyReload(now).catch((e) => console.warn(`[mail] reload: ${(e as Error).message}`));
   } finally {
     running = false;
