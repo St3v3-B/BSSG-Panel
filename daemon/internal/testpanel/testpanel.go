@@ -182,7 +182,9 @@ type TokenOpts struct {
 	Path        string // claim "path" (downloadtoken)
 	Directory   string // claim "directory" (uploadtoken)
 	Archive     any    // claim "archive" (archief-downloadtoken)
-	Purpose     string // claim "purpose" (terminal-token)
+	Purpose     string // claim "purpose" (terminal-token, webmail-token)
+	Mailbox     string // claim "mailbox" (webmail-token)
+	JTI         string // claim "jti" (leeg = uniek)
 }
 
 // Sign maakt een browser-JWT.
@@ -227,6 +229,15 @@ func (p *Panel) Sign(o TokenOpts) string {
 	}
 	if o.Purpose != "" {
 		claims["purpose"] = o.Purpose
+	}
+	if o.Mailbox != "" {
+		claims["mailbox"] = o.Mailbox
+	}
+	if o.Server == "" {
+		delete(claims, "server_uuid")
+	}
+	if o.JTI != "" {
+		claims["jti"] = o.JTI
 	}
 	t := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
 	t.Header["kid"] = kid

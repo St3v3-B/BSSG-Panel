@@ -139,6 +139,11 @@ func New(cfg Config, ex Execer, log *slog.Logger) *Service {
 	return s
 }
 
+// Hostname geeft MAIL_HOSTNAME (lowercase, leeg = niet geconfigureerd).
+func (s *Service) Hostname() string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s.cfg.Hostname())), ".")
+}
+
 // Close sluit alle verbindingen in de pool.
 func (s *Service) Close() {
 	s.mu.Lock()

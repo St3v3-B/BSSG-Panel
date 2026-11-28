@@ -516,12 +516,16 @@ func TestWatch(t *testing.T) {
 			}
 		}
 	}
-	wait(func(ev webmail.Event) bool { return ev["event"] == "folder_counts" && ev["folder"] == "INBOX" && ev["total"] == uint32(1) })
+	wait(func(ev webmail.Event) bool {
+		return ev["event"] == "folder_counts" && ev["folder"] == "INBOX" && ev["total"] == uint32(1)
+	})
 	wait(func(ev webmail.Event) bool { return ev["event"] == "folder_counts" && ev["folder"] == "Junk" })
 
 	// Nieuwe mail via APPEND (zoals een aflevering door Dovecot).
 	u1 := e.imap.Deliver(t, box, "INBOX", mixedMsg)
-	wait(func(ev webmail.Event) bool { return ev["event"] == "new_mail" && ev["uid"] == uint32(u1) && ev["folder"] == "INBOX" })
+	wait(func(ev webmail.Event) bool {
+		return ev["event"] == "new_mail" && ev["uid"] == uint32(u1) && ev["folder"] == "INBOX"
+	})
 	wait(func(ev webmail.Event) bool {
 		return ev["event"] == "folder_counts" && ev["folder"] == "INBOX" && ev["total"] == uint32(2) && ev["unseen"] == uint32(2)
 	})
@@ -537,7 +541,9 @@ func TestWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(func(ev webmail.Event) bool { return ev["event"] == "expunge" && ev["uid"] == uint32(u0) })
-	wait(func(ev webmail.Event) bool { return ev["event"] == "folder_counts" && ev["folder"] == "Trash" && ev["total"] == uint32(1) })
+	wait(func(ev webmail.Event) bool {
+		return ev["event"] == "folder_counts" && ev["folder"] == "Trash" && ev["total"] == uint32(1)
+	})
 
 	cancel()
 	select {

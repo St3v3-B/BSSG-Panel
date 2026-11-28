@@ -104,12 +104,15 @@ func TestMailConfig(t *testing.T) {
 	}
 	m := c.Mail
 	if m.Hostname != "" || m.EnvFile != "/etc/panel/panel.env" || m.Postfix != "panel-postfix" || m.Rspamd != "panel-rspamd" ||
-		m.DKIMDir != "/var/lib/rspamd/dkim" || m.VmailDir != "/var/vmail" || m.NTPServer != "pool.ntp.org" {
+		m.DKIMDir != "/var/lib/rspamd/dkim" || m.VmailDir != "/var/vmail" || m.NTPServer != "pool.ntp.org" ||
+		m.IMAPAddr != "127.0.0.1:993" || m.SubmissionAddr != "127.0.0.1:587" || m.IMAPInsecure || m.MasterPassword != "" {
 		t.Fatalf("%+v", m)
 	}
 	c, _ = Load(env(map[string]string{"NODE_TOKEN": "t", "NODE_DOMAIN": "node1.test", "PANEL_DOMAIN": "panel.test",
-		"MAIL_HOSTNAME": "Mail.Panel.Test", "MAIL_DOVECOT_CONTAINER": "x-dovecot", "MAIL_DNSBL_RESOLVER": "system"}))
-	if c.Mail.Hostname != "mail.panel.test" || c.Mail.Dovecot != "x-dovecot" || c.Mail.DNSBLResolver != "system" {
+		"MAIL_HOSTNAME": "Mail.Panel.Test", "MAIL_DOVECOT_CONTAINER": "x-dovecot", "MAIL_DNSBL_RESOLVER": "system",
+		"MAIL_MASTER_PASSWORD": "pw", "MAIL_IMAP_ADDR": "127.0.0.1:1993", "MAIL_IMAP_INSECURE": "1"}))
+	if c.Mail.Hostname != "mail.panel.test" || c.Mail.Dovecot != "x-dovecot" || c.Mail.DNSBLResolver != "system" ||
+		c.Mail.MasterPassword != "pw" || c.Mail.IMAPAddr != "127.0.0.1:1993" || !c.Mail.IMAPInsecure {
 		t.Fatalf("%+v", c.Mail)
 	}
 }

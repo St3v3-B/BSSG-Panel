@@ -85,6 +85,11 @@ type MailConfig struct {
 	DNSBLResolver string // MAIL_DNSBL_RESOLVER (leeg = panel-unbound, "system", of host[:poort])
 	NTPServer     string // MAIL_NTP_SERVER (pool.ntp.org)
 	DiskPath      string // MAIL_DISK_PATH (/var/lib/docker)
+	// Webmail (internal/webmail).
+	MasterPassword string // MAIL_MASTER_PASSWORD (Dovecot master user panel-webmail; ook uit PANEL_ENV_FILE)
+	IMAPAddr       string // MAIL_IMAP_ADDR (127.0.0.1:993)
+	SubmissionAddr string // MAIL_SUBMISSION_ADDR (127.0.0.1:587)
+	IMAPInsecure   bool   // MAIL_IMAP_INSECURE=1: certificaat van IMAP/submission niet controleren
 }
 
 // Load leest de configuratie met getenv (os.Getenv in productie).
@@ -119,7 +124,9 @@ func Load(getenv func(string) string) (Config, error) {
 		Unbound: get("MAIL_UNBOUND_CONTAINER", "panel-unbound"), DKIMDir: get("MAIL_DKIM_DIR", "/var/lib/rspamd/dkim"),
 		DKIMOwner: get("MAIL_DKIM_OWNER", ""), VmailDir: get("MAIL_VMAIL_DIR", "/var/vmail"),
 		DNSBLResolver: get("MAIL_DNSBL_RESOLVER", ""), NTPServer: get("MAIL_NTP_SERVER", "pool.ntp.org"),
-		DiskPath: get("MAIL_DISK_PATH", "/var/lib/docker"),
+		DiskPath:       get("MAIL_DISK_PATH", "/var/lib/docker"),
+		MasterPassword: get("MAIL_MASTER_PASSWORD", ""), IMAPAddr: get("MAIL_IMAP_ADDR", "127.0.0.1:993"),
+		SubmissionAddr: get("MAIL_SUBMISSION_ADDR", "127.0.0.1:587"), IMAPInsecure: get("MAIL_IMAP_INSECURE", "") == "1",
 	}
 	sockDir := "/run/panel"
 	if c.DaemonSocket != "" {
