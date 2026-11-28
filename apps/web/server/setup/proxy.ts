@@ -5,12 +5,15 @@
  * procedure-poort (server/setup/guard.ts); dit bepaalt alleen welke pagina de browser krijgt.
  */
 import { NextResponse, type NextRequest } from "next/server";
+import { isWebmailRequest } from "../webmail/site";
 import { getSetupState } from "./state";
 
 const isSetupPath = (p: string) => p === "/setup" || p.startsWith("/setup/");
 
 export async function setupProxy(req: NextRequest): Promise<NextResponse | null> {
   if (process.env.PANEL_MOCK === "1") return null;
+  // Het webmail-domein (MAIL_HOSTNAME) heeft zijn eigen routering in de auth-proxy.
+  if (isWebmailRequest(req.headers)) return null;
   const { pathname } = req.nextUrl;
   if (pathname.startsWith("/api/") || pathname.startsWith("/_next/") || pathname === "/manifest.webmanifest" || /\.[a-z0-9]{2,5}$/i.test(pathname)) return null;
   let state: Awaited<ReturnType<typeof getSetupState>>;
