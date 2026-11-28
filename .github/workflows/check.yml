@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+          # make check draait als root (sudo): de pnpm-store staat dan niet waar setup-node hem verwacht; geen automatische cache.
+          package-manager-cache: false
 
       - uses: actions/setup-go@v6
         with:
