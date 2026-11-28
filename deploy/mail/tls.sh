@@ -40,3 +40,24 @@ mail_render() { # src dst
       -e "s|__MAIL_DB_HOST__|${MAIL_DB_HOST:-postgres}|g" \
       -e "s|__MAIL_DB_NAME__|${MAIL_DB_NAME:-panel}|g" "$1" > "$2"
 }
+
+# Routing of the container (from /proc/net/route, no iproute2 needed). The default route goes via the only
+# non-internal Docker network (panel-mail); its gateway is the host bridge, from which connections of host
+# processes to the published ports (127.0.0.1:993/587) arrive.
+mail_hex_ip() { # little-endian hex (as in /proc/net/route) -> a.b.c.d
+  printf '%d.%d.%d.%d\n' "0x$(echo "$1" | cut -c7-8)" "0x$(echo "$1" | cut -c5-6)" \
+    "0x$(echo "$1" | cut -c3-4)" "0x$(echo "$1" | cut -c1-2)"
+}
+mail_route_gateway() { # prints the default gateway (nothing when there is none)
+  _h="$(awk '$2 == "00000000" && $3 != "00000000" { print $3; exit }' /proc/net/route 2>/dev/null)"
+  [ -z "$_h" ] || mail_hex_ip "$_h"
+}
+mail_route_subnet() { # prints the subnet (a.b.c.d/n) of the interface of the default route
+  _r="$(awk '$2 == "00000000" && $3 != "00000000" { i = $1 }
+    NR > 1 && $2 != "00000000" && $3 == "00000000" { d[$1] = $2 " " $8 }
+    END { if (i in d) print d[i] }' /proc/net/route 2>/dev/null)"
+  [ -n "$_r" ] || return 0
+  _m=$(( 0x${_r#* } )) _bits=0
+  while [ "$_m" -ne 0 ]; do _bits=$(( _bits + (_m & 1) )); _m=$(( _m >> 1 )); done
+  echo "$(mail_hex_ip "${_r% *}")/$_bits"
+}
