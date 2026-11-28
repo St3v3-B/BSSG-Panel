@@ -76,7 +76,7 @@ export function sessionTokenFrom(req: Request): string | null {
   return parseCookies(req.headers.get("cookie")).get(SESSION_COOKIE) ?? null;
 }
 
-/** Zoekt de sessie op; admin-schap komt bij elk verzoek vers uit admin_discord_ids. */
+/** Zoekt de sessie op; admin-schap komt bij elk verzoek vers uit admin_discord_ids / users.is_admin. */
 export async function loadSession(token: string): Promise<SessionCtx | null> {
   const db = getDb();
   const [row] = await db
@@ -89,6 +89,7 @@ export async function loadSession(token: string): Promise<SessionCtx | null> {
       blocked: schema.users.blocked,
       isEmergency: schema.users.isEmergency,
       totpEnabled: schema.users.totpEnabled,
+      userIsAdmin: schema.users.isAdmin,
       adminId: schema.adminDiscordIds.discordId,
     })
     .from(schema.sessions)
@@ -114,8 +115,9 @@ export async function loadSession(token: string): Promise<SessionCtx | null> {
     userId: row.userId,
     discordId: row.discordId ?? "",
     // Het noodaccount heeft geen Discord-ID; TOTP is voor hem altijd verplicht (zie emergency.ts).
-    isAdmin: row.adminId !== null || row.isEmergency,
-    isOwner: row.discordId === owner,
+    // Admin: Discord-ID in admin_discord_ids, of users.is_admin (admin uit de installatiewizard, zonder Discord).
+    isAdmin: row.adminId !== null || row.userIsAdmin || row.isEmergency,
+    isOwner: !!owner && row.discordId === owner,
     isEmergency: row.isEmergency,
     blocked: row.blocked,
     totpEnabled: row.totpEnabled,

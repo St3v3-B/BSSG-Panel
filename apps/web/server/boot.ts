@@ -4,13 +4,14 @@
  *
  * 1. env valideren (test-login op een echt domein → weigeren te starten)
  * 2. migraties
- * 3. OWNER_DISCORD_ID in admin_discord_ids
+ * 3. OWNER_DISCORD_ID in admin_discord_ids (als gezet)
  * 4. lokale node upserten (is_local, fqdn = NODE_DOMAIN, token_hash = sha256(NODE_TOKEN), poorten)
  * 4b. lokale MariaDB als database-host `local` (als MARIADB_ROOT_PASSWORD gezet is)
  * 4b2. leesrol mail_reader voor Postfix/Dovecot (als MAIL_DB_PASSWORD gezet is)
  * 4c. NPM_URL/NPM_EMAIL/NPM_PASSWORD (panel-machine achter Nginx Proxy Manager) één keer naar de lokale node
  * 5. standaardinstellingen
  * 6. Ed25519-sleutelpaar voor browser-JWT's
+ * 6b. installatiewizard: setup-modus bepalen, setup-code maken en loggen (server/setup/state.ts)
  * 7. templates uit TEMPLATES_DIR
  */
 import { runMigrations } from "@panel/db/migrate";
@@ -26,6 +27,8 @@ import { startScheduler } from "./scheduler";
 import { ensureSettingDefaults } from "./settings";
 import { loadTemplatesFromDir } from "./templates";
 import { seedLocalNpm } from "./npm";
+import { getDiscordConfig } from "./setup/discord-config";
+import { initSetup } from "./setup/state";
 
 const g = globalThis as unknown as { __panelBoot?: Promise<void> };
 
@@ -95,7 +98,7 @@ async function runBoot(): Promise<void> {
   const env = getEnv();
   await runMigrations(env.DATABASE_URL);
   const db = getDb();
-  await db.insert(schema.adminDiscordIds).values({ discordId: env.OWNER_DISCORD_ID }).onConflictDoNothing();
+  if (env.OWNER_DISCORD_ID) await db.insert(schema.adminDiscordIds).values({ discordId: env.OWNER_DISCORD_ID }).onConflictDoNothing();
   const localNodeId = await upsertLocalNode();
   await ensureLocalDatabaseHost(localNodeId);
   await ensureMailReader().catch((e) => console.warn(`[boot] mail_reader role not set up: ${e instanceof Error ? e.message : e}`));
@@ -104,6 +107,8 @@ async function runBoot(): Promise<void> {
   }
   await ensureSettingDefaults();
   await ensureSigningKey();
+  // Installatiewizard: bestaande installatie → voltooid; anders een nieuwe setup-code in de log.
+  await initSetup();
   const t = await loadTemplatesFromDir(env.TEMPLATES_DIR);
   for (const e of t.errors) console.warn(`[boot] template overgeslagen: ${e}`);
   if (t.inserted.length || t.updated.length) console.info(`[boot] templates nieuw: ${t.inserted.join(", ") || "-"}; bijgewerkt: ${t.updated.join(", ") || "-"}`);
@@ -114,7 +119,8 @@ async function runBoot(): Promise<void> {
     // Evacuaties die liepen toen het panel stopte: afsluiten wat onderbroken is, de rest hervatten.
     void import("./routers/maintenance").then((m) => m.resumeEvacuations()).catch((e) => console.error("[boot] evacuations:", e));
     void import("./importer/router").then((m) => m.resumeImports()).catch((e) => console.error("[boot] import:", e));
-    startBot(env.DISCORD_BOT_TOKEN); // optioneel; zonder token of bij een fout blijft het panel gewoon draaien
+    // Bot-token uit de instellingen (wizard) of panel.env; zonder token of bij een fout blijft het panel gewoon draaien.
+    void getDiscordConfig().then((c) => startBot(c.botToken ?? undefined)).catch((e) => console.error("[boot] bot:", e));
     // phpMyAdmin: tunnels naar de MariaDB van remote nodes, zodat bestaande sessies na een herstart blijven werken.
     if (env.PMA_SHARED_SECRET) void startTunnels().catch((e) => console.error("[boot] pma tunnels:", e));
   }

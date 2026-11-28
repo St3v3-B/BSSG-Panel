@@ -1,4 +1,5 @@
 import { npmAlerts } from "../npm";
+import { assertServerTypeEnabled } from "../setup/features";
 import { deleteUserSessions } from "../session";
 import { emergencyAlerts } from "../emergency";
 import { randomUUID } from "node:crypto";
@@ -213,7 +214,7 @@ async function adminUsers(where: SQL | undefined, opts: { cursor?: number | null
   return rows.map((r) => ({
     ...userPublic(r.u),
     blocked: r.u.blocked,
-    isAdmin: r.admin !== null,
+    isAdmin: r.admin !== null || r.u.isAdmin,
     totpEnabled: r.u.totpEnabled,
     createdAt: r.u.createdAt,
     lastLoginAt: r.u.lastLoginAt,
@@ -393,6 +394,7 @@ export const admin = {
       });
       const [template] = await db.select().from(schema.templates).where(eq(schema.templates.id, input.templateId));
       if (!template) throw bad("TEMPLATE_NOT_FOUND");
+      await assertServerTypeEnabled(template.type);
       if (template.type === "game" && input.allocationIds.length === 0) throw bad("ALLOCATION_REQUIRED");
       if (template.type === "web" && input.allocationIds.length > 0) throw bad("WEB_HAS_NO_ALLOCATIONS");
       if (template.type === "web" && !node.supportsDomains) throw bad("NODE_HAS_NO_DOMAINS: this node does not support websites");

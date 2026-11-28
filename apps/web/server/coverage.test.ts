@@ -120,10 +120,16 @@ export const MAIL = [
   "mail.queue.list", "mail.queue.flush", "mail.queue.delete",
 ];
 
+/** Installatiewizard en de gedeelde instellingen (Discord, functies, panel.env). */
+export const SETUP = [
+  "setup.status", "setup.verifyCode", "setup.adminTotp", "setup.createAdmin", "setup.complete",
+  "admin.settings.discord", "admin.settings.setDiscord", "admin.settings.testDiscord", "admin.settings.features", "admin.settings.setFeatures", "admin.settings.panelEnv", "admin.settings.setPanelEnv",
+];
+
 describe("dekking fase 1 + 2 + 3", () => {
   it("elke fase-1-procedure is geïmplementeerd en bestaat in het contract", () => {
     const contract = new Set(procedurePaths().map((p) => p.path));
-    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...PUBLISH, ...MAIL];
+    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...PUBLISH, ...MAIL, ...SETUP];
     for (const p of all) expect(contract.has(p), p).toBe(true);
     expect(implementedPaths().sort()).toEqual(all.sort());
   });

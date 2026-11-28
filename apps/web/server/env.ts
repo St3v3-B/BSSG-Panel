@@ -35,9 +35,11 @@ const EnvSchema = z
   .object({
     PANEL_DOMAIN: domain,
     NODE_DOMAIN: domain,
-    OWNER_DISCORD_ID: required.regex(/^\d{15,21}$/, "not a Discord ID"),
-    DISCORD_CLIENT_ID: required,
-    DISCORD_CLIENT_SECRET: required,
+    /** Optioneel: zonder eigenaar maakt de installatiewizard (/setup) de eerste admin. */
+    OWNER_DISCORD_ID: optional.pipe(z.string().regex(/^\d{15,21}$/, "not a Discord ID").optional()),
+    /** Optioneel: fallback voor de Discord-koppeling; de instellingen (wizard / Admin > Instellingen) gaan voor. */
+    DISCORD_CLIENT_ID: optional,
+    DISCORD_CLIENT_SECRET: optional,
     PANEL_ENCRYPTION_KEY: required.refine((k) => Buffer.from(k, "base64").length === 32, "must be 32 bytes of base64"),
     NODE_TOKEN: required.min(32, "te kort (minimaal 32 tekens)"),
     NODE_PUBLIC_IP: optional,
