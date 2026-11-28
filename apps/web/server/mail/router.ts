@@ -3,6 +3,7 @@
  * dwingt dat af). Het panel schrijft in het schema `mail`; Postfix/Dovecot lezen de views (zie packages/db).
  * Daemon-aanroepen gaan naar de lokale node (mail/daemon.ts).
  */
+import { deleteMailboxSessions } from "../webmail/session";
 import type { Ctx, Implementation, MailAlias, MailDnsRecords, MailDomain, MailDomainDetail, MailMailbox } from "@panel/api";
 import { TRPCError } from "@trpc/server";
 import { and, asc, count, desc, eq, ilike, inArray, isNull, lt, ne, or, sql, sum } from "drizzle-orm";
@@ -507,6 +508,8 @@ export const mail: Implementation["mail"] = {
     setPassword: async ({ input, ctx }) => {
       const m = await mailboxRow(input.id);
       await getDb().update(schema.mailMailboxes).set({ passwordHash: await hashMailPassword(input.password) }).where(eq(schema.mailMailboxes.id, m.id));
+      // Nieuw wachtwoord van de admin: ook alle webmail-sessies van deze mailbox weg.
+      await deleteMailboxSessions(m.id);
       await log(ctx, "mailbox.set_password", { id: m.id, address: m.address });
       return ok;
     },

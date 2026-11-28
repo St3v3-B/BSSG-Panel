@@ -2,16 +2,41 @@
  * Auth-middleware (Next.js "proxy"), aangeroepen vanuit apps/web/proxy.ts. Eigenaar: panel-api.
  * Alleen een lichte check: zonder sessiecookie gaan pagina's naar /login. De echte controle
  * (sessie geldig, TOTP, admin) zit in de tRPC-context en de procedures.
+ *
+ * Webmail (zie server/webmail/site.ts): op het mail-domein wordt alles herschreven naar /webmail/… en zijn alleen
+ * /webmail/**, /api/webmail/**, /_next/** en statische bestanden bereikbaar; panelroutes (ook /api/trpc) geven 404.
+ * Op het panel-domein geven /webmail/** en /api/webmail/** 404.
  */
 import { NextResponse, type NextRequest } from "next/server";
+import { isWebmailRequest, webmailMockOpen } from "./webmail/site";
 
 // /manifest.webmanifest: de browser haalt het PWA-manifest ook zonder sessie op (de extensie is te lang voor de regex hieronder);
 // een redirect naar /login gaf in `next dev` een herlaadlus (elke manifest-aanvraag renderde /login opnieuw → HMR "restart").
 const PUBLIC_PREFIXES = ["/login", "/api/", "/_next/", "/join", "/status/", "/verify-email", "/manifest.webmanifest"];
 
+const under = (pathname: string, prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
+/** Statische bestanden uit public/ die ook op het mail-domein mogen (iconen, lettertypen). */
+const WEBMAIL_STATIC = /^\/[A-Za-z0-9._/-]+\.(ico|png|svg|jpe?g|webp|woff2?)$/;
+
+const notFound = () => new NextResponse("Not Found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+
+/** Mail-domein: herschrijven of 404. */
+export function webmailProxy(req: NextRequest): NextResponse {
+  const { pathname } = req.nextUrl;
+  if (under(pathname, "/_next") || under(pathname, "/api/webmail") || under(pathname, "/webmail")) return NextResponse.next();
+  if (pathname.startsWith("/api/") || pathname === "/api") return notFound();
+  if (pathname === "/manifest.webmanifest") return NextResponse.rewrite(new URL(`/webmail/manifest.webmanifest${req.nextUrl.search}`, req.url));
+  if (WEBMAIL_STATIC.test(pathname) && !pathname.includes("..")) return NextResponse.next();
+  // Alles anders is een webmail-pagina: / → /webmail, /instellingen → /webmail/instellingen (onbekend = 404 van Next).
+  return NextResponse.rewrite(new URL(`/webmail${pathname === "/" ? "" : pathname}${req.nextUrl.search}`, req.url));
+}
+
 export function authProxy(req: NextRequest): NextResponse {
-  if (process.env.PANEL_MOCK === "1") return NextResponse.next();
   const { pathname, search } = req.nextUrl;
+  if (isWebmailRequest(req.headers)) return webmailProxy(req);
+  // Panel-domein: de webmail bestaat hier niet (behalve in mockmodus tijdens ontwikkeling).
+  if ((under(pathname, "/webmail") || under(pathname, "/api/webmail")) && !webmailMockOpen()) return notFound();
+  if (process.env.PANEL_MOCK === "1") return NextResponse.next();
   if (PUBLIC_PREFIXES.some((p) => pathname === p.replace(/\/$/, "") || pathname.startsWith(p))) return NextResponse.next();
   // Bestanden uit public/ (logo, iconen) zijn openbaar.
   if (/\.[a-z0-9]{2,5}$/i.test(pathname)) return NextResponse.next();

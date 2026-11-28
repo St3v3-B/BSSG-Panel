@@ -23,7 +23,7 @@ export class FakeDaemon {
   /** Vertraging (ms) voor elk antwoord, om een trage node na te bootsen. */
   delayMs = 0;
   /** Override per pad: geef een Response-achtig object terug of undefined voor standaardgedrag. */
-  override: ((r: RecordedRequest) => { status: number; body?: unknown } | undefined) | null = null;
+  override: ((r: RecordedRequest) => { status: number; body?: unknown; raw?: Buffer; headers?: Record<string, string> } | undefined) | null = null;
   /** Bestanden per server: pad → inhoud; mappen apart. */
   readonly files = new Map<string, Map<string, string>>();
   readonly dirs = new Map<string, Set<string>>();
@@ -256,6 +256,7 @@ export class FakeDaemon {
     if (this.mode === "error500") return send(500, { error: "internal", message: "kapot" });
     if (r.auth !== `Bearer ${this.token}`) return send(401, { error: "unauthorized" });
     const o = this.override?.(r);
+    if (o?.raw) return void res.writeHead(o.status, { "content-length": String(o.raw.length), ...o.headers }).end(o.raw);
     if (o) return send(o.status, o.body);
 
     const path = r.path.split("?")[0]!;
