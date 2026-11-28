@@ -1498,6 +1498,283 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/webmail/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mappen met tellers (INBOX eerst, dan de special-use-mappen, dan alfabetisch)
+         * @description Alleen selecteerbare mappen. `special_use` komt van de server (SPECIAL-USE); ontbreekt die, dan op naam
+         *     (Sent/Verzonden, Drafts/Concepten, Trash/Prullenbak, Junk/Spam, Archive/Archief).
+         */
+        get: operations["webmailFolders"];
+        put?: never;
+        /** Map aanmaken (en abonneren) */
+        post: operations["webmailCreateFolder"];
+        /** Map verwijderen (niet INBOX) */
+        delete: operations["webmailDeleteFolder"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webmail/folders/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Map hernoemen (niet INBOX) */
+        post: operations["webmailRenameFolder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webmail/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Berichtenlijst, nieuwste (hoogste UID) eerst, met cursor-paginering
+         * @description `search` wordt vertaald naar IMAP SEARCH: `from:`, `to:` (To of Cc), `cc:`, `subject:`, `has:attachment`
+         *     (Content-Type multipart/mixed of keyword `$HasAttachment`), `is:unread|read|starred`, `before:YYYY-MM-DD`
+         *     (vóór die dag), `after:YYYY-MM-DD` (op of na die dag, tijdzone van de daemon), vrije tekst → TEXT. Waarden met
+         *     spaties tussen `"…"`; `-term` negeert. Max 500 tekens / 20 termen. De map wordt read-only geopend (EXAMINE).
+         */
+        get: operations["webmailMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webmail/message": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Bericht openen (zet Seen niet; html ruw, opschonen doet de browser)
+         * @description Het volledige bericht (max 64 MB, anders 413) wordt geparsed, charsets naar UTF-8.
+         *     `text`/`html`: de text/plain- en text/html-delen die geen bijlage zijn (bij multipart/alternative het
+         *     laatste per soort; meerdere worden samengevoegd). Overige delen staan in `attachments` (inline delen met
+         *     `content_id` voor `cid:`-verwijzingen; `inline: true`). `preview` = eerste 200 tekens platte tekst.
+         */
+        get: operations["webmailMessage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webmail/attachment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deel van een bericht streamen (gedecodeerd)
+         * @description `BODY.PEEK[<part>]`, transfer-encoding gedecodeerd. Headers: `Content-Type` (opgeschoond MIME-type),
+         *     `Content-Disposition` (`attachment`, of `inline` met `inline=1`; bestandsnaam opgeschoond),
+         *     `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, en behalve bij application/pdf
+         *     `Content-Security-Policy: …; sandbox`.
+         */
+        get: operations["webmailAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webmail/flags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Vlaggen toevoegen/weghalen
+         * @description Toegestaan: `\Seen`, `\Flagged`, `\Answered`, `\Draft` en keywords als `$Forwarded`, `$Junk`, `$NotJunk`; niet `\Deleted` (daarvoor is delete).
+         */
+        post: operations["webmailFlags"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webmail/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Berichten verplaatsen (MOVE; zonder MOVE-ondersteuning COPY + Deleted + UID EXPUNGE) */
+        post: operations["webmailMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webmail/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verwijderen = naar de Trash-map; in de prullenbak zelf definitief
+         * @description De special-use `\Trash`-map (wordt als `Trash` aangemaakt als hij ontbreekt). Staan de berichten al daar, dan `\Deleted` + UID EXPUNGE.
+         */
+        post: operations["webmailDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webmail/learn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rspamd leren (`rspamc learn_spam|learn_ham` in panel-rspamd, ruw bericht op stdin)
+         * @description Max 100 berichten; berichten boven 20 MB of die niet meer bestaan worden overgeslagen. Verplaatsen doet het panel apart (move).
+         */
+        post: operations["webmailLearn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webmail/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Versturen via submission en een kopie in de Sent-map
+         * @description MIME: multipart/mixed(multipart/alternative(text/plain, multipart/related(text/html, inline-afbeeldingen)),
+         *     bijlagen) — lagen zonder inhoud vervallen. Tekst en HTML quoted-printable UTF-8, bijlagen base64, headers
+         *     RFC 2047, bestandsnamen RFC 2231. `Message-ID` op `MAIL_HOSTNAME`, `Date`, `In-Reply-To`/`References`
+         *     (`in_reply_to` wordt achter `references` gezet als het daar niet als laatste staat). Bcc alleen in de
+         *     envelope, nooit in de headers. Ontbreekt `text`, dan wordt die uit de HTML gemaakt. Max 25 MB opgebouwd
+         *     (body max 40 MB JSON), 100 ontvangers. Envelope-afzender = `from.address` (Postfix controleert die tegen de
+         *     mailbox via sender_login_maps). Daarna APPEND naar de special-use `\Sent`-map met `\Seen` (tenzij
+         *     `save_sent: false`); mislukt dat, dan toch 200 met `saved_sent: false` en `warning`.
+         */
+        post: operations["webmailSend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webmail/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Concept opslaan in de Drafts-map; `replace_uid` verwijdert het vorige concept
+         * @description Zelfde MIME als send, maar met `\Draft \Seen`, Bcc in de headers (zodat het concept volledig terugkomt) en ontvangers optioneel.
+         */
+        post: operations["webmailDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webmail/vacation": {
+        parameters: {
+            query: {
+                /** @description Mailadres van de webmailgebruiker (lowercase, zonder `*`) */
+                mailbox: components["parameters"]["WmMailbox"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Afwezigheidsmelding lezen (Sieve-script `vacation`, `doveadm sieve list/get`) */
+        get: operations["webmailGetVacation"];
+        /**
+         * Afwezigheidsmelding zetten (`doveadm sieve put [-a]`; uit = script bewaren en deactiveren)
+         * @description Script: `require ["vacation"]` (plus `"date", "relational"` met datums); `vacation :days 1 :subject …
+         *     :addresses [<mailbox>, <addresses>…] "<body>"`, binnen `if allof (currentdate :value "ge" "date" "<from>",
+         *     currentdate :value "le" "date" "<to>")` als er datums zijn. Activeren vervangt een ander actief script van de mailbox.
+         */
+        put: operations["webmailPutVacation"];
+        post?: never;
+        /** Afwezigheidsmelding deactiveren en het script verwijderen */
+        delete: operations["webmailDeleteVacation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/webmail/ws": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Websocket met live-events van een mailbox (zie "Webmail-websocket" bovenaan) */
+        get: operations["webmailWebsocket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/relay": {
         parameters: {
             query?: never;
@@ -1745,6 +2022,159 @@ export interface components {
         };
         MailQuota: {
             items: components["schemas"]["MailQuotaItem"][];
+        };
+        WebmailAddress: {
+            name?: string;
+            address: string;
+        };
+        /** @description Adres als string of als object */
+        WebmailAddressIn: string | components["schemas"]["WebmailAddress"];
+        WebmailFolder: {
+            /** @description IMAP-naam (UTF-8); INBOX heet altijd `INBOX` */
+            name: string;
+            delimiter: string;
+            /** @enum {string} */
+            special_use?: "\\Sent" | "\\Drafts" | "\\Trash" | "\\Junk" | "\\Archive" | "\\All" | "\\Flagged";
+            subscribed: boolean;
+            unseen: number;
+            total: number;
+        };
+        WebmailFolderList: {
+            folders: components["schemas"]["WebmailFolder"][];
+        };
+        WebmailFolderRequest: {
+            mailbox: string;
+            name: string;
+        };
+        WebmailRenameFolderRequest: {
+            mailbox: string;
+            name: string;
+            new_name: string;
+        };
+        MessageSummary: {
+            uid: number;
+            folder: string;
+            /** @description zonder <> */
+            message_id?: string;
+            /** @description eerste Message-ID uit In-Reply-To, zonder <> */
+            in_reply_to?: string;
+            references: string[];
+            subject: string;
+            from: components["schemas"]["WebmailAddress"];
+            to: components["schemas"]["WebmailAddress"][];
+            cc: components["schemas"]["WebmailAddress"][];
+            /**
+             * Format: date-time
+             * @description Date-header (UTC), anders INTERNALDATE
+             */
+            date: string;
+            size: number;
+            /** @description IMAP-vlaggen en keywords (zonder \Recent) */
+            flags: string[];
+            has_attachments: boolean;
+            /** @description platte tekst; geciteerde regels (>) overgeslagen */
+            preview: string;
+        };
+        WebmailMessageList: {
+            items: components["schemas"]["MessageSummary"][];
+            /** @description ontbreekt op de laatste pagina */
+            next_cursor?: number;
+        };
+        WebmailAttachment: {
+            /** @description IMAP-sectie, voor GET /api/webmail/attachment */
+            part: string;
+            /** @description opgeschoond; zonder naam part-<id>.<ext> */
+            filename: string;
+            content_type: string;
+            /** @description gedecodeerde grootte in bytes */
+            size: number;
+            /** @description zonder <>, voor cid:-verwijzingen in de HTML */
+            content_id?: string;
+            inline: boolean;
+        };
+        Message: components["schemas"]["MessageSummary"] & {
+            /** @description ruwe HTML (niet opgeschoond) */
+            html?: string;
+            text?: string;
+            attachments: components["schemas"]["WebmailAttachment"][];
+            headers: {
+                /** @description Authentication-Results */
+                auth_results?: string;
+                list_unsubscribe?: string;
+                list_unsubscribe_post?: string;
+                reply_to?: components["schemas"]["WebmailAddress"][];
+            };
+        };
+        WebmailUidsRequest: {
+            mailbox: string;
+            folder: string;
+            uids: number[];
+        };
+        WebmailFlagsRequest: components["schemas"]["WebmailUidsRequest"] & {
+            add?: string[];
+            remove?: string[];
+        };
+        WebmailMoveRequest: components["schemas"]["WebmailUidsRequest"] & {
+            to: string;
+        };
+        WebmailLearnRequest: components["schemas"]["WebmailUidsRequest"] & {
+            /** @enum {string} */
+            as: "spam" | "ham";
+        };
+        WebmailOutgoingAttachment: {
+            filename: string;
+            content_type: string;
+            data_base64: string;
+            /** @description inline afbeelding (de HTML verwijst met cid:) */
+            content_id?: string;
+        };
+        WebmailOutgoing: {
+            mailbox: string;
+            /** @description leeg = mailbox; het panel heeft het tegen mail.v_senders gecontroleerd */
+            from?: components["schemas"]["WebmailAddressIn"];
+            to?: components["schemas"]["WebmailAddressIn"][];
+            cc?: components["schemas"]["WebmailAddressIn"][];
+            bcc?: components["schemas"]["WebmailAddressIn"][];
+            subject?: string;
+            html?: string;
+            text?: string;
+            in_reply_to?: string;
+            references?: string[];
+            attachments?: components["schemas"]["WebmailOutgoingAttachment"][];
+            /**
+             * @description alleen send
+             * @default true
+             */
+            save_sent: boolean;
+            /** @description alleen draft: vorig concept in de Drafts-map */
+            replace_uid?: number;
+        };
+        WebmailSendResult: {
+            /** @description zonder <> */
+            message_id: string;
+            saved_sent: boolean;
+            warning?: string;
+        };
+        WebmailDraftResult: {
+            uid: number;
+        };
+        WebmailVacation: {
+            enabled: boolean;
+            subject: string;
+            /** @description platte tekst; verplicht als enabled */
+            body: string;
+            /**
+             * Format: date
+             * @description YYYY-MM-DD, inclusief
+             */
+            from_date?: string;
+            /**
+             * Format: date
+             * @description YYYY-MM-DD, inclusief
+             */
+            to_date?: string;
+            /** @description eigen aliassen voor :addresses (het mailboxadres staat er altijd in) */
+            addresses?: string[];
         };
         DbCreate: {
             name: string;
@@ -2531,6 +2961,24 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description `mail_auth_failed`: Dovecot/Postfix weigerde de master-login */
+        WebmailAuthFailed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `imap_error` of `smtp_error` (korte melding van de mailserver), of `mail_command_failed` */
+        WebmailUpstream: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
     };
     parameters: {
         Uuid: string;
@@ -2541,6 +2989,10 @@ export interface components {
         DbName: string;
         /** @description Browser-JWT met files.read (download, archief) of files.write (upload) */
         Token: string;
+        /** @description Mailadres van de webmailgebruiker (lowercase, zonder `*`) */
+        WmMailbox: string;
+        WmFolder: string;
+        WmUid: number;
     };
     requestBodies: never;
     headers: never;
@@ -4754,6 +5206,485 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["MailNotLocal"];
             409: components["responses"]["MailNotRunning"];
+        };
+    };
+    webmailFolders: {
+        parameters: {
+            query: {
+                /** @description Mailadres van de webmailgebruiker (lowercase, zonder `*`) */
+                mailbox: components["parameters"]["WmMailbox"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebmailFolderList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["WebmailAuthFailed"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["WebmailUpstream"];
+        };
+    };
+    webmailCreateFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebmailFolderRequest"];
+            };
+        };
+        responses: {
+            /** @description Aangemaakt */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["WebmailUpstream"];
+        };
+    };
+    webmailDeleteFolder: {
+        parameters: {
+            query: {
+                /** @description Mailadres van de webmailgebruiker (lowercase, zonder `*`) */
+                mailbox: components["parameters"]["WmMailbox"];
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verwijderd */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["WebmailUpstream"];
+        };
+    };
+    webmailRenameFolder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebmailRenameFolderRequest"];
+            };
+        };
+        responses: {
+            /** @description Hernoemd */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["WebmailUpstream"];
+        };
+    };
+    webmailMessages: {
+        parameters: {
+            query: {
+                /** @description Mailadres van de webmailgebruiker (lowercase, zonder `*`) */
+                mailbox: components["parameters"]["WmMailbox"];
+                folder: components["parameters"]["WmFolder"];
+                /** @description `next_cursor` van de vorige pagina: alleen UIDs kleiner dan deze */
+                cursor?: number;
+                limit?: number;
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebmailMessageList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["WebmailUpstream"];
+        };
+    };
+    webmailMessage: {
+        parameters: {
+            query: {
+                /** @description Mailadres van de webmailgebruiker (lowercase, zonder `*`) */
+                mailbox: components["parameters"]["WmMailbox"];
+                folder: components["parameters"]["WmFolder"];
+                uid: components["parameters"]["WmUid"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MailNotRunning"];
+            413: components["responses"]["TooLarge"];
+            502: components["responses"]["WebmailUpstream"];
+        };
+    };
+    webmailAttachment: {
+        parameters: {
+            query: {
+                /** @description Mailadres van de webmailgebruiker (lowercase, zonder `*`) */
+                mailbox: components["parameters"]["WmMailbox"];
+                folder: components["parameters"]["WmFolder"];
+                uid: components["parameters"]["WmUid"];
+                part: string;
+                inline?: "0" | "1";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description De inhoud */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["WebmailUpstream"];
+        };
+    };
+    webmailFlags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebmailFlagsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["WebmailUpstream"];
+        };
+    };
+    webmailMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebmailMoveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["WebmailUpstream"];
+        };
+    };
+    webmailDelete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebmailUidsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["WebmailUpstream"];
+        };
+    };
+    webmailLearn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebmailLearnRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["WebmailUpstream"];
+        };
+    };
+    webmailSend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebmailOutgoing"];
+            };
+        };
+        responses: {
+            /** @description Verstuurd */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebmailSendResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["WebmailAuthFailed"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            413: components["responses"]["TooLarge"];
+            502: components["responses"]["WebmailUpstream"];
+        };
+    };
+    webmailDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebmailOutgoing"];
+            };
+        };
+        responses: {
+            /** @description Opgeslagen */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebmailDraftResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            413: components["responses"]["TooLarge"];
+            502: components["responses"]["WebmailUpstream"];
+        };
+    };
+    webmailGetVacation: {
+        parameters: {
+            query: {
+                /** @description Mailadres van de webmailgebruiker (lowercase, zonder `*`) */
+                mailbox: components["parameters"]["WmMailbox"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK (geen script = `enabled false` met lege velden) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebmailVacation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    webmailPutVacation: {
+        parameters: {
+            query: {
+                /** @description Mailadres van de webmailgebruiker (lowercase, zonder `*`) */
+                mailbox: components["parameters"]["WmMailbox"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebmailVacation"];
+            };
+        };
+        responses: {
+            /** @description Opgeslagen */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    webmailDeleteVacation: {
+        parameters: {
+            query: {
+                /** @description Mailadres van de webmailgebruiker (lowercase, zonder `*`) */
+                mailbox: components["parameters"]["WmMailbox"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verwijderd (of bestond niet) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    webmailWebsocket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching Protocols */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["MailNotLocal"];
         };
     };
     getRelay: {

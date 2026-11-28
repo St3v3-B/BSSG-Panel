@@ -80,6 +80,28 @@ info:
     (3 per server, 20 per node). Bij sluiten verwijdert de daemon de container; verweesde shells
     ruimt hij op bij zijn start.
 
+    ## Webmail-websocket `GET /api/webmail/ws`
+    Alleen op de lokale node (anders 404 `not_local`). Upgrade zonder auth-header; Origin moet ontbreken, het
+    panel-domein zijn of `https://$MAIL_HOSTNAME` (bij een `.test`-naam ook `http://`). Eerste bericht binnen 10 s:
+    `{"event":"auth","token":"<webmail-jwt>"}`. Een webmail-JWT heeft `purpose: "webmail"`, `mailbox` (lowercase
+    adres) en geen `server_uuid`; verder `aud` = NODE_DOMAIN, `exp` (max 10 min) en een eenmalige `jti`. Hij geldt
+    alleen hier; elders (console, terminal, files) wordt hij geweigerd. Daarna houdt de daemon een eigen IMAP-verbinding
+    open met IDLE op INBOX en vraagt elke 30 s STATUS van de andere geabonneerde mappen op.
+
+    | Richting | event | velden | betekenis |
+    |---|---|---|---|
+    | → daemon | `auth` | `token` | eerste auth, of token-refresh (nieuw eenmalig token van dezelfde mailbox) |
+    | ← daemon | `auth_success` | `mailbox` | na elke geldige `auth` |
+    | ← daemon | `folder_counts` | `folder`, `unseen`, `total` | bij de start voor alle mappen, daarna alleen bij een wijziging |
+    | ← daemon | `new_mail` | `folder` (`INBOX`), `uid` | nieuw bericht in INBOX (ook voor berichten die binnenkwamen terwijl de IMAP-verbinding herstelde) |
+    | ← daemon | `flags` | `folder`, `uid`, `flags` | vlaggen gewijzigd (door een andere client of sessie) |
+    | ← daemon | `expunge` | `folder`, `uid` | bericht weg uit INBOX (verplaatst of verwijderd) |
+    | ← daemon | `token_expiring` / `token_expired` | `expires_at` | als bij `/ws`; daarna sluiten met 4001 |
+    | ← daemon | `error` | `message` | bv. mailserver even onbereikbaar (de daemon verbindt zelf opnieuw) |
+
+    Sluitcodes: 4001 token ongeldig/verlopen/al gebruikt of van een andere mailbox, 4002 master-login geweigerd of
+    webmail niet geconfigureerd, 4008 geen auth binnen 10 s, 4029 te veel verbindingen (5 per mailbox, 500 per node).
+
     ## SSH-shell via de SFTP-poort
     Dezelfde login als SFTP (`<naam>.<shortId>`, SFTP-wachtwoord of API-sleutel). Staat `terminal` in de
     rechten uit `/api/remote/sftp/auth`, dan opent een `shell`-verzoek (met `pty-req`/`window-change`)
@@ -122,6 +144,24 @@ tags:
       het eigen `panel.instance` én `panel.role=mail`, en doet daar alleen `docker exec` (doveadm, postqueue, postsuper,
       postconf, `mail-reload` en bestanden in de DKIM-map) met argv zonder shell; aan/uit gaat via `deploy/mail.sh enable|disable`.
       Draait de benodigde container niet: 409 `mail_not_running`. Faalt het commando zelf: 502 `mail_command_failed`.
+  - name: webmail
+    description: |
+      IMAP/SMTP namens een webmailgebruiker (lokale node, alleen met het node-token; elders 404 `not_local`). Het panel
+      heeft de webmail-sessie gecontroleerd en geeft `mailbox` mee; de daemon valideert alles opnieuw. De daemon logt in
+      bij Dovecot als master user `<mailbox>*panel-webmail` met `MAIL_MASTER_PASSWORD` over IMAPS (`MAIL_IMAP_ADDR`,
+      standaard 127.0.0.1:993, ServerName = `MAIL_HOSTNAME`) met een pool van max 3 verbindingen per mailbox
+      (idle-timeout 5 min), en verstuurt via submission (`MAIL_SUBMISSION_ADDR`, 127.0.0.1:587, STARTTLS verplicht,
+      AUTH PLAIN met dezelfde master-login). Spam leren gaat met `rspamc` in panel-rspamd, afwezigheid met
+      `doveadm sieve` in panel-dovecot (zelfde labelcontrole als de mailmodule).
+
+      Conventies: Message-ID's zonder `<>`; mapnamen 1–255 bytes UTF-8 zonder controletekens, `*`, `%`, backslash, `"`,
+      lege segmenten of `..`; `mailbox` lowercase zonder `*`; uids 1–2³²−1 (max 1000 per aanvraag); part-ids in
+      IMAP-sectienummering (`1`, `1.2`, …). Wachtwoorden en berichtinhoud worden nooit gelogd.
+
+      Fouten: 400 `bad_request`, 403 `mail_auth_failed` (master-login geweigerd), 404 `not_found` (map/bericht/deel) of
+      `not_local`, 409 `mail_not_configured` (MAIL_HOSTNAME of MAIL_MASTER_PASSWORD leeg) of `mail_not_running`
+      (IMAP/submission onbereikbaar, of de container draait niet), 413 `too_large`, 502 `imap_error` / `smtp_error`
+      (korte melding van de server) / `mail_command_failed` (rspamc/doveadm), 504 `timeout`.
   - name: npm
     description: |
       Node achter Nginx Proxy Manager (`HTTP_MODE=npm`): NPM bezit 80/443 en de certificaten, Caddy draait HTTP-only
@@ -1744,6 +1784,368 @@ paths:
         "404": { $ref: "#/components/responses/MailNotLocal" }
         "409": { $ref: "#/components/responses/MailNotRunning" }
 
+  /api/webmail/folders:
+    get:
+      tags: [webmail]
+      operationId: webmailFolders
+      summary: Mappen met tellers (INBOX eerst, dan de special-use-mappen, dan alfabetisch)
+      description: |
+        Alleen selecteerbare mappen. `special_use` komt van de server (SPECIAL-USE); ontbreekt die, dan op naam
+        (Sent/Verzonden, Drafts/Concepten, Trash/Prullenbak, Junk/Spam, Archive/Archief).
+      parameters:
+        - $ref: "#/components/parameters/WmMailbox"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebmailFolderList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/WebmailAuthFailed" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/WebmailUpstream" }
+    post:
+      tags: [webmail]
+      operationId: webmailCreateFolder
+      summary: Map aanmaken (en abonneren)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebmailFolderRequest" }
+      responses:
+        "204": { description: Aangemaakt }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/WebmailUpstream" }
+    delete:
+      tags: [webmail]
+      operationId: webmailDeleteFolder
+      summary: Map verwijderen (niet INBOX)
+      parameters:
+        - $ref: "#/components/parameters/WmMailbox"
+        - name: name
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Verwijderd }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/WebmailUpstream" }
+
+  /api/webmail/folders/rename:
+    post:
+      tags: [webmail]
+      operationId: webmailRenameFolder
+      summary: Map hernoemen (niet INBOX)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebmailRenameFolderRequest" }
+      responses:
+        "204": { description: Hernoemd }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/WebmailUpstream" }
+
+  /api/webmail/messages:
+    get:
+      tags: [webmail]
+      operationId: webmailMessages
+      summary: Berichtenlijst, nieuwste (hoogste UID) eerst, met cursor-paginering
+      description: |
+        `search` wordt vertaald naar IMAP SEARCH: `from:`, `to:` (To of Cc), `cc:`, `subject:`, `has:attachment`
+        (Content-Type multipart/mixed of keyword `$HasAttachment`), `is:unread|read|starred`, `before:YYYY-MM-DD`
+        (vóór die dag), `after:YYYY-MM-DD` (op of na die dag, tijdzone van de daemon), vrije tekst → TEXT. Waarden met
+        spaties tussen `"…"`; `-term` negeert. Max 500 tekens / 20 termen. De map wordt read-only geopend (EXAMINE).
+      parameters:
+        - $ref: "#/components/parameters/WmMailbox"
+        - $ref: "#/components/parameters/WmFolder"
+        - name: cursor
+          in: query
+          description: "`next_cursor` van de vorige pagina: alleen UIDs kleiner dan deze"
+          schema: { type: integer, minimum: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: search
+          in: query
+          schema: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebmailMessageList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/WebmailUpstream" }
+
+  /api/webmail/message:
+    get:
+      tags: [webmail]
+      operationId: webmailMessage
+      summary: Bericht openen (zet Seen niet; html ruw, opschonen doet de browser)
+      description: |
+        Het volledige bericht (max 64 MB, anders 413) wordt geparsed, charsets naar UTF-8.
+        `text`/`html`: de text/plain- en text/html-delen die geen bijlage zijn (bij multipart/alternative het
+        laatste per soort; meerdere worden samengevoegd). Overige delen staan in `attachments` (inline delen met
+        `content_id` voor `cid:`-verwijzingen; `inline: true`). `preview` = eerste 200 tekens platte tekst.
+      parameters:
+        - $ref: "#/components/parameters/WmMailbox"
+        - $ref: "#/components/parameters/WmFolder"
+        - $ref: "#/components/parameters/WmUid"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "502": { $ref: "#/components/responses/WebmailUpstream" }
+
+  /api/webmail/attachment:
+    get:
+      tags: [webmail]
+      operationId: webmailAttachment
+      summary: Deel van een bericht streamen (gedecodeerd)
+      description: |
+        `BODY.PEEK[<part>]`, transfer-encoding gedecodeerd. Headers: `Content-Type` (opgeschoond MIME-type),
+        `Content-Disposition` (`attachment`, of `inline` met `inline=1`; bestandsnaam opgeschoond),
+        `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`, en behalve bij application/pdf
+        `Content-Security-Policy: …; sandbox`.
+      parameters:
+        - $ref: "#/components/parameters/WmMailbox"
+        - $ref: "#/components/parameters/WmFolder"
+        - $ref: "#/components/parameters/WmUid"
+        - name: part
+          in: query
+          required: true
+          schema: { type: string, pattern: "^[1-9][0-9]{0,3}([.][1-9][0-9]{0,3}){0,15}$" }
+        - name: inline
+          in: query
+          schema: { type: string, enum: ["0", "1"] }
+      responses:
+        "200":
+          description: De inhoud
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/WebmailUpstream" }
+
+  /api/webmail/flags:
+    post:
+      tags: [webmail]
+      operationId: webmailFlags
+      summary: Vlaggen toevoegen/weghalen
+      description: "Toegestaan: `\\Seen`, `\\Flagged`, `\\Answered`, `\\Draft` en keywords als `$Forwarded`, `$Junk`, `$NotJunk`; niet `\\Deleted` (daarvoor is delete)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebmailFlagsRequest" }
+      responses:
+        "204": { description: OK }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/WebmailUpstream" }
+
+  /api/webmail/move:
+    post:
+      tags: [webmail]
+      operationId: webmailMove
+      summary: Berichten verplaatsen (MOVE; zonder MOVE-ondersteuning COPY + Deleted + UID EXPUNGE)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebmailMoveRequest" }
+      responses:
+        "204": { description: OK }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/WebmailUpstream" }
+
+  /api/webmail/delete:
+    post:
+      tags: [webmail]
+      operationId: webmailDelete
+      summary: Verwijderen = naar de Trash-map; in de prullenbak zelf definitief
+      description: De special-use `\Trash`-map (wordt als `Trash` aangemaakt als hij ontbreekt). Staan de berichten al daar, dan `\Deleted` + UID EXPUNGE.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebmailUidsRequest" }
+      responses:
+        "204": { description: OK }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/WebmailUpstream" }
+
+  /api/webmail/learn:
+    post:
+      tags: [webmail]
+      operationId: webmailLearn
+      summary: Rspamd leren (`rspamc learn_spam|learn_ham` in panel-rspamd, ruw bericht op stdin)
+      description: Max 100 berichten; berichten boven 20 MB of die niet meer bestaan worden overgeslagen. Verplaatsen doet het panel apart (move).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebmailLearnRequest" }
+      responses:
+        "204": { description: OK }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/WebmailUpstream" }
+
+  /api/webmail/send:
+    post:
+      tags: [webmail]
+      operationId: webmailSend
+      summary: Versturen via submission en een kopie in de Sent-map
+      description: |
+        MIME: multipart/mixed(multipart/alternative(text/plain, multipart/related(text/html, inline-afbeeldingen)),
+        bijlagen) — lagen zonder inhoud vervallen. Tekst en HTML quoted-printable UTF-8, bijlagen base64, headers
+        RFC 2047, bestandsnamen RFC 2231. `Message-ID` op `MAIL_HOSTNAME`, `Date`, `In-Reply-To`/`References`
+        (`in_reply_to` wordt achter `references` gezet als het daar niet als laatste staat). Bcc alleen in de
+        envelope, nooit in de headers. Ontbreekt `text`, dan wordt die uit de HTML gemaakt. Max 25 MB opgebouwd
+        (body max 40 MB JSON), 100 ontvangers. Envelope-afzender = `from.address` (Postfix controleert die tegen de
+        mailbox via sender_login_maps). Daarna APPEND naar de special-use `\Sent`-map met `\Seen` (tenzij
+        `save_sent: false`); mislukt dat, dan toch 200 met `saved_sent: false` en `warning`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebmailOutgoing" }
+      responses:
+        "200":
+          description: Verstuurd
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebmailSendResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/WebmailAuthFailed" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "502": { $ref: "#/components/responses/WebmailUpstream" }
+
+  /api/webmail/draft:
+    post:
+      tags: [webmail]
+      operationId: webmailDraft
+      summary: Concept opslaan in de Drafts-map; `replace_uid` verwijdert het vorige concept
+      description: Zelfde MIME als send, maar met `\Draft \Seen`, Bcc in de headers (zodat het concept volledig terugkomt) en ontvangers optioneel.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebmailOutgoing" }
+      responses:
+        "200":
+          description: Opgeslagen
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebmailDraftResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "502": { $ref: "#/components/responses/WebmailUpstream" }
+
+  /api/webmail/vacation:
+    parameters:
+      - $ref: "#/components/parameters/WmMailbox"
+    get:
+      tags: [webmail]
+      operationId: webmailGetVacation
+      summary: Afwezigheidsmelding lezen (Sieve-script `vacation`, `doveadm sieve list/get`)
+      responses:
+        "200":
+          description: OK (geen script = `enabled false` met lege velden)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebmailVacation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/MailCommandFailed" }
+    put:
+      tags: [webmail]
+      operationId: webmailPutVacation
+      summary: Afwezigheidsmelding zetten (`doveadm sieve put [-a]`; uit = script bewaren en deactiveren)
+      description: |
+        Script: `require ["vacation"]` (plus `"date", "relational"` met datums); `vacation :days 1 :subject …
+        :addresses [<mailbox>, <addresses>…] "<body>"`, binnen `if allof (currentdate :value "ge" "date" "<from>",
+        currentdate :value "le" "date" "<to>")` als er datums zijn. Activeren vervangt een ander actief script van de mailbox.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebmailVacation" }
+      responses:
+        "204": { description: Opgeslagen }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/MailCommandFailed" }
+    delete:
+      tags: [webmail]
+      operationId: webmailDeleteVacation
+      summary: Afwezigheidsmelding deactiveren en het script verwijderen
+      responses:
+        "204": { description: Verwijderd (of bestond niet) }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/MailCommandFailed" }
+
+  /api/webmail/ws:
+    get:
+      tags: [webmail]
+      operationId: webmailWebsocket
+      summary: Websocket met live-events van een mailbox (zie "Webmail-websocket" bovenaan)
+      security: []
+      responses:
+        "101": { description: Switching Protocols }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+
   /api/relay:
     get:
       tags: [relay]
@@ -1966,6 +2368,22 @@ components:
       required: true
       description: Browser-JWT met files.read (download, archief) of files.write (upload)
       schema: { type: string }
+    WmMailbox:
+      name: mailbox
+      in: query
+      required: true
+      description: Mailadres van de webmailgebruiker (lowercase, zonder `*`)
+      schema: { type: string, format: email }
+    WmFolder:
+      name: folder
+      in: query
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 255 }
+    WmUid:
+      name: uid
+      in: query
+      required: true
+      schema: { type: integer, minimum: 1, maximum: 4294967295 }
   responses:
     BadRequest:
       description: Ongeldige invoer
@@ -2023,6 +2441,16 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
 
+    WebmailAuthFailed:
+      description: "`mail_auth_failed`: Dovecot/Postfix weigerde de master-login"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    WebmailUpstream:
+      description: "`imap_error` of `smtp_error` (korte melding van de mailserver), of `mail_command_failed`"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
   schemas:
     MailCheckRequest:
       type: object
@@ -2130,6 +2558,215 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/MailQuotaItem" }
+
+    WebmailAddress:
+      type: object
+      required: [address]
+      properties:
+        name: { type: string }
+        address: { type: string }
+    WebmailAddressIn:
+      description: Adres als string of als object
+      oneOf:
+        - type: string
+        - $ref: "#/components/schemas/WebmailAddress"
+    WebmailFolder:
+      type: object
+      required: [name, delimiter, subscribed, unseen, total]
+      properties:
+        name: { type: string, description: "IMAP-naam (UTF-8); INBOX heet altijd `INBOX`" }
+        delimiter: { type: string }
+        special_use: { type: string, enum: ['\Sent', '\Drafts', '\Trash', '\Junk', '\Archive', '\All', '\Flagged'] }
+        subscribed: { type: boolean }
+        unseen: { type: integer }
+        total: { type: integer }
+    WebmailFolderList:
+      type: object
+      required: [folders]
+      properties:
+        folders:
+          type: array
+          items: { $ref: "#/components/schemas/WebmailFolder" }
+    WebmailFolderRequest:
+      type: object
+      required: [mailbox, name]
+      properties:
+        mailbox: { type: string }
+        name: { type: string, minLength: 1, maxLength: 255 }
+    WebmailRenameFolderRequest:
+      type: object
+      required: [mailbox, name, new_name]
+      properties:
+        mailbox: { type: string }
+        name: { type: string }
+        new_name: { type: string, minLength: 1, maxLength: 255 }
+    MessageSummary:
+      type: object
+      required: [uid, folder, references, subject, from, to, cc, date, size, flags, has_attachments, preview]
+      properties:
+        uid: { type: integer }
+        folder: { type: string }
+        message_id: { type: string, description: zonder <> }
+        in_reply_to: { type: string, description: "eerste Message-ID uit In-Reply-To, zonder <>" }
+        references:
+          type: array
+          items: { type: string }
+        subject: { type: string }
+        from: { $ref: "#/components/schemas/WebmailAddress" }
+        to:
+          type: array
+          items: { $ref: "#/components/schemas/WebmailAddress" }
+        cc:
+          type: array
+          items: { $ref: "#/components/schemas/WebmailAddress" }
+        date: { type: string, format: date-time, description: "Date-header (UTC), anders INTERNALDATE" }
+        size: { type: integer }
+        flags:
+          type: array
+          description: 'IMAP-vlaggen en keywords (zonder \Recent)'
+          items: { type: string }
+        has_attachments: { type: boolean }
+        preview: { type: string, maxLength: 200, description: "platte tekst; geciteerde regels (>) overgeslagen" }
+    WebmailMessageList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MessageSummary" }
+        next_cursor: { type: integer, description: "ontbreekt op de laatste pagina" }
+    WebmailAttachment:
+      type: object
+      required: [part, filename, content_type, size, inline]
+      properties:
+        part: { type: string, description: "IMAP-sectie, voor GET /api/webmail/attachment" }
+        filename: { type: string, description: "opgeschoond; zonder naam part-<id>.<ext>" }
+        content_type: { type: string }
+        size: { type: integer, description: gedecodeerde grootte in bytes }
+        content_id: { type: string, description: "zonder <>, voor cid:-verwijzingen in de HTML" }
+        inline: { type: boolean }
+    Message:
+      allOf:
+        - $ref: "#/components/schemas/MessageSummary"
+        - type: object
+          required: [attachments, headers]
+          properties:
+            html: { type: string, description: ruwe HTML (niet opgeschoond) }
+            text: { type: string }
+            attachments:
+              type: array
+              items: { $ref: "#/components/schemas/WebmailAttachment" }
+            headers:
+              type: object
+              properties:
+                auth_results: { type: string, description: Authentication-Results }
+                list_unsubscribe: { type: string }
+                list_unsubscribe_post: { type: string }
+                reply_to:
+                  type: array
+                  items: { $ref: "#/components/schemas/WebmailAddress" }
+    WebmailUidsRequest:
+      type: object
+      required: [mailbox, folder, uids]
+      properties:
+        mailbox: { type: string }
+        folder: { type: string }
+        uids:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { type: integer, minimum: 1, maximum: 4294967295 }
+    WebmailFlagsRequest:
+      allOf:
+        - $ref: "#/components/schemas/WebmailUidsRequest"
+        - type: object
+          properties:
+            add:
+              type: array
+              items: { type: string }
+            remove:
+              type: array
+              items: { type: string }
+    WebmailMoveRequest:
+      allOf:
+        - $ref: "#/components/schemas/WebmailUidsRequest"
+        - type: object
+          required: [to]
+          properties:
+            to: { type: string }
+    WebmailLearnRequest:
+      allOf:
+        - $ref: "#/components/schemas/WebmailUidsRequest"
+        - type: object
+          required: [as]
+          properties:
+            as: { type: string, enum: [spam, ham] }
+    WebmailOutgoingAttachment:
+      type: object
+      required: [filename, content_type, data_base64]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+        data_base64: { type: string }
+        content_id: { type: string, description: "inline afbeelding (de HTML verwijst met cid:)" }
+    WebmailOutgoing:
+      type: object
+      required: [mailbox]
+      properties:
+        mailbox: { type: string }
+        from:
+          description: "leeg = mailbox; het panel heeft het tegen mail.v_senders gecontroleerd"
+          allOf:
+            - $ref: "#/components/schemas/WebmailAddressIn"
+        to:
+          type: array
+          items: { $ref: "#/components/schemas/WebmailAddressIn" }
+        cc:
+          type: array
+          items: { $ref: "#/components/schemas/WebmailAddressIn" }
+        bcc:
+          type: array
+          items: { $ref: "#/components/schemas/WebmailAddressIn" }
+        subject: { type: string, maxLength: 998 }
+        html: { type: string }
+        text: { type: string }
+        in_reply_to: { type: string }
+        references:
+          type: array
+          maxItems: 100
+          items: { type: string }
+        attachments:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/WebmailOutgoingAttachment" }
+        save_sent: { type: boolean, default: true, description: alleen send }
+        replace_uid: { type: integer, minimum: 1, description: "alleen draft: vorig concept in de Drafts-map" }
+    WebmailSendResult:
+      type: object
+      required: [message_id, saved_sent]
+      properties:
+        message_id: { type: string, description: zonder <> }
+        saved_sent: { type: boolean }
+        warning: { type: string }
+    WebmailDraftResult:
+      type: object
+      required: [uid]
+      properties:
+        uid: { type: integer, minimum: 1 }
+    WebmailVacation:
+      type: object
+      required: [enabled, subject, body]
+      properties:
+        enabled: { type: boolean }
+        subject: { type: string, maxLength: 200 }
+        body: { type: string, maxLength: 20000, description: "platte tekst; verplicht als enabled" }
+        from_date: { type: string, format: date, description: "YYYY-MM-DD, inclusief" }
+        to_date: { type: string, format: date, description: "YYYY-MM-DD, inclusief" }
+        addresses:
+          type: array
+          maxItems: 50
+          description: "eigen aliassen voor :addresses (het mailboxadres staat er altijd in)"
+          items: { type: string }
 
     DbCreate:
       type: object
