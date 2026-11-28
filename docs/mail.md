@@ -6,7 +6,8 @@ eigen Redis voor Rspamd. Alles draait als containers in dezelfde compose-stack a
 compose-profiel `mail`, en staat standaard **uit**. Domeinen, mailboxen en aliassen beheer je in het panel; Postfix en
 Dovecot lezen ze direct uit de database van het panel, dus een nieuwe mailbox werkt meteen, zonder herstart.
 
-Webmail, autoconfig, quarantaine en DMARC-rapporten zitten (nog) niet in deze versie.
+Er is een eigen webmail op `https://$MAIL_HOSTNAME/` (zie [Webmail](#webmail)). Autoconfig, quarantaine en
+DMARC-rapporten zitten (nog) niet in deze versie.
 
 ## Hoe het in elkaar zit
 
@@ -59,6 +60,7 @@ nooit in die bestanden: de entrypoints vullen ze bij de start in vanuit de omgev
 |---|---|
 | `MAIL_HOSTNAME` | Hostnaam van de mailserver, bv. `mail.voorbeeld.nl`. Moet anders zijn dan `PANEL_DOMAIN` en `NODE_DOMAIN`. Leeg = mailmodule uit. |
 | `MAIL_DB_PASSWORD` | Wachtwoord van de databaserol `mail_reader`. `install.sh` genereert het; het panel maakt of wijzigt de rol bij elke start. |
+| `MAIL_MASTER_PASSWORD` | Wachtwoord van de Dovecot-master-user `panel-webmail`, waarmee de daemon voor de webmail namens een mailbox inlogt. `install.sh` genereert het (ook bij een upgrade). Leeg = geen master user, de webmail kan dan niet inloggen. |
 | `MAIL_PUBLIC_IPV4`, `MAIL_PUBLIC_IPV6` | Publieke adressen voor de systeemcheck en de DNS-records. Leeg = automatisch bepalen. |
 | `COMPOSE_PROFILES` | Bevat `mail` als de mailstack aan staat. Zet je niet zelf: `deploy/mail.sh` (en dus de knop in het panel) houdt het bij. |
 
@@ -120,6 +122,7 @@ Begin DMARC met `p=none` en ga naar `p=quarantine` als alles een tijdje goed gaa
 | 587 | Postfix (submission) | Versturen vanuit mailprogramma's, STARTTLS verplicht, inloggen verplicht. |
 | 993 | Dovecot (IMAPS) | Mail lezen. |
 | 4190 | Dovecot (ManageSieve) | Filterregels beheren (STARTTLS verplicht). |
+| 10025 | Postfix (intern) | Niet gepubliceerd. Automatische antwoorden van Dovecot (Sieve-afwezigheidsmelding, redirect); alleen vanaf het netwerk `panel-mail`, niet vanaf de host. |
 
 Instellingen voor een mailprogramma: server `MAIL_HOSTNAME`, gebruikersnaam = het volledige mailadres, IMAP 993
 (SSL/TLS), SMTP 465 (SSL/TLS) of 587 (STARTTLS), wachtwoord = het mailboxwachtwoord.
@@ -127,6 +130,54 @@ Instellingen voor een mailprogramma: server `MAIL_HOSTNAME`, gebruikersnaam = he
 Beveiliging, kort: alleen TLS 1.2 en hoger; inloggen nooit zonder TLS; relayen alleen na inloggen
 (`mynetworks` is alleen loopback); je kunt alleen versturen als je eigen adres of een alias die naar jouw mailbox
 gaat (`smtpd_sender_login_maps` op `mail.v_senders`); wachtwoorden als Argon2id-hash.
+
+## Webmail
+
+De webmail draait op `https://$MAIL_HOSTNAME/` (dus niet op het panel-domein). Caddy (`deploy/caddy/mail/on-site.caddy`)
+stuurt alles naar het panel (`panel:3000` op het netwerk `panel-frontend`) met de header `X-Panel-Site: webmail`;
+`header_up` overschrijft een header die de browser zelf meestuurt, en de panel- en node-sites verwijderen een
+binnenkomende `X-Panel-Site` altijd (`header_up -X-Panel-Site`). Het panel laat op die site alleen `/webmail/**` en
+`/api/webmail/**` toe. De live-updates gaan via de daemon: `wss://$NODE_DOMAIN/api/webmail/ws`.
+
+Gebruikers loggen in met hun mailadres en mailboxwachtwoord (het panel controleert dat). Daarna praat de daemon
+namens hen met Dovecot en Postfix, als **master user**:
+
+| | |
+|---|---|
+| Gebruikersnaam | `<mailadres>*panel-webmail` (bv. `alice@voorbeeld.nl*panel-webmail`; scheidingsteken `*`) |
+| Wachtwoord | `MAIL_MASTER_PASSWORD` |
+| IMAP | `127.0.0.1:993` (`MAIL_IMAP_ADDR`), TLS met ServerName = `MAIL_HOSTNAME`; `MAIL_IMAP_INSECURE=1` alleen zolang er een zelfondertekend noodcertificaat is. Capabilities o.a. IDLE, UIDPLUS, MOVE, SPECIAL-USE, LIST-EXTENDED, LIST-STATUS; max. 20 verbindingen per mailbox per IP |
+| Versturen | `127.0.0.1:587` (`MAIL_SUBMISSION_ADDR`), STARTTLS, SASL PLAIN met dezelfde gebruikersnaam |
+| Waarvandaan | alleen loopback en de gateway van het Docker-netwerk `panel-mail` (= processen op de host via de gepubliceerde poorten). Anders weigert Dovecot ook met het goede wachtwoord. Aanpasbaar met `MAIL_MASTER_ALLOW_NETS` (komma-gescheiden CIDR's, alleen in de omgeving van `panel-dovecot`). |
+
+Hoe het werkt: de entrypoint van `panel-dovecot` schrijft `/etc/dovecot/master-users` (in de container, `0640`,
+SHA512-CRYPT-hash, nooit in de repo). Dovecot controleert eerst het master-wachtwoord en daarna (`pass = yes`) of de
+mailbox in de database bestaat en actief is. Na het inloggen is de sessie gewoon die van de mailbox: Dovecot geeft
+aan Postfix `user=<mailadres>` terug, dus `reject_sender_login_mismatch` en `smtpd_sender_login_maps` gelden voor de
+echte mailbox (de webmail kan alleen versturen als het eigen adres of een eigen alias), en Rspamd ondertekent met
+DKIM zoals bij elke ingelogde gebruiker. In de log van Postfix staat `sasl_username=<mailadres>`; in die van Dovecot
+`Master user logging in as <mailadres>`.
+
+Let op: Docker stuurt sommige verbindingen van buiten (bv. IPv6 naar een IPv4-container via `docker-proxy`) ook met
+het gateway-adres door. `allow_nets` is dus een extra slot, geen vervanging van het (lange, gegenereerde) wachtwoord.
+
+Wat de daemon verder gebruikt (allemaal `docker exec`, zoals de rest van de mailmodule):
+
+```
+docker exec -i panel-rspamd rspamc learn_spam < bericht.eml     # of learn_ham; controller op localhost, geen wachtwoord
+docker exec -i panel-dovecot doveadm sieve put -u <adres> vacation < vacation.sieve   # -a: meteen activeren
+docker exec panel-dovecot doveadm sieve activate -u <adres> vacation
+docker exec panel-dovecot doveadm sieve deactivate -u <adres>
+docker exec panel-dovecot doveadm sieve get -u <adres> vacation
+docker exec panel-dovecot doveadm sieve list -u <adres>          # "vacation ACTIVE"
+docker exec panel-dovecot doveadm sieve delete -u <adres> vacation   # alleen als het niet actief is
+```
+
+Sieve-extensies `vacation`, `date` en `relational` staan aan (afwezig van/tot met `currentdate`). Het automatische
+antwoord gaat via Postfix-poort 10025 (intern, alleen voor het netwerk `panel-mail`) en Rspamd, met DKIM.
+Elke mailbox heeft automatisch de mappen `Drafts`, `Sent`, `Junk`, `Trash` en `Archive` (met SPECIAL-USE-vlag en
+geabonneerd). Dovecot zet bij het opslaan de vlag `$HasAttachment` of `$HasNoAttachment`
+(`mail_attachment_detection_options = add-flags`).
 
 ## Certificaat
 
@@ -151,6 +202,22 @@ Het panel maakt per domein een RSA-2048-sleutel (selector `dkim`) en geeft hem a
 `panel-mail-dkim` zet (`/var/lib/rspamd/dkim/<domein>.<selector>.key`, plus een regel `<domein> <selector>` in
 `selectors.map`) en Rspamd herlaadt. Rspamd ondertekent alle mail van ingelogde gebruikers voor domeinen met een
 sleutel (`use_domain = header`: het domein uit de From-regel).
+
+## Afzendernaam
+
+Bij ingelogd versturen (465/587, ook de webmail) zet de mailserver de naam van de mailbox uit het panel
+(`mail.mailboxes.name`) in de From-regel, als de From-regel het eigen adres of een eigen alias bevat (gelijk aan de
+login of aan de envelope-afzender, die Postfix al tegen `mail.v_senders` controleerde) en het programma zelf geen
+naam meegaf (of de naam gelijk is aan het adres): `From: "Alice" <alice@voorbeeld.nl>`, bij niet-ASCII als
+RFC 2047 (`=?UTF-8?B?…?=`). Een eigen naam van het mailprogramma blijft staan; een mailbox zonder naam ook.
+
+Zo werkt het: Postfix zoekt bij `MAIL FROM` met `check_sasl_access` (`postfix/pgsql/display_names.cf`, view
+`mail.v_display_names`) de naam van de ingelogde mailbox op en zet hem als `X-Panel-Sender-Name: b64:<base64>`
+bovenaan het bericht. Rspamd (`rspamd/rspamd.local.lua`, prefilter `PANEL_SENDER_NAME`) herschrijft From en haalt
+die header weg (ook uit binnenkomende mail, zodat niemand hem kan meesturen). Omdat dat een prefilter is en de
+DKIM-ondertekening een gewone regel, ondertekent Rspamd altijd het al herschreven bericht; `lua_mime.modify_headers`
+past zowel Rspamd's eigen kopie als het milter-antwoord aan Postfix aan, dus het afgeleverde bericht klopt met de
+handtekening. `deploy/test/mail-stack.sh` controleert de DKIM-handtekening van elk afgeleverd bericht.
 
 ## Mailhosting voor klanten
 
@@ -217,5 +284,8 @@ docker exec panel-rspamd rspamc stat                   # statistieken van het sp
 `deploy/test/mail-stack.sh` bouwt de images en start een minimale stack met een eigen Postgres (labels
 `panel.test=true` + `panel.instance=mailstack-<pid>`, willekeurige poorten op 127.0.0.1, ClamAV uit). Het test
 aflevering via SMTP, IMAPS met een Argon2id-wachtwoord, geen open relay, submission met inloggen (587 en 465), de
-controle op het afzenderadres, catch-all, DKIM-ondertekening, quota uit SQL en `mail-reload`, en ruimt daarna alles
-op. `deploy/test.sh` controleert de compose-configuratie van het profiel, de Caddy-import en `deploy/mail.sh`.
+controle op het afzenderadres, catch-all, DKIM-ondertekening, quota uit SQL en `mail-reload`, en daarna de webmail:
+master-login via IMAP en SMTP (goed/fout wachtwoord, ander netwerk, afzender van een ander), de speciale mappen,
+`rspamc learn_spam/learn_ham` via `docker exec`, een Sieve-afwezigheidsmelding met automatisch antwoord en de
+afzendernaam uit het panel in From (met een eigen DKIM-controle van het afgeleverde bericht). Daarna
+ruimt het alles op. `deploy/test.sh` controleert de compose-configuratie van het profiel, de Caddy-import en `deploy/mail.sh`.

@@ -5,6 +5,7 @@
  * ook voor admins (zie quota.ts). Het panel schrijft in het schema `mail`; Postfix/Dovecot lezen de views (zie
  * packages/db), die alleen geverifieerde domeinen bevatten. Daemon-aanroepen gaan naar de lokale node (mail/daemon.ts).
  */
+import { deleteMailboxSessions } from "../webmail/session";
 import type { Ctx, Implementation, MailAlias, MailDnsRecords, MailDomain, MailDomainDetail, MailMailbox } from "@panel/api";
 import { TRPCError } from "@trpc/server";
 import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, ne, or, sql, sum } from "drizzle-orm";
@@ -494,6 +495,8 @@ function sharedProcedures(scopeOf: ScopeOf): Shared {
         const scope = await scopeOf(ctx);
         const m = await mailboxRow(input.id, scope);
         await getDb().update(schema.mailMailboxes).set({ passwordHash: await hashMailPassword(input.password) }).where(eq(schema.mailMailboxes.id, m.id));
+        // Nieuw wachtwoord (admin of klant): ook alle webmail-sessies van deze mailbox weg.
+        await deleteMailboxSessions(m.id);
         await log(ctx, "mailbox.set_password", { id: m.id, address: m.address }, scope);
         return ok;
       },

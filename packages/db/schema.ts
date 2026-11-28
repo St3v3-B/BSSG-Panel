@@ -1089,6 +1089,14 @@ export const mailVMailboxes = mail
   })
   .as(sql`select m.address, d.domain, m.local_part, m.password_hash, m.quota_mb, d.domain || '/' || m.local_part || '/' as maildir from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null`);
 
+/**
+ * Weergavenaam per actieve mailbox (mail.mailboxes.name, alleen als die gezet is). Postfix voegt hem bij ingelogde
+ * submission toe (check_sasl_access), Rspamd zet hem in From als de client geen eigen naam meegaf (vóór DKIM).
+ */
+export const mailVDisplayNames = mail
+  .view("v_display_names", { address: text("address").notNull(), name: text("name").notNull() })
+  .as(sql`select m.address, btrim(m.name) as name from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null and btrim(coalesce(m.name, '')) <> ''`);
+
 /** Actieve aliassen van actieve domeinen (goto komma-gescheiden). */
 export const mailVAliases = mail
   .view("v_aliases", { address: text("address").notNull(), goto: text("goto").notNull() })
@@ -1103,3 +1111,36 @@ export const mailVSenders = mail
   .as(
     sql`select m.address as sender, m.address as login from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null union select a.address as sender, mb.address as login from mail.aliases a join mail.domains d on d.id = a.domain_id cross join lateral unnest(string_to_array(a.goto, ',')) as g(target) join mail.mailboxes mb on mb.address = lower(trim(g.target)) and mb.active join mail.domains md on md.id = mb.domain_id and md.active and md.verified_at is not null where a.active and d.active and d.verified_at is not null and a.address not like '@%'`,
   );
+
+// ---------- webmail (schema `mail`) ----------
+
+/** Webmail-sessies (cookie `webmail_session`, alleen de SHA-256). Idle 14 dagen, max. 30. */
+export const mailWebmailSessions = mail.table("webmail_sessions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  mailboxId: integer("mailbox_id").notNull().references(() => mailMailboxes.id, { onDelete: "cascade" }),
+  /** SHA-256 van het cookie-token */
+  tokenHash: text("token_hash").notNull().unique(),
+  createdAt: createdAt(),
+  lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+  expiresAt: ts("expires_at").notNull(),
+  ip: text("ip"),
+  userAgent: text("user_agent"),
+}, (t) => [index("mail_webmail_sessions_mailbox_idx").on(t.mailboxId), index("mail_webmail_sessions_expires_idx").on(t.expiresAt)]);
+
+/** Webmail-voorkeuren per mailbox. */
+export const mailWebmailSettings = mail.table("webmail_settings", {
+  mailboxId: integer("mailbox_id").primaryKey().references(() => mailMailboxes.id, { onDelete: "cascade" }),
+  /** Handtekening (HTML) per identiteitsadres. */
+  signatures: jsonb("signatures").$type<Record<string, string>>().notNull().default({}),
+  /** system | light | dark */
+  theme: text("theme").notNull().default("system"),
+  /** comfortable | compact */
+  density: text("density").notNull().default("comfortable"),
+  /** nl | en; null = browsertaal */
+  locale: text("locale"),
+  conversationView: boolean("conversation_view").notNull().default(true),
+  defaultIdentity: text("default_identity"),
+  /** Adressen of domeinen waarvan externe afbeeldingen altijd geladen worden. */
+  externalImagesAllowlist: jsonb("external_images_allowlist").$type<string[]>().notNull().default([]),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});

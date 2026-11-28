@@ -240,7 +240,7 @@ describe("systeemcheck en aan/uit", () => {
 });
 
 let d1 = 0;
-let steveId = 0;
+let sanneId = 0;
 
 describe("domeinen", () => {
   it("create: invoer streng gevalideerd, postmaster-doel verplicht", async () => {
@@ -248,11 +248,11 @@ describe("domeinen", () => {
     await expect(admin.api.mail.domains.create({ domain: "*.panel.test", postmasterTo: "a@example.com" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(admin.api.mail.domains.create({ domain: "panel.test" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: "MAIL_POSTMASTER_TARGET_REQUIRED" });
     await expect(admin.api.mail.domains.create({ domain: "mail.panel.test", postmasterTo: "a@example.com" })).rejects.toMatchObject({ message: "MAIL_DOMAIN_IS_HOSTNAME" });
-    await expect(admin.api.mail.domains.create({ domain: "panel.test", firstMailbox: { localPart: "steve", password: "kort" } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(admin.api.mail.domains.create({ domain: "panel.test", firstMailbox: { localPart: "sanne", password: "kort" } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("create met eerste mailbox: DKIM naar de daemon, postmaster@ en abuse@ naar de mailbox", async () => {
-    const d = await admin.api.mail.domains.create({ domain: "Panel.Test", description: "Hoofd", firstMailbox: { localPart: "Steve", name: "Steve", password: "correct horse battery", quotaMb: 2048 } });
+    const d = await admin.api.mail.domains.create({ domain: "Panel.Test", description: "Hoofd", firstMailbox: { localPart: "Sanne", name: "Sanne", password: "correct horse battery", quotaMb: 2048 } });
     d1 = d.id;
     expect(d).toMatchObject({ domain: "panel.test", description: "Hoofd", dnsStatus: "pending", mailboxCount: 1, aliasCount: 2, quotaAllocatedMb: 2048, dkim: { selector: "dkim" } });
     const sent = fake.dkim.get("panel.test")!;
@@ -262,11 +262,11 @@ describe("domeinen", () => {
     expect(decrypt(k!.privateKeyEnc)).toBe(sent.pem);
     expect(k!.publicKey).toBe(d.dkim!.publicKey);
     const [mb] = await getDb().select().from(schema.mailMailboxes).where(eq(schema.mailMailboxes.domainId, d.id));
-    steveId = mb!.id;
-    expect(mb!.address).toBe("steve@panel.test");
+    sanneId = mb!.id;
+    expect(mb!.address).toBe("sanne@panel.test");
     expect(await verifyMailPassword(mb!.passwordHash, "correct horse battery")).toBe(true);
     const aliases = await admin.api.mail.aliases.list({ domainId: d.id });
-    expect(aliases.map((a) => [a.address, a.goto])).toEqual([["abuse@panel.test", ["steve@panel.test"]], ["postmaster@panel.test", ["steve@panel.test"]]]);
+    expect(aliases.map((a) => [a.address, a.goto])).toEqual([["abuse@panel.test", ["sanne@panel.test"]], ["postmaster@panel.test", ["sanne@panel.test"]]]);
     await expect(admin.api.mail.domains.create({ domain: "panel.test", postmasterTo: "a@example.com" })).rejects.toMatchObject({ code: "CONFLICT", message: "MAIL_DOMAIN_EXISTS" });
     expect(await activity("admin.mail.domain.create")).toHaveLength(1);
   });
@@ -274,7 +274,7 @@ describe("domeinen", () => {
   it("create met postmasterTo; een niet-bestaand doel in een eigen domein is ongeldig", async () => {
     await expect(admin.api.mail.domains.create({ domain: "shop.panel.test", postmasterTo: "nobody@panel.test" })).rejects.toMatchObject({ message: "MAIL_INVALID_TARGET" });
     expect(await admin.api.mail.domains.list()).toHaveLength(1);
-    const d = await admin.api.mail.domains.create({ domain: "shop.panel.test", postmasterTo: "steve@panel.test", maxMailboxes: 2, maxQuotaMb: 2048 });
+    const d = await admin.api.mail.domains.create({ domain: "shop.panel.test", postmasterTo: "sanne@panel.test", maxMailboxes: 2, maxQuotaMb: 2048 });
     expect(d).toMatchObject({ mailboxCount: 0, aliasCount: 2 });
     const d3 = await admin.api.mail.domains.create({ domain: "node1.test", postmasterTo: "ops@example.com" });
     expect((await admin.api.mail.aliases.list({ domainId: d3.id }))[0]!.goto).toEqual(["ops@example.com"]);
@@ -320,15 +320,15 @@ describe("mailboxen en quota", () => {
   });
 
   it("setPassword en actief/inactief (views volgen)", async () => {
-    await expect(admin.api.mail.mailboxes.setPassword({ id: steveId, password: "short" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(await admin.api.mail.mailboxes.setPassword({ id: steveId, password: "a whole new password" })).toEqual({ ok: true });
-    const [mb] = await getDb().select().from(schema.mailMailboxes).where(eq(schema.mailMailboxes.id, steveId));
+    await expect(admin.api.mail.mailboxes.setPassword({ id: sanneId, password: "short" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await admin.api.mail.mailboxes.setPassword({ id: sanneId, password: "a whole new password" })).toEqual({ ok: true });
+    const [mb] = await getDb().select().from(schema.mailMailboxes).where(eq(schema.mailMailboxes.id, sanneId));
     expect(await verifyMailPassword(mb!.passwordHash, "a whole new password")).toBe(true);
-    const view = async () => (await getDb().execute(sql`select address from mail.v_mailboxes where address = 'steve@panel.test'`)).length;
+    const view = async () => (await getDb().execute(sql`select address from mail.v_mailboxes where address = 'sanne@panel.test'`)).length;
     expect(await view()).toBe(1);
-    await admin.api.mail.mailboxes.update({ id: steveId, active: false });
+    await admin.api.mail.mailboxes.update({ id: sanneId, active: false });
     expect(await view()).toBe(0);
-    await admin.api.mail.mailboxes.update({ id: steveId, active: true });
+    await admin.api.mail.mailboxes.update({ id: sanneId, active: true });
     expect(await activity("admin.mail.mailbox.set_password")).toHaveLength(1);
   });
 
@@ -347,9 +347,9 @@ describe("mailboxen en quota", () => {
 
 describe("aliassen en catch-all", () => {
   it("catch-all = @domein, één per domein", async () => {
-    const c = await admin.api.mail.aliases.create({ domainId: d1, localPart: null, goto: ["steve@panel.test"] });
-    expect(c).toMatchObject({ address: "@panel.test", catchAll: true, goto: ["steve@panel.test"] });
-    await expect(admin.api.mail.aliases.create({ domainId: d1, localPart: null, goto: ["steve@panel.test"] })).rejects.toMatchObject({ code: "CONFLICT" });
+    const c = await admin.api.mail.aliases.create({ domainId: d1, localPart: null, goto: ["sanne@panel.test"] });
+    expect(c).toMatchObject({ address: "@panel.test", catchAll: true, goto: ["sanne@panel.test"] });
+    await expect(admin.api.mail.aliases.create({ domainId: d1, localPart: null, goto: ["sanne@panel.test"] })).rejects.toMatchObject({ code: "CONFLICT" });
     const list = await admin.api.mail.aliases.list({ domainId: d1 });
     expect(list.at(-1)!.catchAll).toBe(true);
   });
@@ -359,20 +359,20 @@ describe("aliassen en catch-all", () => {
     await expect(admin.api.mail.aliases.create({ domainId: d1, localPart: "x", goto: ["missing@panel.test"] })).rejects.toMatchObject({ message: "MAIL_INVALID_TARGET" });
     await expect(admin.api.mail.aliases.create({ domainId: d1, localPart: "x", goto: ["not an address"] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(admin.api.mail.aliases.create({ domainId: d1, localPart: "x", goto: [] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    await expect(admin.api.mail.aliases.create({ domainId: d1, localPart: "steve", goto: ["a@example.com"] })).rejects.toMatchObject({ message: "MAIL_ADDRESS_EXISTS" });
-    const a = await admin.api.mail.aliases.create({ domainId: d1, localPart: "sales", goto: ["Steve@panel.test", "extern@example.com", "steve@panel.test", "postmaster@panel.test"] });
-    expect(a.goto).toEqual(["steve@panel.test", "extern@example.com", "postmaster@panel.test"]);
+    await expect(admin.api.mail.aliases.create({ domainId: d1, localPart: "sanne", goto: ["a@example.com"] })).rejects.toMatchObject({ message: "MAIL_ADDRESS_EXISTS" });
+    const a = await admin.api.mail.aliases.create({ domainId: d1, localPart: "sales", goto: ["Sanne@panel.test", "extern@example.com", "sanne@panel.test", "postmaster@panel.test"] });
+    expect(a.goto).toEqual(["sanne@panel.test", "extern@example.com", "postmaster@panel.test"]);
     const u = await admin.api.mail.aliases.update({ id: a.id, goto: ["extern@example.com"], active: false });
     expect(u).toMatchObject({ goto: ["extern@example.com"], active: false });
     await expect(admin.api.mail.aliases.update({ id: a.id, goto: ["sales@panel.test"] })).rejects.toMatchObject({ message: "MAIL_INVALID_TARGET" });
-    await admin.api.mail.aliases.update({ id: a.id, goto: ["steve@panel.test"], active: true });
+    await admin.api.mail.aliases.update({ id: a.id, goto: ["sanne@panel.test"], active: true });
   });
 
   it("views: v_aliases en v_senders (catch-all niet als afzender)", async () => {
     const aliases = await getDb().execute(sql`select address, goto from mail.v_aliases where address like '%panel.test' order by address`);
     expect(aliases.map((r) => r.address)).toContain("@panel.test");
-    const senders = (await getDb().execute(sql`select sender, login from mail.v_senders where login = 'steve@panel.test' order by sender`)).map((r) => r.sender);
-    expect([...senders].sort()).toEqual(["abuse@panel.test", "postmaster@panel.test", "postmaster@shop.panel.test", "abuse@shop.panel.test", "sales@panel.test", "steve@panel.test"].sort());
+    const senders = (await getDb().execute(sql`select sender, login from mail.v_senders where login = 'sanne@panel.test' order by sender`)).map((r) => r.sender);
+    expect([...senders].sort()).toEqual(["abuse@panel.test", "postmaster@panel.test", "postmaster@shop.panel.test", "abuse@shop.panel.test", "sales@panel.test", "sanne@panel.test"].sort());
     expect(senders).not.toContain("@panel.test");
   });
 
@@ -448,11 +448,11 @@ describe("DNS en DKIM", () => {
 describe("wachtrij", () => {
   it("list, flush, delete", async () => {
     fake.queue = [
-      { queue_id: "4F2A31C0B1", sender: "steve@panel.test", recipients: ["a@example.com"], size: 1234, arrival_time: "2026-11-28T10:00:00Z", reason: "connection timed out" },
-      { queue_id: "7B9D02E4A6", sender: "steve@panel.test", recipients: ["b@example.com"], size: 99, arrival_time: "2026-11-28T11:00:00Z" },
+      { queue_id: "4F2A31C0B1", sender: "sanne@panel.test", recipients: ["a@example.com"], size: 1234, arrival_time: "2026-11-28T10:00:00Z", reason: "connection timed out" },
+      { queue_id: "7B9D02E4A6", sender: "sanne@panel.test", recipients: ["b@example.com"], size: 99, arrival_time: "2026-11-28T11:00:00Z" },
     ];
     const items = await admin.api.mail.queue.list();
-    expect(items[0]).toEqual({ queueId: "4F2A31C0B1", sender: "steve@panel.test", recipients: ["a@example.com"], size: 1234, arrivalTime: new Date("2026-11-28T10:00:00Z"), reason: "connection timed out" });
+    expect(items[0]).toEqual({ queueId: "4F2A31C0B1", sender: "sanne@panel.test", recipients: ["a@example.com"], size: 1234, arrivalTime: new Date("2026-11-28T10:00:00Z"), reason: "connection timed out" });
     expect(items[1]!.reason).toBeNull();
     expect(await admin.api.mail.queue.flush()).toEqual({ ok: true });
     expect(await admin.api.mail.queue.delete({ queueId: "4F2A31C0B1" })).toEqual({ ok: true });
@@ -466,15 +466,19 @@ describe("wachtrij", () => {
 describe("leesrol mail_reader", () => {
   const readerUrl = () => h.env.DATABASE_URL!.replace("postgres:test@", `mail_reader:${encodeURIComponent(READER_PW)}@`);
 
-  it("SELECT op de vier views mag; tabellen en schrijven niet", async () => {
+  it("SELECT op de vijf views mag; tabellen en schrijven niet", async () => {
     const db = createDb(readerUrl());
     try {
       expect((await db.execute(sql`select domain from mail.v_domains order by domain`)).map((r) => r.domain)).toEqual(["node1.test", "panel.test", "shop.panel.test"]);
-      const [mb] = await db.execute(sql`select address, domain, local_part, password_hash, quota_mb, maildir from mail.v_mailboxes where address = 'steve@panel.test'`);
-      expect(mb).toMatchObject({ domain: "panel.test", local_part: "steve", quota_mb: 2048, maildir: "panel.test/steve/" });
+      const [mb] = await db.execute(sql`select address, domain, local_part, password_hash, quota_mb, maildir from mail.v_mailboxes where address = 'sanne@panel.test'`);
+      expect(mb).toMatchObject({ domain: "panel.test", local_part: "sanne", quota_mb: 2048, maildir: "panel.test/sanne/" });
       expect(String(mb!.password_hash)).toMatch(/^\{ARGON2ID\}\$argon2id\$/);
       await db.execute(sql`select * from mail.v_aliases`);
       await db.execute(sql`select * from mail.v_senders`);
+      // Weergavenamen (Postfix → Rspamd zet ze in From): alleen mailboxen met een naam.
+      const names = await db.execute(sql`select address, name from mail.v_display_names where address like '%panel.test' order by address`);
+      expect(names).toContainEqual({ address: "sanne@panel.test", name: "Sanne" });
+      expect(names.map((r) => r.address)).not.toContain("jan@shop.panel.test");
       for (const q of [
         sql`select * from mail.mailboxes`,
         sql`select * from mail.dkim_keys`,
@@ -531,7 +535,7 @@ describe("domein verwijderen", () => {
   it("Maildirs en DKIM bij de daemon weg, rijen cascade", async () => {
     fake.deletedData.length = 0;
     expect(await admin.api.mail.domains.delete({ id: d1 })).toEqual({ ok: true });
-    expect(fake.deletedData).toEqual(["steve@panel.test"]);
+    expect(fake.deletedData).toEqual(["sanne@panel.test"]);
     expect(fake.dkim.has("panel.test")).toBe(false);
     expect(await getDb().select().from(schema.mailMailboxes).where(eq(schema.mailMailboxes.domainId, d1))).toEqual([]);
     expect(await getDb().select().from(schema.mailAliases).where(and(eq(schema.mailAliases.domainId, d1)))).toEqual([]);

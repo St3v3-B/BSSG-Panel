@@ -103,3 +103,33 @@ func TestVerifyPanelDown(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestVerifyWebmail(t *testing.T) {
+	v, p := newVerifier(t)
+	ctx := context.Background()
+	tok := p.Sign(testpanel.TokenOpts{Purpose: "webmail", Mailbox: "jan@panel.test"})
+	c, err := v.VerifyWebmail(ctx, tok)
+	if err != nil || c.Mailbox != "jan@panel.test" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	// Een webmail-token geldt niet als server-token, en andersom.
+	if _, err := v.Verify(ctx, tok); err == nil {
+		t.Fatal("webmail token accepted by Verify")
+	}
+	if _, err := v.Verify(ctx, p.Sign(testpanel.TokenOpts{Server: srv, Purpose: "webmail", Mailbox: "jan@panel.test"})); err == nil {
+		t.Fatal("webmail token with server accepted by Verify")
+	}
+	for name, bad := range map[string]string{
+		"server-token":   p.Sign(testpanel.TokenOpts{Server: srv}),
+		"geen mailbox":   p.Sign(testpanel.TokenOpts{Purpose: "webmail"}),
+		"terminal":       p.Sign(testpanel.TokenOpts{Purpose: "terminal", Mailbox: "jan@panel.test"}),
+		"met server":     p.Sign(testpanel.TokenOpts{Server: srv, Purpose: "webmail", Mailbox: "jan@panel.test"}),
+		"verkeerde aud":  p.Sign(testpanel.TokenOpts{Purpose: "webmail", Mailbox: "jan@panel.test", Audience: "other.test"}),
+		"verlopen":       p.Sign(testpanel.TokenOpts{Purpose: "webmail", Mailbox: "jan@panel.test", TTL: -time.Minute}),
+		"te lang geldig": p.Sign(testpanel.TokenOpts{Purpose: "webmail", Mailbox: "jan@panel.test", TTL: time.Hour}),
+	} {
+		if _, err := v.VerifyWebmail(ctx, bad); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

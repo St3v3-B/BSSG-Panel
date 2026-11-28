@@ -1,5 +1,5 @@
 {
-  "id": "4e06173c-3a96-45d1-a0e4-b1f7ae1a2391",
+  "id": "11dc8d01-067b-4844-b17a-09d5e2190cf7",
   "prevId": "14a8eff0-3fa1-4683-ae28-d4d7cac3c57b",
   "version": "7",
   "dialect": "postgresql",
@@ -2528,18 +2528,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "verified_at": {
-          "name": "verified_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "verify_token": {
-          "name": "verify_token",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2548,23 +2536,7 @@
           "default": "now()"
         }
       },
-      "indexes": {
-        "mail_domains_owner_idx": {
-          "name": "mail_domains_owner_idx",
-          "columns": [
-            {
-              "expression": "owner_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "domains_owner_user_id_users_id_fk": {
           "name": "domains_owner_user_id_users_id_fk",
@@ -2727,50 +2699,28 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "mail.user_quotas": {
-      "name": "user_quotas",
+    "mail.webmail_sessions": {
+      "name": "webmail_sessions",
       "schema": "mail",
       "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "integer",
+        "id": {
+          "name": "id",
+          "type": "uuid",
           "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "mailbox_id": {
+          "name": "mailbox_id",
+          "type": "integer",
+          "primaryKey": false,
           "notNull": true
         },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "max_domains": {
-          "name": "max_domains",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "max_mailboxes": {
-          "name": "max_mailboxes",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "max_aliases": {
-          "name": "max_aliases",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "max_storage_mb": {
-          "name": "max_storage_mb",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
+          "notNull": true
         },
         "created_at": {
           "name": "created_at",
@@ -2778,6 +2728,151 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "last_seen_at": {
+          "name": "last_seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ip": {
+          "name": "ip",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "user_agent": {
+          "name": "user_agent",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "mail_webmail_sessions_mailbox_idx": {
+          "name": "mail_webmail_sessions_mailbox_idx",
+          "columns": [
+            {
+              "expression": "mailbox_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "mail_webmail_sessions_expires_idx": {
+          "name": "mail_webmail_sessions_expires_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "webmail_sessions_mailbox_id_mailboxes_id_fk": {
+          "name": "webmail_sessions_mailbox_id_mailboxes_id_fk",
+          "tableFrom": "webmail_sessions",
+          "tableTo": "mailboxes",
+          "schemaTo": "mail",
+          "columnsFrom": [
+            "mailbox_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "webmail_sessions_token_hash_unique": {
+          "name": "webmail_sessions_token_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "mail.webmail_settings": {
+      "name": "webmail_settings",
+      "schema": "mail",
+      "columns": {
+        "mailbox_id": {
+          "name": "mailbox_id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "signatures": {
+          "name": "signatures",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "theme": {
+          "name": "theme",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'system'"
+        },
+        "density": {
+          "name": "density",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'comfortable'"
+        },
+        "locale": {
+          "name": "locale",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "conversation_view": {
+          "name": "conversation_view",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "default_identity": {
+          "name": "default_identity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "external_images_allowlist": {
+          "name": "external_images_allowlist",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "updated_at": {
           "name": "updated_at",
@@ -2789,12 +2884,13 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "user_quotas_user_id_users_id_fk": {
-          "name": "user_quotas_user_id_users_id_fk",
-          "tableFrom": "user_quotas",
-          "tableTo": "users",
+        "webmail_settings_mailbox_id_mailboxes_id_fk": {
+          "name": "webmail_settings_mailbox_id_mailboxes_id_fk",
+          "tableFrom": "webmail_settings",
+          "tableTo": "mailboxes",
+          "schemaTo": "mail",
           "columnsFrom": [
-            "user_id"
+            "mailbox_id"
           ],
           "columnsTo": [
             "id"
@@ -4171,34 +4267,6 @@
         },
         "max_backups": {
           "name": "max_backups",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "mail_domains": {
-          "name": "mail_domains",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "mail_mailboxes": {
-          "name": "mail_mailboxes",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "mail_aliases": {
-          "name": "mail_aliases",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "mail_storage_mb": {
-          "name": "mail_storage_mb",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
@@ -7611,7 +7679,7 @@
           "notNull": true
         }
       },
-      "definition": "select a.address, a.goto from mail.aliases a join mail.domains d on d.id = a.domain_id where a.active and d.active and d.verified_at is not null",
+      "definition": "select a.address, a.goto from mail.aliases a join mail.domains d on d.id = a.domain_id where a.active and d.active",
       "name": "v_aliases",
       "schema": "mail",
       "isExisting": false,
@@ -7626,7 +7694,7 @@
           "notNull": true
         }
       },
-      "definition": "select domain from mail.domains where active and verified_at is not null",
+      "definition": "select domain from mail.domains where active",
       "name": "v_domains",
       "schema": "mail",
       "isExisting": false,
@@ -7671,7 +7739,7 @@
           "notNull": true
         }
       },
-      "definition": "select m.address, d.domain, m.local_part, m.password_hash, m.quota_mb, d.domain || '/' || m.local_part || '/' as maildir from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null",
+      "definition": "select m.address, d.domain, m.local_part, m.password_hash, m.quota_mb, d.domain || '/' || m.local_part || '/' as maildir from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active",
       "name": "v_mailboxes",
       "schema": "mail",
       "isExisting": false,
@@ -7692,7 +7760,7 @@
           "notNull": true
         }
       },
-      "definition": "select m.address as sender, m.address as login from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null union select a.address as sender, mb.address as login from mail.aliases a join mail.domains d on d.id = a.domain_id cross join lateral unnest(string_to_array(a.goto, ',')) as g(target) join mail.mailboxes mb on mb.address = lower(trim(g.target)) and mb.active join mail.domains md on md.id = mb.domain_id and md.active and md.verified_at is not null where a.active and d.active and d.verified_at is not null and a.address not like '@%'",
+      "definition": "select m.address as sender, m.address as login from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active union select a.address as sender, mb.address as login from mail.aliases a join mail.domains d on d.id = a.domain_id cross join lateral unnest(string_to_array(a.goto, ',')) as g(target) join mail.mailboxes mb on mb.address = lower(trim(g.target)) and mb.active join mail.domains md on md.id = mb.domain_id and md.active where a.active and d.active and a.address not like '@%'",
       "name": "v_senders",
       "schema": "mail",
       "isExisting": false,

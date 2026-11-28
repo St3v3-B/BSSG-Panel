@@ -1,7 +1,7 @@
 /**
  * Mailhosting voor klanten (myMail.*, mail.quotas.*): quota per soort (ook gelijktijdig), eigendom (A vs B, ook met
  * andermans id), domeinverificatie met een nep-resolver, views zonder ongeverifieerde domeinen (als mail_reader),
- * verboden domeinen, de admin-kant (eigenaar wijzigen, handmatig verifiëren), pakketten en de migratie 0035.
+ * verboden domeinen, de admin-kant (eigenaar wijzigen, handmatig verifiëren), pakketten en de migratie 0037.
  */
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -434,27 +434,27 @@ describe("opruimen en log", () => {
   });
 });
 
-// ---------- migratie 0035 ----------
+// ---------- migratie 0037 ----------
 
-describe("migratie 0035 (verificatie)", () => {
+describe("migratie 0037 (verificatie)", () => {
   it("bestaande domeinen gelden na de migratie als geverifieerd en blijven in de views", async () => {
-    await getDb().execute(sql.raw("create database mig0035"));
-    const url = h.env.DATABASE_URL!.replace(/\/panel$/, "/mig0035");
+    await getDb().execute(sql.raw("create database mig0037"));
+    const url = h.env.DATABASE_URL!.replace(/\/panel$/, "/mig0037");
     const src = fileURLToPath(new URL("../../../../packages/db/migrations", import.meta.url));
     const dir = mkdtempSync(join(tmpdir(), "panel-mig-"));
     const db = createDb(url);
     try {
-      // Alles tot en met 0034.
+      // Alles tot en met 0036.
       cpSync(src, dir, { recursive: true });
       const journalPath = join(dir, "meta", "_journal.json");
       const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: Array<{ idx: number; tag: string }> };
-      const later = journal.entries.filter((e) => e.idx >= 35);
-      writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.filter((e) => e.idx < 35) }));
+      const later = journal.entries.filter((e) => e.idx >= 37);
+      writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.filter((e) => e.idx < 37) }));
       for (const f of readdirSync(dir)) if (later.some((e) => f === `${e.tag}.sql`)) rmSync(join(dir, f));
       await migrate(db, { migrationsFolder: dir });
       await db.execute(sql`insert into mail.domains (domain) values ('oud.test')`);
       expect((await db.execute(sql`select domain from mail.v_domains`)).map((r) => r.domain)).toEqual(["oud.test"]);
-      // Nu de rest (0035).
+      // Nu de rest (0037).
       await migrate(db, { migrationsFolder: src });
       const [row] = await db.execute(sql`select verified_at, created_at from mail.domains where domain = 'oud.test'`);
       expect(row!.verified_at).not.toBeNull();

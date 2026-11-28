@@ -1,0 +1,1 @@
+CREATE VIEW "mail"."v_display_names" AS (select m.address, btrim(m.name) as name from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and btrim(coalesce(m.name, '')) <> '');

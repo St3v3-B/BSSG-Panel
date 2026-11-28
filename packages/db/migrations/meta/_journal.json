@@ -250,8 +250,22 @@
     {
       "idx": 35,
       "version": "7",
-      "when": 1795902760778,
-      "tag": "0035_cheerful_baron_zemo",
+      "when": 1795901716268,
+      "tag": "0035_numerous_firebrand",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795903769900,
+      "tag": "0036_awesome_archangel",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1795904909026,
+      "tag": "0037_fine_prodigy",
       "breakpoints": true
     }
   ]

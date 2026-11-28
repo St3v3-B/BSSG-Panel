@@ -135,7 +135,7 @@ check_cfg "without the profile: no mail services; caddy without mail site (MAIL_
 check_cfg "postgres on panel-mail-db (internal, label role=mail), the only member without the profile" \
   "c.networks['mail-db'].name==='panel-mail-db'&&c.networks['mail-db'].internal===true&&'mail-db' in c.services.postgres.networks&&Object.entries(c.services).filter(([,v])=>v.networks&&'mail-db' in v.networks).map(([k])=>k).join()==='postgres'"
 MAIL_ENV="$WORK/mail.env"
-{ cat "$TEST_ENV"; printf 'MAIL_HOSTNAME=mail.panel.test\nMAIL_DB_PASSWORD=%s\nCOMPOSE_PROFILES=mail\n' "$(printf 'm%.0s' {1..24})"; } > "$MAIL_ENV"
+{ cat "$TEST_ENV"; printf 'MAIL_HOSTNAME=mail.panel.test\nMAIL_DB_PASSWORD=%s\nMAIL_MASTER_PASSWORD=%s\nCOMPOSE_PROFILES=mail\n' "$(printf 'm%.0s' {1..24})" "$(printf 'w%.0s' {1..24})"; } > "$MAIL_ENV"
 MCFG="$(PANEL_ENV_FILE="$MAIL_ENV" docker compose --env-file "$MAIL_ENV" -f "$DEPLOY/docker-compose.yml" config --format json)" \
   || fail "compose config with COMPOSE_PROFILES=mail"
 check_mail() { node -e "const c=JSON.parse(require('fs').readFileSync(0,'utf8')); if(!($2)) process.exit(1)" <<<"$MCFG" && pass "$1" || fail "$1"; }
@@ -151,6 +151,8 @@ check_mail "networks: postfix/dovecot on mail-db + mail, the rest only mail; pan
   "['postfix','dovecot'].every(s=>Object.keys(c.services[s].networks).sort().join()==='mail,mail-db')&&['rspamd','clamav','unbound','mail-redis'].every(s=>Object.keys(c.services[s].networks).join()==='mail')&&c.networks.mail.name==='panel-mail'&&!c.networks.mail.internal"
 check_mail "postfix + dovecot: caddy_data read-only on /data, config read-only, MAIL_HOSTNAME + MAIL_DB_PASSWORD from env" \
   "['postfix','dovecot'].every(s=>{const v=c.services[s].volumes,e=c.services[s].environment;return v.some(x=>x.source==='caddy_data'&&x.target==='/data'&&x.read_only)&&v.some(x=>x.target==='/etc/panel-mail'&&x.read_only)&&e.MAIL_HOSTNAME==='mail.panel.test'&&e.MAIL_DB_PASSWORD.length>=16&&!('NODE_TOKEN' in e)})"
+check_mail "MAIL_MASTER_PASSWORD only for dovecot (not postfix, rspamd or caddy)" \
+  "c.services.dovecot.environment.MAIL_MASTER_PASSWORD.length>=16&&['postfix','rspamd','caddy'].every(s=>!('MAIL_MASTER_PASSWORD' in (c.services[s].environment||{})))"
 check_mail "vmail on /var/vmail (dovecot), DKIM volume on /var/lib/rspamd/dkim (rspamd)" \
   "c.services.dovecot.volumes.some(x=>x.source==='vmail'&&x.target==='/var/vmail')&&c.services.rspamd.volumes.some(x=>x.source==='mail_dkim'&&x.target==='/var/lib/rspamd/dkim')"
 check_mail "caddy: MAIL_CADDY=on and MAIL_HOSTNAME when MAIL_HOSTNAME is set" \
@@ -164,6 +166,9 @@ for mc in "" on; do
     || { cat "$WORK/caddy-mail.log"; fail "caddy adapt with MAIL_CADDY=$mc"; }
   if [ "$mc" = on ]; then
     grep -q '"mail.panel.test"' "$WORK/caddy-mail.json" && pass "Caddyfile: site mail.panel.test when MAIL_CADDY=on" || fail "no mail site with MAIL_CADDY=on"
+    node "$DEPLOY/test/caddy-headers.cjs" "$WORK/caddy-mail.json" 2>"$WORK/caddy-hdr.log" \
+      && pass "Caddyfile: mail site -> panel:3000 with X-Panel-Site: webmail; panel + node sites strip X-Panel-Site" \
+      || { cat "$WORK/caddy-hdr.log"; fail "X-Panel-Site headers in the Caddy config"; }
   else
     ! grep -q 'mail.panel.test' "$WORK/caddy-mail.json" && pass "Caddyfile: no mail site without MAIL_CADDY" || fail "mail site without MAIL_CADDY"
   fi
@@ -222,8 +227,9 @@ diff <(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$DEPLOY/panel.env.example") <(s
 [[ "$(getv MARIADB_ROOT_PASSWORD)" =~ ^[0-9a-f]{48}$ ]] && pass "MARIADB_ROOT_PASSWORD generated" || fail "MARIADB_ROOT_PASSWORD"
 [[ "$(getv PMA_SHARED_SECRET)" =~ ^[0-9a-f]{64}$ ]] && [[ "$(getv PMA_BLOWFISH_SECRET)" =~ ^[0-9a-f]{64}$ ]] && [ "$(getv PMA_SHARED_SECRET)" != "$(getv PMA_BLOWFISH_SECRET)" ] \
   && pass "PMA_SHARED_SECRET and PMA_BLOWFISH_SECRET generated (distinct)" || fail "PMA secrets"
-[[ "$(getv MAIL_DB_PASSWORD)" =~ ^[0-9a-f]{48}$ ]] && [ -z "$(getv MAIL_HOSTNAME)" ] && [ -z "$(getv COMPOSE_PROFILES)" ] \
-  && pass "MAIL_DB_PASSWORD generated; MAIL_HOSTNAME and COMPOSE_PROFILES empty (mail module off)" || fail "mail values in panel.env"
+[[ "$(getv MAIL_DB_PASSWORD)" =~ ^[0-9a-f]{48}$ ]] && [[ "$(getv MAIL_MASTER_PASSWORD)" =~ ^[0-9a-f]{48}$ ]] \
+  && [ "$(getv MAIL_MASTER_PASSWORD)" != "$(getv MAIL_DB_PASSWORD)" ] && [ -z "$(getv MAIL_HOSTNAME)" ] && [ -z "$(getv COMPOSE_PROFILES)" ] \
+  && pass "MAIL_DB_PASSWORD + MAIL_MASTER_PASSWORD generated; MAIL_HOSTNAME and COMPOSE_PROFILES empty (mail module off)" || fail "mail values in panel.env"
 [ -x "$ROOT/usr/local/bin/panel-daemon" ] && pass "daemon installed (stub)" || fail "daemon"
 cmp -s "$UNIT" "$ROOT/etc/systemd/system/panel-daemon.service" && pass "unit installed" || fail "unit"
 grep -q '^\[dry-run\] systemctl restart panel-daemon.service$' "$WORK/install1.log" && pass "systemctl only printed" || fail "systemctl"

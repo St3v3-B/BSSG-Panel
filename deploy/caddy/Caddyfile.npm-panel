@@ -16,13 +16,17 @@ http://{$PANEL_DOMAIN} {
 		reverse_proxy phpmyadmin:80
 	}
 	handle {
-		reverse_proxy panel:3000
+		# Never pass on an X-Panel-Site from the client: only the mail site sets it (mail/on-site.caddy).
+		reverse_proxy panel:3000 {
+			header_up -X-Panel-Site
+		}
 	}
 }
 
 http://{$NODE_DOMAIN} {
 	reverse_proxy unix//run/panel/daemon.sock {
 		flush_interval -1
+		header_up -X-Panel-Site
 		stream_close_delay 1h
 	}
 }

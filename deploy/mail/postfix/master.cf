@@ -5,14 +5,15 @@
 # ==========================================================================
 # 25: incoming mail from the internet. No AUTH here (smtpd_sasl_auth_enable = no in main.cf).
 smtp      inet  n       -       n       -       -       smtpd
-# 587: submission with STARTTLS (required) + SASL.
+# 587: submission with STARTTLS (required) + SASL. check_sasl_access prepends the display name of the mailbox
+# (pgsql/display_names.cf) for Rspamd (rspamd.local.lua); no proxy: (proxymap only allows tables of main.cf).
 submission inet n       -       n       -       -       smtpd
   -o syslog_name=postfix/submission
   -o smtpd_tls_security_level=encrypt
   -o smtpd_sasl_auth_enable=yes
   -o smtpd_tls_auth_only=yes
   -o smtpd_client_restrictions=permit_sasl_authenticated,reject
-  -o smtpd_sender_restrictions=reject_non_fqdn_sender,reject_sender_login_mismatch
+  -o smtpd_sender_restrictions=check_sasl_access,pgsql:/etc/postfix/pgsql/display_names.cf,reject_non_fqdn_sender,reject_sender_login_mismatch
   -o smtpd_recipient_restrictions=reject_non_fqdn_recipient,permit_sasl_authenticated,reject
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
   -o milter_macro_daemon_name=ORIGINATING
@@ -22,9 +23,22 @@ submissions inet n      -       n       -       -       smtpd
   -o smtpd_tls_wrappermode=yes
   -o smtpd_sasl_auth_enable=yes
   -o smtpd_client_restrictions=permit_sasl_authenticated,reject
-  -o smtpd_sender_restrictions=reject_non_fqdn_sender,reject_sender_login_mismatch
+  -o smtpd_sender_restrictions=check_sasl_access,pgsql:/etc/postfix/pgsql/display_names.cf,reject_non_fqdn_sender,reject_sender_login_mismatch
   -o smtpd_recipient_restrictions=reject_non_fqdn_recipient,permit_sasl_authenticated,reject
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
+  -o milter_macro_daemon_name=ORIGINATING
+# 10025: not published; only for Dovecot (Sieve vacation/redirect, submission_host = postfix:10025). No AUTH;
+# relaying only for the subnet of the panel-mail network minus its gateway (the host): the entrypoint sets
+# mynetworks for this service. Outbound via Rspamd (ORIGINATING, DKIM).
+10025     inet  n       -       n       -       -       smtpd
+  -o syslog_name=postfix/internal
+  -o smtpd_sasl_auth_enable=no
+  -o mynetworks=127.0.0.0/8
+  -o smtpd_client_restrictions=permit_mynetworks,reject
+  -o smtpd_helo_restrictions=
+  -o smtpd_sender_restrictions=reject_non_fqdn_sender
+  -o smtpd_recipient_restrictions=reject_non_fqdn_recipient,permit_mynetworks,reject
+  -o smtpd_relay_restrictions=permit_mynetworks,reject
   -o milter_macro_daemon_name=ORIGINATING
 pickup    unix  n       -       n       60      1       pickup
 cleanup   unix  n       -       n       -       0       cleanup

@@ -79,6 +79,17 @@ export async function signBrowserJwt(c: { iss: string; aud: string; sub: string;
   return { token: `${head}.${body}.${b64url(sig)}`, claims };
 }
 
+/** Tekent willekeurige claims met dezelfde sleutel (bv. de webmail-websocket); `iat`/`exp`/`jti` vult dit zelf. */
+export async function signJwt<C extends Record<string, unknown>>(c: C, ttlSeconds = JWT_TTL_SECONDS): Promise<{ token: string; claims: C & { jti: string; iat: number; exp: number } }> {
+  const k = await getSigningKey();
+  const iat = Math.floor(Date.now() / 1000);
+  const claims = { ...c, jti: randomUUID(), iat, exp: iat + Math.min(ttlSeconds, JWT_TTL_SECONDS) };
+  const head = b64url(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: k.kid }));
+  const body = b64url(JSON.stringify(claims));
+  const sig = sign(null, Buffer.from(`${head}.${body}`), k.privateKey);
+  return { token: `${head}.${body}.${b64url(sig)}`, claims };
+}
+
 /** Controle zoals de daemon hem doet; voor tests. */
 export function verifyJwt(token: string, publicKey: KeyObject): { header: Record<string, unknown>; claims: BrowserJwtClaims & TransferClaims } | null {
   const [h, b, s] = token.split(".");

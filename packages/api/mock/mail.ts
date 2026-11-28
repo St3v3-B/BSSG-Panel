@@ -101,7 +101,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     return { id, domainId, localPart, address: `${localPart}@${dom.domain}`, name, quotaMb, usedBytes: usedPct === null ? null : Math.round(quotaMb * 1024 * 1024 * usedPct), lastLogin, active, createdAt: ago(created) };
   };
   const mailboxes: MockMailbox[] = [
-    mb(1, 1, "steve", "Steve", 10_240, 0.42, ago(12 * 60_000), true, 120 * D),
+    mb(1, 1, "sanne", "Sanne", 10_240, 0.42, ago(12 * 60_000), true, 120 * D),
     mb(2, 1, "info", "Info", 2_048, 0.91, ago(3 * H)),
     mb(3, 1, "support", "Support desk", 5_120, 0.67, ago(20 * 60_000)),
     mb(4, 1, "billing", "Billing", 1_024, 0.12, ago(2 * D)),
@@ -124,14 +124,14 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     return { id, domainId, address: `${local ?? ""}@${dom.domain}`, catchAll: local === null, goto, active, createdAt: ago(30 * D) };
   };
   const aliases: s.MailAlias[] = [
-    al(1, 1, "postmaster", ["steve@panel.test"]),
-    al(2, 1, "abuse", ["steve@panel.test"]),
+    al(1, 1, "postmaster", ["sanne@panel.test"]),
+    al(2, 1, "abuse", ["sanne@panel.test"]),
     al(3, 1, "sales", ["anna@panel.test", "kees@panel.test"]),
     al(4, 1, "hello", ["info@panel.test"]),
     al(5, 1, null, ["info@panel.test"]),
     al(6, 2, "postmaster", ["orders@shop.panel.test"]),
     al(7, 2, "abuse", ["orders@shop.panel.test"]),
-    al(8, 2, "webshop", ["orders@shop.panel.test", "steve@panel.test"], false),
+    al(8, 2, "webshop", ["orders@shop.panel.test", "sanne@panel.test"], false),
     al(9, 3, "postmaster", ["admin@node1.test"]),
     al(10, 3, "abuse", ["admin@node1.test"]),
     al(11, 3, null, ["alerts@node1.test"], false),
@@ -143,7 +143,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     { queueId: "4F2A31C0B1", sender: "orders@shop.panel.test", recipients: ["klant@example.com"], size: 18_240, arrivalTime: ago(35 * 60_000), reason: "connect to mx.example.com[192.0.2.25]:25: Connection timed out" },
     { queueId: "7B9D02E4A6", sender: "info@panel.test", recipients: ["someone@example.org", "other@example.org"], size: 4_512, arrivalTime: ago(2 * H), reason: "host mx.example.org[198.51.100.30] said: 451 4.7.1 Greylisted, please try again later" },
     { queueId: "9C1E5F7A23", sender: "alerts@node1.test", recipients: ["ops@example.net"], size: 2_048, arrivalTime: ago(6 * H), reason: "Host or domain name not found. Name service error for name=example.net type=MX" },
-    { queueId: "A0B1C2D3E4", sender: "steve@panel.test", recipients: ["friend@example.com"], size: 1_204_880, arrivalTime: ago(30_000), reason: null },
+    { queueId: "A0B1C2D3E4", sender: "sanne@panel.test", recipients: ["friend@example.com"], size: 1_204_880, arrivalTime: ago(30_000), reason: null },
   ];
 
   /** `owner` = klant (alleen eigen domeinen), null = admin. */
