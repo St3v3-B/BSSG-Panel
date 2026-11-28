@@ -260,6 +260,13 @@
       "when": 1795903769900,
       "tag": "0036_awesome_archangel",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1795904568037,
+      "tag": "0037_smooth_red_ghost",
+      "breakpoints": true
     }
   ]
 }

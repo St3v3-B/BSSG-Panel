@@ -52,7 +52,7 @@ export const scheduleAction = pgEnum("schedule_action", ["restart", "command", "
 
 export const users = pgTable("users", {
   id: pk(),
-  /** null alleen voor het noodaccount */
+  /** null voor het noodaccount en voor een admin uit de installatiewizard (alleen gebruikersnaam + wachtwoord) */
   discordId: text("discord_id").unique(),
   name: text("name"),
   avatarUrl: text("avatar_url"),
@@ -77,13 +77,19 @@ export const users = pgTable("users", {
   emailVerifiedAt: ts("email_verified_at"),
   /** Kanalen per gebeurtenis: {server_crashed: {panel, discord, email}, ...}; ontbrekende sleutels = standaard */
   notificationPrefs: jsonb("notification_prefs").$type<Record<string, { panel: boolean; discord: boolean; email: boolean }>>().notNull().default({}),
+  /**
+   * Admin zonder Discord-ID (aangemaakt door de installatiewizard, /setup). Admin-schap = deze vlag óf discord_id in
+   * admin_discord_ids (OWNER_DISCORD_ID blijft daar werken); voor het admin-niveau blijft TOTP verplicht.
+   */
+  isAdmin: boolean("is_admin").notNull().default(false),
 }, (t) => [
-  check("users_discord_or_emergency", sql`${t.discordId} is not null or ${t.isEmergency}`),
+  // Elke gewone gebruiker heeft een loginmethode: Discord, of (wizard-admin) een eigen gebruikersnaam.
+  check("users_discord_or_emergency", sql`${t.discordId} is not null or ${t.isEmergency} or ${t.loginUsername} is not null`),
   uniqueIndex("users_one_emergency").on(t.isEmergency).where(sql`${t.isEmergency}`),
   check("users_login_username_not_emergency", sql`${t.loginUsername} is null or not ${t.isEmergency}`),
 ]);
 
-/** Enige bron voor admin-schap; er is geen is_admin-kolom. */
+/** Admin-schap via Discord-ID (naast users.is_admin voor admins zonder Discord). */
 export const adminDiscordIds = pgTable("admin_discord_ids", {
   discordId: text("discord_id").primaryKey(),
   addedBy: integer("added_by").references(() => users.id, { onDelete: "set null" }),
