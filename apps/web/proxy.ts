@@ -6,6 +6,8 @@ export function proxy(req: NextRequest) {
   return authProxy(req);
 }
 
+// Alles behalve Next's eigen statische bestanden: ook /api/trpc en /api/remote, zodat die op het mail-domein
+// 404 geven (authProxy laat /api/ op het panel-domein ongemoeid).
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|api/trpc|api/remote).*)"],
+  matcher: ["/((?!_next/static|_next/image).*)"],
 };
