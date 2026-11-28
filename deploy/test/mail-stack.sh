@@ -91,6 +91,7 @@ step "postgres with the mail views"
 DB_PASS="$(openssl rand -hex 16)"
 ALICE_PW="alice-$(openssl rand -hex 6)"
 BOB_PW="bob-$(openssl rand -hex 6)"
+MASTER_PW="$(openssl rand -hex 24)"
 docker network create "${LABELS[@]}" --internal "$INSTANCE-db" >/dev/null
 docker network create "${LABELS[@]}" "$INSTANCE-mail" >/dev/null
 docker run -d "${LABELS[@]}" --name "$INSTANCE-postgres" --network "$INSTANCE-db" --network-alias postgres \
@@ -157,6 +158,7 @@ docker run -d "${LABELS[@]}" --name "$INSTANCE-rspamd" --network "$INSTANCE-mail
   -v "$INSTANCE-dkim:/var/lib/rspamd/dkim" "$INSTANCE-rspamd:test" >/dev/null
 
 docker create "${LABELS[@]}" --name "$INSTANCE-dovecot" --network "$INSTANCE-db" "${MAIL_ENV[@]}" \
+  -e "MAIL_MASTER_PASSWORD=$MASTER_PW" \
   --memory 512m -p 127.0.0.1::993 -p 127.0.0.1::4190 \
   -v "$MAIL/dovecot:/etc/panel-mail:ro" -v "$WORK/caddy-data:/data:ro" -v "$INSTANCE-vmail:/var/vmail" \
   "$INSTANCE-dovecot:test" >/dev/null
@@ -252,5 +254,88 @@ s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.settimeout(5);s.sendto(q,(sy
 r=s.recv(512);print(r[3]&15)' "$UB_IP" 2>&1)" || true
 [ "$ans" != 5 ] && [[ "$ans" =~ ^[0-9]+$ ]] || fail "unbound refuses queries from the host (gateway): rcode $ans"
 pass "unbound answers the host via its container IP $UB_IP (rcode $ans, not REFUSED)"
+
+# ------------------------------------------------------------------ webmail (what the daemon does)
+step "webmail: master user, special folders, Rspamd learning, Sieve vacation"
+mlog="$(docker logs "$INSTANCE-dovecot" 2>&1)"
+GW="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$INSTANCE-mail\").Gateway}}" "$INSTANCE-dovecot")"
+grep -q "mail: master user panel-webmail allowed from 127.0.0.1/32,::1/128,$GW/32" <<<"$mlog" \
+  || fail "master user not allowed from loopback + gateway $GW: $(grep 'master user' <<<"$mlog")"
+[ "$(docker exec "$INSTANCE-dovecot" stat -c '%U:%G %a' /etc/dovecot/master-users)" = "root:dovecot 640" ] \
+  || fail "/etc/dovecot/master-users is not root:dovecot 0640"
+docker exec "$INSTANCE-dovecot" grep -q '^panel-webmail:{SHA512-CRYPT}\$6\$' /etc/dovecot/master-users || fail "master-users has no SHA512-CRYPT hash"
+docker exec "$INSTANCE-dovecot" grep -q "$MASTER_PW" /etc/dovecot/master-users && fail "master password in plain text in master-users"
+pass "master user panel-webmail: SHA512-CRYPT in /etc/dovecot/master-users (root:dovecot 0640), allow_nets loopback + gateway $GW"
+# What Dovecot answers to Postfix (SASL): user = the real mailbox, not the master login.
+out="$(docker exec "$INSTANCE-dovecot" doveadm auth test -x service=smtp -x "rip=$GW" 'alice@panel.test*panel-webmail' "$MASTER_PW" 2>&1)" \
+  || fail "doveadm auth test master login from $GW: $out"
+if ! grep -Eq "passdb: alice@panel.test\*panel-webmail auth succeeded" <<<"$out" || ! grep -Eq '^ *user=alice@panel.test$' <<<"$out"; then
+  fail "master login does not resolve to user alice@panel.test: $out"
+fi
+pass "doveadm auth test from the gateway: master login succeeds, user = alice@panel.test (what Postfix sees)"
+if out="$(docker exec "$INSTANCE-dovecot" doveadm auth test -x service=imap -x rip=10.123.45.67 'alice@panel.test*panel-webmail' "$MASTER_PW" 2>&1)"; then
+  fail "master login from a foreign network (10.123.45.67) succeeded: $out"
+fi
+pass "master login from another network (rip 10.123.45.67) refused, even with the right password"
+if out="$(docker exec "$INSTANCE-dovecot" doveadm auth test -x service=imap -x "rip=$GW" 'nobody@panel.test*panel-webmail' "$MASTER_PW" 2>&1)"; then
+  fail "master login for a non-existing mailbox succeeded: $out"
+fi
+pass "master login for a non-existing mailbox refused (pass = yes: the target must exist in SQL)"
+
+# Rspamd learning: `docker exec -i panel-rspamd rspamc learn_spam|learn_ham` with the message on stdin.
+learnmsg() {
+  printf 'From: spammer@outside.test\r\nTo: alice@panel.test\r\nSubject: learn %s %s\r\nMessage-ID: <%s@outside.test>\r\n' "$1" "$2" "$2"
+  printf 'Date: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n' "$(date -R)"
+  for i in 1 2 3 4 5 6; do printf 'Buy cheap watches and pills now %s, limited offer number %s for %s only today.\r\n' "$2" "$i" "$1"; done
+}
+for kind in spam ham; do
+  out="$(learnmsg "$kind" "$(openssl rand -hex 8)" | docker exec -i "$INSTANCE-rspamd" rspamc "learn_$kind" 2>&1)" \
+    || fail "rspamc learn_$kind: $out"
+  grep -q 'success = true' <<<"$out" || fail "rspamc learn_$kind did not succeed: $out"
+done
+# (The per-statfile counters in `rspamc stat` are refreshed from Redis only periodically.)
+st="$(docker exec "$INSTANCE-rspamd" rspamc stat 2>&1)"
+grep -Eq '^Messages learned: ([2-9]|[1-9][0-9]+)$' <<<"$st" || fail "rspamc stat: fewer than 2 messages learned: $st"
+pass "rspamc learn_spam and learn_ham via docker exec -i (controller on localhost, no password); stat: $(grep '^Messages learned' <<<"$st")"
+
+# Sieve vacation via doveadm, like the daemon (GET/PUT/DELETE /api/webmail/vacation).
+cat > "$WORK/vacation.sieve" <<'SIEVE'
+require ["vacation", "date", "relational"];
+if allof (currentdate :value "ge" "date" "2020-01-01", currentdate :value "le" "date" "2099-12-31") {
+  vacation :days 1 :subject "Out of office" :addresses ["alice@panel.test"] "I am away until Monday.";
+}
+SIEVE
+docker exec -i "$INSTANCE-dovecot" doveadm sieve put -u alice@panel.test vacation < "$WORK/vacation.sieve" || fail "doveadm sieve put"
+docker exec "$INSTANCE-dovecot" doveadm sieve activate -u alice@panel.test vacation || fail "doveadm sieve activate"
+docker exec "$INSTANCE-dovecot" doveadm sieve list -u alice@panel.test | grep -Eq '^vacation +ACTIVE' || fail "doveadm sieve list: vacation not ACTIVE"
+docker exec "$INSTANCE-dovecot" doveadm sieve get -u alice@panel.test vacation | grep -q 'Out of office' || fail "doveadm sieve get"
+pass "doveadm sieve put/activate/list/get -u alice@panel.test vacation"
+
+SMTP_PORT="$P25" SUBMISSION_PORT="$P587" SUBMISSIONS_PORT="$P465" IMAPS_PORT="$P993" \
+  CA_FILE="$CERTDIR/$MAIL_HOSTNAME.crt" ALICE_PW="$ALICE_PW" BOB_PW="$BOB_PW" MASTER_PW="$MASTER_PW" \
+  python3 -I "$REPO/deploy/test/mail-client.py" webmail || fail "webmail checks"
+plog="$(docker logs "$INSTANCE-postfix" 2>&1)"
+grep -q 'postfix/submission/smtpd\[[0-9]*\]: [0-9A-F]*: client=.*sasl_method=PLAIN, sasl_username=alice@panel.test$' <<<"$plog" \
+  || fail "postfix did not log sasl_username=alice@panel.test for the master login"
+grep -q 'sasl_username=alice@panel.test\*panel-webmail' <<<"$plog" && fail "postfix sees the master login name as SASL user"
+grep -q 'postfix/internal/smtpd' <<<"$plog" || fail "the vacation reply did not come in via port 10025"
+pass "postfix: SASL user of the master login = alice@panel.test; vacation reply via port 10025"
+docker exec "$INSTANCE-dovecot" doveadm sieve deactivate -u alice@panel.test || fail "doveadm sieve deactivate"
+docker exec "$INSTANCE-dovecot" doveadm sieve list -u alice@panel.test | grep -q ACTIVE && fail "vacation still active after deactivate"
+pass "doveadm sieve deactivate -u alice@panel.test"
+# Port 10025 must not relay for the host (gateway): connect from the host to the container IP.
+PF_IP="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$INSTANCE-mail\").IPAddress}}" "$INSTANCE-postfix")"
+out="$(python3 -I - "$PF_IP" <<'PY' 2>&1
+import smtplib, sys
+s = smtplib.SMTP(sys.argv[1], 10025, local_hostname="host.panel.test", timeout=20)
+try:
+    s.sendmail("", ["victim@example.net"], "Subject: relay\r\n\r\nx\r\n")
+    print("ACCEPTED")
+except smtplib.SMTPException as e:
+    print("refused", e)
+PY
+)"
+grep -q '^refused' <<<"$out" || fail "port 10025 relays for the host (gateway): $out"
+pass "port 10025 refuses relaying for the host/gateway ($PF_IP:10025)"
 
 printf '\nmail stack: all checks passed\n'

@@ -1,7 +1,8 @@
 """SMTP/IMAP checks for deploy/test/mail-stack.sh (stdlib only).
 
 Environment: SMTP_PORT, SUBMISSION_PORT, SUBMISSIONS_PORT, IMAPS_PORT (on 127.0.0.1), CA_FILE (the
-self-signed test certificate, verified for MAIL_HOSTNAME), MAIL_HOSTNAME, ALICE_PW, BOB_PW.
+self-signed test certificate, verified for MAIL_HOSTNAME), MAIL_HOSTNAME, ALICE_PW, BOB_PW; for the argument
+"webmail" also MASTER_PW (the checks of the Dovecot master user, as the daemon uses it).
 Prints "ok <check>" per check; exits 1 at the first failure.
 """
 import email
@@ -210,5 +211,93 @@ def main():
         ok("IMAPS: wrong password refused")
 
 
+def webmail():
+    """What the daemon does for the webmail: IMAP + SMTP submission as <address>*panel-webmail."""
+    run = uuid.uuid4().hex[:8]
+    master_pw = os.environ["MASTER_PW"]
+    alice_m = (ALICE[0] + "*panel-webmail", master_pw)
+
+    # --- IMAP master login sees alice's mail
+    subj = f"for-webmail {run}"
+    s = SMTP(P25)
+    s.starttls()
+    s.sendmail("someone@outside.test", [ALICE[0]], message("someone@outside.test", ALICE[0], subj))
+    s.quit()
+    fetch(alice_m, subj)
+    ok("IMAPS master login alice@panel.test*panel-webmail: sees alice's INBOX")
+    m = IMAPS()
+    try:
+        m.login(ALICE[0] + "*panel-webmail", master_pw + "x")
+        fail("IMAP master login with a wrong password succeeded")
+    except imaplib.IMAP4.error:
+        ok("IMAPS master login with a wrong password refused")
+    m = IMAPS()
+    try:
+        m.login("panel-webmail", master_pw)
+        fail("IMAP login as panel-webmail itself succeeded")
+    except imaplib.IMAP4.error:
+        ok("IMAPS login as panel-webmail without a target user refused")
+
+    # --- special folders: created and subscribed automatically, with SPECIAL-USE flags
+    m = IMAPS()
+    m.login(*alice_m)
+    typ, data = m.list()
+    lst = [x.decode() for x in data]
+    typ, data = m.lsub()
+    subs = [x.decode() for x in data]
+    for name, flag in (("Drafts", "\\Drafts"), ("Sent", "\\Sent"), ("Junk", "\\Junk"),
+                       ("Trash", "\\Trash"), ("Archive", "\\Archive")):
+        if not any(flag in x and x.endswith(f'"/" {name}') for x in lst):
+            fail(f"folder {name} with {flag} missing in LIST: {lst}")
+        if not any(x.endswith(f'"/" {name}') for x in subs):
+            fail(f"folder {name} not subscribed: {subs}")
+    m.logout()
+    ok("special folders Drafts/Sent/Junk/Trash/Archive exist with SPECIAL-USE flags and are subscribed")
+
+    # --- SMTP submission as master for alice: From alice ok (DKIM), From bob 553
+    s = SMTP(P587)
+    s.starttls()
+    s.login(*alice_m)
+    subj2 = f"webmail-send {run}"
+    s.sendmail(ALICE[0], [BOB[0]], message(ALICE[0], BOB[0], subj2))
+    ok("port 587: master login for alice, mail From alice to bob accepted")
+    s.sendmail("info@panel.test", [BOB[0]], message("info@panel.test", BOB[0], f"webmail-alias {run}"))
+    ok("port 587: master login for alice may send as her alias info@panel.test")
+    expect_code(lambda: s.sendmail(BOB[0], [ALICE[0]], message(BOB[0], ALICE[0], "spoof")),
+                (553,), "port 587: master login for alice sending as bob@panel.test is refused")
+    s.quit()
+    raw = fetch(BOB, subj2)
+    flat = "".join(email.message_from_string(raw).get("DKIM-Signature", "").split())
+    if "d=panel.test" not in flat or "s=dkim" not in flat:
+        fail(f"no DKIM-Signature d=panel.test s=dkim on the mail sent via the master login: {flat!r}")
+    ok("DKIM-Signature (d=panel.test; s=dkim) on the mail sent via the master login")
+    s = SMTP(P587)
+    s.starttls()
+    try:
+        s.login(ALICE[0] + "*panel-webmail", master_pw + "x")
+        fail("SMTP master login with a wrong password succeeded")
+    except smtplib.SMTPAuthenticationError as e:
+        ok(f"port 587: master login with a wrong password refused ({e.smtp_code})")
+    s.close()
+
+    # --- Sieve vacation (activated by mail-stack.sh): bob writes to alice, bob gets the auto-reply
+    s = SMTP(P587)
+    s.starttls()
+    s.login(*BOB)
+    s.sendmail(BOB[0], [ALICE[0]], message(BOB[0], ALICE[0], f"are you there {run}"))
+    s.quit()
+    raw = fetch(BOB, "Out of office", timeout=90)
+    msg = email.message_from_string(raw)
+    if not msg.get("Auto-Submitted", "").lower().startswith("auto-replied") or ALICE[0] not in msg.get("From", ""):
+        fail(f"vacation reply without Auto-Submitted: auto-replied or From alice: {raw[:600]!r}")
+    flat = "".join(msg.get("DKIM-Signature", "").split())
+    if "d=panel.test" not in flat:
+        fail(f"vacation reply is not DKIM-signed: {raw[:800]!r}")
+    ok("Sieve vacation: bob got 'Out of office' from alice (Auto-Submitted: auto-replied, DKIM d=panel.test)")
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["webmail"]:
+        webmail()
+    else:
+        main()
