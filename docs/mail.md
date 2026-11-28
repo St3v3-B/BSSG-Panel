@@ -152,6 +152,31 @@ Het panel maakt per domein een RSA-2048-sleutel (selector `dkim`) en geeft hem a
 `selectors.map`) en Rspamd herlaadt. Rspamd ondertekent alle mail van ingelogde gebruikers voor domeinen met een
 sleutel (`use_domain = header`: het domein uit de From-regel).
 
+## Mailhosting voor klanten
+
+Een gewone panelgebruiker kan zijn eigen maildomeinen, mailboxen en aliassen beheren op de pagina **Mail** (alleen
+zichtbaar als hij mailhosting heeft). De limieten komen uit:
+
+1. een **eigen instelling** van de admin (Admin > Gebruikers > gebruiker > Mail: aan/uit, domeinen, mailboxen, aliassen,
+   opslag in MB), en anders
+2. de **pakketten** van de gebruiker: elk pakket heeft mail-limieten (Admin > Pakketten, 0 = geen mail); die van alle
+   lopende abonnementen (`active`, `past_due`) tellen op.
+
+Zonder een van beide (of met de eigen instelling op uit) heeft de gebruiker geen mail. Opslag = de som van de quota van
+alle mailboxen in zijn domeinen (toegewezen ruimte); het werkelijke gebruik (Dovecot) staat ernaast. `postmaster@` en
+`abuse@` maakt het panel zelf bij de eerste mailbox en tellen niet mee. Een lagere quota verwijdert niets, maar
+groeien kan dan niet meer. Ook een admin blijft in een domein met een eigenaar binnen de quota van die eigenaar.
+
+**Eigendom bewijzen.** Een klantdomein werkt pas nadat de klant een TXT-record `_bssg-verify.<domein>` met de
+waarde `bssg-verify=<token>` heeft gezet (het panel toont het als eerste stap). Tot dan staat het domein in geen
+enkele view (`mail.v_*`), dus Postfix en Dovecot kennen het niet; er gaat geen DKIM-sleutel naar Rspamd en er kunnen
+geen mailboxen of aliassen in. Ongeverifieerde domeinen verdwijnen na 7 dagen. Een admin kan een domein ook met de
+hand als geverifieerd markeren. Het panel-, node- en maildomein (met subdomeinen), bekende freemail-domeinen en
+domeinen die al bestaan kan een klant niet toevoegen.
+
+Admin > Mail > Domeinen toont de eigenaar per domein, filtert erop en kan hem wijzigen (het domein moet dan met inhoud
+in de quota van de nieuwe eigenaar passen).
+
 ## Back-up
 
 Belangrijk zijn de volumes `panel-vmail` (alle mail), `panel-mail-dkim` (DKIM-sleutels; zonder deze kloppen de
