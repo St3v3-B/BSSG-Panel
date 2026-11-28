@@ -41,6 +41,7 @@ export interface SanitizeResult {
   styled: boolean;
 }
 
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
 const REMOTE = /^(https?:)?\/\//i;
 const URL_IN_CSS = /url\(\s*(['"]?)(.*?)\1\s*\)/gi;
 
@@ -128,8 +129,11 @@ function rewriteSrc(el: Element, attr: string) {
   if (REMOTE.test(src)) {
     if (!s.opts.allowRemote) {
       s.blocked++;
-      el.removeAttribute(attr);
+      // Transparante pixel i.p.v. een "kapotte afbeelding"; de CSS tekent een rustige plaatshouder.
+      el.setAttribute(attr, BLANK);
       el.setAttribute("data-blocked", "");
+      if (el.getAttribute("alt")) el.setAttribute("title", el.getAttribute("alt")!);
+      el.setAttribute("alt", "");
       return;
     }
     el.setAttribute(attr, s.opts.proxy(src.startsWith("//") ? `https:${src}` : src));

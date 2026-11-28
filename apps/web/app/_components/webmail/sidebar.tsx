@@ -92,7 +92,7 @@ export function Sidebar({ onCompose, rail = false, onNavigate }: { onCompose: ()
           {!rail && (
             <>
               <span>{t.nav.compose}</span>
-              <kbd className="ml-auto rounded-md bg-white/15 px-1.5 py-0.5 font-sans text-[11px] font-medium opacity-80">C</kbd>
+              <kbd className="ml-auto hidden rounded-md bg-white/15 px-1.5 py-0.5 font-sans text-[11px] font-medium opacity-80 md:inline">C</kbd>
             </>
           )}
         </button>

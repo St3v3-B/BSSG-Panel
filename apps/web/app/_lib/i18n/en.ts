@@ -2,6 +2,8 @@
  * English UI texts (default language). `nl.ts` must have exactly the same keys: its type is `Dict`.
  * Values are strings or small functions for interpolation.
  */
+import { webmailEn } from "./webmail-en";
+
 export const en = {
   common: {
     lastSeen: (when: string) => `Last seen ${when}`,
@@ -3277,6 +3279,7 @@ export const en = {
       moreRecipients: (n: number) => `+${n} more`,
     },
   },
+  webmail: webmailEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

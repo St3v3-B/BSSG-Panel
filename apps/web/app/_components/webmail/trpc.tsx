@@ -6,11 +6,12 @@
 import type { WebmailRouter } from "@panel/api/webmail";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink, type TRPCClient } from "@trpc/client";
-import { createTRPCReact } from "@trpc/react-query";
+import { webmailTrpc } from "@/lib/webmail-trpc";
 import { useState, type ReactNode } from "react";
 import superjson from "superjson";
 
-export const wm = createTRPCReact<WebmailRouter>();
+/** Zelfde client-instantie als @/lib/webmail-trpc (contract-typen). */
+export const wm = webmailTrpc;
 
 export const WEBMAIL_TRPC_URL = "/api/webmail/trpc";
 

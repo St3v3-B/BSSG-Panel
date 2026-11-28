@@ -147,7 +147,7 @@ export function connectLive(opts: LiveOptions): LiveTransport {
 }
 
 /** React-hook rond connectLive. */
-export function useLive(opts: LiveOptions & { enabled: boolean }): LiveState {
+export function useLive(opts: Omit<LiveOptions, "onState"> & { enabled: boolean }): LiveState {
   const [state, setState] = useState<LiveState>("connecting");
   const ref = useRef(opts);
   ref.current = opts;

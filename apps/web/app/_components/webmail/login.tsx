@@ -75,7 +75,7 @@ export function WebmailLogin({ onLoggedIn }: { onLoggedIn?: () => void }) {
             <p className="text-sm text-muted-foreground" data-testid="webmail-login-domain">
               {domain ? (
                 <>
-                  {t.login.subtitle("")}
+                  {t.login.subtitle}{" "}
                   <span className="font-medium text-foreground">{domain}</span>
                 </>
               ) : (
@@ -112,7 +112,7 @@ export function WebmailLogin({ onLoggedIn }: { onLoggedIn?: () => void }) {
                 required
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                placeholder={domain ? `naam@${domain}` : t.login.addressPlaceholder}
+                placeholder={domain ? t.login.namePlaceholder(domain) : t.login.addressPlaceholder}
                 aria-invalid={!!err && err.message === "INVALID_CREDENTIALS"}
                 className="h-12 min-w-0 flex-1 bg-transparent px-3 text-[15px] outline-none placeholder:text-muted-foreground/70"
                 data-testid="webmail-login-address"
