@@ -1,11 +1,13 @@
 /**
- * mail.*: domeinen, mailboxen, aliassen, DKIM, DNS-records, systeemcheck en wachtrij. Alles admin (de builder
- * dwingt dat af). Het panel schrijft in het schema `mail`; Postfix/Dovecot lezen de views (zie packages/db).
- * Daemon-aanroepen gaan naar de lokale node (mail/daemon.ts).
+ * mail.* (admin) en myMail.* (klant): domeinen, mailboxen, aliassen, DKIM, DNS-records, systeemcheck, wachtrij en
+ * mailquota. De builder dwingt het toegangsniveau af; de `Scope` hieronder beperkt een klant tot zijn eigen domeinen
+ * (andermans id → NOT_FOUND, net als een niet-bestaand id). De quota van een domeineigenaar gelden voor iedereen,
+ * ook voor admins (zie quota.ts). Het panel schrijft in het schema `mail`; Postfix/Dovecot lezen de views (zie
+ * packages/db), die alleen geverifieerde domeinen bevatten. Daemon-aanroepen gaan naar de lokale node (mail/daemon.ts).
  */
 import type { Ctx, Implementation, MailAlias, MailDnsRecords, MailDomain, MailDomainDetail, MailMailbox } from "@panel/api";
 import { TRPCError } from "@trpc/server";
-import { and, asc, count, desc, eq, ilike, inArray, isNull, lt, ne, or, sql, sum } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, ne, or, sql, sum } from "drizzle-orm";
 import { logActivity } from "../activity";
 import { DaemonHttpError, toTrpcError } from "../daemon";
 import { getDb, schema } from "../db";
@@ -16,6 +18,7 @@ import { dns } from "../lib/dns";
 import { lastReport, reportForEnable, requireMailHostname, runChecks } from "./checks";
 import { buildRecords, dnsStatusOf, generateDkimKey, hashMailPassword, lookupRecords, nextSelector, splitGoto, toStored, withStoredStatus, type RecordContext } from "./core";
 import { mailDaemon } from "./daemon";
+import { assertDomainAllowed, assertOwnerRoom, countsAsAlias, judgeVerification, newVerifyToken, ownerUsage, quotaOverview, requireMyMail, SYSTEM_LOCAL_PARTS, UNVERIFIED_TTL_MS, verifyName, verifyValue } from "./quota";
 
 type DomainRow = typeof schema.mailDomains.$inferSelect;
 type MailboxRow = typeof schema.mailMailboxes.$inferSelect;
@@ -27,8 +30,14 @@ const err = (code: TRPCError["code"], message: string): never => {
   throw new TRPCError({ code, message });
 };
 
-async function log(ctx: Ctx, action: string, metadata: Record<string, unknown>) {
-  await logActivity({ action: `admin.mail.${action}`, userId: ctx.session?.userId ?? null, metadata, ip: ctx.ip, ctx });
+/** Wie handelt: admin (alles, `userId: null`) of een klant (alleen domeinen met owner_user_id = userId). */
+export type Scope = { userId: number | null };
+const ADMIN: Scope = { userId: null };
+const ownedBy = (scope: Scope) => (scope.userId === null ? undefined : eq(schema.mailDomains.ownerUserId, scope.userId));
+
+/** Activiteitenlog: `admin.mail.<actie>` voor admins, `mail.<actie>` voor klanten. */
+async function log(ctx: Ctx, action: string, metadata: Record<string, unknown>, scope: Scope = ADMIN) {
+  await logActivity({ action: `${scope.userId === null ? "admin.mail" : "mail"}.${action}`, userId: ctx.session?.userId ?? null, metadata, ip: ctx.ip, ctx });
 }
 
 /** Daemonfout → tRPC; 409 mail_not_configured → PRECONDITION_FAILED MAIL_NOT_CONFIGURED. */
@@ -53,14 +62,20 @@ async function daemonDelete(fn: () => Promise<unknown>): Promise<void> {
 
 // ---------- domeinen ----------
 
-async function domainRow(id: number, tx: Tx | ReturnType<typeof getDb> = getDb(), lock = false): Promise<DomainRow> {
-  const q = tx.select().from(schema.mailDomains).where(eq(schema.mailDomains.id, id));
+async function domainRow(id: number, tx: Tx | ReturnType<typeof getDb> = getDb(), lock = false, scope: Scope = ADMIN): Promise<DomainRow> {
+  const q = tx
+    .select()
+    .from(schema.mailDomains)
+    .where(and(eq(schema.mailDomains.id, id), ownedBy(scope)));
   const [d] = lock ? await q.for("update") : await q;
   return d ?? err("NOT_FOUND", "MAIL_DOMAIN_NOT_FOUND");
 }
 
-async function usage(domainIds: number[]) {
-  if (!domainIds.length) return new Map<number, { mailboxes: number; quotaMb: number; aliases: number }>();
+type Usage = { mailboxes: number; quotaMb: number; aliases: number; owner: { id: number; name: string } | null };
+const NO_USAGE: Usage = { mailboxes: 0, quotaMb: 0, aliases: 0, owner: null };
+
+async function usage(domainIds: number[]): Promise<Map<number, Usage>> {
+  if (!domainIds.length) return new Map<number, Usage>();
   const db = getDb();
   const mb = await db
     .select({ id: schema.mailMailboxes.domainId, n: count(), q: sum(schema.mailMailboxes.quotaMb) })
@@ -68,13 +83,19 @@ async function usage(domainIds: number[]) {
     .where(inArray(schema.mailMailboxes.domainId, domainIds))
     .groupBy(schema.mailMailboxes.domainId);
   const al = await db.select({ id: schema.mailAliases.domainId, n: count() }).from(schema.mailAliases).where(inArray(schema.mailAliases.domainId, domainIds)).groupBy(schema.mailAliases.domainId);
-  const out = new Map(domainIds.map((id) => [id, { mailboxes: 0, quotaMb: 0, aliases: 0 }]));
+  const owners = await db
+    .select({ id: schema.mailDomains.id, ownerId: schema.users.id, name: schema.users.name })
+    .from(schema.mailDomains)
+    .innerJoin(schema.users, eq(schema.users.id, schema.mailDomains.ownerUserId))
+    .where(inArray(schema.mailDomains.id, domainIds));
+  const out = new Map<number, Usage>(domainIds.map((id) => [id, { ...NO_USAGE }]));
   for (const r of mb) Object.assign(out.get(r.id)!, { mailboxes: Number(r.n), quotaMb: Number(r.q ?? 0) });
   for (const r of al) out.get(r.id)!.aliases = Number(r.n);
+  for (const r of owners) out.get(r.id)!.owner = { id: r.ownerId, name: r.name ?? `#${r.ownerId}` };
   return out;
 }
 
-function toDomain(d: DomainRow, u: { mailboxes: number; quotaMb: number; aliases: number }): MailDomain {
+function toDomain(d: DomainRow, u: Usage): MailDomain {
   return {
     id: d.id,
     domain: d.domain,
@@ -85,12 +106,16 @@ function toDomain(d: DomainRow, u: { mailboxes: number; quotaMb: number; aliases
     dnsCheckedAt: d.dnsCheckedAt,
     active: d.active,
     ownerUserId: d.ownerUserId,
+    owner: u.owner,
+    verifiedAt: d.verifiedAt,
     createdAt: d.createdAt,
     mailboxCount: u.mailboxes,
     aliasCount: u.aliases,
     quotaAllocatedMb: u.quotaMb,
   };
 }
+
+const withUsage = async (d: DomainRow) => toDomain(d, (await usage([d.id])).get(d.id)!);
 
 async function activeDkim(domainId: number) {
   const [k] = await getDb()
@@ -104,7 +129,7 @@ async function activeDkim(domainId: number) {
 
 async function domainDetail(d: DomainRow): Promise<MailDomainDetail> {
   const k = await activeDkim(d.id);
-  return { ...toDomain(d, (await usage([d.id])).get(d.id)!), dkim: k ? { selector: k.selector, publicKey: k.publicKey, createdAt: k.createdAt, rotatedAt: k.rotatedAt } : null };
+  return { ...(await withUsage(d)), dkim: k ? { selector: k.selector, publicKey: k.publicKey, createdAt: k.createdAt, rotatedAt: k.rotatedAt } : null };
 }
 
 /** Publieke IP's van de mailserver: panel.env, anders NODE_PUBLIC_IP, anders wat de systeemcheck vond. */
@@ -137,61 +162,124 @@ async function cloudflareFor(domain: string) {
   return null;
 }
 
-async function dnsView(d: DomainRow): Promise<MailDnsRecords> {
+/** Sleutel in dns_last_check voor de laatste verificatiecontrole (naast de record-id's). */
+const VERIFY_KEY = "_verify";
+
+/** Verificatierecord van een ongeverifieerd domein (met de laatst bewaarde controle), anders null. */
+function verificationOf(d: DomainRow): MailDnsRecords["verification"] {
+  if (d.verifiedAt || !d.verifyToken) return null;
+  const s = d.dnsLastCheck?.[VERIFY_KEY];
+  const value = verifyValue(d.verifyToken);
+  const fresh = !!s && s.value === value;
+  return {
+    name: verifyName(d.domain),
+    value,
+    status: fresh ? (s.status as "ok" | "missing" | "wrong") : "unchecked",
+    actual: fresh ? s.actual : [],
+    checkedAt: fresh ? d.dnsCheckedAt : null,
+  };
+}
+
+async function dnsView(d: DomainRow, scope: Scope = ADMIN): Promise<MailDnsRecords> {
   const c = await recordContext(d);
-  const cf = await cloudflareFor(d.domain);
+  // Cloudflare-koppelingen zijn van de beheerder: klanten zien en gebruiken ze niet.
+  const cf = scope.userId === null ? await cloudflareFor(d.domain) : null;
   return {
     domainId: d.id,
     domain: d.domain,
     mailHostname: c.mailHostname,
-    dnsStatus: toDomain(d, { mailboxes: 0, quotaMb: 0, aliases: 0 }).dnsStatus,
+    dnsStatus: toDomain(d, NO_USAGE).dnsStatus,
     checkedAt: d.dnsCheckedAt,
     records: withStoredStatus(buildRecords(c), d.dnsLastCheck ?? null),
     cloudflare: cf ? { providerId: cf.provider.id, zone: cf.zone.name } : null,
+    verification: verificationOf(d),
   };
 }
 
 /** Live DNS-controle; werkt dns_status bij. */
-export async function checkDomainDns(d: DomainRow): Promise<MailDnsRecords> {
+export async function checkDomainDns(d: DomainRow, scope: Scope = ADMIN): Promise<MailDnsRecords> {
   const c = await recordContext(d);
   const records = await lookupRecords(buildRecords(c), c, dns());
   const status = c.mailHostname ? dnsStatusOf(records) : "pending";
+  const keep = d.dnsLastCheck?.[VERIFY_KEY];
   const [row] = await getDb()
     .update(schema.mailDomains)
-    .set({ dnsStatus: status, dnsCheckedAt: new Date(), dnsLastCheck: toStored(records) })
+    .set({ dnsStatus: status, dnsCheckedAt: new Date(), dnsLastCheck: { ...toStored(records), ...(keep ? { [VERIFY_KEY]: keep } : {}) } })
     .where(eq(schema.mailDomains.id, d.id))
     .returning();
-  const cf = await cloudflareFor(d.domain);
-  return { domainId: d.id, domain: d.domain, mailHostname: c.mailHostname, dnsStatus: status, checkedAt: row?.dnsCheckedAt ?? new Date(), records, cloudflare: cf ? { providerId: cf.provider.id, zone: cf.zone.name } : null };
+  return { ...(await dnsView(row ?? d, scope)), records, dnsStatus: status, checkedAt: row?.dnsCheckedAt ?? new Date() };
 }
 
-/** Uurlijks (scheduler): domeinen waarvan de laatste DNS-controle ouder is dan een uur. */
+/** Uurlijks (scheduler): geverifieerde domeinen waarvan de laatste DNS-controle ouder is dan een uur. */
 export async function recheckStaleDomains(now = new Date(), limit = 20): Promise<number> {
   if (!getEnv().MAIL_HOSTNAME) return 0;
   const stale = await getDb()
     .select()
     .from(schema.mailDomains)
-    .where(and(eq(schema.mailDomains.active, true), or(isNull(schema.mailDomains.dnsCheckedAt), lt(schema.mailDomains.dnsCheckedAt, new Date(now.getTime() - 3_600_000)))))
+    .where(and(eq(schema.mailDomains.active, true), isNotNull(schema.mailDomains.verifiedAt), or(isNull(schema.mailDomains.dnsCheckedAt), lt(schema.mailDomains.dnsCheckedAt, new Date(now.getTime() - 3_600_000)))))
     .orderBy(asc(schema.mailDomains.dnsCheckedAt))
     .limit(limit);
   for (const d of stale) await checkDomainDns(d);
   return stale.length;
 }
 
-/** DKIM-sleutel maken en naar de daemon sturen; de daemon-fout gaat door naar de aanroeper. */
+/**
+ * Uurlijks: ongeverifieerde domeinen ouder dan een week weg, zodat niemand een domein van een ander bezet houdt.
+ * Er kan niets in staan (mailboxen/aliassen pas na de verificatie) en DKIM ging nooit naar de daemon.
+ */
+export async function purgeUnverifiedDomains(now = new Date()): Promise<number> {
+  const gone = await getDb()
+    .delete(schema.mailDomains)
+    .where(and(isNull(schema.mailDomains.verifiedAt), lt(schema.mailDomains.createdAt, new Date(now.getTime() - UNVERIFIED_TTL_MS))))
+    .returning({ id: schema.mailDomains.id, domain: schema.mailDomains.domain, owner: schema.mailDomains.ownerUserId });
+  for (const d of gone) await logActivity({ action: "mail.domain.expired", userId: d.owner, metadata: { id: d.id, domain: d.domain } });
+  return gone.length;
+}
+
+/** DKIM-sleutel naar de daemon; de daemon-fout gaat door naar de aanroeper. */
 async function pushDkim(domain: string, selector: string, privateKeyPem: string) {
   const d = await mailDaemon();
   await daemonCall(() => d.putDkim(domain, { selector, private_key_pem: privateKeyPem }));
 }
 
-/** Na `mail.enable`: alle actieve DKIM-sleutels opnieuw naar de daemon (best effort). */
+/** Actieve DKIM-sleutel van een (net geverifieerd) domein naar de daemon; fouten alleen in de log. */
+async function pushActiveDkim(d: DomainRow): Promise<boolean> {
+  const k = await activeDkim(d.id);
+  if (!k) return false;
+  return pushDkim(d.domain, k.selector, decrypt(k.privateKeyEnc)).then(
+    () => true,
+    (e) => (console.warn(`[mail] dkim ${d.domain}: ${(e as Error).message}`), false),
+  );
+}
+
+/** Na `mail.enable`: alle actieve DKIM-sleutels van geverifieerde domeinen opnieuw naar de daemon (best effort). */
 async function syncAllDkim(): Promise<void> {
   const rows = await getDb()
     .select({ domain: schema.mailDomains.domain, selector: schema.mailDkimKeys.selector, key: schema.mailDkimKeys.privateKeyEnc })
     .from(schema.mailDkimKeys)
     .innerJoin(schema.mailDomains, eq(schema.mailDomains.id, schema.mailDkimKeys.domainId))
-    .where(eq(schema.mailDkimKeys.active, true));
+    .where(and(eq(schema.mailDkimKeys.active, true), isNotNull(schema.mailDomains.verifiedAt)));
   for (const r of rows) await pushDkim(r.domain, r.selector, decrypt(r.key)).catch((e) => console.warn(`[mail] dkim ${r.domain}: ${(e as Error).message}`));
+}
+
+/**
+ * Eigendom controleren via TXT `_bssg-verify.<domein>` = `bssg-verify=<token>`. Klopt het, dan verified_at = nu
+ * (vanaf dan in de views, dus bij Postfix/Dovecot) en DKIM naar de daemon.
+ */
+async function verifyDomain(d: DomainRow, scope: Scope): Promise<{ view: MailDnsRecords; verified: boolean; dkimPushed: boolean }> {
+  if (d.verifiedAt || !d.verifyToken) return { view: await dnsView(d, scope), verified: !!d.verifiedAt, dkimPushed: false };
+  const l = dns();
+  const actual = l.txt ? await l.txt(verifyName(d.domain)) : [];
+  const status = judgeVerification(d.verifyToken, actual);
+  const stored = { ...(d.dnsLastCheck ?? {}), [VERIFY_KEY]: { status, actual, value: verifyValue(d.verifyToken) } };
+  const [row] = await getDb()
+    .update(schema.mailDomains)
+    .set({ dnsLastCheck: stored, dnsCheckedAt: new Date(), ...(status === "ok" ? { verifiedAt: new Date() } : {}) })
+    .where(and(eq(schema.mailDomains.id, d.id), isNull(schema.mailDomains.verifiedAt)))
+    .returning();
+  const cur = row ?? (await domainRow(d.id));
+  const dkimPushed = status === "ok" ? await pushActiveDkim(cur) : false;
+  return { view: await dnsView(cur, scope), verified: status === "ok", dkimPushed };
 }
 
 // ---------- adressen ----------
@@ -205,15 +293,18 @@ async function addressTaken(tx: Tx, address: string): Promise<boolean> {
 
 /**
  * Aliasdoelen: geldig adres (zod), niet het alias zelf, en een doel in een van onze eigen domeinen moet bestaan
- * (mailbox of alias), anders kaatst de mail terug.
+ * (mailbox of alias), anders kaatst de mail terug. Een klant controleert alleen doelen in zijn eigen domeinen
+ * (anders kan hij andermans adressen aftasten); de rest is voor hem een extern adres.
  */
-async function validateTargets(tx: Tx, aliasAddress: string, goto: string[], allowNew: string[] = []): Promise<string[]> {
+async function validateTargets(tx: Tx, aliasAddress: string, goto: string[], scope: Scope = ADMIN): Promise<string[]> {
   const targets = [...new Set(goto.map((g) => g.trim().toLowerCase()))];
   if (targets.includes(aliasAddress)) err("BAD_REQUEST", "MAIL_INVALID_TARGET");
   const domains = [...new Set(targets.map((t) => t.split("@")[1]!))];
-  const local = new Set((await tx.select({ d: schema.mailDomains.domain }).from(schema.mailDomains).where(inArray(schema.mailDomains.domain, domains))).map((r) => r.d));
+  const local = new Set(
+    (await tx.select({ d: schema.mailDomains.domain }).from(schema.mailDomains).where(and(inArray(schema.mailDomains.domain, domains), ownedBy(scope)))).map((r) => r.d),
+  );
   for (const t of targets) {
-    if (!local.has(t.split("@")[1]!) || allowNew.includes(t)) continue;
+    if (!local.has(t.split("@")[1]!)) continue;
     if (!(await addressTaken(tx, t))) err("BAD_REQUEST", "MAIL_INVALID_TARGET");
   }
   return targets;
@@ -239,14 +330,253 @@ function toAlias(a: AliasRow): MailAlias {
   return { id: a.id, domainId: a.domainId, address: a.address, catchAll: a.address.startsWith("@"), goto: splitGoto(a.goto), active: a.active, createdAt: a.createdAt };
 }
 
-async function mailboxRow(id: number): Promise<MailboxRow> {
-  const [m] = await getDb().select().from(schema.mailMailboxes).where(eq(schema.mailMailboxes.id, id));
-  return m ?? err("NOT_FOUND", "MAIL_MAILBOX_NOT_FOUND");
+async function mailboxRow(id: number, scope: Scope = ADMIN): Promise<MailboxRow> {
+  const [r] = await getDb()
+    .select({ m: schema.mailMailboxes })
+    .from(schema.mailMailboxes)
+    .innerJoin(schema.mailDomains, eq(schema.mailDomains.id, schema.mailMailboxes.domainId))
+    .where(and(eq(schema.mailMailboxes.id, id), ownedBy(scope)));
+  return r?.m ?? err("NOT_FOUND", "MAIL_MAILBOX_NOT_FOUND");
 }
+
+async function aliasRow(tx: Tx | ReturnType<typeof getDb>, id: number, scope: Scope): Promise<AliasRow> {
+  const [r] = await tx
+    .select({ a: schema.mailAliases })
+    .from(schema.mailAliases)
+    .innerJoin(schema.mailDomains, eq(schema.mailDomains.id, schema.mailAliases.domainId))
+    .where(and(eq(schema.mailAliases.id, id), ownedBy(scope)));
+  return r?.a ?? err("NOT_FOUND", "MAIL_ALIAS_NOT_FOUND");
+}
+
+const requireVerified = (d: DomainRow) => {
+  if (!d.verifiedAt) err("PRECONDITION_FAILED", "MAIL_DOMAIN_UNVERIFIED");
+};
+
+/** Werkelijk gebruik per adres volgens Dovecot (best effort: null als de daemon niet antwoordt). */
+async function usedBytesOf(addresses: string[]): Promise<Map<string, number> | null> {
+  try {
+    const r = await (await mailDaemon()).mailboxQuota(addresses);
+    return new Map(r.items.map((i) => [i.address.toLowerCase(), i.used_bytes]));
+  } catch {
+    return null;
+  }
+}
+
+const totalUsedBytes = async (addresses: string[]) => {
+  const m = await usedBytesOf(addresses);
+  return m ? [...m.values()].reduce((n, b) => n + b, 0) : null;
+};
 
 const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
-// ---------- procedures ----------
+// ---------- gedeelde procedures (admin en klant) ----------
+
+type ScopeOf = (ctx: Ctx) => Promise<Scope>;
+type MailImpl = Implementation["mail"];
+type Shared = {
+  domains: Pick<MailImpl["domains"], "list" | "get" | "delete" | "dnsRecords" | "checkDns">;
+  mailboxes: MailImpl["mailboxes"];
+  aliases: MailImpl["aliases"];
+};
+
+function sharedProcedures(scopeOf: ScopeOf): Shared {
+  return {
+    domains: {
+      list: async ({ ctx }) => {
+        const scope = await scopeOf(ctx);
+        const rows = await getDb().select().from(schema.mailDomains).where(ownedBy(scope)).orderBy(asc(schema.mailDomains.domain));
+        const u = await usage(rows.map((r) => r.id));
+        return rows.map((r) => toDomain(r, u.get(r.id)!));
+      },
+
+      get: async ({ input, ctx }) => domainDetail(await domainRow(input.id, getDb(), false, await scopeOf(ctx))),
+
+      delete: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        const d = await domainRow(input.id, getDb(), false, scope);
+        // Eerst uit (geen aflevering meer), dan Maildirs en DKIM bij de daemon weg, dan de rijen.
+        await getDb().update(schema.mailDomains).set({ active: false }).where(eq(schema.mailDomains.id, d.id));
+        const boxes = await getDb().select({ address: schema.mailMailboxes.address }).from(schema.mailMailboxes).where(eq(schema.mailMailboxes.domainId, d.id));
+        const daemon = await mailDaemon();
+        for (const b of boxes) await daemonDelete(() => daemon.deleteMailboxData(b.address));
+        if (d.verifiedAt) await daemonDelete(() => daemon.deleteDkim(d.domain));
+        await getDb().delete(schema.mailDomains).where(eq(schema.mailDomains.id, d.id));
+        await log(ctx, "domain.delete", { id: d.id, domain: d.domain, mailboxes: boxes.length, ownerUserId: d.ownerUserId }, scope);
+        return ok;
+      },
+
+      dnsRecords: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        return dnsView(await domainRow(input.id, getDb(), false, scope), scope);
+      },
+
+      checkDns: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        requireMailHostname();
+        const d = await domainRow(input.id, getDb(), false, scope);
+        if (scope.userId !== null) requireVerified(d);
+        const r = await checkDomainDns(d, scope);
+        await log(ctx, "domain.check_dns", { id: r.domainId, domain: r.domain, dnsStatus: r.dnsStatus }, scope);
+        return r;
+      },
+    },
+
+    mailboxes: {
+      list: async ({ input, ctx }) => {
+        await domainRow(input.domainId, getDb(), false, await scopeOf(ctx));
+        const q = input.search?.trim();
+        const pattern = q ? `%${likeEscape(q.toLowerCase())}%` : null;
+        const rows = await getDb()
+          .select()
+          .from(schema.mailMailboxes)
+          .where(and(eq(schema.mailMailboxes.domainId, input.domainId), pattern ? or(ilike(schema.mailMailboxes.address, pattern), ilike(schema.mailMailboxes.name, pattern)) : undefined))
+          .orderBy(asc(schema.mailMailboxes.localPart));
+        const used = rows.length ? ((await usedBytesOf(rows.map((m) => m.address))) ?? new Map<string, number>()) : new Map<string, number>();
+        return rows.map((m) => toMailbox(m, used.get(m.address) ?? null));
+      },
+
+      create: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        const passwordHash = await hashMailPassword(input.password);
+        let m: MailboxRow;
+        let systemAliases: string[] = [];
+        try {
+          ({ m, systemAliases } = await getDb().transaction(async (tx) => {
+            const d = await domainRow(input.domainId, tx, true, scope);
+            requireVerified(d);
+            const address = `${input.localPart}@${d.domain}`;
+            if (await addressTaken(tx, address)) err("CONFLICT", "MAIL_ADDRESS_EXISTS");
+            if (d.ownerUserId !== null) await assertOwnerRoom(tx, d.ownerUserId, { mailboxes: 1, storageMb: input.quotaMb });
+            await checkDomainLimits(tx, d, { addMailbox: true, quotaMb: input.quotaMb });
+            const [r] = await tx.insert(schema.mailMailboxes).values({ domainId: d.id, localPart: input.localPart, address, name: input.name, passwordHash, quotaMb: input.quotaMb, active: input.active }).returning();
+            // Eerste mailbox van een (klant)domein: postmaster@ en abuse@ (RFC 2142) wijzen ernaar, als ze er nog niet zijn.
+            const made: string[] = [];
+            for (const lp of SYSTEM_LOCAL_PARTS) {
+              const a = `${lp}@${d.domain}`;
+              if (lp === input.localPart || (await addressTaken(tx, a))) continue;
+              await tx.insert(schema.mailAliases).values({ domainId: d.id, address: a, goto: address });
+              made.push(a);
+            }
+            return { m: r!, systemAliases: made };
+          }));
+        } catch (e) {
+          if (isUnique(e)) err("CONFLICT", "MAIL_ADDRESS_EXISTS");
+          throw e;
+        }
+        await log(ctx, "mailbox.create", { id: m.id, address: m.address, quotaMb: m.quotaMb, ...(systemAliases.length ? { systemAliases } : {}) }, scope);
+        return toMailbox(m);
+      },
+
+      update: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        const cur = await mailboxRow(input.id, scope);
+        const m = await getDb().transaction(async (tx) => {
+          const d = await domainRow(cur.domainId, tx, true);
+          const [now] = await tx.select().from(schema.mailMailboxes).where(eq(schema.mailMailboxes.id, cur.id));
+          if (!now) err("NOT_FOUND", "MAIL_MAILBOX_NOT_FOUND");
+          if (input.quotaMb !== undefined) {
+            if (d.ownerUserId !== null && input.quotaMb > now!.quotaMb) await assertOwnerRoom(tx, d.ownerUserId, { storageMb: input.quotaMb - now!.quotaMb });
+            await checkDomainLimits(tx, d, { addMailbox: false, quotaMb: input.quotaMb, exceptId: cur.id });
+          }
+          const set: Partial<MailboxRow> = {};
+          if (input.name !== undefined) set.name = input.name;
+          if (input.quotaMb !== undefined) set.quotaMb = input.quotaMb;
+          if (input.active !== undefined) set.active = input.active;
+          if (!Object.keys(set).length) return now!;
+          const [r] = await tx.update(schema.mailMailboxes).set(set).where(eq(schema.mailMailboxes.id, cur.id)).returning();
+          return r!;
+        });
+        await log(ctx, "mailbox.update", { id: m.id, address: m.address, changes: Object.fromEntries(Object.entries(input).filter(([k, v]) => k !== "id" && v !== undefined)) }, scope);
+        return toMailbox(m);
+      },
+
+      setPassword: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        const m = await mailboxRow(input.id, scope);
+        await getDb().update(schema.mailMailboxes).set({ passwordHash: await hashMailPassword(input.password) }).where(eq(schema.mailMailboxes.id, m.id));
+        await log(ctx, "mailbox.set_password", { id: m.id, address: m.address }, scope);
+        return ok;
+      },
+
+      delete: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        const m = await mailboxRow(input.id, scope);
+        // Eerst inactief (geen aflevering/login meer), dan de Maildir weg; lukt dat niet, dan blijft hij inactief staan.
+        await getDb().update(schema.mailMailboxes).set({ active: false }).where(eq(schema.mailMailboxes.id, m.id));
+        const d = await mailDaemon();
+        await daemonDelete(() => d.deleteMailboxData(m.address));
+        await getDb().delete(schema.mailMailboxes).where(eq(schema.mailMailboxes.id, m.id));
+        await log(ctx, "mailbox.delete", { id: m.id, address: m.address }, scope);
+        return ok;
+      },
+    },
+
+    aliases: {
+      list: async ({ input, ctx }) => {
+        await domainRow(input.domainId, getDb(), false, await scopeOf(ctx));
+        const rows = await getDb()
+          .select()
+          .from(schema.mailAliases)
+          .where(eq(schema.mailAliases.domainId, input.domainId))
+          // Catch-all (`@…`) onderaan.
+          .orderBy(sql`${schema.mailAliases.address} like '@%'`, asc(schema.mailAliases.address));
+        return rows.map(toAlias);
+      },
+
+      create: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        let a: AliasRow;
+        try {
+          a = await getDb().transaction(async (tx) => {
+            const d = await domainRow(input.domainId, tx, true, scope);
+            requireVerified(d);
+            const address = `${input.localPart ?? ""}@${d.domain}`;
+            if (await addressTaken(tx, address)) err("CONFLICT", "MAIL_ADDRESS_EXISTS");
+            if (d.ownerUserId !== null && countsAsAlias(address)) await assertOwnerRoom(tx, d.ownerUserId, { aliases: 1 });
+            const goto = await validateTargets(tx, address, input.goto, scope);
+            const [r] = await tx.insert(schema.mailAliases).values({ domainId: d.id, address, goto: goto.join(","), active: input.active }).returning();
+            return r!;
+          });
+        } catch (e) {
+          if (isUnique(e)) err("CONFLICT", "MAIL_ADDRESS_EXISTS");
+          throw e;
+        }
+        await log(ctx, "alias.create", { id: a.id, address: a.address, goto: splitGoto(a.goto), catchAll: a.address.startsWith("@") }, scope);
+        return toAlias(a);
+      },
+
+      update: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        await aliasRow(getDb(), input.id, scope);
+        const a = await getDb().transaction(async (tx) => {
+          const [cur] = await tx.select().from(schema.mailAliases).where(eq(schema.mailAliases.id, input.id)).for("update");
+          if (!cur) err("NOT_FOUND", "MAIL_ALIAS_NOT_FOUND");
+          const set: Partial<AliasRow> = {};
+          if (input.goto) set.goto = (await validateTargets(tx, cur!.address, input.goto, scope)).join(",");
+          if (input.active !== undefined) set.active = input.active;
+          if (!Object.keys(set).length) return cur!;
+          const [r] = await tx.update(schema.mailAliases).set(set).where(eq(schema.mailAliases.id, cur!.id)).returning();
+          return r!;
+        });
+        await log(ctx, "alias.update", { id: a.id, address: a.address, goto: splitGoto(a.goto), active: a.active }, scope);
+        return toAlias(a);
+      },
+
+      delete: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        const cur = await aliasRow(getDb(), input.id, scope);
+        const [a] = await getDb().delete(schema.mailAliases).where(eq(schema.mailAliases.id, cur.id)).returning();
+        if (!a) err("NOT_FOUND", "MAIL_ALIAS_NOT_FOUND");
+        await log(ctx, "alias.delete", { id: a!.id, address: a!.address }, scope);
+        return ok;
+      },
+    },
+  };
+}
+
+// ---------- admin ----------
+
+const adminShared = sharedProcedures(async () => ADMIN);
 
 export const mail: Implementation["mail"] = {
   status: async () => {
@@ -311,13 +641,7 @@ export const mail: Implementation["mail"] = {
   },
 
   domains: {
-    list: async () => {
-      const rows = await getDb().select().from(schema.mailDomains).orderBy(asc(schema.mailDomains.domain));
-      const u = await usage(rows.map((r) => r.id));
-      return rows.map((r) => toDomain(r, u.get(r.id)!));
-    },
-
-    get: async ({ input }) => domainDetail(await domainRow(input.id)),
+    ...adminShared.domains,
 
     create: async ({ input, ctx }) => {
       if (!input.firstMailbox && !input.postmasterTo) err("BAD_REQUEST", "MAIL_POSTMASTER_TARGET_REQUIRED");
@@ -332,11 +656,12 @@ export const mail: Implementation["mail"] = {
       let row: DomainRow;
       try {
         row = await getDb().transaction(async (tx) => {
-          const [d] = await tx.insert(schema.mailDomains).values({ domain, description: input.description, maxMailboxes: input.maxMailboxes, maxQuotaMb: input.maxQuotaMb }).returning();
+          // Een admin is vertrouwd: zijn domeinen gelden meteen als geverifieerd.
+          const [d] = await tx.insert(schema.mailDomains).values({ domain, description: input.description, maxMailboxes: input.maxMailboxes, maxQuotaMb: input.maxQuotaMb, verifiedAt: new Date() }).returning();
           const target = fm ? `${fm.localPart}@${domain}` : input.postmasterTo!;
           if (fm) await tx.insert(schema.mailMailboxes).values({ domainId: d!.id, localPart: fm.localPart, address: target, name: fm.name, passwordHash: passwordHash!, quotaMb: fm.quotaMb });
           else await validateTargets(tx, `postmaster@${domain}`, [target]);
-          for (const lp of ["postmaster", "abuse"]) {
+          for (const lp of SYSTEM_LOCAL_PARTS) {
             if (fm?.localPart === lp) continue;
             await tx.insert(schema.mailAliases).values({ domainId: d!.id, address: `${lp}@${domain}`, goto: target });
           }
@@ -358,43 +683,42 @@ export const mail: Implementation["mail"] = {
     },
 
     update: async ({ input, ctx }) => {
+      const before = await domainRow(input.id);
       const row = await getDb().transaction(async (tx) => {
         const d = await domainRow(input.id, tx, true);
-        const next = { ...d, ...Object.fromEntries(Object.entries({ description: input.description, maxMailboxes: input.maxMailboxes, maxQuotaMb: input.maxQuotaMb, active: input.active }).filter(([, v]) => v !== undefined)) } as DomainRow;
+        const next = { ...d, ...Object.fromEntries(Object.entries({ description: input.description, maxMailboxes: input.maxMailboxes, maxQuotaMb: input.maxQuotaMb, active: input.active, ownerUserId: input.ownerUserId }).filter(([, v]) => v !== undefined)) } as DomainRow;
         const [u] = await tx.select({ n: count(), q: sum(schema.mailMailboxes.quotaMb) }).from(schema.mailMailboxes).where(eq(schema.mailMailboxes.domainId, d.id));
         if (next.maxMailboxes > 0 && Number(u?.n ?? 0) > next.maxMailboxes) err("PRECONDITION_FAILED", "MAIL_MAILBOX_LIMIT");
         if (next.maxQuotaMb > 0 && Number(u?.q ?? 0) > next.maxQuotaMb) err("PRECONDITION_FAILED", "MAIL_DOMAIN_QUOTA");
+        if (next.ownerUserId !== d.ownerUserId && next.ownerUserId !== null) {
+          const [user] = await tx.select({ id: schema.users.id, emergency: schema.users.isEmergency }).from(schema.users).where(eq(schema.users.id, next.ownerUserId));
+          if (!user || user.emergency) err("NOT_FOUND", "USER_NOT_FOUND");
+          // Het hele domein (met inhoud) moet in de quota van de nieuwe eigenaar passen.
+          const [al] = await tx
+            .select({ n: count() })
+            .from(schema.mailAliases)
+            .where(and(eq(schema.mailAliases.domainId, d.id), sql`${schema.mailAliases.address} not like 'postmaster@%' and ${schema.mailAliases.address} not like 'abuse@%'`));
+          await assertOwnerRoom(tx, next.ownerUserId, { domains: 1, mailboxes: Number(u?.n ?? 0), aliases: Number(al?.n ?? 0), storageMb: Number(u?.q ?? 0) });
+        }
         const [r] = await tx
           .update(schema.mailDomains)
-          .set({ description: next.description, maxMailboxes: next.maxMailboxes, maxQuotaMb: next.maxQuotaMb, active: next.active })
+          .set({ description: next.description, maxMailboxes: next.maxMailboxes, maxQuotaMb: next.maxQuotaMb, active: next.active, ownerUserId: next.ownerUserId })
           .where(eq(schema.mailDomains.id, d.id))
           .returning();
         return r!;
       });
-      await log(ctx, "domain.update", { id: row.id, domain: row.domain, changes: Object.fromEntries(Object.entries(input).filter(([k, v]) => k !== "id" && v !== undefined)) });
-      return toDomain(row, (await usage([row.id])).get(row.id)!);
+      const changes = Object.fromEntries(Object.entries(input).filter(([k, v]) => k !== "id" && v !== undefined));
+      await log(ctx, "domain.update", { id: row.id, domain: row.domain, changes, ...(input.ownerUserId !== undefined && input.ownerUserId !== before.ownerUserId ? { fromOwner: before.ownerUserId, toOwner: row.ownerUserId } : {}) });
+      return withUsage(row);
     },
 
-    delete: async ({ input, ctx }) => {
+    markVerified: async ({ input, ctx }) => {
       const d = await domainRow(input.id);
-      // Eerst uit (geen aflevering meer), dan Maildirs en DKIM bij de daemon weg, dan de rijen.
-      await getDb().update(schema.mailDomains).set({ active: false }).where(eq(schema.mailDomains.id, d.id));
-      const boxes = await getDb().select({ address: schema.mailMailboxes.address }).from(schema.mailMailboxes).where(eq(schema.mailMailboxes.domainId, d.id));
-      const daemon = await mailDaemon();
-      for (const b of boxes) await daemonDelete(() => daemon.deleteMailboxData(b.address));
-      await daemonDelete(() => daemon.deleteDkim(d.domain));
-      await getDb().delete(schema.mailDomains).where(eq(schema.mailDomains.id, d.id));
-      await log(ctx, "domain.delete", { id: d.id, domain: d.domain, mailboxes: boxes.length });
-      return ok;
-    },
-
-    dnsRecords: async ({ input }) => dnsView(await domainRow(input.id)),
-
-    checkDns: async ({ input, ctx }) => {
-      requireMailHostname();
-      const r = await checkDomainDns(await domainRow(input.id));
-      await log(ctx, "domain.check_dns", { id: r.domainId, domain: r.domain, dnsStatus: r.dnsStatus });
-      return r;
+      if (d.verifiedAt) return withUsage(d);
+      const [row] = await getDb().update(schema.mailDomains).set({ verifiedAt: new Date() }).where(eq(schema.mailDomains.id, d.id)).returning();
+      const dkimPushed = await pushActiveDkim(row!);
+      await log(ctx, "domain.mark_verified", { id: d.id, domain: d.domain, ownerUserId: d.ownerUserId, dkimPushed });
+      return withUsage(row!);
     },
 
     rotateDkim: async ({ input, ctx }) => {
@@ -403,8 +727,8 @@ export const mail: Implementation["mail"] = {
       const selector = input.selector ?? nextSelector(existing);
       if (existing.includes(selector)) err("CONFLICT", "MAIL_DKIM_SELECTOR_EXISTS");
       const key = generateDkimKey();
-      // Eerst de daemon: mislukt dat, dan blijft alles bij het oude.
-      await pushDkim(d.domain, selector, key.privateKeyPem);
+      // Eerst de daemon (alleen voor actieve, geverifieerde domeinen): mislukt dat, dan blijft alles bij het oude.
+      if (d.verifiedAt) await pushDkim(d.domain, selector, key.privateKeyPem);
       const now = new Date();
       await getDb().transaction(async (tx) => {
         await tx.update(schema.mailDkimKeys).set({ active: false, rotatedAt: now }).where(and(eq(schema.mailDkimKeys.domainId, d.id), eq(schema.mailDkimKeys.active, true)));
@@ -445,135 +769,31 @@ export const mail: Implementation["mail"] = {
     },
   },
 
-  mailboxes: {
-    list: async ({ input }) => {
-      await domainRow(input.domainId);
-      const q = input.search?.trim();
-      const pattern = q ? `%${likeEscape(q.toLowerCase())}%` : null;
-      const rows = await getDb()
-        .select()
-        .from(schema.mailMailboxes)
-        .where(and(eq(schema.mailMailboxes.domainId, input.domainId), pattern ? or(ilike(schema.mailMailboxes.address, pattern), ilike(schema.mailMailboxes.name, pattern)) : undefined))
-        .orderBy(asc(schema.mailMailboxes.localPart));
-      let used = new Map<string, number>();
-      if (rows.length) {
-        try {
-          const r = await (await mailDaemon()).mailboxQuota(rows.map((m) => m.address));
-          used = new Map(r.items.map((i) => [i.address.toLowerCase(), i.used_bytes]));
-        } catch {
-          /* best effort: daemon onbereikbaar of stack uit */
-        }
-      }
-      return rows.map((m) => toMailbox(m, used.get(m.address) ?? null));
-    },
+  mailboxes: adminShared.mailboxes,
+  aliases: adminShared.aliases,
 
-    create: async ({ input, ctx }) => {
-      const passwordHash = await hashMailPassword(input.password);
-      let m: MailboxRow;
-      try {
-        m = await getDb().transaction(async (tx) => {
-          const d = await domainRow(input.domainId, tx, true);
-          const address = `${input.localPart}@${d.domain}`;
-          if (await addressTaken(tx, address)) err("CONFLICT", "MAIL_ADDRESS_EXISTS");
-          await checkDomainLimits(tx, d, { addMailbox: true, quotaMb: input.quotaMb });
-          const [r] = await tx.insert(schema.mailMailboxes).values({ domainId: d.id, localPart: input.localPart, address, name: input.name, passwordHash, quotaMb: input.quotaMb, active: input.active }).returning();
-          return r!;
-        });
-      } catch (e) {
-        if (isUnique(e)) err("CONFLICT", "MAIL_ADDRESS_EXISTS");
-        throw e;
-      }
-      await log(ctx, "mailbox.create", { id: m.id, address: m.address, quotaMb: m.quotaMb });
-      return toMailbox(m);
+  quotas: {
+    get: async ({ input }) => {
+      await requireUser(input.userId);
+      return quotaOverview(input.userId, totalUsedBytes);
     },
-
-    update: async ({ input, ctx }) => {
-      const cur = await mailboxRow(input.id);
-      const m = await getDb().transaction(async (tx) => {
-        const d = await domainRow(cur.domainId, tx, true);
-        if (input.quotaMb !== undefined) await checkDomainLimits(tx, d, { addMailbox: false, quotaMb: input.quotaMb, exceptId: cur.id });
-        const set: Partial<MailboxRow> = {};
-        if (input.name !== undefined) set.name = input.name;
-        if (input.quotaMb !== undefined) set.quotaMb = input.quotaMb;
-        if (input.active !== undefined) set.active = input.active;
-        if (!Object.keys(set).length) return cur;
-        const [r] = await tx.update(schema.mailMailboxes).set(set).where(eq(schema.mailMailboxes.id, cur.id)).returning();
-        return r!;
-      });
-      await log(ctx, "mailbox.update", { id: m.id, address: m.address, changes: Object.fromEntries(Object.entries(input).filter(([k, v]) => k !== "id" && v !== undefined)) });
-      return toMailbox(m);
+    set: async ({ input, ctx }) => {
+      const { userId, ...q } = input;
+      await requireUser(userId);
+      const [prev] = await getDb().select().from(schema.mailUserQuotas).where(eq(schema.mailUserQuotas.userId, userId));
+      await getDb()
+        .insert(schema.mailUserQuotas)
+        .values({ userId, ...q })
+        .onConflictDoUpdate({ target: schema.mailUserQuotas.userId, set: { ...q, updatedAt: new Date() } });
+      const from = prev ? { enabled: prev.enabled, maxDomains: prev.maxDomains, maxMailboxes: prev.maxMailboxes, maxAliases: prev.maxAliases, maxStorageMb: prev.maxStorageMb } : null;
+      await log(ctx, "quota.set", { targetUserId: userId, from, to: q, usage: await ownerUsage(getDb(), userId) });
+      return quotaOverview(userId, totalUsedBytes);
     },
-
-    setPassword: async ({ input, ctx }) => {
-      const m = await mailboxRow(input.id);
-      await getDb().update(schema.mailMailboxes).set({ passwordHash: await hashMailPassword(input.password) }).where(eq(schema.mailMailboxes.id, m.id));
-      await log(ctx, "mailbox.set_password", { id: m.id, address: m.address });
-      return ok;
-    },
-
-    delete: async ({ input, ctx }) => {
-      const m = await mailboxRow(input.id);
-      // Eerst inactief (geen aflevering/login meer), dan de Maildir weg; lukt dat niet, dan blijft hij inactief staan.
-      await getDb().update(schema.mailMailboxes).set({ active: false }).where(eq(schema.mailMailboxes.id, m.id));
-      const d = await mailDaemon();
-      await daemonDelete(() => d.deleteMailboxData(m.address));
-      await getDb().delete(schema.mailMailboxes).where(eq(schema.mailMailboxes.id, m.id));
-      await log(ctx, "mailbox.delete", { id: m.id, address: m.address });
-      return ok;
-    },
-  },
-
-  aliases: {
-    list: async ({ input }) => {
-      await domainRow(input.domainId);
-      const rows = await getDb()
-        .select()
-        .from(schema.mailAliases)
-        .where(eq(schema.mailAliases.domainId, input.domainId))
-        // Catch-all (`@…`) onderaan.
-        .orderBy(sql`${schema.mailAliases.address} like '@%'`, asc(schema.mailAliases.address));
-      return rows.map(toAlias);
-    },
-
-    create: async ({ input, ctx }) => {
-      let a: AliasRow;
-      try {
-        a = await getDb().transaction(async (tx) => {
-          const d = await domainRow(input.domainId, tx, true);
-          const address = `${input.localPart ?? ""}@${d.domain}`;
-          if (await addressTaken(tx, address)) err("CONFLICT", "MAIL_ADDRESS_EXISTS");
-          const goto = await validateTargets(tx, address, input.goto);
-          const [r] = await tx.insert(schema.mailAliases).values({ domainId: d.id, address, goto: goto.join(","), active: input.active }).returning();
-          return r!;
-        });
-      } catch (e) {
-        if (isUnique(e)) err("CONFLICT", "MAIL_ADDRESS_EXISTS");
-        throw e;
-      }
-      await log(ctx, "alias.create", { id: a.id, address: a.address, goto: splitGoto(a.goto), catchAll: a.address.startsWith("@") });
-      return toAlias(a);
-    },
-
-    update: async ({ input, ctx }) => {
-      const a = await getDb().transaction(async (tx) => {
-        const [cur] = await tx.select().from(schema.mailAliases).where(eq(schema.mailAliases.id, input.id)).for("update");
-        if (!cur) err("NOT_FOUND", "MAIL_ALIAS_NOT_FOUND");
-        const set: Partial<AliasRow> = {};
-        if (input.goto) set.goto = (await validateTargets(tx, cur!.address, input.goto)).join(",");
-        if (input.active !== undefined) set.active = input.active;
-        if (!Object.keys(set).length) return cur!;
-        const [r] = await tx.update(schema.mailAliases).set(set).where(eq(schema.mailAliases.id, cur!.id)).returning();
-        return r!;
-      });
-      await log(ctx, "alias.update", { id: a.id, address: a.address, goto: splitGoto(a.goto), active: a.active });
-      return toAlias(a);
-    },
-
-    delete: async ({ input, ctx }) => {
-      const [a] = await getDb().delete(schema.mailAliases).where(eq(schema.mailAliases.id, input.id)).returning();
-      if (!a) err("NOT_FOUND", "MAIL_ALIAS_NOT_FOUND");
-      await log(ctx, "alias.delete", { id: a!.id, address: a!.address });
-      return ok;
+    clear: async ({ input, ctx }) => {
+      await requireUser(input.userId);
+      const gone = await getDb().delete(schema.mailUserQuotas).where(eq(schema.mailUserQuotas.userId, input.userId)).returning({ id: schema.mailUserQuotas.userId });
+      if (gone.length) await log(ctx, "quota.clear", { targetUserId: input.userId });
+      return quotaOverview(input.userId, totalUsedBytes);
     },
   },
 
@@ -606,3 +826,64 @@ export const mail: Implementation["mail"] = {
   },
 };
 
+async function requireUser(id: number) {
+  const [u] = await getDb().select({ id: schema.users.id, emergency: schema.users.isEmergency }).from(schema.users).where(eq(schema.users.id, id));
+  if (!u || u.emergency) err("NOT_FOUND", "USER_NOT_FOUND");
+}
+
+// ---------- klant (myMail.*) ----------
+
+/** Alleen met MAIL_HOSTNAME en een mailquota met enabled; daarna altijd beperkt tot de eigen domeinen. */
+const customerScope: ScopeOf = async (ctx) => {
+  const userId = ctx.session!.userId;
+  await requireMyMail(userId);
+  return { userId };
+};
+const customerShared = sharedProcedures(customerScope);
+
+export const myMail: Implementation["myMail"] = {
+  quota: async ({ ctx }) => {
+    const o = await quotaOverview(ctx.session!.userId, totalUsedBytes);
+    return o.enabled ? o : null;
+  },
+
+  domains: {
+    ...customerShared.domains,
+
+    create: async ({ input, ctx }) => {
+      const scope = await customerScope(ctx);
+      const userId = scope.userId!;
+      const domain = input.domain;
+      assertDomainAllowed(domain);
+      const key = generateDkimKey();
+      let row: DomainRow;
+      try {
+        row = await getDb().transaction(async (tx) => {
+          await assertOwnerRoom(tx, userId, { domains: 1 });
+          const [taken] = await tx.select({ id: schema.mailDomains.id }).from(schema.mailDomains).where(eq(schema.mailDomains.domain, domain));
+          if (taken) err("CONFLICT", "MAIL_DOMAIN_TAKEN");
+          const [d] = await tx.insert(schema.mailDomains).values({ domain, description: input.description, ownerUserId: userId, verifyToken: newVerifyToken(), verifiedAt: null }).returning();
+          // De sleutel staat klaar; hij gaat pas na de verificatie naar de daemon.
+          await tx.insert(schema.mailDkimKeys).values({ domainId: d!.id, selector: "dkim", privateKeyEnc: encrypt(key.privateKeyPem), publicKey: key.publicKey, active: true });
+          return d!;
+        });
+      } catch (e) {
+        if (isUnique(e)) err("CONFLICT", "MAIL_DOMAIN_TAKEN");
+        throw e;
+      }
+      await log(ctx, "domain.create", { id: row.id, domain }, scope);
+      return domainDetail(row);
+    },
+
+    verify: async ({ input, ctx }) => {
+      const scope = await customerScope(ctx);
+      const d = await domainRow(input.id, getDb(), false, scope);
+      const r = await verifyDomain(d, scope);
+      if (!d.verifiedAt) await log(ctx, "domain.verify", { id: d.id, domain: d.domain, verified: r.verified, status: r.view.verification?.status ?? "ok", dkimPushed: r.dkimPushed }, scope);
+      return r.view;
+    },
+  },
+
+  mailboxes: customerShared.mailboxes,
+  aliases: customerShared.aliases,
+};

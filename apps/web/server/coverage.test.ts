@@ -118,6 +118,12 @@ export const MAIL = [
   "mail.mailboxes.list", "mail.mailboxes.create", "mail.mailboxes.update", "mail.mailboxes.setPassword", "mail.mailboxes.delete",
   "mail.aliases.list", "mail.aliases.create", "mail.aliases.update", "mail.aliases.delete",
   "mail.queue.list", "mail.queue.flush", "mail.queue.delete",
+  // mailhosting voor klanten
+  "mail.domains.markVerified", "mail.quotas.get", "mail.quotas.set", "mail.quotas.clear",
+  "myMail.quota",
+  "myMail.domains.list", "myMail.domains.get", "myMail.domains.create", "myMail.domains.delete", "myMail.domains.dnsRecords", "myMail.domains.checkDns", "myMail.domains.verify",
+  "myMail.mailboxes.list", "myMail.mailboxes.create", "myMail.mailboxes.update", "myMail.mailboxes.setPassword", "myMail.mailboxes.delete",
+  "myMail.aliases.list", "myMail.aliases.create", "myMail.aliases.update", "myMail.aliases.delete",
 ];
 
 describe("dekking fase 1 + 2 + 3", () => {
