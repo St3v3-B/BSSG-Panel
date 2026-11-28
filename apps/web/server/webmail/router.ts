@@ -526,7 +526,7 @@ export const webmailProcedures: WebmailImplementation = {
     },
     set: async ({ input, ctx }) => {
       const s = sess(ctx);
-      await call((d) => d.putVacation(s.address, { enabled: input.enabled, subject: input.subject, body: input.body, from_date: input.fromDate, to_date: input.toDate }));
+      await call((d) => d.putVacation(s.address, { enabled: input.enabled, subject: input.subject, body: input.body, from_date: input.fromDate ?? undefined, to_date: input.toDate ?? undefined }));
       await logActivity({ action: "webmail.vacation.set", ip: ctx.ip, metadata: { address: s.address, enabled: input.enabled } });
       return ok;
     },

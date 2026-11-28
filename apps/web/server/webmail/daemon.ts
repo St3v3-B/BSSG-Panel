@@ -1,10 +1,8 @@
 /**
  * Client voor `/api/webmail/*` van de lokale daemon (IMAP/SMTP namens de mailbox, via de Dovecot-master-login).
  * Bearer node-token; het panel heeft `mailbox` al tegen de sessie gecontroleerd.
- *
- * TODO(webmail): de types hieronder zijn met de hand overgenomen uit WEBMAIL.md (snake_case). Na de merge van de
- * daemon-branch staan ze in packages/api/openapi.yaml (tag webmail); vervang ze dan door de gegenereerde types uit
- * `@panel/api` (DaemonSchemas["Webmail…"]) en verwijder dit blok.
+
+ * Types: gegenereerd uit packages/api/openapi.yaml (tag webmail).
  *
  * Fouten: netwerk/timeout/503/504 → DaemonUnreachableError; anders WebmailDaemonError (status + code). 502 is hier
  * GEEN onbereikbaar: de daemon gebruikt 502 voor `imap_error`/`smtp_error`.
@@ -14,67 +12,34 @@ import { getDb, schema } from "../db";
 import { DaemonUnreachableError } from "../daemon/client";
 import { getEnv } from "../env";
 
-// ---------- TODO(webmail): vervangen door gegenereerde types ----------
+import type {
+  DaemonMessage,
+  DaemonMessageSummary,
+  DaemonWebmailAddress,
+  DaemonWebmailAttachment,
+  DaemonWebmailFolder,
+  DaemonWebmailOutgoing,
+  DaemonWebmailSendResult,
+  DaemonWebmailVacation,
+} from "@panel/api";
 
-export interface DaemonWebmailAddress {
-  name?: string | null;
-  address: string;
-}
-export interface DaemonWebmailFolder {
-  name: string;
-  delimiter: string | null;
-  special_use?: string | null;
-  unseen: number;
-  total: number;
-}
-export interface DaemonWebmailSummary {
-  uid: number;
-  folder: string;
-  message_id?: string | null;
-  in_reply_to?: string | null;
-  references: string[] | null;
-  subject: string;
-  from: DaemonWebmailAddress | null;
-  to: DaemonWebmailAddress[] | null;
-  cc: DaemonWebmailAddress[] | null;
-  date: string;
-  size: number;
-  flags: string[] | null;
-  has_attachments: boolean;
-  preview: string;
-}
-export interface DaemonWebmailAttachment {
-  part: string;
-  filename: string;
-  content_type: string;
-  size: number;
-  content_id?: string | null;
-}
-export interface DaemonWebmailMessage extends DaemonWebmailSummary {
-  html?: string | null;
-  text?: string | null;
-  attachments: DaemonWebmailAttachment[] | null;
-  headers: { auth_results?: string | null; list_unsubscribe?: string | null; list_unsubscribe_post?: string | null; reply_to?: string | DaemonWebmailAddress[] | null } | null;
-}
+// Gegenereerde types uit packages/api/openapi.yaml (tag webmail), onder de namen die de rest van server/webmail gebruikt.
+export type { DaemonWebmailAddress, DaemonWebmailAttachment, DaemonWebmailFolder, DaemonWebmailVacation };
+export type DaemonWebmailSummary = DaemonMessageSummary;
+export type DaemonWebmailMessage = DaemonMessage;
+/** Wat het panel altijd volledig invult; strenger dan het gegenereerde DaemonWebmailOutgoing (waar het op past). */
 export interface DaemonWebmailCompose {
   mailbox: string;
-  from: DaemonWebmailAddress;
-  to: DaemonWebmailAddress[];
-  cc: DaemonWebmailAddress[];
-  bcc: DaemonWebmailAddress[];
+  from: { name?: string; address: string };
+  to: Array<{ name?: string; address: string }>;
+  cc: Array<{ name?: string; address: string }>;
+  bcc: Array<{ name?: string; address: string }>;
   subject: string;
   html: string;
   text: string;
   in_reply_to?: string;
   references: string[];
-  attachments: Array<{ filename: string; content_type: string; data_base64: string }>;
-}
-export interface DaemonWebmailVacation {
-  enabled: boolean;
-  subject: string;
-  body: string;
-  from_date?: string | null;
-  to_date?: string | null;
+  attachments: Array<{ filename: string; content_type: string; data_base64: string; content_id?: string }>;
 }
 
 // ---------- client ----------
@@ -140,7 +105,7 @@ export class WebmailDaemonClient {
     return this.json<void>("POST", "/api/webmail/folders", { body: { mailbox, name } });
   }
   renameFolder(mailbox: string, name: string, to: string) {
-    return this.json<void>("POST", "/api/webmail/folders/rename", { body: { mailbox, name, to } });
+    return this.json<void>("POST", "/api/webmail/folders/rename", { body: { mailbox, name, new_name: to } });
   }
   deleteFolder(mailbox: string, name: string) {
     return this.json<void>("DELETE", "/api/webmail/folders", { query: { mailbox, name } });
@@ -165,10 +130,12 @@ export class WebmailDaemonClient {
     return this.json<void>("POST", "/api/webmail/delete", { body: { mailbox, folder, uids }, timeoutMs: 60_000 });
   }
   send(body: DaemonWebmailCompose) {
-    return this.json<{ message_id: string }>("POST", "/api/webmail/send", { body: { ...body, save_sent: true }, timeoutMs: 120_000 });
+    const out: DaemonWebmailOutgoing = { ...body, save_sent: true };
+    return this.json<DaemonWebmailSendResult>("POST", "/api/webmail/send", { body: out, timeoutMs: 120_000 });
   }
   draft(body: DaemonWebmailCompose & { replace_uid?: number }) {
-    return this.json<{ uid: number }>("POST", "/api/webmail/draft", { body, timeoutMs: 60_000 });
+    const out: DaemonWebmailOutgoing = { ...body, save_sent: false };
+    return this.json<{ uid: number }>("POST", "/api/webmail/draft", { body: out, timeoutMs: 60_000 });
   }
   learn(mailbox: string, folder: string, uids: number[], as: "spam" | "ham") {
     return this.json<void>("POST", "/api/webmail/learn", { body: { mailbox, folder, uids, as }, timeoutMs: 60_000 });

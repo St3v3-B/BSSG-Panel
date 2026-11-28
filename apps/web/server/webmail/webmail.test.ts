@@ -88,7 +88,7 @@ function webmailOverride(r: RecordedRequest): { status: number; body?: unknown; 
       box.folders.push({ name: String(b.name), delimiter: "/" });
       return { status: 204 };
     case "POST /api/webmail/folders/rename":
-      box.folders.find((f) => f.name === b.name)!.name = String(b.to);
+      box.folders.find((f) => f.name === b.name)!.name = String(b.new_name);
       return { status: 204 };
     case "DELETE /api/webmail/folders":
       box.folders = box.folders.filter((f) => f.name !== q.get("name"));
