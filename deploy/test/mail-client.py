@@ -371,6 +371,12 @@ def webmail():
     # --- special folders: created and subscribed automatically, with SPECIAL-USE flags
     m = IMAPS()
     m.login(*alice_m)
+    typ, data = m.capability()
+    caps = set(data[0].decode().upper().split())
+    missing = {"IDLE", "UIDPLUS", "MOVE", "SPECIAL-USE", "LIST-EXTENDED", "LIST-STATUS"} - caps
+    if missing:
+        fail(f"IMAP capabilities after the master login lack {sorted(missing)}: {sorted(caps)}")
+    ok("IMAP capabilities after the master login: IDLE, UIDPLUS, MOVE, SPECIAL-USE, LIST-EXTENDED, LIST-STATUS")
     typ, data = m.list()
     lst = [x.decode() for x in data]
     typ, data = m.lsub()

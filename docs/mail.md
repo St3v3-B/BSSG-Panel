@@ -146,8 +146,8 @@ namens hen met Dovecot en Postfix, als **master user**:
 |---|---|
 | Gebruikersnaam | `<mailadres>*panel-webmail` (bv. `alice@voorbeeld.nl*panel-webmail`; scheidingsteken `*`) |
 | Wachtwoord | `MAIL_MASTER_PASSWORD` |
-| IMAP | `127.0.0.1:993`, TLS met ServerName = `MAIL_HOSTNAME` |
-| Versturen | `127.0.0.1:587`, STARTTLS, SASL PLAIN met dezelfde gebruikersnaam |
+| IMAP | `127.0.0.1:993` (`MAIL_IMAP_ADDR`), TLS met ServerName = `MAIL_HOSTNAME`; `MAIL_IMAP_INSECURE=1` alleen zolang er een zelfondertekend noodcertificaat is. Capabilities o.a. IDLE, UIDPLUS, MOVE, SPECIAL-USE, LIST-EXTENDED, LIST-STATUS; max. 20 verbindingen per mailbox per IP |
+| Versturen | `127.0.0.1:587` (`MAIL_SUBMISSION_ADDR`), STARTTLS, SASL PLAIN met dezelfde gebruikersnaam |
 | Waarvandaan | alleen loopback en de gateway van het Docker-netwerk `panel-mail` (= processen op de host via de gepubliceerde poorten). Anders weigert Dovecot ook met het goede wachtwoord. Aanpasbaar met `MAIL_MASTER_ALLOW_NETS` (komma-gescheiden CIDR's, alleen in de omgeving van `panel-dovecot`). |
 
 Hoe het werkt: de entrypoint van `panel-dovecot` schrijft `/etc/dovecot/master-users` (in de container, `0640`,
@@ -165,17 +165,19 @@ Wat de daemon verder gebruikt (allemaal `docker exec`, zoals de rest van de mail
 
 ```
 docker exec -i panel-rspamd rspamc learn_spam < bericht.eml     # of learn_ham; controller op localhost, geen wachtwoord
-docker exec -i panel-dovecot doveadm sieve put -u <adres> vacation < vacation.sieve
+docker exec -i panel-dovecot doveadm sieve put -u <adres> vacation < vacation.sieve   # -a: meteen activeren
 docker exec panel-dovecot doveadm sieve activate -u <adres> vacation
 docker exec panel-dovecot doveadm sieve deactivate -u <adres>
 docker exec panel-dovecot doveadm sieve get -u <adres> vacation
 docker exec panel-dovecot doveadm sieve list -u <adres>          # "vacation ACTIVE"
+docker exec panel-dovecot doveadm sieve delete -u <adres> vacation   # alleen als het niet actief is
 ```
 
 Sieve-extensies `vacation`, `date` en `relational` staan aan (afwezig van/tot met `currentdate`). Het automatische
 antwoord gaat via Postfix-poort 10025 (intern, alleen voor het netwerk `panel-mail`) en Rspamd, met DKIM.
 Elke mailbox heeft automatisch de mappen `Drafts`, `Sent`, `Junk`, `Trash` en `Archive` (met SPECIAL-USE-vlag en
-geabonneerd).
+geabonneerd). Dovecot zet bij het opslaan de vlag `$HasAttachment` of `$HasNoAttachment`
+(`mail_attachment_detection_options = add-flags`).
 
 ## Certificaat
 

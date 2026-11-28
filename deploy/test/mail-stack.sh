@@ -327,6 +327,22 @@ pass "postfix: SASL user of the master login = alice@panel.test; vacation reply 
 docker exec "$INSTANCE-dovecot" doveadm sieve deactivate -u alice@panel.test || fail "doveadm sieve deactivate"
 docker exec "$INSTANCE-dovecot" doveadm sieve list -u alice@panel.test | grep -q ACTIVE && fail "vacation still active after deactivate"
 pass "doveadm sieve deactivate -u alice@panel.test"
+# put -a (store + activate in one step, what the daemon uses), then deactivate + delete.
+docker exec -i "$INSTANCE-dovecot" doveadm sieve put -a -u alice@panel.test vacation < "$WORK/vacation.sieve" || fail "doveadm sieve put -a"
+docker exec "$INSTANCE-dovecot" doveadm sieve list -u alice@panel.test | grep -Eq '^vacation +ACTIVE' || fail "doveadm sieve put -a: vacation not ACTIVE"
+docker exec "$INSTANCE-dovecot" doveadm sieve deactivate -u alice@panel.test || fail "doveadm sieve deactivate (2)"
+docker exec "$INSTANCE-dovecot" doveadm sieve delete -u alice@panel.test vacation || fail "doveadm sieve delete"
+[ -z "$(docker exec "$INSTANCE-dovecot" doveadm sieve list -u alice@panel.test)" ] || fail "doveadm sieve delete: script still listed"
+pass "doveadm sieve put -a / deactivate / delete -u alice@panel.test vacation"
+ext="$(docker exec "$INSTANCE-dovecot" doveconf -h plugin/sieve_extensions) $(docker exec "$INSTANCE-dovecot" doveconf -h -d plugin/sieve_extensions 2>/dev/null)"
+for e in vacation date relational; do
+  docker exec -i "$INSTANCE-dovecot" sh -c "cat > /tmp/ext.sieve && sievec /tmp/ext.sieve" <<<"require \"$e\";" >/dev/null 2>&1 \
+    || fail "Sieve extension $e not available (sieve_extensions: $ext)"
+done
+n="$(docker exec "$INSTANCE-dovecot" doveconf -h -f protocol=imap mail_max_userip_connections)"
+[ "$n" -ge 10 ] || fail "mail_max_userip_connections for imap is $n (< 10)"
+[ "$(docker exec "$INSTANCE-dovecot" doveconf -h mail_attachment_detection_options)" = add-flags ] || fail "mail_attachment_detection_options is not add-flags"
+pass "Sieve extensions vacation/date/relational compile (sievec); imap mail_max_userip_connections = $n; attachment flags on"
 # Port 10025 must not relay for the host (gateway): connect from the host to the container IP.
 PF_IP="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$INSTANCE-mail\").IPAddress}}" "$INSTANCE-postfix")"
 out="$(python3 -I - "$PF_IP" <<'PY' 2>&1
