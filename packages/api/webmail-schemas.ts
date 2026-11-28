@@ -68,7 +68,7 @@ const MessageIdHeader = z.string().max(998);
 
 /** Gemeenschappelijke velden van versturen en concept opslaan. */
 const ComposeBase = z.object({
-  /** Afzenderadres: moet in `identities.list` staan, anders FORBIDDEN `FROM_NOT_ALLOWED`. */
+  /** Afzenderadres: moet in `identities.list` staan, anders FORBIDDEN `FROM_NOT_ALLOWED`. De server zet From als "<naam van de identiteit>" <adres> (de daemon codeert de header); een naam kan de client niet meegeven. */
   from: MailAddress,
   cc: z.array(WebmailRecipient).max(100).default([]),
   bcc: z.array(WebmailRecipient).max(100).default([]),
@@ -132,7 +132,7 @@ export type WebmailLoginResult = z.infer<typeof WebmailLoginResult>;
 
 export const WebmailIdentity = z.object({
   address: z.string(),
-  /** Weergavenaam (die van de mailbox). */
+  /** Afzendernaam = de naam van de mailbox uit het panel (mail.mailboxes.name), ook voor aliassen; "" als die leeg is. Alleen een admin wijzigt hem (v1: geen eigen override). */
   name: z.string(),
   /** Het eigen mailboxadres (true) of een alias die naar deze mailbox wijst (false). */
   primary: z.boolean(),
