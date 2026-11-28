@@ -21,6 +21,15 @@ postconf -e "myhostname = $MAIL_HOSTNAME"
 mail_tls_find
 postconf -e "smtpd_tls_chain_files = $TLS_KEY, $TLS_CERT"
 
+# Port 10025 (auto-replies of Dovecot): trust the panel-mail subnet, never its gateway (= the host, and
+# connections that docker-proxy forwards). Without a default route only loopback (the master.cf default).
+net="$(mail_route_subnet)" gw="$(mail_route_gateway)"
+if [ -n "$net" ] && [ -n "$gw" ]; then
+  postconf -P "10025/inet/mynetworks=!$gw/32,$net"
+else
+  echo "postfix: no default route found; port 10025 only trusts loopback (Sieve auto-replies will fail)" >&2
+fi
+
 # Services that look up host names (lmtp to dovecot, the milter) run without chroot (master.cf), so the
 # container's resolv.conf/hosts are used directly. Copy them anyway for tools that expect them.
 mkdir -p /var/spool/postfix/etc

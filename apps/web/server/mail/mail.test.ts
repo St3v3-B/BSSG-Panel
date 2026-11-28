@@ -466,7 +466,7 @@ describe("wachtrij", () => {
 describe("leesrol mail_reader", () => {
   const readerUrl = () => h.env.DATABASE_URL!.replace("postgres:test@", `mail_reader:${encodeURIComponent(READER_PW)}@`);
 
-  it("SELECT op de vier views mag; tabellen en schrijven niet", async () => {
+  it("SELECT op de vijf views mag; tabellen en schrijven niet", async () => {
     const db = createDb(readerUrl());
     try {
       expect((await db.execute(sql`select domain from mail.v_domains order by domain`)).map((r) => r.domain)).toEqual(["node1.test", "panel.test", "shop.panel.test"]);
@@ -475,6 +475,10 @@ describe("leesrol mail_reader", () => {
       expect(String(mb!.password_hash)).toMatch(/^\{ARGON2ID\}\$argon2id\$/);
       await db.execute(sql`select * from mail.v_aliases`);
       await db.execute(sql`select * from mail.v_senders`);
+      // Weergavenamen (Postfix → Rspamd zet ze in From): alleen mailboxen met een naam.
+      const names = await db.execute(sql`select address, name from mail.v_display_names where address like '%panel.test' order by address`);
+      expect(names).toContainEqual({ address: "steve@panel.test", name: "Steve" });
+      expect(names.map((r) => r.address)).not.toContain("jan@shop.panel.test");
       for (const q of [
         sql`select * from mail.mailboxes`,
         sql`select * from mail.dkim_keys`,

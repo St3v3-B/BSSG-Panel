@@ -21,6 +21,7 @@
 http://{$NODE_DOMAIN} {
 	reverse_proxy unix//run/panel/daemon.sock {
 		flush_interval -1
+		header_up -X-Panel-Site
 		stream_close_delay 1h
 	}
 }

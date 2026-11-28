@@ -16,5 +16,34 @@ chmod 0600 /etc/dovecot/dovecot-sql.conf.ext
 mail_tls_find
 printf 'ssl_cert = <%s\nssl_key = <%s\n' "$TLS_CERT" "$TLS_KEY" > /etc/dovecot/tls.conf
 
+# Master user of the webmail (panel-webmail, password MAIL_MASTER_PASSWORD, only from allowed networks).
+# Default networks: loopback plus the gateway of the default route, i.e. the bridge of the Docker network the
+# published ports go to: the daemon on the host connecting to 127.0.0.1:993/587 arrives from there.
+# MAIL_MASTER_ALLOW_NETS (comma-separated CIDRs) overrides that. Without MAIL_MASTER_PASSWORD the file stays
+# empty and no master login is possible (webmail off).
+MASTER_FILE=/etc/dovecot/master-users
+: > "$MASTER_FILE"
+chown root:dovecot "$MASTER_FILE"
+chmod 0640 "$MASTER_FILE"
+pw="${MAIL_MASTER_PASSWORD:-}"
+case "$pw" in
+  "") echo "mail: MAIL_MASTER_PASSWORD is empty: no master user, the webmail cannot log in" >&2 ;;
+  *)
+    case "$pw" in *[!A-Za-z0-9]*) echo "mail: MAIL_MASTER_PASSWORD contains other characters than [A-Za-z0-9]" >&2; exit 1 ;; esac
+    [ "${#pw}" -ge 16 ] || { echo "mail: MAIL_MASTER_PASSWORD must be at least 16 characters" >&2; exit 1; }
+    nets="${MAIL_MASTER_ALLOW_NETS:-}"
+    if [ -z "$nets" ]; then
+      nets="127.0.0.1/32,::1/128"
+      gw="$(mail_route_gateway)"
+      if [ -n "$gw" ]; then nets="$nets,$gw/32"; fi
+    fi
+    case "$nets" in *[!0-9A-Fa-f.:/,]*) echo "mail: MAIL_MASTER_ALLOW_NETS is not a comma-separated CIDR list" >&2; exit 1 ;; esac
+    hash="$(printf '%s\n' "$pw" | openssl passwd -6 -stdin)"
+    printf 'panel-webmail:{SHA512-CRYPT}%s::::::allow_nets=%s\n' "$hash" "$nets" > "$MASTER_FILE"
+    echo "mail: master user panel-webmail allowed from $nets" >&2
+    ;;
+esac
+unset MAIL_MASTER_PASSWORD pw
+
 chown 5000:5000 /var/vmail
 exec "$@"

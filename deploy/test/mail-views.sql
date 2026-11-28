@@ -60,6 +60,11 @@ CREATE VIEW mail.v_senders AS
   CROSS JOIN LATERAL unnest(string_to_array(a.goto, ',')) AS g(target)
   JOIN mail.v_mailboxes mb ON mb.address = lower(trim(g.target));
 
+CREATE VIEW mail.v_display_names AS
+  SELECT m.address, btrim(m.name) AS name
+  FROM mail.mailboxes m JOIN mail.domains d ON d.id = m.domain_id
+  WHERE m.active AND d.active AND btrim(coalesce(m.name, '')) <> '';
+
 CREATE ROLE mail_reader LOGIN PASSWORD 'replaced-by-the-test';
 GRANT USAGE ON SCHEMA mail TO mail_reader;
-GRANT SELECT ON mail.v_domains, mail.v_mailboxes, mail.v_aliases, mail.v_senders TO mail_reader;
+GRANT SELECT ON mail.v_domains, mail.v_mailboxes, mail.v_aliases, mail.v_senders, mail.v_display_names TO mail_reader;

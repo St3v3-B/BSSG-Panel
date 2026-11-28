@@ -1063,6 +1063,14 @@ export const mailVMailboxes = mail
   })
   .as(sql`select m.address, d.domain, m.local_part, m.password_hash, m.quota_mb, d.domain || '/' || m.local_part || '/' as maildir from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active`);
 
+/**
+ * Weergavenaam per actieve mailbox (mail.mailboxes.name, alleen als die gezet is). Postfix voegt hem bij ingelogde
+ * submission toe (check_sasl_access), Rspamd zet hem in From als de client geen eigen naam meegaf (vóór DKIM).
+ */
+export const mailVDisplayNames = mail
+  .view("v_display_names", { address: text("address").notNull(), name: text("name").notNull() })
+  .as(sql`select m.address, btrim(m.name) as name from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and btrim(coalesce(m.name, '')) <> ''`);
+
 /** Actieve aliassen van actieve domeinen (goto komma-gescheiden). */
 export const mailVAliases = mail
   .view("v_aliases", { address: text("address").notNull(), goto: text("goto").notNull() })

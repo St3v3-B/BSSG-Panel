@@ -253,6 +253,13 @@
       "when": 1795901716268,
       "tag": "0035_numerous_firebrand",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795903769900,
+      "tag": "0036_awesome_archangel",
+      "breakpoints": true
     }
   ]
 }

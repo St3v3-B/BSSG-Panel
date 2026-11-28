@@ -294,6 +294,8 @@ services:
     environment:
       MAIL_HOSTNAME: ${MAIL_HOSTNAME:-}
       MAIL_DB_PASSWORD: ${MAIL_DB_PASSWORD:-}
+      # Master user panel-webmail of the webmail (the daemon logs in as <address>*panel-webmail).
+      MAIL_MASTER_PASSWORD: ${MAIL_MASTER_PASSWORD:-}
       TZ: Europe/Amsterdam
     ports:
       - "993:993"
