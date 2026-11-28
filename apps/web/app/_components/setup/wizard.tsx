@@ -4,7 +4,8 @@
  * (optioneel) → functies → mail (alleen als die functie aan staat) → overzicht. De server bepaalt de staat
  * (setup.status); de wizard kiest daaruit de juiste stap.
  */
-import { LOGIN_PASSWORD_MIN, type FeatureFlags, type SetupStatus } from "@panel/api";
+import type { FeatureFlags, SetupStatus } from "@panel/api";
+import { LOGIN_PASSWORD_MIN } from "@panel/api/schemas";
 import { ArrowLeft, ArrowRight, Check, KeyRound, LogIn, PartyPopper, ShieldCheck } from "lucide-react";
 import QRCode from "qrcode";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -50,7 +51,7 @@ function Stepper({ steps, current }: { steps: StepId[]; current: StepId }) {
           const done = i < idx;
           const active = i === idx;
           return (
-            <li key={s} className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2" aria-current={active ? "step" : undefined}>
+            <li key={s} className={cn("flex items-center gap-1.5 sm:gap-2", i < steps.length - 1 && "flex-1")} aria-current={active ? "step" : undefined}>
               <span
                 className={cn(
                   "grid size-7 shrink-0 place-items-center rounded-full border text-xs font-semibold transition-colors",
@@ -61,8 +62,8 @@ function Stepper({ steps, current }: { steps: StepId[]; current: StepId }) {
               >
                 {done ? <Check className="size-3.5" aria-hidden /> : i + 1}
               </span>
-              <span className={cn("hidden truncate text-xs sm:block", active ? "font-medium text-foreground" : "text-muted-foreground")}>{t.steps[s]}</span>
-              {i < steps.length - 1 && <span className={cn("h-px min-w-2 flex-1", done ? "bg-primary/60" : "bg-border")} aria-hidden />}
+              <span className={cn("hidden whitespace-nowrap text-xs sm:block", active ? "font-medium text-foreground" : "text-muted-foreground")}>{t.steps[s]}</span>
+              {i < steps.length - 1 && <span className={cn("h-px min-w-3 flex-1", done ? "bg-primary/60" : "bg-border")} aria-hidden />}
             </li>
           );
         })}

@@ -1,6 +1,7 @@
 "use client";
 /** Functies aan/uit. Wizard: kiezen en met "Volgende" opslaan; Admin > Instellingen: elke schakelaar slaat meteen op. */
-import { FEATURE_KEYS, type FeatureFlags, type FeatureKey } from "@panel/api";
+import type { FeatureFlags, FeatureKey } from "@panel/api";
+import { FEATURE_KEYS } from "@panel/api/schemas";
 import { Archive, Database, Gamepad2, GitBranch, Globe, Mail, Radio, type LucideIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { trpc } from "@/lib/trpc";
