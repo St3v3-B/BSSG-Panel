@@ -1,6 +1,8 @@
 /** Nederlandse UI-teksten. Het type `Dict` dwingt dezelfde sleutels af als `en.ts`. */
 import type { Dict } from "./en";
 
+import { webmailNl } from "./webmail-nl";
+
 export const nl: Dict = {
   common: {
     lastSeen: (when: string) => `Laatst gezien ${when}`,
@@ -3276,5 +3278,6 @@ export const nl: Dict = {
       moreRecipients: (n: number) => `+${n} meer`,
     },
   },
+  webmail: webmailNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };
