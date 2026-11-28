@@ -57,7 +57,7 @@ export class FakePtero {
   backupFiles = new Map<string, Buffer>();
   /** identifier → bestandsboom voor SFTP */
   trees = new Map<string, FakeTree>();
-  sftpUser = "steve";
+  sftpUser = "sanne";
   sftpPassword = "geheim-wachtwoord";
   readonly sftpOps: string[] = [];
   private http: HttpServer | null = null;
@@ -228,7 +228,7 @@ export class FakePtero {
   /** Realistische dataset: 3 gebruikers, 1 node, 2 nests (Paper + Teamspeak), 3 servers. */
   seed(): void {
     this.users = [
-      { id: 1, external_id: "291500000000000001", uuid: "u-1", username: "steve", email: "steve@panel.test", first_name: "Steve", last_name: "B", language: "en", root_admin: true, "2fa": false },
+      { id: 1, external_id: "291500000000000001", uuid: "u-1", username: "sanne", email: "sanne@panel.test", first_name: "Sanne", last_name: "Visser", language: "en", root_admin: true, "2fa": false },
       { id: 2, external_id: null, uuid: "u-2", username: "kees", email: "kees@panel.test", first_name: "Kees", last_name: "", language: "nl", root_admin: false, "2fa": false },
       { id: 3, external_id: null, uuid: "u-3", username: "zonderdiscord", email: "nobody@panel.test", first_name: "", last_name: "", language: "en", root_admin: false, "2fa": false },
     ];

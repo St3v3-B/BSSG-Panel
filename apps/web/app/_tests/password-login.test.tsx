@@ -216,7 +216,7 @@ describe("admin: backup-login van een gebruiker", () => {
   it("suggestUsername schoont de Discord-naam op", () => {
     expect(suggestUsername("Jöhn Doe!", 5)).toBe("john.doe");
     expect(suggestUsername("__Ab", 5)).toBe("user5");
-    expect(suggestUsername("._Steve_", 5)).toBe("steve");
+    expect(suggestUsername("._Sanne_", 5)).toBe("sanne");
     expect(suggestUsername(null, 7)).toBe("user7");
     expect(suggestUsername("x".repeat(40), 1)).toHaveLength(32);
   });

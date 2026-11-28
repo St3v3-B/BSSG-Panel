@@ -83,7 +83,7 @@ export function createDeployMock(d: Deps): I {
         commitAuthor: "Ada Lovelace",
         commitMessage: msg,
         commitDate: new Date(startedAt.getTime() - 60_000),
-        triggeredBy: trigger === "manual" ? "steve" : null,
+        triggeredBy: trigger === "manual" ? "sanne" : null,
         error,
         startedAt,
         finishedAt: new Date(startedAt.getTime() + 41_000),

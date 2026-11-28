@@ -8,13 +8,13 @@ import { FakePtero, tarGz } from "./test/fake-ptero";
 import { OWNER, useHarness, type TestUser } from "./test/harness";
 
 const h = useHarness();
-let admin: TestUser, player: TestUser, steve: TestUser;
+let admin: TestUser, player: TestUser, sanne: TestUser;
 const ptero = new FakePtero();
 
 beforeAll(async () => {
   admin = await h.user({ discordId: OWNER, name: "eigenaar", admin: true, totp: true });
   player = await h.user({ discordId: "291500000000000009", name: "speler" });
-  steve = await h.user({ discordId: "291500000000000001", name: "steve-panel" });
+  sanne = await h.user({ discordId: "291500000000000001", name: "sanne-panel" });
   ptero.seed();
   await ptero.start();
   // Survival: backup in de bron. Creatief en TS3: via SFTP.
@@ -88,17 +88,17 @@ describe("admin.importer", () => {
 
   it("connect leest alles (met paginering) en stelt een mapping voor; sleutels versleuteld", async () => {
     const s = await connect();
-    expect(s.users.map((u) => u.username)).toEqual(["steve", "kees", "zonderdiscord"]);
+    expect(s.users.map((u) => u.username)).toEqual(["sanne", "kees", "zonderdiscord"]);
     expect(s.eggs.map((e) => [e.name, e.nestName, e.action])).toEqual([["Testspel", "Minecraft", "template"], ["Teamspeak3 Server", "Voice Servers", "skip"]]);
     expect(s.eggs[0]!.templateId).toBe(await h.templateId("testgame"));
     expect(s.eggs[0]!.suggestion!.score).toBeGreaterThanOrEqual(80);
     expect(s.servers).toHaveLength(3);
     expect(s.servers[0]).toMatchObject({ name: "Survival", identifier: "a1b2c3d4", allocations: [{ ip: "203.0.113.5", port: 25565, primary: true }], variables: { JAR_FILE: "paper.jar", BUILD_NUMBER: "120" }, status: "pending" });
-    // steve staat met zijn Discord-ID (external_id) al in het panel; kees en de derde niet
-    expect(s.users[0]).toMatchObject({ action: "link", accountId: steve.id, matchedBy: "discord" });
+    // sanne staat met zijn Discord-ID (external_id) al in het panel; kees en de derde niet
+    expect(s.users[0]).toMatchObject({ action: "link", accountId: sanne.id, matchedBy: "discord" });
     expect(s.users[1]).toMatchObject({ action: "skip" });
     expect(s.defaultNodeId).toBe(h.localNodeId);
-    expect(s).toMatchObject({ connected: true, hasClientKey: true, sftpUsername: "steve", state: "ready" });
+    expect(s).toMatchObject({ connected: true, hasClientKey: true, sftpUsername: "sanne", state: "ready" });
     const [row] = await getDb().select().from(schema.importSessions);
     expect(JSON.stringify(row)).not.toContain(ptero.appKey);
     expect(JSON.stringify(row)).not.toContain(ptero.sftpPassword);
@@ -111,7 +111,7 @@ describe("admin.importer", () => {
     const plan = await admin.api.admin.importer.dryRun();
     expect(await counts()).toEqual(before);
     const by = (n: string) => plan.servers.find((x) => x.name === n)!;
-    expect(by("Survival")).toMatchObject({ owner: "steve-panel", template: "Testspel", ports: [25565], method: "backup", blocked: null, variables: { JAR_FILE: "paper.jar" }, droppedVariables: ["BUILD_NUMBER"] });
+    expect(by("Survival")).toMatchObject({ owner: "sanne-panel", template: "Testspel", ports: [25565], method: "backup", blocked: null, variables: { JAR_FILE: "paper.jar" }, droppedVariables: ["BUILD_NUMBER"] });
     expect(by("Survival").warnings.join(" ")).toMatch(/unlimited RAM/);
     expect(by("Creatief").blocked).toMatch(/owner kees is skipped/);
     expect(by("TS3").blocked).toMatch(/owner kees is skipped/);
@@ -166,7 +166,7 @@ describe("admin.importer", () => {
     expect(crea.files.get("/" + "lang/".repeat(25) + "nl.yml")).toBe("taal: nl");
     const db = getDb();
     const [survRow] = await db.select().from(schema.servers).where(eq(schema.servers.uuid, st("Survival").newUuid!));
-    expect(survRow).toMatchObject({ ownerId: steve.id, ramMb: 1024, cpuPct: 150, diskMb: 5000, status: "offline" });
+    expect(survRow).toMatchObject({ ownerId: sanne.id, ramMb: 1024, cpuPct: 150, diskMb: 5000, status: "offline" });
     const [kees] = await db.select().from(schema.users).where(eq(schema.users.discordId, "291500000000000002"));
     expect(kees).toMatchObject({ name: "kees", email: "kees@panel.test", emailVerifiedAt: null });
     const vars = await db.select().from(schema.serverVariables).where(eq(schema.serverVariables.serverId, survRow!.id));

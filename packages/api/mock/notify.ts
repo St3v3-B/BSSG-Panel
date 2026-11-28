@@ -158,7 +158,7 @@ export function createNotifyMock(d: Deps) {
 
   const verifyEmail: I["auth"]["verifyEmail"] = ({ input }) => {
     if (input.token.startsWith("bad")) throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_TOKEN" });
-    const addr = email.pending ?? "steve@panel.test";
+    const addr = email.pending ?? "sanne@panel.test";
     email = { address: addr, pending: null };
     return { ok: true as const, email: addr };
   };

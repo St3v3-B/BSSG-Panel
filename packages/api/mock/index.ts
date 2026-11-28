@@ -2,7 +2,7 @@
  * Mock-implementatie van het hele contract, in-memory. panel-ui bouwt hiertegen
  * (`pnpm dev` start het panel met PANEL_MOCK=1).
  *
- * De mock doet alsof je ingelogd bent als admin "steve" met 2FA aan; zet
+ * De mock doet alsof je ingelogd bent als admin "sanne" met 2FA aan; zet
  * MOCK_ROLE=user, MOCK_ROLE=pending of MOCK_ROLE=anonymous om de andere schermen te zien.
  */
 import { TRPCError } from "@trpc/server";
@@ -330,7 +330,7 @@ export function createMock(): Implementation {
     },
     account: {
       get: ({ ctx }) => me(ctx.session!),
-      totpSetup: () => ({ secret: "JBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Blokgenoten%20Panel:steve?secret=JBSWY3DPEHPK3PXP&issuer=Blokgenoten%20Panel" }),
+      totpSetup: () => ({ secret: "JBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Blokgenoten%20Panel:sanne?secret=JBSWY3DPEHPK3PXP&issuer=Blokgenoten%20Panel" }),
       totpEnable: ({ input, ctx }) => {
         if (input.code !== "123456") throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_CODE (mock: use 123456)" });
         db.totpEnabled.set(uid(ctx), true);
@@ -775,8 +775,8 @@ export function createMock(): Implementation {
           daemonVersion: "0.1.0-dev",
           daemonCommit: "15efeda0b1c2d3e4f5061728394a5b6c7d8e9f01",
           available: [
-            { sha: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", date: "2026-11-27T09:00:00+01:00", message: "ui: Updates-pagina", author: "Steve", ci: "success" },
-            { sha: "b2c3d4e5f60718293a4b5c6d7e8f901234567890", date: "2026-11-27T10:00:00+01:00", message: "daemon: panel-upgrade endpoints", author: "Steve", ci: "pending" },
+            { sha: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", date: "2026-11-27T09:00:00+01:00", message: "ui: Updates-pagina", author: "Sanne", ci: "success" },
+            { sha: "b2c3d4e5f60718293a4b5c6d7e8f901234567890", date: "2026-11-27T10:00:00+01:00", message: "daemon: panel-upgrade endpoints", author: "Sanne", ci: "pending" },
           ],
           upgrade: null,
           logTail: "",

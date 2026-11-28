@@ -94,10 +94,10 @@ describe("gebruikers", () => {
   it("blokkeren en 2FA resetten met bevestiging, vooraf aanmaken", async () => {
     const { bodies } = renderWithTrpc(<UsersAdmin />, admin);
     const rows = await screen.findAllByTestId("user-row");
-    const steve = rows.find((r) => r.textContent?.includes("steve"))!;
-    fireEvent.click(within(steve).getByRole("button", { name: /Reset 2FA/ }));
-    fireEvent.click(within(steve).getAllByRole("button", { name: /Reset 2FA/ })[0]!);
-    expect(await within(steve).findByText("2FA has been reset.")).toBeTruthy();
+    const sanne = rows.find((r) => r.textContent?.includes("sanne"))!;
+    fireEvent.click(within(sanne).getByRole("button", { name: /Reset 2FA/ }));
+    fireEvent.click(within(sanne).getAllByRole("button", { name: /Reset 2FA/ })[0]!);
+    expect(await within(sanne).findByText("2FA has been reset.")).toBeTruthy();
     expect(input(bodies, "admin.users.resetTotp")[0]).toEqual({ id: 1 });
 
     const other = rows.find((r) => r.textContent?.includes("blokgenoot"))!;

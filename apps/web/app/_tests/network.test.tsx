@@ -16,7 +16,7 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 const admin = { session: sessionFor("admin"), locale: "en" as const };
 const inputs = (bodies: Array<{ path: string; input: unknown }>, p: string) => bodies.filter((b) => b.path === p).map((b) => b.input);
 
-const cand = (uuid: string, name: string, suggestedName: string, takenBy: string | null = null) => ({ uuid, name, templateName: "Paper", address: "203.0.113.10:25565", ownerName: "steve", suggestedName, takenBy });
+const cand = (uuid: string, name: string, suggestedName: string, takenBy: string | null = null) => ({ uuid, name, templateName: "Paper", address: "203.0.113.10:25565", ownerName: "sanne", suggestedName, takenBy });
 const proxy = (members: ServerDetail["network"]["members"] = [], extra: Partial<ServerDetail["network"]> = {}): ServerDetail => ({
   ...({ uuid: PROXY, name: "Proxy", permissions: [], isOwner: true } as unknown as ServerDetail),
   network: { role: "proxy", members, proxy: null, connectAddress: "play.example.com", forcedHosts: [], forcedHostSuggestions: [], ...extra },

@@ -111,9 +111,9 @@ func TestStatus(t *testing.T) {
 		case strings.Contains(j, "rev-parse --git-path FETCH_HEAD"):
 			return ".git/FETCH_HEAD\n", nil
 		case strings.HasSuffix(j, "HEAD..origin/main"):
-			return "bbb\x1f2026-11-27T10:00:00+01:00\x1fsecond\x1fSteve\naaa\x1f\x1ffirst\x1f\n", nil
+			return "bbb\x1f2026-11-27T10:00:00+01:00\x1fsecond\x1fSanne\naaa\x1f\x1ffirst\x1f\n", nil
 		default:
-			return "ccc\x1f2026-11-26T10:00:00+01:00\x1fcurrent\x1fSteve\n", nil
+			return "ccc\x1f2026-11-26T10:00:00+01:00\x1fcurrent\x1fSanne\n", nil
 		}
 	})
 	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)

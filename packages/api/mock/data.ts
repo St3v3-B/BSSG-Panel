@@ -4,7 +4,7 @@ import type * as s from "../schemas";
 const d = (iso: string) => new Date(iso);
 
 export const users: s.UserPublic[] = [
-  { id: 1, discordId: "100000000000000001", name: "steve", avatarUrl: null },
+  { id: 1, discordId: "100000000000000001", name: "sanne", avatarUrl: null },
   { id: 2, discordId: "100000000000000002", name: "blokgenoot", avatarUrl: null },
   { id: 3, discordId: "100000000000000003", name: null, avatarUrl: null }, // vooraf aangemaakt, nog niet ingelogd
 ];
@@ -79,7 +79,7 @@ export const servers: (Omit<s.ServerDetail, "terminal"> & { ownerId: number })[]
     allocations: [allocations[0]!],
     variables: [{ key: "MINECRAFT_VERSION", name: "Minecraft version", description: null, value: "1.21.4", default: "latest", userEditable: true, pattern: null }],
     node: { id: 1, name: "node1", fqdn: "node1.test", supportsDomains: true },
-    sftp: { host: "node1.test", port: 2022, username: "steve.8f6c1a2e" },
+    sftp: { host: "node1.test", port: 2022, username: "sanne.8f6c1a2e" },
     suspended: null,
     network: { role: "none", members: [], proxy: null, connectAddress: null, forcedHosts: [], forcedHostSuggestions: [] },
     domainsAllowed: false,
@@ -106,7 +106,7 @@ export const servers: (Omit<s.ServerDetail, "terminal"> & { ownerId: number })[]
     allocations: [allocations[1]!],
     variables: [],
     node: { id: 1, name: "node1", fqdn: "node1.test", supportsDomains: true },
-    sftp: { host: "node1.test", port: 2022, username: "steve.3a1d9b7c" },
+    sftp: { host: "node1.test", port: 2022, username: "sanne.3a1d9b7c" },
     suspended: null,
     network: { role: "none", members: [], proxy: null, connectAddress: null, forcedHosts: [], forcedHostSuggestions: [] },
     domainsAllowed: false,
@@ -133,7 +133,7 @@ export const servers: (Omit<s.ServerDetail, "terminal"> & { ownerId: number })[]
     allocations: [],
     variables: [],
     node: { id: 1, name: "node1", fqdn: "node1.test", supportsDomains: true },
-    sftp: { host: "node1.test", port: 2022, username: "steve.c0ffee00" },
+    sftp: { host: "node1.test", port: 2022, username: "sanne.c0ffee00" },
     suspended: null,
     network: { role: "none", members: [], proxy: null, connectAddress: null, forcedHosts: [], forcedHostSuggestions: [] },
     domainsAllowed: false,

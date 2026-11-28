@@ -30,7 +30,7 @@ const SAMPLE: Omit<s.ImportSession, "id" | "kind" | "url" | "fetchedAt" | "hasCl
   defaultNodeId: 1,
   nodes: [{ id: 1, name: "Wings NL", fqdn: "wings.node1.test", sftpPort: 2022 }],
   users: [
-    { id: 1, username: "steve", email: "steve@panel.test", sourceDiscordId: "100000000000000001", serverCount: 1, action: "link", accountId: 1, accountName: "steve", discordId: null, matchedBy: "discord" },
+    { id: 1, username: "sanne", email: "sanne@panel.test", sourceDiscordId: "100000000000000001", serverCount: 1, action: "link", accountId: 1, accountName: "sanne", discordId: null, matchedBy: "discord" },
     { id: 2, username: "kees", email: "kees@panel.test", sourceDiscordId: null, serverCount: 1, action: "create", accountId: null, accountName: null, discordId: "300000000000000003", matchedBy: null },
     { id: 3, username: "oud-account", email: null, sourceDiscordId: null, serverCount: 0, action: "skip", accountId: null, accountName: null, discordId: null, matchedBy: null },
   ],

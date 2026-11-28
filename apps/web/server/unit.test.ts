@@ -123,7 +123,7 @@ describe("kleine hulpjes", () => {
     expect(safeRedirect(null)).toBe("/");
   });
   it("sftpUsername", () => {
-    expect(sftpUsername("Steve Jansen!", "1", "abcdef12-0000")).toBe("stevejansen.abcdef12");
+    expect(sftpUsername("Sanne Jansen!", "1", "abcdef12-0000")).toBe("sannejansen.abcdef12");
     expect(sftpUsername(null, "123456789012345678", "abcdef12-0000")).toBe("123456789012345678.abcdef12");
   });
 });

@@ -43,7 +43,7 @@ beforeEach(() => {
         body: {
           current: { sha: sha("c"), date: "2026-11-26T10:00:00+01:00", message: "current" },
           commits: [
-            { sha: sha("b"), date: "2026-11-27T10:00:00+01:00", message: "second", author: "Steve" },
+            { sha: sha("b"), date: "2026-11-27T10:00:00+01:00", message: "second", author: "Sanne" },
             { sha: sha("a"), date: "2026-11-27T09:00:00+01:00", message: "first", author: null },
           ],
           fetch_error: null,

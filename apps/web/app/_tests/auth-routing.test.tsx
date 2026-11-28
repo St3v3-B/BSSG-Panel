@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 const me = (p: Partial<Me> = {}): Me => ({
-  user: { id: 1, discordId: "100000000000000001", name: "steve", avatarUrl: null },
+  user: { id: 1, discordId: "100000000000000001", name: "sanne", avatarUrl: null },
   isAdmin: false,
   isOwner: false,
   isEmergency: false,
