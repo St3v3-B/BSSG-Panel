@@ -236,7 +236,7 @@ validate() {
       [[ "$v" =~ ^[A-Za-z0-9]{32,}$ ]] || { echo "at least 32 characters [A-Za-z0-9]"; return 1; } ;;
     MAIL_HOSTNAME)
       [ -z "$v" ] || [[ "$v" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || { echo "not a valid host name (lowercase), e.g. mail.example.com"; return 1; } ;;
-    MAIL_DB_PASSWORD)
+    MAIL_DB_PASSWORD|MAIL_MASTER_PASSWORD)
       [[ "$v" =~ ^[A-Za-z0-9]{16,}$ ]] || { echo "at least 16 characters [A-Za-z0-9]"; return 1; } ;;
     MAIL_PUBLIC_IPV4)
       [ -z "$v" ] || [[ "$v" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "not an IPv4 address"; return 1; } ;;
@@ -355,6 +355,8 @@ collect_values() {
   # Mail module: password of the read-only role mail_reader (the panel creates/updates the role at every start).
   # Also generated on an upgrade, and also when the mail module stays off (costs nothing).
   keep_or_generate MAIL_DB_PASSWORD gen_pg_password
+  # Mail module: password of the Dovecot master user panel-webmail (webmail via the daemon).
+  keep_or_generate MAIL_MASTER_PASSWORD gen_pg_password
 
   # De daemon bereikt het lokale panel rechtstreeks (127.0.0.1:3000 wordt door compose
   # gepubliceerd): geen afhankelijkheid van externe DNS of hairpin-NAT. Een gezette waarde blijft.
