@@ -205,6 +205,8 @@ export const s3Targets = pgTable("s3_targets", {
   verifyIntervalDays: integer("verify_interval_days"),
   /** Laatste hersteltest die op deze locatie gestart is. */
   lastVerifyAt: ts("last_verify_at"),
+  /** Laatste hersteltest van een mailbackup op deze locatie (zelfde interval als verify_interval_days). */
+  lastMailVerifyAt: ts("last_mail_verify_at"),
   createdAt: createdAt(),
 });
 
@@ -556,6 +558,8 @@ export const backups = pgTable("backups", {
   sizeBytes: bigint("size_bytes", { mode: "number" }),
   s3Key: text("s3_key").notNull(),
   sha256: text("sha256"),
+  /** MD5 over dezelfde bytes als sha256 (extra controle voor md5sum/S3/NAS); null bij oude backups en restic. */
+  md5: text("md5"),
   status: backupStatus("status").notNull().default("pending"),
   includesDatabases: boolean("includes_databases").notNull().default(false),
   error: text("error"),
@@ -571,7 +575,10 @@ export const backups = pgTable("backups", {
   encryption: text("encryption"),
   /** S3 Object Lock: tot dan kan het object niet weg (verwijderen en opruimen wachten). */
   lockedUntil: ts("locked_until"),
-  /** Laatste hersteltest: running | ok | failed, met tijdstip, fout en details (VerifyReport van de daemon). */
+  /**
+   * Laatste hersteltest: running | ok | failed, met tijdstip, fout en details (VerifyReport van de daemon). Bij een
+   * incrementele backup: de controle van de repository (restic check) met een proefherstel uit deze snapshot.
+   */
   verifyStatus: text("verify_status"),
   verifiedAt: ts("verified_at"),
   verifyError: text("verify_error"),
@@ -593,6 +600,8 @@ export const serverBackupSettings = pgTable("server_backup_settings", {
   resticPasswordEnc: text("restic_password_enc"),
   resticS3TargetId: integer("restic_s3_target_id").references(() => s3Targets.id, { onDelete: "set null" }),
   lastPruneAt: ts("last_prune_at"),
+  /** Laatste hersteltest van de repository (restic check + proefherstel); het resultaat staat bij de snapshot. */
+  lastCheckAt: ts("last_check_at"),
   createdAt: createdAt(),
 });
 
@@ -845,7 +854,7 @@ export const settings = pgTable("settings", {
 
 /**
  * Panelbackups (disaster recovery, docs/disaster-recovery.md): één versleuteld archief per rij op een backuplocatie
- * (`key`, met `<key>.sha256` ernaast). `key_fingerprint` = de herstelsleutel die nodig is. De herstelsleutel zelf staat
+ * (`key`, met `<key>.sha256` en `<key>.md5` ernaast). `key_fingerprint` = de herstelsleutel die nodig is. De herstelsleutel zelf staat
  * nergens; de publieke sleutel staat in settings `panel_dr_key`, het schema in `panel_dr_settings`.
  */
 export const panelBackups = pgTable("panel_backups", {
@@ -859,6 +868,8 @@ export const panelBackups = pgTable("panel_backups", {
   key: text("key").notNull(),
   sizeBytes: bigint("size_bytes", { mode: "number" }),
   sha256: text("sha256"),
+  /** MD5 van het versleutelde archief (ook in `<key>.md5`); null bij oudere panelbackups. */
+  md5: text("md5"),
   keyFingerprint: text("key_fingerprint").notNull(),
   /** manifest.json uit het archief (onderdelen met SHA-256, databases, volumes). */
   manifest: jsonb("manifest"),
@@ -1598,6 +1609,8 @@ export const mailBackupItems = mail.table("backup_items", {
   address: text("address").notNull(),
   key: text("key").notNull(),
   sha256: text("sha256"),
+  /** MD5 over dezelfde bytes als sha256; null bij oude backups. */
+  md5: text("md5"),
   sizeBytes: bigint("size_bytes", { mode: "number" }),
   /** pending | completed | failed */
   status: text("status").notNull().default("pending"),
@@ -1611,6 +1624,11 @@ export const mailBackupItems = mail.table("backup_items", {
   restoreFolder: text("restore_folder"),
   restoreError: text("restore_error"),
   restoredAt: ts("restored_at"),
+  /** Laatste hersteltest (running | ok | failed) met tijdstip, fout en details (MailVerifyResult van de daemon). */
+  verifyStatus: text("verify_status"),
+  verifiedAt: ts("verified_at"),
+  verifyError: text("verify_error"),
+  verifyDetails: jsonb("verify_details").$type<Record<string, unknown>>(),
 }, (t) => [index("mail_backup_items_backup_idx").on(t.backupId), index("mail_backup_items_address_idx").on(t.address)]);
 
 // ---------- quarantaine, message trace en statistieken (schema `mail`) ----------

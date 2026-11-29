@@ -880,7 +880,7 @@ export interface paths {
         put?: never;
         /**
          * Een backup streamen (SFTP/FTP/SMB; ook S3 voor een ontsleutelde download)
-         * @description Met `identity` streamt de daemon het ontsleutelde tar.zst (zonder Content-Length). Zonder sleutel komen de bytes zoals ze op de locatie staan (bij een versleutelde backup: age).
+         * @description Met `identity` streamt de daemon het ontsleutelde tar.zst (zonder Content-Length). Zonder sleutel komen de bytes zoals ze op de locatie staan (bij een versleutelde backup: age). Met `sha256` (en `md5`) controleert de daemon lengte en checksums van het object tijdens het streamen; klopt er iets niet, dan breekt hij de verbinding af vóór de laatste byte (de ontvanger ziet nooit een volledige download van een afwijkend object).
          */
         post: {
             parameters: {
@@ -1090,7 +1090,7 @@ export interface paths {
         put?: never;
         /**
          * Hersteltest van een volledige backup (de server wordt niet aangeraakt)
-         * @description De daemon downloadt het object naar een tijdelijke map en controleert lengte en SHA-256. Daarna draait een
+         * @description De daemon downloadt het object naar een tijdelijke map en controleert lengte, SHA-256 en (als gegeven) MD5. Daarna draait een
          *     wegwerpcontainer (`panel-<uuid>-verify-<hex>`, `panel.role=install`, geen netwerk, read-only rootfs, uid 1000,
          *     geen capabilities, 1 GiB geheugen) met het object read-only: ontsleutelen (age; de sleutel alleen in de omgeving
          *     van die container), volledig uitpakken met dezelfde veilige extract als een herstel, en de dumps controleren
@@ -1218,6 +1218,34 @@ export interface paths {
         put?: never;
         /** Snapshots verwijderen (zonder prune; snapshots die al weg zijn tellen als verwijderd) */
         post: operations["resticForget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{uuid}/restic/backups/{backup_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uuid: components["parameters"]["Uuid"];
+                backup_id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hersteltest van de restic-repository van de server (restic check + proefherstel van een klein bestand)
+         * @description In de gewone restic-container van de server (zelfde netwerk, cache en sftp-/rclone-route voor SFTP, FTP en SMB):
+         *     `restic check --read-data-subset=<n>%` (structuur + n% van de data tegen hun hashes), daarna met `snapshot_id`
+         *     een willekeurig bestand van ≤ 1 MiB uit die snapshot terugzetten naar een tijdelijke map en de grootte
+         *     vergelijken. De serverdata wordt niet aangeraakt. Eén tegelijk per node; de test neemt de plek van de server in
+         *     maar wijkt voor een backup, herstel of forget (die breekt hem af; rapport `cancelled: true`). Resultaat via
+         *     `POST /api/remote/backups/{backup_id}/verify` met `kind: restic` (panel-remote.yaml).
+         */
+        post: operations["resticCheck"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1958,7 +1986,7 @@ export interface paths {
         /** Voortgang en resultaat per mailbox */
         get: operations["getMailBackup"];
         /**
-         * Mailboxen naar een backuplocatie (één tar.zst-object per mailbox, SHA-256 tijdens het streamen)
+         * Mailboxen naar een backuplocatie (één tar.zst-object per mailbox, SHA-256 en MD5 tijdens het streamen)
          * @description Per mailbox: `docker exec panel-dovecot tar -C <MAIL_VMAIL_DIR>/<domein>/<local> -cf - .` → zstd → SHA-256 →
          *     backuplocatie (S3, of SFTP/FTP/SMB met `.part` en hernoemen, zoals serverbackups). Eén mailbox die mislukt laat
          *     de rest doorgaan (`items[].error`). Loopt dezelfde id al: 409 `busy`.
@@ -1983,7 +2011,7 @@ export interface paths {
         get: operations["getMailRestore"];
         /**
          * Mailbox of één map herstellen uit een backupobject
-         * @description 1. Object downloaden naar een tijdelijk bestand op de node, met SHA-256 en lengte; klopt een van beide niet,
+         * @description 1. Object downloaden naar een tijdelijk bestand op de node, met SHA-256, MD5 (als gegeven) en lengte; klopt er een niet,
          *        dan stopt het herstel en blijft de mailbox ongewijzigd.
          *     2. Uitpakken in `<MAIL_VMAIL_DIR>/.panel-restore/<id>` in panel-dovecot (`tar -x`, alleen gewone bestanden en
          *        mappen; bij een map alleen die map).
@@ -1995,6 +2023,35 @@ export interface paths {
         post?: never;
         /** Afgelopen herstel vergeten (een lopend herstel annuleren kan alleen vóór het omwisselen) */
         delete: operations["forgetMailRestore"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/verifies/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Status en resultaat (`verify`) van een hersteltest */
+        get: operations["getMailVerify"];
+        /**
+         * Hersteltest van één mailbox-object (id = backup-item van het panel)
+         * @description 1. Object downloaden naar een tijdelijke map op de node en lengte, SHA-256 en MD5 controleren.
+         *     2. Wegwerpcontainer zonder netwerk (`panel-mail-verify-<id>-<hex>`, `panel.role=mail-import`,
+         *        `panel.mail_verify_id`, read-only rootfs, nobody, geen capabilities, 512 MiB) met het object read-only:
+         *        `panel-daemon backup-tool verify-maildir` ontsleutelt (sleutel alleen in de omgeving van die container), pakt
+         *        volledig uit met de veilige extract van serverherstel en controleert de Maildir (`Maildir/` met `cur/` en
+         *        `new/`, elke submap ook, elk bericht een gewoon bestand dat met een kopregel begint; een leeg archief is
+         *        geldig).
+         *     3. Resultaat in `verify` van de job (GET). De mailbox wordt niet aangeraakt. Loopt dezelfde id al: 409 `busy`.
+         */
+        put: operations["startMailVerify"];
+        post?: never;
+        /** Hersteltest annuleren of vergeten */
+        delete: operations["forgetMailVerify"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2920,6 +2977,8 @@ export interface components {
             address: string;
             key: string;
             sha256: string;
+            /** @description MD5 over dezelfde bytes als de SHA-256 (extra controle; weglaten bij oude backups: dan alleen de SHA-256) */
+            md5?: string;
             /** Format: int64 */
             size: number;
             /** @description IMAP-naam (scheidingsteken `/`); leeg/null = hele mailbox */
@@ -2933,14 +2992,53 @@ export interface components {
             /** @enum {string} */
             status: "pending" | "running" | "completed" | "failed";
             sha256?: string;
+            /** @description MD5 van het object (zelfde bytes als de SHA-256) */
+            md5?: string;
             /** Format: int64 */
             size?: number;
             error?: string;
         };
+        MailVerifyRequest: {
+            s3: components["schemas"]["S3Credentials"];
+            key: string;
+            sha256: string;
+            /** @description MD5 over dezelfde bytes als de SHA-256 (extra controle; weglaten bij oude backups: dan alleen de SHA-256) */
+            md5?: string;
+            /** Format: int64 */
+            size: number;
+            /** @description Zoals RestoreRequest.encrypted */
+            encrypted?: boolean;
+            identity?: components["schemas"]["BackupIdentity"];
+        };
+        MailVerifyResult: {
+            successful: boolean;
+            error?: string;
+            encrypted: boolean;
+            /** Format: int64 */
+            object_bytes: number;
+            /** @description De MD5 is naast de SHA-256 gecontroleerd (false bij oude backups zonder MD5) */
+            md5_checked: boolean;
+            /** @description Leeg archief (de mailbox kreeg nooit mail); geldig */
+            empty: boolean;
+            /** @description INBOX + submappen met cur/ en new/ */
+            folders: number;
+            messages: number;
+            files: number;
+            dirs: number;
+            /**
+             * Format: int64
+             * @description uitgepakte bytes
+             */
+            bytes: number;
+            /** @description berichten die geen e-mail lijken (leeg, of geen kopregel en geen compressie-magic) */
+            invalid: number;
+            /** Format: int64 */
+            duration_ms: number;
+        };
         MailJobStatus: {
             id: number;
             /** @enum {string} */
-            kind: "import" | "backup" | "restore";
+            kind: "import" | "backup" | "restore" | "verify";
             /** @enum {string} */
             state: "running" | "completed" | "failed" | "cancelled";
             error?: string;
@@ -2964,6 +3062,7 @@ export interface components {
             log?: string;
             /** @description import: het egress-filter beperkte de container tot de bron */
             egress_restricted?: boolean;
+            verify?: components["schemas"]["MailVerifyResult"];
         };
         MailDavStatus: {
             /** @description mail-dav staat in COMPOSE_PROFILES */
@@ -3362,8 +3461,10 @@ export interface components {
              * @description verwerkte bytes van de (onversleutelde) tar
              */
             bytes: number;
-            /** @description SHA-256 van het versleutelde object (bij completed) */
+            /** @description SHA-256 van het versleutelde object (bij completed); ook in `<key>.sha256` */
             sha256?: string;
+            /** @description MD5 van het versleutelde object (bij completed); ook in `<key>.md5` (formaat van md5sum) */
+            md5?: string;
             /**
              * Format: int64
              * @description grootte van het versleutelde object
@@ -3706,6 +3807,10 @@ export interface components {
             /** @description download: het object moet versleuteld zijn */
             encrypted?: boolean;
             identity?: components["schemas"]["BackupIdentity"];
+            /** @description download: verwachte SHA-256 van het object (weglaten = niet controleren) */
+            sha256?: string;
+            /** @description MD5 over dezelfde bytes als de SHA-256 (extra controle; weglaten bij oude backups: dan alleen de SHA-256) */
+            md5?: string;
         };
         BackupLocationTest: {
             ok: boolean;
@@ -3752,6 +3857,12 @@ export interface components {
         };
         ResticForgetRequest: components["schemas"]["ResticRepo"] & {
             snapshot_ids: string[];
+        };
+        ResticCheckRequest: components["schemas"]["ResticRepo"] & {
+            /** @description Snapshot voor het proefherstel (de laatste); weglaten = geen proefherstel */
+            snapshot_id?: string;
+            /** @description `restic check --read-data-subset=<n>%`; 0 = alleen de structuur */
+            read_data_percent?: number;
         };
         ResticEntry: {
             name: string;
@@ -3880,6 +3991,8 @@ export interface components {
             key: string;
             /** @description Over het object zoals het op de locatie staat (bij versleuteling: de versleutelde bytes) */
             sha256: string;
+            /** @description MD5 over dezelfde bytes als de SHA-256 (extra controle; weglaten bij oude backups: dan alleen de SHA-256) */
+            md5?: string;
             databases: components["schemas"]["DatabaseCredentials"][];
             /** @description Het panel weet dat de backup versleuteld is; een object zonder age-header wordt dan geweigerd (mogelijk vervangen). Zonder deze vlag wordt het formaat aan de header herkend (oude backups zijn tar.zst). */
             encrypted?: boolean;
@@ -3893,6 +4006,8 @@ export interface components {
             s3: components["schemas"]["S3Credentials"];
             key: string;
             sha256: string;
+            /** @description MD5 over dezelfde bytes als de SHA-256 (extra controle; weglaten bij oude backups: dan alleen de SHA-256) */
+            md5?: string;
             /**
              * Format: int64
              * @description Verwachte grootte van het object (optioneel)
@@ -5858,6 +5973,35 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    resticCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uuid: components["parameters"]["Uuid"];
+                backup_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResticCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Gestart */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     getPanelUpgradeStatus: {
         parameters: {
             query?: {
@@ -7082,6 +7226,92 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Vergeten */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Onbekend */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getMailVerify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailJobStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Onbekend */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    startMailVerify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Gestart */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+        };
+    };
+    forgetMailVerify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Geannuleerd of vergeten */
             204: {
                 headers: {
                     [name: string]: unknown;

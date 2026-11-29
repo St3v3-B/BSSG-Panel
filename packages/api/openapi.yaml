@@ -1050,7 +1050,9 @@ paths:
       summary: Een backup streamen (SFTP/FTP/SMB; ook S3 voor een ontsleutelde download)
       description: >-
         Met `identity` streamt de daemon het ontsleutelde tar.zst (zonder Content-Length). Zonder sleutel komen de bytes
-        zoals ze op de locatie staan (bij een versleutelde backup: age).
+        zoals ze op de locatie staan (bij een versleutelde backup: age). Met `sha256` (en `md5`) controleert de daemon
+        lengte en checksums van het object tijdens het streamen; klopt er iets niet, dan breekt hij de verbinding af
+        vóór de laatste byte (de ontvanger ziet nooit een volledige download van een afwijkend object).
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/BackupLocationRequest" } } } }
       responses:
         "200": { description: "Het object", content: { application/zstd: { schema: { type: string, format: binary } }, application/octet-stream: { schema: { type: string, format: binary } } } }
@@ -1230,7 +1232,7 @@ paths:
       operationId: verifyBackup
       summary: Hersteltest van een volledige backup (de server wordt niet aangeraakt)
       description: |
-        De daemon downloadt het object naar een tijdelijke map en controleert lengte en SHA-256. Daarna draait een
+        De daemon downloadt het object naar een tijdelijke map en controleert lengte, SHA-256 en (als gegeven) MD5. Daarna draait een
         wegwerpcontainer (`panel-<uuid>-verify-<hex>`, `panel.role=install`, geen netwerk, read-only rootfs, uid 1000,
         geen capabilities, 1 GiB geheugen) met het object read-only: ontsleutelen (age; de sleutel alleen in de omgeving
         van die container), volledig uitpakken met dezelfde veilige extract als een herstel, en de dumps controleren
@@ -1371,6 +1373,36 @@ paths:
             schema: { $ref: "#/components/schemas/ResticForgetRequest" }
       responses:
         "204": { description: Verwijderd }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/servers/{uuid}/restic/backups/{backup_id}/check:
+    parameters:
+      - { $ref: "#/components/parameters/Uuid" }
+      - name: backup_id
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+    post:
+      tags: [backups]
+      operationId: resticCheck
+      summary: Hersteltest van de restic-repository van de server (restic check + proefherstel van een klein bestand)
+      description: |
+        In de gewone restic-container van de server (zelfde netwerk, cache en sftp-/rclone-route voor SFTP, FTP en SMB):
+        `restic check --read-data-subset=<n>%` (structuur + n% van de data tegen hun hashes), daarna met `snapshot_id`
+        een willekeurig bestand van ≤ 1 MiB uit die snapshot terugzetten naar een tijdelijke map en de grootte
+        vergelijken. De serverdata wordt niet aangeraakt. Eén tegelijk per node; de test neemt de plek van de server in
+        maar wijkt voor een backup, herstel of forget (die breekt hem af; rapport `cancelled: true`). Resultaat via
+        `POST /api/remote/backups/{backup_id}/verify` met `kind: restic` (panel-remote.yaml).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResticCheckRequest" }
+      responses:
+        "202": { description: Gestart }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2229,7 +2261,7 @@ paths:
     put:
       tags: [mail]
       operationId: startMailBackup
-      summary: Mailboxen naar een backuplocatie (één tar.zst-object per mailbox, SHA-256 tijdens het streamen)
+      summary: Mailboxen naar een backuplocatie (één tar.zst-object per mailbox, SHA-256 en MD5 tijdens het streamen)
       description: |
         Per mailbox: `docker exec panel-dovecot tar -C <MAIL_VMAIL_DIR>/<domein>/<local> -cf - .` → zstd → SHA-256 →
         backuplocatie (S3, of SFTP/FTP/SMB met `.part` en hernoemen, zoals serverbackups). Eén mailbox die mislukt laat
@@ -2287,7 +2319,7 @@ paths:
       operationId: startMailRestore
       summary: Mailbox of één map herstellen uit een backupobject
       description: |
-        1. Object downloaden naar een tijdelijk bestand op de node, met SHA-256 en lengte; klopt een van beide niet,
+        1. Object downloaden naar een tijdelijk bestand op de node, met SHA-256, MD5 (als gegeven) en lengte; klopt er een niet,
            dan stopt het herstel en blijft de mailbox ongewijzigd.
         2. Uitpakken in `<MAIL_VMAIL_DIR>/.panel-restore/<id>` in panel-dovecot (`tar -x`, alleen gewone bestanden en
            mappen; bij een map alleen die map).
@@ -2338,6 +2370,67 @@ paths:
           schema: { type: integer, minimum: 1 }
       responses:
         "204": { description: Vergeten }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: Onbekend }
+
+  /api/mail/verifies/{id}:
+    put:
+      tags: [mail]
+      operationId: startMailVerify
+      summary: Hersteltest van één mailbox-object (id = backup-item van het panel)
+      description: |
+        1. Object downloaden naar een tijdelijke map op de node en lengte, SHA-256 en MD5 controleren.
+        2. Wegwerpcontainer zonder netwerk (`panel-mail-verify-<id>-<hex>`, `panel.role=mail-import`,
+           `panel.mail_verify_id`, read-only rootfs, nobody, geen capabilities, 512 MiB) met het object read-only:
+           `panel-daemon backup-tool verify-maildir` ontsleutelt (sleutel alleen in de omgeving van die container), pakt
+           volledig uit met de veilige extract van serverherstel en controleert de Maildir (`Maildir/` met `cur/` en
+           `new/`, elke submap ook, elk bericht een gewoon bestand dat met een kopregel begint; een leeg archief is
+           geldig).
+        3. Resultaat in `verify` van de job (GET). De mailbox wordt niet aangeraakt. Loopt dezelfde id al: 409 `busy`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MailVerifyRequest" }
+      responses:
+        "202": { description: Gestart }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+    get:
+      tags: [mail]
+      operationId: getMailVerify
+      summary: Status en resultaat (`verify`) van een hersteltest
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MailJobStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: Onbekend }
+    delete:
+      tags: [mail]
+      operationId: forgetMailVerify
+      summary: Hersteltest annuleren of vergeten
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "204": { description: Geannuleerd of vergeten }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { description: Onbekend }
 
@@ -3606,6 +3699,7 @@ components:
         address: { type: string }
         key: { type: string }
         sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        md5: { type: string, pattern: "^[a-f0-9]{32}$", description: "MD5 over dezelfde bytes als de SHA-256 (extra controle; weglaten bij oude backups: dan alleen de SHA-256)" }
         size: { type: integer, format: int64 }
         folder: { type: [string, "null"], description: "IMAP-naam (scheidingsteken `/`); leeg/null = hele mailbox" }
         encrypted: { type: boolean, description: "Zoals RestoreRequest.encrypted" }
@@ -3617,14 +3711,43 @@ components:
         address: { type: string }
         status: { type: string, enum: [pending, running, completed, failed] }
         sha256: { type: string }
+        md5: { type: string, description: "MD5 van het object (zelfde bytes als de SHA-256)" }
         size: { type: integer, format: int64 }
         error: { type: string }
+    MailVerifyRequest:
+      type: object
+      required: [s3, key, sha256, size]
+      properties:
+        s3: { $ref: "#/components/schemas/S3Credentials" }
+        key: { type: string }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        md5: { type: string, pattern: "^[a-f0-9]{32}$", description: "MD5 over dezelfde bytes als de SHA-256 (extra controle; weglaten bij oude backups: dan alleen de SHA-256)" }
+        size: { type: integer, format: int64 }
+        encrypted: { type: boolean, description: "Zoals RestoreRequest.encrypted" }
+        identity: { $ref: "#/components/schemas/BackupIdentity" }
+    MailVerifyResult:
+      type: object
+      required: [successful, encrypted, object_bytes, md5_checked, empty, folders, messages, files, dirs, bytes, invalid, duration_ms]
+      properties:
+        successful: { type: boolean }
+        error: { type: string }
+        encrypted: { type: boolean }
+        object_bytes: { type: integer, format: int64 }
+        md5_checked: { type: boolean, description: "De MD5 is naast de SHA-256 gecontroleerd (false bij oude backups zonder MD5)" }
+        empty: { type: boolean, description: "Leeg archief (de mailbox kreeg nooit mail); geldig" }
+        folders: { type: integer, description: "INBOX + submappen met cur/ en new/" }
+        messages: { type: integer }
+        files: { type: integer }
+        dirs: { type: integer }
+        bytes: { type: integer, format: int64, description: "uitgepakte bytes" }
+        invalid: { type: integer, description: "berichten die geen e-mail lijken (leeg, of geen kopregel en geen compressie-magic)" }
+        duration_ms: { type: integer, format: int64 }
     MailJobStatus:
       type: object
       required: [id, kind, state]
       properties:
         id: { type: integer }
-        kind: { type: string, enum: [import, backup, restore] }
+        kind: { type: string, enum: [import, backup, restore, verify] }
         state: { type: string, enum: [running, completed, failed, cancelled] }
         error: { type: string }
         started_at: { type: string, format: date-time }
@@ -3647,6 +3770,7 @@ components:
           type: string
           description: "import: laatste regels van de uitvoer (max. 64 KiB, wachtwoorden vervangen door ***)"
         egress_restricted: { type: boolean, description: "import: het egress-filter beperkte de container tot de bron" }
+        verify: { $ref: "#/components/schemas/MailVerifyResult" }
     MailDavStatus:
       type: object
       required: [enabled, running]
@@ -4138,7 +4262,8 @@ components:
         state: { type: string, enum: [running, completed, failed, cancelled] }
         phase: { type: string, enum: [collecting, uploading, done] }
         bytes: { type: integer, format: int64, description: "verwerkte bytes van de (onversleutelde) tar" }
-        sha256: { type: string, description: "SHA-256 van het versleutelde object (bij completed)" }
+        sha256: { type: string, description: "SHA-256 van het versleutelde object (bij completed); ook in `<key>.sha256`" }
+        md5: { type: string, description: "MD5 van het versleutelde object (bij completed); ook in `<key>.md5` (formaat van md5sum)" }
         size: { type: integer, format: int64, description: "grootte van het versleutelde object" }
         manifest: { type: object, additionalProperties: true, description: "manifest.json uit het archief (zie docs/disaster-recovery.md)" }
         error: { type: string }
@@ -4469,6 +4594,8 @@ components:
         key: { type: string, description: "Objectsleutel (remove/download)" }
         encrypted: { type: boolean, description: "download: het object moet versleuteld zijn" }
         identity: { $ref: "#/components/schemas/BackupIdentity" }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$", description: "download: verwachte SHA-256 van het object (weglaten = niet controleren)" }
+        md5: { type: string, pattern: "^[a-f0-9]{32}$", description: "MD5 over dezelfde bytes als de SHA-256 (extra controle; weglaten bij oude backups: dan alleen de SHA-256)" }
 
     BackupLocationTest:
       type: object
@@ -4536,6 +4663,14 @@ components:
           required: [snapshot_ids]
           properties:
             snapshot_ids: { type: array, minItems: 1, maxItems: 100, items: { type: string, pattern: "^[a-f0-9]{8,64}$" } }
+
+    ResticCheckRequest:
+      allOf:
+        - $ref: "#/components/schemas/ResticRepo"
+        - type: object
+          properties:
+            snapshot_id: { type: string, pattern: "^[a-f0-9]{8,64}$", description: "Snapshot voor het proefherstel (de laatste); weglaten = geen proefherstel" }
+            read_data_percent: { type: integer, minimum: 0, maximum: 100, description: "`restic check --read-data-subset=<n>%`; 0 = alleen de structuur" }
 
     ResticEntry:
       type: object
@@ -4669,6 +4804,7 @@ components:
         s3: { $ref: "#/components/schemas/S3Credentials" }
         key: { type: string }
         sha256: { type: string, pattern: "^[a-f0-9]{64}$", description: "Over het object zoals het op de locatie staat (bij versleuteling: de versleutelde bytes)" }
+        md5: { type: string, pattern: "^[a-f0-9]{32}$", description: "MD5 over dezelfde bytes als de SHA-256 (extra controle; weglaten bij oude backups: dan alleen de SHA-256)" }
         databases:
           type: array
           items: { $ref: "#/components/schemas/DatabaseCredentials" }
@@ -4702,6 +4838,7 @@ components:
         s3: { $ref: "#/components/schemas/S3Credentials" }
         key: { type: string }
         sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        md5: { type: string, pattern: "^[a-f0-9]{32}$", description: "MD5 over dezelfde bytes als de SHA-256 (extra controle; weglaten bij oude backups: dan alleen de SHA-256)" }
         size_bytes: { type: integer, format: int64, description: "Verwachte grootte van het object (optioneel)" }
         encrypted: { type: boolean }
         identity: { $ref: "#/components/schemas/BackupIdentity" }

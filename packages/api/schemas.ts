@@ -3,6 +3,7 @@
  * Eigenaar: orchestrator. Agents wijzigen dit bestand niet; vraag een wijziging aan.
  */
 import { z } from "zod";
+import { MailBackupVerification } from "./backup-verify-schemas";
 import { NodeMaintenance } from "./hostops-schemas";
 
 // ---------- basis ----------
@@ -650,6 +651,11 @@ export const Backup = z.object({
   name: z.string(),
   sizeBytes: z.number().nullable(),
   sha256: z.string().nullable(),
+  /**
+   * MD5 over dezelfde bytes als sha256 (extra controle voor md5sum, de S3-ETag en NAS-software; SHA-256 is de primaire
+   * controle). null bij oude backups en bij incrementele.
+   */
+  md5: z.string().nullable().default(null),
   status: BackupStatus,
   includesDatabases: z.boolean(),
   error: z.string().nullable(), // reden bij status failed
@@ -670,7 +676,11 @@ export const Backup = z.object({
 });
 export type Backup = z.infer<typeof Backup>;
 
-/** Resultaat van een hersteltest: gedownload, SHA-256, ontsleuteld, volledig uitgepakt, dumps gecontroleerd/geladen. */
+/**
+ * Resultaat van een hersteltest. Volledig: gedownload, SHA-256 (+ MD5), ontsleuteld, volledig uitgepakt, dumps
+ * gecontroleerd/geladen. Incrementeel (`kind: restic`): restic check van de repository (een deel van de data gelezen)
+ * en een proefherstel van een klein bestand uit deze snapshot.
+ */
 export const BackupVerification = z.object({
   status: z.enum(["running", "ok", "failed"]),
   /** Gestart (running) of klaar. */
@@ -680,8 +690,16 @@ export const BackupVerification = z.object({
   bytes: z.number().nullable(),
   databases: z.array(z.object({ name: z.string(), ok: z.boolean(), loaded: z.boolean(), tables: z.number().int().nullable(), error: z.string().nullable() })),
   durationMs: z.number().int().nullable(),
+  kind: z.enum(["full", "restic"]).default("full"),
+  /** De MD5 is naast de SHA-256 gecontroleerd (false = oude backup zonder MD5; null = onbekend/restic). */
+  md5Checked: z.boolean().nullable().default(null),
+  /** restic: percentage van de data dat gelezen en gecontroleerd is. */
+  readDataPercent: z.number().int().nullable().default(null),
+  /** restic: teruggezet proefbestand (relatief aan de serverroot); null = geen geschikt bestand. */
+  sampleFile: z.string().nullable().default(null),
 });
 export type BackupVerification = z.infer<typeof BackupVerification>;
+
 
 /** Versleuteling en hersteltests van backups (admin). */
 export const BackupSecurity = z.object({
@@ -695,14 +713,21 @@ export const BackupSecurity = z.object({
   verifyIntervalDays: z.number().int().min(0).max(365),
   /** Dumps in de hersteltest in een tijdelijke MariaDB laden (anders alleen controleren). */
   verifyLoadDatabases: z.boolean(),
+  /** Incrementele backups: zoveel procent van de data leest `restic check` per hersteltest (0 = alleen de structuur). */
+  resticCheckPercent: z.number().int().min(0).max(100).default(5),
   /** Laatste hersteltesten (nieuwste eerst, max. 10). */
   recentVerifications: z.array(z.object({ backupId: z.number().int(), serverUuid: z.string(), serverName: z.string(), backupName: z.string(), locationName: z.string().nullable(), verification: BackupVerification })),
+  /** Laatste hersteltesten van mailbackups (nieuwste eerst, max. 10). */
+  recentMailVerifications: z
+    .array(z.object({ itemId: z.number().int(), backupId: z.number().int(), address: z.string(), backupName: z.string(), locationName: z.string().nullable(), verification: MailBackupVerification }))
+    .default([]),
 });
 export type BackupSecurity = z.infer<typeof BackupSecurity>;
 export const BackupSecurityUpdate = z.object({
   encryptionEnabled: z.boolean().optional(),
   verifyIntervalDays: z.number().int().min(0).max(365).optional(),
   verifyLoadDatabases: z.boolean().optional(),
+  resticCheckPercent: z.number().int().min(0).max(100).optional(),
 });
 /** Eenmalig getoond: de privésleutel (`AGE-SECRET-KEY-1…`) en een bestand om offline te bewaren (`age -d -i`). */
 export const RecoveryKeyCreated = z.object({ secretKey: z.string(), publicKey: z.string(), createdAt: z.date(), identityFile: z.string() });
@@ -2193,6 +2218,7 @@ export * from "./mail-schemas";
 export * from "./dmarc-schemas";
 export * from "./mail-quarantine-schemas";
 export * from "./mail-features-schemas";
+export * from "./backup-verify-schemas";
 export * from "./mail-security-schemas";
 export * from "./mail-admins-schemas";
 export * from "./setup-schemas";

@@ -1325,13 +1325,18 @@ export const contract = {
      * Versleuteling en hersteltests van backups. `createRecoveryKey` geeft de privésleutel één keer (het panel bewaart
      * alleen de publieke helft); CONFLICT RECOVERY_KEY_EXISTS als er al een is, tenzij `replace` (oude backups blijven
      * met de oude herstelsleutel te openen). `verifyNow`: hersteltest van één backup of een willekeurige recente op de
-     * locatie; CONFLICT NO_BACKUP_TO_VERIFY / VERIFY_BUSY.
+     * locatie; `kind` kiest volledige backups (standaard), mailbackups (`backupId` = backup-item) of incrementele
+     * (restic check + proefherstel); CONFLICT NO_BACKUP_TO_VERIFY / VERIFY_BUSY.
      */
     backupSecurity: {
       get: query("admin", none, s.BackupSecurity),
       update: mutation("admin", s.BackupSecurityUpdate, s.BackupSecurity),
       createRecoveryKey: mutation("admin", z.object({ replace: z.boolean().default(false) }), s.RecoveryKeyCreated),
-      verifyNow: mutation("admin", z.object({ backupId: s.Id.optional(), s3TargetId: s.Id.optional() }), z.object({ backupId: s.Id })),
+      verifyNow: mutation(
+        "admin",
+        z.object({ backupId: s.Id.optional(), s3TargetId: s.Id.optional(), kind: z.enum(["full", "mail", "incremental"]).default("full") }),
+        z.object({ backupId: s.Id, kind: z.enum(["full", "mail", "incremental"]).default("full") }),
+      ),
     },
 
     /**
@@ -1349,7 +1354,7 @@ export const contract = {
       /** Verwijdert het archief en de .sha256 van de locatie; `force` ook als dat mislukt. */
       delete: mutation("admin", byId.extend({ force: z.boolean().default(false) }), s.Ok),
       /** S3: presigned URL (10 min); SFTP/FTP/SMB: /api/panel-backups/<id>/download (sessie). */
-      downloadUrl: mutation("admin", byId, z.object({ url: z.string(), expiresAt: z.date(), filename: z.string(), sha256: z.string().nullable() })),
+      downloadUrl: mutation("admin", byId, z.object({ url: z.string(), expiresAt: z.date(), filename: z.string(), sha256: z.string().nullable(), md5: z.string().nullable().default(null) })),
       updateSettings: mutation("admin", s.PanelBackupSettings, s.PanelBackupSettings),
       /**
        * Nieuwe herstelsleutel: alleen in dit antwoord, nergens opgeslagen (het panel bewaart de publieke sleutel). Bestaat
