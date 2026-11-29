@@ -51,6 +51,9 @@ export const SITE_SETTINGS = ["siteSettings.php", "siteSettings.updatePhp"];
 /** Incrementele backups (restic). */
 export const INCREMENTAL_BACKUPS = ["backups.settings", "backups.updateSettings", "backups.browse", "backups.restoreFiles"];
 
+/** Versleuteling, herstelsleutel en hersteltests van backups. */
+export const BACKUP_SECURITY = ["admin.backupSecurity.get", "admin.backupSecurity.update", "admin.backupSecurity.createRecoveryKey", "admin.backupSecurity.verifyNow"];
+
 /** Fase 4: backups, schema's en S3-doelen. */
 export const PHASE4 = [
   "backups.list", "backups.create", "backups.restore", "backups.delete", "backups.downloadUrl", "backups.progress", "backups.cancel",
@@ -177,7 +180,7 @@ export const MC_EXTRAS = ["bluemap.status", "bluemap.enable", "bluemap.disable",
 describe("dekking fase 1 + 2 + 3", () => {
   it("elke fase-1-procedure is geïmplementeerd en bestaat in het contract", () => {
     const contract = new Set(procedurePaths().map((p) => p.path));
-    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS];
+    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS];
     for (const p of all) expect(contract.has(p), p).toBe(true);
     expect(implementedPaths().sort()).toEqual(all.sort());
   });

@@ -420,14 +420,14 @@ describe("MinIO met object lock", () => {
     const key = "servers/x/1.tar.zst.age";
     const body = Buffer.from("age-encryption.org/v1\n...");
     const put = await client.putObject("locked", key, body, body.length);
-    await client.putObjectRetention("locked", key, { mode: "GOVERNANCE", retainUntilDate: new Date(Date.now() + 86_400_000).toISOString(), versionId: put.versionId ?? undefined });
+    await client.putObjectRetention("locked", key, { mode: "GOVERNANCE", retainUntilDate: new Date(Date.now() + 86_400_000).toISOString(), versionId: put.versionId ?? "" });
     await expect(removeObject(loc("locked", true), key)).rejects.toBeInstanceOf(ObjectLockedError);
     const stat = await client.statObject("locked", key);
     expect(stat.size).toBe(body.length);
     // Korte retentie die verloopt: daarna gaat alles weg (geen delete-marker die ruimte vasthoudt).
     const key2 = "servers/x/2.tar.zst.age";
     const put2 = await client.putObject("locked", key2, body, body.length);
-    await client.putObjectRetention("locked", key2, { mode: "GOVERNANCE", retainUntilDate: new Date(Date.now() + 2000).toISOString(), versionId: put2.versionId ?? undefined });
+    await client.putObjectRetention("locked", key2, { mode: "GOVERNANCE", retainUntilDate: new Date(Date.now() + 2000).toISOString(), versionId: put2.versionId ?? "" });
     await new Promise((r) => setTimeout(r, 3000));
     await removeObject(loc("locked", true), key2);
     const versions: string[] = [];
