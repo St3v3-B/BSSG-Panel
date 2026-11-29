@@ -21,11 +21,24 @@ function proxies(host) {
 }
 const req = (p) => (p.headers && p.headers.request) || {};
 
+// Mail site: the webmail proxy sets X-Panel-Site: webmail; /dav/ has a forward_auth to the panel with X-Panel-Site: dav
+// and a proxy to Radicale that drops X-Panel-Site and Authorization (Radicale only gets X-Remote-User from the auth).
+let webmail = 0, dav = 0, radicale = 0;
 for (const p of proxies('mail.panel.test')) {
-  if (!p.upstreams.some((u) => u.dial === 'panel:3000')) throw new Error('mail site does not proxy to panel:3000');
   const set = req(p).set || {};
-  if (JSON.stringify(set['X-Panel-Site']) !== '["webmail"]') throw new Error('mail site does not set X-Panel-Site: webmail');
+  if (p.upstreams.some((u) => u.dial === 'radicale:5232')) {
+    const del = req(p).delete || [];
+    if (!del.includes('X-Panel-Site') || !del.includes('Authorization')) throw new Error('the Radicale proxy keeps X-Panel-Site or Authorization');
+    radicale++;
+    continue;
+  }
+  if (!p.upstreams.some((u) => u.dial === 'panel:3000')) throw new Error('mail site proxies somewhere else than panel:3000 or radicale:5232');
+  const v = JSON.stringify(set['X-Panel-Site']);
+  if (v === '["webmail"]') webmail++;
+  else if (v === '["dav"]') dav++;
+  else throw new Error('mail site does not set X-Panel-Site: webmail (or dav for the forward_auth)');
 }
+if (webmail !== 1 || dav !== 1 || radicale !== 1) throw new Error(`mail site: expected one webmail, one dav-auth and one Radicale proxy (got ${webmail}/${dav}/${radicale})`);
 for (const host of ['panel.test', 'node1.test']) {
   for (const p of proxies(host)) {
     if (p.upstreams.some((u) => u.dial === 'phpmyadmin:80')) continue;
