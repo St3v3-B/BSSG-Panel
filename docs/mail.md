@@ -6,8 +6,8 @@ eigen Redis voor Rspamd. Alles draait als containers in dezelfde compose-stack a
 compose-profiel `mail`, en staat standaard **uit**. Domeinen, mailboxen en aliassen beheer je in het panel; Postfix en
 Dovecot lezen ze direct uit de database van het panel, dus een nieuwe mailbox werkt meteen, zonder herstart.
 
-Er is een eigen webmail op `https://$MAIL_HOSTNAME/` (zie [Webmail](#webmail)). Autoconfig, quarantaine en
-DMARC-rapporten zitten (nog) niet in deze versie.
+Er is een eigen webmail op `https://$MAIL_HOSTNAME/` (zie [Webmail](#webmail)) en het panel verwerkt
+[DMARC-rapporten](#dmarc-rapporten). Autoconfig en quarantaine zitten (nog) niet in deze versie.
 
 ## Hoe het in elkaar zit
 
@@ -109,9 +109,11 @@ Per maildomein (het panel toont ze met een kopieerknop en controleert ze live):
 | MX | `voorbeeld.nl` | `10 mail.voorbeeld.nl` |
 | TXT (SPF) | `voorbeeld.nl` | `v=spf1 mx -all` |
 | TXT (DKIM) | `dkim._domainkey.voorbeeld.nl` | `v=DKIM1; k=rsa; p=…` (het panel maakt de sleutel) |
-| TXT (DMARC) | `_dmarc.voorbeeld.nl` | `v=DMARC1; p=none; rua=mailto:dmarc@voorbeeld.nl` |
+| TXT (DMARC) | `_dmarc.voorbeeld.nl` | `v=DMARC1; p=none; rua=mailto:dmarc-reports@mail.voorbeeld.nl` |
 
-Begin DMARC met `p=none` en ga naar `p=quarantine` als alles een tijdje goed gaat.
+Begin DMARC met `p=none` en ga naar `p=quarantine` (en later `p=reject`) als de
+[DMARC-rapporten](#dmarc-rapporten) dat aanraden. Voor domeinen buiten het domein van `MAIL_HOSTNAME` is nog een
+autorisatierecord nodig; zie daar.
 
 ## Poorten
 
@@ -244,9 +246,92 @@ domeinen die al bestaan kan een klant niet toevoegen.
 Admin > Mail > Domeinen toont de eigenaar per domein, filtert erop en kan hem wijzigen (het domein moet dan met inhoud
 in de quota van de nieuwe eigenaar passen).
 
+## DMARC-rapporten
+
+Ontvangende mailservers (Gmail, Outlook, …) sturen dagelijks een **aggregaterapport** (RFC 7489, `rua`) naar het adres
+in het DMARC-record: welke IP's mail verstuurden namens het domein, hoeveel, en of SPF en DKIM slaagden en "aligned"
+waren. Het panel raadt per domein `rua=mailto:dmarc-reports@$MAIL_HOSTNAME` aan, verwerkt de rapporten en toont ze als
+grafieken met advies: in **Admin > Mail > DMARC-rapporten** (alle domeinen of één, met "Nu ophalen") en op het tabblad
+**DMARC** van elk maildomein (ook voor klanten, alleen hun eigen domeinen).
+
+### Hoe de rapporten bij het panel komen
+
+```
+ontvanger ──25──▶ panel-postfix ── transport_maps: dmarc-reports@$MAIL_HOSTNAME → pipe "dmarc" (user dmarc)
+                                     └─▶ dmarc-store: één bestand per bericht in
+                                         /var/spool/postfix/dmarc-reports/new   (volume panel-postfix-spool)
+panel (elke 5 min) ──▶ daemon GET /api/mail/dmarc/reports ── docker exec ls/cat + parsen (Go)
+                   ──▶ opslaan in mail.dmarc_reports / mail.dmarc_records ──▶ POST …/ack (daemon verwijdert de bestanden)
+```
+
+Gekozen omdat er zo **geen nieuwe poort, geen extra wachtwoord en geen mailbox** bij komt: Postfix accepteert op
+`MAIL_HOSTNAME` alleen dat ene adres (`relay_domains` + `relay_recipient_maps`, elk ander adres krijgt 550), de pipe
+draait als de onbevoegde gebruiker `dmarc`, en de daemon gebruikt dezelfde `docker exec`-koppeling als de rest van
+de mailmodule. Het panel bevestigt pas **na** het opslaan; valt het tussendoor weg, dan komt hetzelfde bericht
+opnieuw en vangt de unieke index op (rapporteur, report-id) het dubbele op. Blijven de rapporten liggen (panel uit),
+dan stelt Postfix boven 5000 wachtende berichten de aflevering uit (de ontvangers proberen het later opnieuw).
+
+### Veilig verwerken
+
+De daemon parst (`daemon/internal/mail/dmarc.go`), alleen met de standaardbibliotheek:
+
+| Grens | Waarde |
+|---|---|
+| Bericht | max. 6 MiB (dmarc-store gooit grotere weg, zonder bounce), de parser weigert boven 8 MiB |
+| Bijlage (gedecodeerd) | max. 8 MiB; MIME max. 64 delen en 5 niveaus diep |
+| Formaten | `.xml`, `.xml.gz` (gzip), `.zip`, herkend aan de eerste bytes |
+| Uitgepakt | max. 20 MiB per bericht, zelf geteld (een zip-header die liegt helpt niet) |
+| Zip | max. 16 entries; alleen `*.xml` wordt gelezen |
+| XML | strikt; elke `DOCTYPE`/`ENTITY`-declaratie wordt geweigerd (geen externe entities, geen "billion laughs"); max. 20 000 records, max. 8 rapporten per bericht |
+| Inhoud | IP's moeten geldig zijn, tellers 0–10⁸, periode max. 62 dagen, vrije tekst wordt ingekort en ontdaan van stuurtekens |
+
+Het panel bewaart alleen rapporten voor **geverifieerde maildomeinen** uit de eigen database (andere worden
+weggegooid en geteld als "onbekend"), dedupliceert op rapporteur (`org_name`) + `report_id`, en verwijdert ze
+**180 dagen** na het einde van de rapportperiode (elk uur gecontroleerd). Een domein verwijderen verwijdert ook zijn
+rapporten. Let op: DMARC-rapporten zijn niet ondertekend; iedereen kan er een sturen. Het panel toont ze daarom alleen
+als informatie en doet er zelf niets automatisch mee.
+
+### Autorisatie van het rapportadres (RFC 7489 §7.1)
+
+Staat het rapportadres in een ander domein dan het beleidsdomein (bv. `klant.nl` met rapporten naar
+`dmarc-reports@mail.voorbeeld.nl`), dan sturen ontvangers alleen rapporten als de zone van `MAIL_HOSTNAME` dat
+toestaat:
+
+| Record | Naam | Waarde |
+|---|---|---|
+| TXT | `klant.nl._report._dmarc.mail.voorbeeld.nl` | `v=DMARC1` |
+
+Admin > Mail > DMARC-rapporten toont per geverifieerd domein of dit record nodig is en of het gezet is (live
+gecontroleerd). Niet nodig voor het domein van `MAIL_HOSTNAME` zelf (`voorbeeld.nl` bij `mail.voorbeeld.nl`). Een
+wildcard (`*._report._dmarc.mail.voorbeeld.nl`) werkt ook, maar staat rapporten voor élk domein toe; het panel bewaart
+toch alleen die van eigen domeinen.
+
+### Advies
+
+| Advies | Wanneer |
+|---|---|
+| Rapporten komen niet bij het panel | Het laatst gecontroleerde `_dmarc`-record bevat het rapportadres niet. |
+| Nog geen rapporten | Geen rapporten in de gekozen periode. |
+| Mail die niet door DMARC komt | Bronnen die op DKIM én SPF falen: eigen dienst → SPF aanvullen (`include:`/`ip4:`) of DKIM laten ondertekenen; onbekend → waarschijnlijk vervalsing. |
+| Doorgestuurde mail | DKIM slaagt, SPF niet (doorsturen, mailinglijsten); geen actie nodig. |
+| Klaar voor `p=quarantine` | `p=none`, ≥ 98% slaagt, ≥ 14 dagen gegevens en ≥ 100 berichten. |
+| Klaar voor `p=reject` | `p=quarantine`, ≥ 99% slaagt, ≥ 30 dagen gegevens en ≥ 100 berichten. |
+| Beleid geldt voor een deel | `pct` < 100. |
+
+"Geslaagd" is wat de ontvanger rapporteert (`policy_evaluated`): DKIM- of SPF-alignment geslaagd. De dagen in de
+grafiek zijn UTC-dagen (zo rapporteren de ontvangers).
+
+### Met de hand
+
+```
+docker exec panel-postfix ls /var/spool/postfix/dmarc-reports/new     # wachtende rapporten
+docker exec panel-postfix postconf relay_domains transport_maps         # dmarc-reports@$MAIL_HOSTNAME → dmarc:
+docker logs panel-postfix 2>&1 | grep 'relay=dmarc'                     # afleveringen aan de pipe
+```
+
 ## Back-up
 
-Belangrijk zijn de volumes `panel-vmail` (alle mail), `panel-mail-dkim` (DKIM-sleutels; zonder deze kloppen de
+Belangrijk zijn de volumes `panel-vmail` (alle mail), `panel-postfix-spool` (wachtrij en nog niet opgehaalde DMARC-rapporten), `panel-mail-dkim` (DKIM-sleutels; zonder deze kloppen de
 DNS-records niet meer) en de Postgres-database van het panel (domeinen, mailboxen, wachtwoorden).
 `panel-rspamd-data`, `panel-mail-redis` en `panel-clamav-db` zijn te herbouwen. Let op:
 `deploy/uninstall.sh --purge` verwijdert ook de mailvolumes.
@@ -287,5 +372,6 @@ aflevering via SMTP, IMAPS met een Argon2id-wachtwoord, geen open relay, submiss
 controle op het afzenderadres, catch-all, DKIM-ondertekening, quota uit SQL en `mail-reload`, en daarna de webmail:
 master-login via IMAP en SMTP (goed/fout wachtwoord, ander netwerk, afzender van een ander), de speciale mappen,
 `rspamc learn_spam/learn_ham` via `docker exec`, een Sieve-afwezigheidsmelding met automatisch antwoord en de
-afzendernaam uit het panel in From (met een eigen DKIM-controle van het afgeleverde bericht). Daarna
+afzendernaam uit het panel in From (met een eigen DKIM-controle van het afgeleverde bericht), en een DMARC-rapport
+naar `dmarc-reports@$MAIL_HOSTNAME` (bestand in de spoolmap, eigenaar `dmarc`; andere adressen daar geweigerd). Daarna
 ruimt het alles op. `deploy/test.sh` controleert de compose-configuratie van het profiel, de Caddy-import en `deploy/mail.sh`.
