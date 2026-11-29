@@ -50,8 +50,45 @@ func newRelaySvc(d *Daemon) *relaySvc {
 func (s *relaySvc) load() {
 	var c relay.Config
 	if err := store.ReadJSON(s.path, &c); err == nil {
-		s.apply(context.Background(), c, false)
+		plain := s.mapTokens(&c, false)
+		s.apply(context.Background(), c, plain)
 	}
+}
+
+// mapTokens versleutelt (seal) of ontsleutelt de DNS-tokens van de client-hosts in c (in een kopie van de
+// slices). Geeft true als er bij het ontsleutelen een leesbaar token (oud relay.json) tussen zat.
+func (s *relaySvc) mapTokens(c *relay.Config, seal bool) bool {
+	box := s.d.routes.TokenBox()
+	plain := false
+	clients := make([]relay.ClientConfig, len(c.Clients))
+	for i, cl := range c.Clients {
+		hosts := make([]relay.Host, len(cl.Hosts))
+		for j, h := range cl.Hosts {
+			if d := h.DNSChallenge; d != nil && d.APIToken != "" {
+				var tok string
+				var err error
+				if seal {
+					tok, err = box.Seal(h.Host, d.APIToken)
+				} else {
+					plain = plain || !api.IsSealed(d.APIToken)
+					tok, err = box.Open(h.Host, d.APIToken)
+				}
+				if err != nil {
+					s.d.log.Warn("relay.json: DNS token unusable, dropped", "host", h.Host)
+					h.DNSChallenge = nil
+				} else {
+					h.DNSChallenge = &relay.DNSChallenge{Provider: d.Provider, APIToken: tok}
+				}
+			}
+			hosts[j] = h
+		}
+		cl.Hosts = hosts
+		clients[i] = cl
+	}
+	if c.Clients != nil {
+		c.Clients = clients
+	}
+	return plain
 }
 
 // Refresh haalt de config bij het panel en past hem toe.
@@ -75,7 +112,9 @@ func (s *relaySvc) apply(ctx context.Context, c relay.Config, save bool) {
 	s.last = c
 	s.mu.Unlock()
 	if save {
-		if err := store.WriteJSON(s.path, c); err != nil {
+		disk := c
+		s.mapTokens(&disk, true) // DNS-tokens alleen versleuteld op schijf
+		if err := store.WriteJSON(s.path, disk); err != nil {
 			s.d.log.Warn("relay.json opslaan mislukt", "err", err)
 		}
 	}
