@@ -69,6 +69,19 @@ Two other ways to sign in, both set up under **Account**:
 - **Backup login** with your own username and password, off by default, for when signing in with Discord does not work. With 2FA on,
   the panel still asks for your code. On the login page choose **Sign in with username and password**.
 
+### Accepting an invitation
+
+An admin can create an account for you and send you an **invitation link** (`https://panel.example.com/invite/...`). Open it,
+check your username and choose a password (at least 12 characters). Were you invited as an admin? Then also scan the QR code with
+your authenticator app, enter the six-digit code and save the recovery codes. After that you are signed in. Next time, choose
+**Sign in with username and password** on the login page (or Discord, if the admin linked your Discord ID).
+
+The link works **once** and expires after 72 hours. Says the page the link is not valid? Then it was already used, revoked or
+expired: ask the admin for a new one.
+
+Got a **temporary password** instead? Sign in with your username and that password; the panel then asks you to choose your own
+password before anything else.
+
 ### Two-factor authentication
 
 Under **Account** scan the QR code with any TOTP app (Aegis, 2FAS, Google Authenticator, a password

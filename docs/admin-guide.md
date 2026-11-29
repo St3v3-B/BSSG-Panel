@@ -103,7 +103,13 @@ verified it in the current session. This is enforced on the server for every adm
 ### Admins
 
 The owner is always an admin and cannot be blocked or removed. It is `OWNER_DISCORD_ID` from `panel.env` or, when that is
-empty, the Discord ID entered in the installation wizard. Add or remove other admins by Discord ID under **Admin, Users**. The
+empty, the Discord ID entered in the installation wizard. Make other users admin, or take the right away, on their page under
+**Admin, Users** (**Make admin** / **Remove admin right**), or create a new admin account directly (see
+[Creating accounts](#creating-accounts)). This works with and without a Discord ID (`users.is_admin`); removing also takes the
+Discord ID out of the admin list. The panel refuses to remove the owner's admin right and refuses to remove the last active
+(not blocked) admin, also when that is you. Every new admin, created or promoted, sends a notification to **all admins**
+("New admin account created by X" / "User made admin") and writes `admin.user.admin_grant` to the activity log. In the inbox this
+notification cannot be switched off; Discord, e-mail and push follow the preference "New admin account" under notifications. The
 admin created by the installation wizard carries the owner's Discord ID (so Discord sign-in opens the same account) and is also
 an admin through the `is_admin` flag on its user row. Turning off its username/password login is only allowed once Discord
 sign-in is configured. Both kinds need TOTP, verified in the current session, for the admin area.
@@ -124,6 +130,41 @@ low disk space), active usage alarms and shortcuts.
 - Turn on a **backup login** (username and password) for a user: the panel generates a password that is shown once; the user should
   change it on their account page. Delete all **passkeys** of a user (for example after a lost device) or end all their sessions.
 - **Mail**: give a user mail hosting with their own limits (domains, mailboxes, aliases, storage), see [mail.md](mail.md#mailhosting-voor-klanten) (Dutch).
+
+### Creating accounts
+
+**Admin, Users, New user** creates a complete account (only for full admins: TOTP on and verified in this session; not with an
+API key):
+
+- **Username** (unique, 3-32 characters `a-z 0-9 . _ -`, used to sign in), **display name**, and optionally a **Discord ID** (Discord
+  sign-in then opens this same account) and an **e-mail address** for notifications.
+- **Role**: user or admin. An admin must set up two-factor authentication before the admin area opens.
+- Optionally a **quota** straight away (otherwise later on the user's page). Packages are granted under **Admin, Billing**.
+- **Access**, choose one:
+  - **Invitation link** (recommended): a one-time link `https://panel.example.com/invite/<token>`, valid for 72 hours. The panel
+    stores only the SHA-256 of the token; the link is shown once to copy and, when e-mail is set up and you filled in an address,
+    can be sent by e-mail. With the link the new user chooses a password (Argon2id, at least 12 characters, like the backup login);
+    an invited admin also scans a TOTP QR code and gets recovery codes. An e-mailed link also confirms that address for
+    notifications. Without an e-mailed link the panel sends a normal confirmation mail to the address (if e-mail is set up).
+  - **Temporary password**: shown once. At the first sign-in (with username and password) the user must choose a new one; until
+    then every call except signing out and changing the password is refused (`PASSWORD_CHANGE_REQUIRED`), also after a Discord or
+    passkey sign-in. API keys of an existing account keep working.
+
+Invitation links work once, expire, and stop working when you send a new one, revoke it, or block the user. Every invalid link
+(unknown, used, revoked, expired, blocked account) shows the same message; the reason is only in the activity log
+(`auth.invite.invalid`). The invitation page works without a session and is reachable during the installation wizard (it then only
+says the link is invalid).
+
+On a user's page under **Access and role**:
+
+- **New invitation link**: for example after a forgotten password. Earlier open links expire. For an account that already has TOTP
+  the user must also enter a code from their app; the link alone is not enough. Accepting ends the user's other sessions.
+- **Temporary password**: replaces the password, signs the user out everywhere and requires a change at the next sign-in.
+- **Revoke invitation**.
+- An account without a username (for example pre-created by Discord ID) first gets one here.
+
+The user list shows per account the **role** (owner, admin, user), the **sign-in methods** (Discord, password, number of passkeys)
+and the status badges **Invitation open** and **Must change password**.
 
 ### Usage per user
 
@@ -570,6 +611,10 @@ carries `Retry-After` (in seconds), a tRPC error has code `TOO_MANY_REQUESTS`.
 | Password login | 10 failures per IP, 5 per username per 15 min |
 | Passkey login | 10 failures per IP per 15 min; 30 option requests per IP per 15 min |
 | Setup code (installation wizard) | 5 failures per IP and 30 globally per 15 min |
+| Creating accounts (Admin, Users, New user) | 20 per admin per hour |
+| Invitation links and temporary passwords (also again) | 30 per admin per hour |
+| Invitation page: invalid links | 20 per IP per 15 min; wrong TOTP codes on one invitation: 5 per 15 min |
+| Changing a temporary password: wrong current password | 5 per user per 15 min |
 | Discord login start and callback, test login | 20/min per IP |
 | Node tokens on `/api/remote/*` | only invalid tokens count, 60/min per IP; a valid node is never limited |
 | Payment webhooks (Stripe, Mollie) | 120/min per IP |
