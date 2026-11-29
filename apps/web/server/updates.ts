@@ -10,6 +10,7 @@ import { DaemonHttpError, call, daemonFor, toTrpcError } from "./daemon";
 import { getDb, schema } from "./db";
 import { notify } from "./notify";
 import { publish } from "./realtime/bus";
+import { reportError } from "./observability/errors";
 
 /** Alleen tests: vervangt de GitHub-aanroepen. */
 export const githubTransport = { fetch: (...a: Parameters<typeof fetch>) => fetch(...a) };
@@ -270,6 +271,7 @@ async function logFinished(u: UpgradeRun | null): Promise<void> {
   if (row?.value === id) return;
   await getDb().insert(schema.settings).values({ key: "updates_last_logged", value: id }).onConflictDoUpdate({ target: schema.settings.key, set: { value: id } });
   await logActivity({ action: `admin.updates.${u.state}`, metadata: { from: u.from, to: u.to, error: u.error } });
+  if (u.state === "failed" || u.state === "rolled_back") await reportError({ source: "update", kind: u.state === "failed" ? "panel_upgrade" : "panel_upgrade_rolled_back", message: u.error ?? `${u.state} at step ${u.step || "?"}`, link: "/admin/settings/updates" });
 }
 
 const precondition = (m: string) => new TRPCError({ code: "PRECONDITION_FAILED", message: m });

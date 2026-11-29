@@ -29,6 +29,10 @@ import { mailFeaturesTick } from "./mail/features-tick";
 import { panelBackupTick } from "./panel-backups";
 import { usageTick } from "./usage";
 import { updatesTick } from "./updates";
+import { cleanupErrors } from "./observability/errors";
+import { cleanupMonitoring, sampleMonitoring } from "./observability/monitoring";
+import { schedulerStats } from "./observability/registry";
+import { cleanupUptimeChecks, uptimeTick } from "./observability/uptime";
 
 type ScheduleRow = typeof schema.schedules.$inferSelect;
 export const TICK_MS = 15_000;
@@ -154,6 +158,8 @@ export async function tick(now: Date = new Date()): Promise<number> {
   if (!process.env.VITEST) await usageTick(now).catch((e) => console.error("[scheduler] usage:", e));
   if (!process.env.VITEST) await updatesTick(now.getTime()).catch((e) => console.error("[scheduler] updates:", e));
   if (!process.env.VITEST) await verifyTick(now).catch((e) => console.error("[scheduler] backup restore tests:", e));
+  if (!process.env.VITEST) await uptimeTick(now).catch((e) => console.error("[scheduler] uptime:", e));
+  if (!process.env.VITEST) await sampleMonitoring(now.getTime()).catch((e) => console.error("[scheduler] monitoring:", e));
   if (!process.env.VITEST) {
     // Meldingen die nog (opnieuw) verstuurd moeten worden.
     await deliverDue().catch((e) => console.error("[scheduler] outbox:", e));
@@ -170,6 +176,9 @@ async function housekeeping(now: Date): Promise<void> {
   await cleanupOutbox(now);
   await cleanupInbox(now);
   await cleanupUptime(now);
+  await cleanupUptimeChecks(now);
+  await cleanupMonitoring(now);
+  await cleanupErrors(now);
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -177,12 +186,23 @@ let busy = false;
 
 export function startScheduler(intervalMs = TICK_MS): void {
   if (timer) return;
+  let expected = Date.now() + intervalMs;
   timer = setInterval(() => {
     if (busy) return;
+    const started = Date.now();
+    const st = schedulerStats();
+    // Vertraging: hoeveel later dan gepland deze tik begint (door een trage vorige tik of een geblokkeerde event loop).
+    st.lagMs = Math.max(0, started - expected);
+    expected = started + intervalMs;
     busy = true;
+    st.lastTickAt = started;
     tick()
       .catch((e) => console.error("[scheduler] tick failed:", e))
-      .finally(() => (busy = false));
+      .finally(() => {
+        busy = false;
+        st.durationMs = Date.now() - started;
+        st.ticks++;
+      });
   }, intervalMs);
   timer.unref();
 }

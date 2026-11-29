@@ -14,6 +14,7 @@ import { backupSecurityNl } from "./backup-security-nl";
 import { mailSecurityNl } from "./mail-security-nl";
 import { drNl } from "./dr-nl";
 import { onboardingNl } from "./onboarding-nl";
+import { obsNl } from "./obs-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -2418,6 +2419,8 @@ export const nl: Dict = {
       panel_update: "Panelupdate beschikbaar (admin)",
       mail_security: "Mailbeveiliging: limiet, blokkade, brute force (admin)",
       mail_access: "Toegang tot een maildomein (domeinbeheerder)",
+      uptime: "Uptime-check onbereikbaar of weer bereikbaar",
+      error_new: "Nieuwe soort fout (foutenoverzicht)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Meldingen",
@@ -3477,5 +3480,6 @@ export const nl: Dict = {
   shell: shellNl,
   dr: drNl,
   onb: onboardingNl,
+  obs: obsNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

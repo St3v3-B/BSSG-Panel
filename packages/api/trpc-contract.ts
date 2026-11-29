@@ -249,6 +249,24 @@ export const contract = {
     public: query("public", z.object({ slug: z.string().max(64) }), s.PublicStatus),
   },
 
+  /**
+   * Uptime-checks van buitenaf (docs/monitoring.md). Alleen eigen servers: zien met elke toegang tot de server, beheren
+   * als eigenaar (of admin). Het doel is altijd een domein of allocation van die server (nooit een vrije URL/host):
+   * BAD_REQUEST `UPTIME_TARGET_INVALID` anders, CONFLICT `UPTIME_CHECK_EXISTS` als er al een check voor is.
+   */
+  uptime: {
+    /** Zonder `uuid`: alle checks van servers waar de gebruiker toegang toe heeft. */
+    list: query("user", z.object({ uuid: s.Uuid.optional() }), z.array(s.UptimeCheck)),
+    targets: query("user", server, s.UptimeTargets),
+    create: mutation("user", s.UptimeCreateInput, s.UptimeCheck),
+    update: mutation("user", s.UptimeUpdateInput, s.UptimeCheck),
+    /** Een automatische check (site met domein) wordt alleen uitgezet, niet verwijderd. */
+    delete: mutation("user", byId, s.Ok),
+    history: query("user", byId.extend({ range: s.UptimeRange.default("24h") }), s.UptimeHistory),
+    /** Nu controleren; TOO_MANY_REQUESTS binnen 30 s na de vorige check. */
+    checkNow: mutation("user", byId, s.UptimeCheck),
+  },
+
   servers: {
     /**
      * Eigen servers plus servers waar je subuser bent. Met `all: true` geeft het voor een volledige
@@ -1484,6 +1502,26 @@ export const contract = {
       users: query("admin", s.PageInput.extend({ range: s.UsageRange.default("7d"), sort: s.UsageSort.default("disk"), search: z.string().trim().max(100).optional() }), s.page(s.UserUsageRow)),
       /** NOT_FOUND als de gebruiker niet bestaat. */
       user: query("admin", z.object({ userId: s.Id, range: s.UsageRange.default("7d") }), s.UsageReport),
+    },
+
+    /** Monitoring (Overzicht > Monitoring): cijfers nu en meetreeksen (14 dagen bewaard). */
+    monitoring: {
+      overview: query("admin", z.object({ range: s.MonitoringRange.default("24h") }), s.MonitoringOverview),
+      /** Prometheus-endpoint /api/metrics: aan/uit, localhost zonder token, bearer-token (alleen de hash bewaard). */
+      metricsSettings: query("admin", none, s.MetricsSettings),
+      setMetricsSettings: mutation("admin", s.MetricsSettingsInput, s.MetricsSettings),
+      /** Nieuw token; wordt maar één keer getoond. */
+      regenerateMetricsToken: mutation("admin", none, z.object({ token: z.string() })),
+      clearMetricsToken: mutation("admin", none, s.MetricsSettings),
+    },
+
+    /** Foutenoverzicht: crashes, mislukte jobs, daemonfouten en 5xx, gegroepeerd op soort en oorzaak. */
+    errors: {
+      list: query("admin", s.ErrorListInput, s.page(s.ErrorGroup)),
+      get: query("admin", byId, s.ErrorGroupDetail),
+      summary: query("admin", none, s.ErrorSummary),
+      resolve: mutation("admin", z.object({ ids: z.array(s.Id).min(1).max(200) }), s.Ok),
+      reopen: mutation("admin", byId, s.Ok),
     },
 
     /** Verbruiksalarmen: standaard voor servers zonder eigen instelling, en wat er nu actief is. */

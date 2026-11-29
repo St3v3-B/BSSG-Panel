@@ -15,6 +15,7 @@ import { getDb, schema } from "./db";
 import { getNodesLive, resolveStatus } from "./node-cache";
 import { fetchServers, type ServerBundle } from "./servers-data";
 import { getSettings } from "./settings";
+import { publicChecks } from "./observability/uptime";
 
 type PageRow = typeof schema.statusPages.$inferSelect;
 
@@ -133,6 +134,7 @@ async function computePublic(slug: string): Promise<PublicStatus | null> {
   const ordered = ids.map((id) => byId.get(id)).filter((b): b is ServerBundle => !!b);
   const lives = await getNodesLive([...new Set(ordered.map((b) => b.node.id))]);
   const uptime = await uptimeFor(ordered.map((b) => b.server.id));
+  const checks = await publicChecks(ordered.map((b) => b.server.id), page.showAddress).catch(() => new Map());
   const now = Date.now();
   const servers = await Promise.all(
     ordered.map(async (b): Promise<PublicStatusServer> => {
@@ -143,7 +145,7 @@ async function computePublic(slug: string): Promise<PublicStatus | null> {
       const primary = b.allocations.find((a) => a.isPrimary) ?? b.allocations[0];
       const address = !page.showAddress ? null : b.server.type === "web" ? (b.domains[0] ?? null) : (b.domains[0] ?? (primary ? `${primary.ip}:${primary.port}` : null));
       const u = uptime.get(b.server.id) ?? { uptime24h: null, uptime7d: null, hours: Array(24).fill(null), days: Array(7).fill(null) };
-      return { name: b.server.name, type: b.server.type, state, players, ...u, address };
+      return { name: b.server.name, type: b.server.type, state, players, ...u, address, checks: checks.get(b.server.id) ?? [] };
     }),
   );
   const s = await getSettings();

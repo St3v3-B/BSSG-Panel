@@ -24,6 +24,7 @@ import { assignAllocations, checkAllocations } from "../routers/admin";
 import { backupTar, sftpTar } from "./files";
 import { AUTO_SCORE, eggToTemplateYaml, mapVariables, suggestTemplate, type TemplateLite } from "./mapping";
 import { SourceClient, type SourceKind, type Snapshot, type SrcServer } from "./source";
+import { reportError } from "../observability/errors";
 
 type SessionRow = typeof schema.importSessions.$inferSelect;
 type ItemRow = typeof schema.importItems.$inferSelect;
@@ -461,6 +462,7 @@ async function importOne(r: SessionRow, item: ItemRow): Promise<void> {
       });
     }
     await setItem(r.id, item.sourceServerId, { status: "failed", error: ((e as Error).message ?? String(e)).slice(0, 1000), serverId: null, newUuid: null, finishedAt: new Date() });
+    await reportError({ source: "import", kind: `${r.kind}_server`, message: (e as Error).message ?? String(e), link: "/admin/import" });
   }
 }
 

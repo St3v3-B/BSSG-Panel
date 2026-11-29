@@ -17,6 +17,7 @@ import { backupSecurityEn } from "./backup-security-en";
 import { mailSecurityEn } from "./mail-security-en";
 import { drEn } from "./dr-en";
 import { onboardingEn } from "./onboarding-en";
+import { obsEn } from "./obs-en";
 
 export const en = {
   common: {
@@ -2419,6 +2420,8 @@ export const en = {
       panel_update: "Panel update available (admin)",
       mail_security: "Mail security: limit, block, brute force (admin)",
       mail_access: "Access to a mail domain (domain administrator)",
+      uptime: "Uptime check down or back up",
+      error_new: "New kind of error (error overview)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Notifications",
@@ -3478,6 +3481,7 @@ export const en = {
   shell: shellEn,
   dr: drEn,
   onb: onboardingEn,
+  obs: obsEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

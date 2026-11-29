@@ -27,6 +27,7 @@ import { deliverDue, enqueue, type OutboxItem } from "./outbox";
 import { pushToUsers } from "./push";
 import { publish } from "./realtime/bus";
 import { getSettings } from "./settings";
+import { reportErrorLater, type ErrorInput } from "./observability/errors";
 
 export { hookStatus, isWebhookUrl, sendWebhook, transport, type Embed, type SendResult };
 
@@ -114,7 +115,11 @@ export type NotifyEvent =
    * Domeinbeheerder van een maildomein: toegevoegd, rechten gewijzigd of verwijderd, of gepauzeerd/hersteld omdat de
    * eigenaar zijn mail verliest of terugkrijgt (alleen naar die gebruiker).
    */
-  | { kind: "mail_access"; change: "added" | "updated" | "removed" | "paused" | "resumed"; domain: string; domainId: number; permissions: string[]; by: string | null };
+  | { kind: "mail_access"; change: "added" | "updated" | "removed" | "paused" | "resumed"; domain: string; domainId: number; permissions: string[]; by: string | null }
+  /** Uptime-check van buitenaf: N keer op rij mislukt (`down`) of weer bereikbaar (`up`). */
+  | { kind: "uptime"; state: "down" | "up"; checkKind: "http" | "tcp" | "minecraft"; target: string; failures: number; error: string | null; downMinutes: number | null }
+  /** Admin: een nieuwe soort fout in het foutenoverzicht (of een opgeloste die terugkomt). */
+  | { kind: "error_new"; groupId: number; source: string; errorKind: string; cause: string; count: number; reopened: boolean };
 
 export interface Target {
   /** Voor de titel en de link; null bij node- en accountgebeurtenissen. */
@@ -156,13 +161,17 @@ export function adminPrefKeyOf(e: NotifyEvent): NotificationEvent | null {
   if (e.kind === "image_update") return "image_update";
   if (e.kind === "panel_update") return "panel_update";
   if (e.kind === "mail_send_limit" || e.kind === "mail_ip_blocked") return "mail_security";
+  if (e.kind === "error_new") return "error_new";
   return null;
 }
 
 /** Persoonlijk: nooit naar server- of admin-webhooks. */
 const isPersonal = (e: NotifyEvent) => e.kind === "login_new_ip" || e.kind === "mail_access";
-/** Te veel ruis voor gedeelde kanalen (alleen wie het zelf aanzet). */
-const isQuiet = (e: NotifyEvent) => e.kind === "backup_completed" || e.kind === "deploy_succeeded";
+/**
+ * Te veel ruis voor gedeelde kanalen (alleen wie het zelf aanzet). `error_new` gaat alleen naar admins persoonlijk
+ * (inbox, eigen webhook, e-mail, push): de fout zelf (crash, mislukte backup, …) ging al naar de gedeelde webhooks.
+ */
+const isQuiet = (e: NotifyEvent) => e.kind === "backup_completed" || e.kind === "deploy_succeeded" || e.kind === "error_new";
 
 /** Per soort: hoe lang herhalingen samengevoegd worden. */
 export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
@@ -192,6 +201,10 @@ export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
   mail_ip_blocked: 3_600_000,
   // Elke wijziging is een eigen bericht (dedupKey per domein en soort wijziging); alleen dubbele aanroepen samenvoegen.
   mail_access: 1_000,
+  // Per check en richting (dedupKey); de drempel (N mislukte checks) zit al in ./uptime.
+  uptime: 60_000,
+  // Per foutgroep: hooguit één bericht per uur, herhalingen als samenvatting.
+  error_new: 3_600_000,
 };
 
 // ---------- opmaak (kanaalonafhankelijk) ----------
@@ -429,6 +442,27 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
       break;
     }
   }
+  if (e.kind === "uptime") {
+    const what = e.checkKind === "http" ? "website" : e.checkKind === "minecraft" ? "Minecraft server" : "port";
+    if (e.state === "down") {
+      title = "Uptime check failed";
+      describe = (b, c) => `The ${what} ${c(clip(e.target, 200))}${server ? ` of ${b(sname)}` : ""} did not respond to ${e.failures} checks in a row.`;
+      if (e.error) f.push({ name: "Error", value: e.error, code: true, limit: 500 });
+    } else {
+      title = "Back online";
+      level = "success";
+      describe = (b, c) => `The ${what} ${c(clip(e.target, 200))}${server ? ` of ${b(sname)}` : ""} responds again${e.downMinutes !== null ? ` after about ${Math.max(1, e.downMinutes)} min` : ""}.`;
+    }
+    if (server) link = `/servers/${server.uuid}/uptime`;
+  }
+  if (e.kind === "error_new") {
+    title = e.reopened ? "Resolved error is back" : "New kind of error";
+    level = "warning";
+    describe = (b) => `${e.reopened ? "An error marked as resolved occurred again" : "A new kind of error occurred"}: ${b(clip(e.source, 40))} / ${b(clip(e.errorKind, 100))}.`;
+    f.push({ name: "Cause", value: e.cause, code: true, limit: 600 });
+    f.push({ name: "Occurrences", value: String(e.count), inline: true });
+    link = `/admin/errors?id=${e.groupId}`;
+  }
   if (opts.repeats && opts.repeats > 0) f.push({ name: "Repeats", value: `${opts.repeats} more since the previous message (merged)`, inline: true });
   return { title, level, describe, fields: f, link };
 }
@@ -639,7 +673,11 @@ function dedupKey(e: NotifyEvent, t: Target): string {
                   ? e.ip
                   : e.kind === "mail_access"
                     ? `${e.domainId}:${e.change}:${(t.users ?? []).join(",")}`
-                    : (t.server?.uuid ?? "-");
+                    : e.kind === "uptime"
+                      ? `${t.server?.uuid ?? "-"}:${e.target}:${e.checkKind}:${e.state}`
+                      : e.kind === "error_new"
+                        ? String(e.groupId)
+                        : (t.server?.uuid ?? "-");
   return `${e.kind}:${id}`;
 }
 
@@ -649,6 +687,8 @@ function dedupKey(e: NotifyEvent, t: Target): string {
  * Wacht niet op Discord/SMTP (tenzij `delivery.inline`); zie `flushNotify`.
  */
 export async function notify(e: NotifyEvent, t: Target): Promise<void> {
+  // Mislukte jobs en crashes ook in het foutenoverzicht (vóór het ontdubbelen: elk voorval telt).
+  errorFromNotify(e, t);
   try {
     const key = dedupKey(e, t);
     const now = clock.now();
@@ -670,6 +710,37 @@ export async function notify(e: NotifyEvent, t: Target): Promise<void> {
   } catch (err) {
     console.error(`[notify] ${e.kind}:`, err);
   }
+}
+
+/** Fouten die als melding binnenkomen naar het foutenoverzicht (observability/errors). Gooit nooit. */
+function errorFromNotify(e: NotifyEvent, t: Target): void {
+  const uuid = t.server?.uuid ?? null;
+  const at = (p: string) => (uuid ? `/servers/${uuid}${p}` : null);
+  let x: ErrorInput | null = null;
+  switch (e.kind) {
+    case "server_crashed":
+      x = { source: "server_crash", kind: e.oom ? "oom" : "exit", message: [e.oom ? "out of memory (OOM-killed)" : e.exitCode === null ? "unknown exit" : `exit code ${e.exitCode}`, e.crashReport?.split("\n").find((l) => l.trim())?.slice(0, 300)].filter(Boolean).join(": "), link: at("") };
+      break;
+    case "backup_failed":
+      x = { source: "backup", kind: uuid ? "server_backup" : "panel_backup", message: e.error, link: at("/backups") ?? "/admin/settings/disaster-recovery" };
+      break;
+    case "backup_verify_failed":
+      x = { source: "backup_verify", kind: "restore_test", message: e.error, link: at("/backups") };
+      break;
+    case "install_failed":
+      x = { source: "install", kind: "install", message: e.error, link: at("") };
+      break;
+    case "deploy_failed":
+      x = { source: "deploy", kind: "git_deploy", message: e.error, link: at("/deploy") };
+      break;
+    case "server_cloned":
+      if (e.result === "failed") x = { source: "clone", kind: "clone", message: e.error ?? "unknown error", link: at("") };
+      break;
+    case "server_move_failed":
+      x = { source: "move", kind: "evacuation", message: e.error, link: uuid ? `/admin/servers/${uuid}` : null };
+      break;
+  }
+  if (x) reportErrorLater({ ...x, serverUuid: uuid });
 }
 
 /** Server + eigenaar uit de database, als ontvangerslijst. */

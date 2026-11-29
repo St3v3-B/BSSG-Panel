@@ -18,9 +18,9 @@ const ALL = ["backup.create", "backup.restore"] as const;
 describe("serverTabs", () => {
   it("backups- en schematabblad op basis van rechten", () => {
     const keys = (permissions: Parameters<typeof serverTabs>[0]["permissions"]) => serverTabs({ uuid: SMP, type: "game", isOwner: false, permissions }).map((x) => x.key);
-    expect(keys(["backup.restore"])).toEqual(["console", "backups", "settings"]);
-    expect(keys(["schedule.manage"])).toEqual(["console", "schedules", "settings"]);
-    expect(keys(["files.write"])).toEqual(["console", "settings"]);
+    expect(keys(["backup.restore"])).toEqual(["console", "backups", "uptime", "settings"]);
+    expect(keys(["schedule.manage"])).toEqual(["console", "schedules", "uptime", "settings"]);
+    expect(keys(["files.write"])).toEqual(["console", "uptime", "settings"]);
   });
 });
 

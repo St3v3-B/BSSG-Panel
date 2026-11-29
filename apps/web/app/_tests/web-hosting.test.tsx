@@ -19,9 +19,9 @@ describe("serverTabs", () => {
   it("toont tabbladen op basis van type en rechten", () => {
     const keys = (t: Parameters<typeof serverTabs>[0]) => serverTabs(t).map((x) => x.key);
     expect(keys({ uuid: SITE, type: "web", isOwner: true, permissions: ["files.read", "domain.manage", "database.manage"] })).toEqual([
-      "console", "files", "domains", "staging", "databases", "users", "settings",
+      "console", "files", "domains", "staging", "databases", "users", "uptime", "settings",
     ]);
-    expect(keys({ uuid: SITE, type: "game", isOwner: false, permissions: ["console.read", "domain.manage"] })).toEqual(["console", "stats", "settings"]);
+    expect(keys({ uuid: SITE, type: "game", isOwner: false, permissions: ["console.read", "domain.manage"] })).toEqual(["console", "stats", "uptime", "settings"]);
   });
 });
 

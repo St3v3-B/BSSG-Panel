@@ -51,7 +51,7 @@ describe("chart-math", () => {
 describe("tabblad", () => {
   it("Statistieken alleen met console.read", () => {
     const keys = (permissions: Parameters<typeof serverTabs>[0]["permissions"]) => serverTabs({ uuid: SMP, type: "game", isOwner: false, permissions }).map((x) => x.key);
-    expect(keys(["console.read"])).toEqual(["console", "stats", "settings"]);
+    expect(keys(["console.read"])).toEqual(["console", "stats", "uptime", "settings"]);
     expect(keys(["files.write"])).not.toContain("stats");
   });
 });

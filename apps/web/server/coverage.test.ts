@@ -189,10 +189,17 @@ export const MC_EXTRAS = ["bluemap.status", "bluemap.enable", "bluemap.disable",
 /** Disaster recovery: panelbackups. */
 export const DISASTER_RECOVERY = ["admin.panelBackups.overview", "admin.panelBackups.list", "admin.panelBackups.create", "admin.panelBackups.cancel", "admin.panelBackups.delete", "admin.panelBackups.downloadUrl", "admin.panelBackups.updateSettings", "admin.panelBackups.generateKey", "admin.panelBackups.checkKey"];
 
+/** Monitoring, foutenoverzicht en uptime-checks (observability/). */
+export const OBSERVABILITY = [
+  "admin.monitoring.overview", "admin.monitoring.metricsSettings", "admin.monitoring.setMetricsSettings", "admin.monitoring.regenerateMetricsToken", "admin.monitoring.clearMetricsToken",
+  "admin.errors.list", "admin.errors.get", "admin.errors.summary", "admin.errors.resolve", "admin.errors.reopen",
+  "uptime.list", "uptime.targets", "uptime.create", "uptime.update", "uptime.delete", "uptime.history", "uptime.checkNow",
+];
+
 describe("dekking fase 1 + 2 + 3", () => {
   it("elke fase-1-procedure is geïmplementeerd en bestaat in het contract", () => {
     const contract = new Set(procedurePaths().map((p) => p.path));
-    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...ONBOARDING, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY];
+    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...ONBOARDING, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY, ...OBSERVABILITY];
     for (const p of all) expect(contract.has(p), p).toBe(true);
     expect(implementedPaths().sort()).toEqual(all.sort());
   });

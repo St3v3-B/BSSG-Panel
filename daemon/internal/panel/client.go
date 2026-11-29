@@ -431,3 +431,9 @@ func (c *Client) ReportNPM(st any) {
 		}
 	}()
 }
+
+// ReportErrors geeft gegroepeerde fouten van de daemon door (POST /api/remote/node/errors). entries is een
+// []metrics.ErrorEntry; synchroon, zodat de aanroeper ze bij een fout kan bewaren.
+func (c *Client) ReportErrors(ctx context.Context, entries any) error {
+	return c.do(ctx, http.MethodPost, "/api/remote/node/errors", map[string]any{"errors": entries}, nil)
+}

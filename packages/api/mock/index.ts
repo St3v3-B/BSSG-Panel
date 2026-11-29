@@ -26,6 +26,7 @@ import { createPublishMock } from "./publish";
 import { createSetupMock } from "./setup";
 import { createRealtimeUiMock } from "./realtime-ui";
 import { createDisasterRecoveryMock } from "./disaster-recovery";
+import { createObservabilityMock } from "./observability";
 
 const MOCK_HITS: s.ContentHit[] = [
   { source: "modrinth", projectId: "fabric-api", name: "Fabric API", description: "Core API for Fabric mods", author: "modmuss50", downloads: 100000000, iconUrl: null, url: "https://modrinth.com/mod/fabric-api" },
@@ -348,7 +349,17 @@ export function createMock(): Implementation {
   const publish = createPublishMock({ servers: () => db.servers, id, clone: (o) => cm.servers.clone(o), hostOf: (uuid) => db.domains.find((x) => x.serverUuid === uuid && !x.redirectTo)?.hostname ?? null });
   const rt = createRealtimeUiMock({ servers: () => db.servers, users: () => db.users, databases: () => databases, domains: () => db.domains, backups: () => db.backups, nextId: id });
   const sm = createSetupMock({ recoveryCodes: () => mockRecoveryCodes() });
+  const obs = createObservabilityMock({
+    servers: () => db.servers,
+    domains: () => db.domains,
+    allocations: () => db.allocations,
+    nodes: () => db.nodes,
+    uid,
+    isAdmin: (ctx) => !!ctx.session?.isAdmin,
+    nextId: id,
+  });
   return {
+    uptime: obs.uptime,
     deploy,
     setup: sm.setup,
     ...createMailMock({ id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null, users: () => db.users }),
@@ -903,6 +914,8 @@ export function createMock(): Implementation {
     },
     billing: billing.user,
     admin: {
+      monitoring: obs.monitoring,
+      errors: obs.errors,
       ...billing.admin,
       ...cm.admin,
       usage: rt.adminUsage,

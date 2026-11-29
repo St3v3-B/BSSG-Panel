@@ -13,6 +13,8 @@ import {
   FileCode2,
   FlaskConical,
   Gauge,
+  HeartPulse,
+  Bug,
   Globe,
   HardDrive,
   Import,
@@ -306,6 +308,19 @@ export function useNav(isAdmin: boolean) {
         ],
       });
     // ---- onder de lijn: systeem. Hier komen ook Monitoring en Fouten (zie het rapport van agent/admin-nav). ----
+    specs.push({
+      id: "monitoring",
+      group: "system",
+      layout: "tabs",
+      href: "/admin/monitoring",
+      label: t.obs.nav.monitoring,
+      icon: HeartPulse,
+      keywords: "monitoring metrics prometheus grafana uptime fouten errors crash",
+      tabs: [
+        { id: "monitoring", href: "/admin/monitoring", label: t.obs.nav.monitoring, icon: HeartPulse, keywords: "monitoring metrics prometheus grafana" },
+        { id: "errors", href: "/admin/errors", label: t.obs.nav.errors, icon: Bug, keywords: "fouten errors crash failed mislukt" },
+      ],
+    });
     specs.push({ id: "activity", group: "system", layout: "tabs", href: "/admin/activity", label: a.items.activity, icon: Activity, keywords: kw.activity, tabs: [] });
     specs.push({
       id: "settings",

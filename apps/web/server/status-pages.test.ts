@@ -57,7 +57,7 @@ describe("serverpagina (eigenaar)", () => {
     expect(pub.servers[0]!.days).toHaveLength(7);
     const json = JSON.stringify(pub);
     for (const secret of [smp, "203.0.113.50", "node1", "speler", h.env.NODE_DOMAIN!]) expect(json).not.toContain(secret);
-    expect(Object.keys(pub.servers[0]!).sort()).toEqual(["address", "days", "hours", "name", "players", "state", "type", "uptime24h", "uptime7d"]);
+    expect(Object.keys(pub.servers[0]!).sort()).toEqual(["address", "checks", "days", "hours", "name", "players", "state", "type", "uptime24h", "uptime7d"]);
 
     await player.api.statusPages.setServerPage({ uuid: smp, enabled: true, slug: "smp-status", showAddress: true, showPlayers: false });
     const pub2 = await anon.statusPages.public({ slug: "smp-status" });
