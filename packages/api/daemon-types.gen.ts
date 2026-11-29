@@ -21,6 +21,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Prometheus-metrics van de daemon (alleen node-token)
+         * @description Tekstformaat 0.0.4 (`text/plain; version=0.0.4`). Alleen labels met een vaste, kleine waardenverzameling
+         *     (geen uuid's of hostnamen). O.a. `panel_daemon_servers{state,type}`, `panel_daemon_stats_ticks_total`,
+         *     `panel_daemon_caddy_sync_total{result}`, `panel_daemon_caddy_sync_last_success_timestamp_seconds`,
+         *     `panel_daemon_caddy_healthy`, `panel_daemon_egress_enabled`, `panel_daemon_egress_apply_total{result}`,
+         *     `panel_daemon_websockets{kind}`, `panel_node_cpu_used_percent`, `panel_node_memory_*_bytes`,
+         *     `panel_node_disk_*_bytes`. Zie docs/monitoring.md.
+         */
+        get: operations["getMetrics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/uptime/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Uptime-check vanaf deze node (alleen node-token)
+         * @description Voor de uptime-checks van het panel ("ook vanaf een andere node"). De daemon zoekt `host` op en weigert
+         *     (`ok: false`, `error: "blocked address"`) als een adres niet publiek is (loopback, privé, link-local, CGNAT,
+         *     multicast, documentatie, IPv4-in-IPv6); de verbinding gaat vast naar het gecontroleerde adres (geen tweede
+         *     DNS-lookup). `http`/`https`: GET `/`, geen redirects, status < 500 = bereikbaar. `minecraft`: server-list-ping.
+         *     Een mislukte check is gewoon een 200 met `ok: false`.
+         */
+        post: operations["uptimeProbe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/update": {
         parameters: {
             query?: never;
@@ -3440,6 +3489,25 @@ export interface components {
             caddy_healthy?: boolean;
             /** @description Git-commit waaruit de daemon gebouwd is (leeg bij een ontwikkelbuild) */
             commit?: string;
+            /** @description CPU-gebruik van de hele node (0-100) sinds de vorige meting; ontbreekt bij de eerste */
+            cpu_used_pct?: number;
+        };
+        UptimeProbeRequest: {
+            /** @enum {string} */
+            kind: "http" | "https" | "tcp" | "minecraft";
+            /** @description hostnaam of IP-adres */
+            host: string;
+            port: number;
+            /** @description standaard 10000 */
+            timeout_ms?: number;
+        };
+        UptimeProbeResult: {
+            ok: boolean;
+            /** Format: int64 */
+            latency_ms: number;
+            error: string | null;
+            /** @description alleen http/https */
+            status_code?: number;
         };
         PanelBackupRequest: {
             s3: components["schemas"]["S3Credentials"];
@@ -4360,6 +4428,53 @@ export interface operations {
                     "application/json": components["schemas"]["SystemInfo"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getMetrics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    uptimeProbe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UptimeProbeRequest"];
+            };
+        };
+        responses: {
+            /** @description Uitkomst */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UptimeProbeResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
         };
     };

@@ -12,6 +12,7 @@ import (
 
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/mcproto"
+	"panel/daemon/internal/metrics"
 	"panel/daemon/internal/spec"
 )
 
@@ -382,6 +383,7 @@ func (s *Server) pumpStats(ctx context.Context, r *run) {
 				return
 			}
 			s.sample = sm
+			metrics.StatsTicks.Add(1)
 			if time.Since(s.lastStatsPub) >= s.m.cfg.StatsInterval-100*time.Millisecond {
 				s.lastStatsPub = time.Now()
 				s.publishLocked(statsMsg(s.statsLocked()))

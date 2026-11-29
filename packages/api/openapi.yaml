@@ -184,6 +184,51 @@ paths:
               schema: { $ref: "#/components/schemas/SystemInfo" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/metrics:
+    get:
+      tags: [system]
+      operationId: getMetrics
+      summary: Prometheus-metrics van de daemon (alleen node-token)
+      description: |
+        Tekstformaat 0.0.4 (`text/plain; version=0.0.4`). Alleen labels met een vaste, kleine waardenverzameling
+        (geen uuid's of hostnamen). O.a. `panel_daemon_servers{state,type}`, `panel_daemon_stats_ticks_total`,
+        `panel_daemon_caddy_sync_total{result}`, `panel_daemon_caddy_sync_last_success_timestamp_seconds`,
+        `panel_daemon_caddy_healthy`, `panel_daemon_egress_enabled`, `panel_daemon_egress_apply_total{result}`,
+        `panel_daemon_websockets{kind}`, `panel_node_cpu_used_percent`, `panel_node_memory_*_bytes`,
+        `panel_node_disk_*_bytes`. Zie docs/monitoring.md.
+      responses:
+        "200":
+          description: OK
+          content:
+            text/plain:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/uptime/probe:
+    post:
+      tags: [system]
+      operationId: uptimeProbe
+      summary: Uptime-check vanaf deze node (alleen node-token)
+      description: |
+        Voor de uptime-checks van het panel ("ook vanaf een andere node"). De daemon zoekt `host` op en weigert
+        (`ok: false`, `error: "blocked address"`) als een adres niet publiek is (loopback, privé, link-local, CGNAT,
+        multicast, documentatie, IPv4-in-IPv6); de verbinding gaat vast naar het gecontroleerde adres (geen tweede
+        DNS-lookup). `http`/`https`: GET `/`, geen redirects, status < 500 = bereikbaar. `minecraft`: server-list-ping.
+        Een mislukte check is gewoon een 200 met `ok: false`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UptimeProbeRequest" }
+      responses:
+        "200":
+          description: Uitkomst
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UptimeProbeResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /api/update:
     post:
       tags: [system]
@@ -4245,6 +4290,24 @@ components:
         server_count: { type: integer }
         caddy_healthy: { type: boolean }
         commit: { type: string, description: "Git-commit waaruit de daemon gebouwd is (leeg bij een ontwikkelbuild)" }
+        cpu_used_pct: { type: number, description: "CPU-gebruik van de hele node (0-100) sinds de vorige meting; ontbreekt bij de eerste" }
+
+    UptimeProbeRequest:
+      type: object
+      required: [kind, host, port]
+      properties:
+        kind: { type: string, enum: [http, https, tcp, minecraft] }
+        host: { type: string, maxLength: 253, description: "hostnaam of IP-adres" }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        timeout_ms: { type: integer, minimum: 1, maximum: 15000, description: "standaard 10000" }
+    UptimeProbeResult:
+      type: object
+      required: [ok, latency_ms, error]
+      properties:
+        ok: { type: boolean }
+        latency_ms: { type: integer, format: int64 }
+        error: { type: [string, "null"] }
+        status_code: { type: integer, description: "alleen http/https" }
 
     PanelBackupRequest:
       type: object

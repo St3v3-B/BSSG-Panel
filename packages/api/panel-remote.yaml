@@ -67,6 +67,40 @@ paths:
         "204": { description: OK }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/remote/node/errors:
+    post:
+      operationId: reportNodeErrors
+      summary: Fouten van de daemon zelf (Caddy, egress-filter, ...) voor het foutenoverzicht
+      description: |
+        Periodiek (standaard elke minuut), gegroepeerd op soort, server en tekst sinds de vorige doorgifte. Het panel
+        schrapt persoonsgegevens en geheimen uit de tekst en groepeert verder. Bekende soorten: `caddy_sync`,
+        `caddy_route`, `caddy_unhealthy`, `egress`. Max 200 per verzoek.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [errors]
+              properties:
+                errors:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [kind, message, count, first_at, last_at]
+                    properties:
+                      kind: { type: string, maxLength: 64 }
+                      message: { type: string, maxLength: 1000 }
+                      server_uuid: { type: string, format: uuid }
+                      count: { type: integer, minimum: 1 }
+                      first_at: { type: string, format: date-time }
+                      last_at: { type: string, format: date-time }
+      responses:
+        "204": { description: OK }
+        "400": { description: Ongeldige body }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /api/remote/acme/dns:
     post:
       operationId: acmeDns

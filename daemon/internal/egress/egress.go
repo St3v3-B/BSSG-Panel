@@ -37,6 +37,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"panel/daemon/internal/metrics"
 )
 
 // Blocked zijn de bestemmingen die (naast de adressen van de host) geweigerd worden.
@@ -368,7 +370,12 @@ func (f *Firewall) Watch(ctx context.Context, interval time.Duration) {
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		if !f.Present(cctx) {
 			f.log.Warn("egress filter jumps missing; re-applying", "chain", f.chain)
-			if err := f.Apply(cctx); err != nil && ctx.Err() == nil {
+			metrics.EgressReapplied.Add(1)
+			err := f.Apply(cctx)
+			if ctx.Err() == nil {
+				metrics.Egress(err)
+			}
+			if err != nil && ctx.Err() == nil {
 				f.log.Warn("egress filter not applied", "chain", f.chain, "err", err)
 			}
 		}
