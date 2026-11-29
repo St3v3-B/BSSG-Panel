@@ -12,7 +12,8 @@ x-labels: &labels
 services:
   caddy:
     build: ./caddy
-    image: panel-caddy:local
+    # Prebuilt on a release (PANEL_IMAGE_PREFIX/PANEL_IMAGE_TAG from install.sh or join.sh), else built here as panel-caddy:local.
+    image: ${PANEL_IMAGE_PREFIX:-panel-}caddy:${PANEL_IMAGE_TAG:-local}
     container_name: ${CADDY_CONTAINER:-panel-caddy}
     # Alleen voor nodes met domeinondersteuning (COMPOSE_PROFILES=caddy). Zonder: geen Caddy op 80/443; de daemon
     # serveert dan zelf https op DAEMON_TLS_PORT (zie join.sh en daemon/internal/tlscert).
