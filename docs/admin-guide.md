@@ -37,6 +37,17 @@ server. Requirements, all options (`--non-interactive`, `--dry-run`, `--daemon-b
 Optional: an own mail server (Postfix, Dovecot, Rspamd, ClamAV) on the panel machine, off by default. Requirements,
 DNS, ports and troubleshooting: [mail.md](mail.md) (Dutch).
 
+**Mail quarantine and message trace** (Admin, Mail): incoming mail that Rspamd would reject (spam score) or in which
+ClamAV finds a virus is held instead of rejected. Under **Quarantine** you see everything that was held (filter on
+status, reason, domain, search), read a safe text-only preview (no HTML, images or external content), and release
+(optionally allowing the sender for the receiving domains) or delete a message. Retention (default 14 days, also for the
+trace) and the maximum size of the quarantine are set on the same page; cleaning up runs every hour. **Message trace**
+searches by sender, recipient, message ID or queue ID, period and status and shows the route of a message (received,
+spam check, queued, delivered/deferred/bounced, with relay and DSN). The traffic chart (delivered, spam, quarantined,
+rejected, bounced over 24 hours, 7 days or 30 days) is on the mail overview, the trace page and per domain (tab
+**Traffic**). Every release, delete and allowlist change is in the activity log (`admin.mail.quarantine.*`,
+`admin.mail.allowlist.*`). Details: [mail.md](mail.md#quarantaine-en-message-trace).
+
 ## The admin area
 
 The admin area lives under `/admin`. It is only reachable for accounts that are in the admin list **and**

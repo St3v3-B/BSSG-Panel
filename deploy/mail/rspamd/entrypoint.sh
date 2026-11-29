@@ -17,4 +17,6 @@ export RSPAMD_DNS_SERVER="$ip"
 echo "rspamd: DNS resolver $host ($ip)" >&2
 # Created here as well, for a mail-dkim volume that already existed before the image had the file.
 [ -e /var/lib/rspamd/dkim/selectors.map ] || : > /var/lib/rspamd/dkim/selectors.map
+# Allowed senders of the quarantine (the daemon writes it; PUT /api/mail/quarantine/allowlist).
+[ -e /var/lib/rspamd/dkim/quarantine-allow.map ] || : > /var/lib/rspamd/dkim/quarantine-allow.map
 exec "$@"
