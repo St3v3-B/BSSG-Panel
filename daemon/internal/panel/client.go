@@ -41,6 +41,8 @@ type Client struct {
 	MaxRetry time.Duration
 	// MinBackoff/MaxBackoff voor herhalingen (tests zetten ze laag).
 	MinBackoff, MaxBackoff time.Duration
+	// NodeRole gaat mee in de hello ("full" of "dns"); leeg = niet meesturen.
+	NodeRole string
 
 	mu      sync.Mutex
 	status  map[string]*statusSlot
@@ -154,7 +156,11 @@ func (c *Client) Hello(version, diskQuotaMode string, hasMariaDB bool) {
 
 // HelloNow meldt de daemon synchroon (zonder retry); de fout is die van het panel of het netwerk.
 func (c *Client) HelloNow(ctx context.Context, version, diskQuotaMode string, hasMariaDB bool) error {
-	return c.do(ctx, http.MethodPost, "/api/remote/node/hello", map[string]any{"version": version, "disk_quota_mode": diskQuotaMode, "has_mariadb": hasMariaDB}, nil)
+	body := map[string]any{"version": version, "disk_quota_mode": diskQuotaMode, "has_mariadb": hasMariaDB}
+	if c.NodeRole != "" {
+		body["node_role"] = c.NodeRole
+	}
+	return c.do(ctx, http.MethodPost, "/api/remote/node/hello", body, nil)
 }
 
 // ImageSettings haalt de globale instellingen voor image-updates op.

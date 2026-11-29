@@ -71,7 +71,14 @@ type Config struct {
 	Mail MailConfig
 	// DNS: secundaire nameserver op deze node (internal/dnsnode).
 	DNS DNSConfig
+	// Role (NODE_ROLE): "full" (standaard: servers, sites, Caddy, MariaDB) of "dns" (alleen de secundaire nameserver:
+	// geen servercontainers, geen routes, geen SFTP, geen relay/NPM; wel DNS, systeem, statistieken, uptime-probes en
+	// updates). install.sh/join.sh --dns-only zet hem.
+	Role string
 }
+
+// DNSOnly: NODE_ROLE=dns.
+func (c Config) DNSOnly() bool { return c.Role == "dns" }
 
 // DNSConfig: waar de daemon de secundaire nameserver (Knot, compose-profiel dns) beheert. Wat hij doet (aan/uit,
 // primaire, TSIG) komt van het panel; hier staan alleen de paden op deze machine.
@@ -179,6 +186,10 @@ func Load(getenv func(string) string) (Config, error) {
 	c.RelayWebUpstream = get("RELAY_WEB_UPSTREAM", "unix://"+filepath.Join(sockDir, "caddy-relay.sock"))
 	c.HTTPMode = strings.ToLower(get("HTTP_MODE", "direct"))
 	var errs []error
+	c.Role = strings.ToLower(get("NODE_ROLE", "full"))
+	if c.Role != "full" && c.Role != "dns" {
+		errs = append(errs, fmt.Errorf("NODE_ROLE: %q is not full or dns", c.Role))
+	}
 	if c.HTTPMode != "direct" && c.HTTPMode != "relay" && c.HTTPMode != "npm" {
 		errs = append(errs, fmt.Errorf("HTTP_MODE: %q is not direct, relay or npm", c.HTTPMode))
 	}

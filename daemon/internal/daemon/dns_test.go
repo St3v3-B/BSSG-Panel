@@ -102,3 +102,37 @@ func TestDNSSecondaryEndToEnd(t *testing.T) {
 	p.SetDNS(bad)
 	h.expect("POST", "/api/dns/refresh", nil, 500)
 }
+
+// NODE_ROLE=dns: lichte modus. Systeem, statistieken, DNS en updates werken; servers, routes, databases en mail
+// geven 409 node_dns_only (zonder token gewoon 401); geen SFTP; de hello meldt de rol.
+func TestDNSOnlyNode(t *testing.T) {
+	p := testpanel.New(nodeToken, "node1.test")
+	t.Cleanup(p.Close)
+	h := newHarnessWith(t, engine.NewFake(), nil, p, "", nil, "", func(c *config.Config, d *Deps) {
+		c.Role = "dns"
+		c.SFTPPort = 2022
+	})
+	h.expect("GET", "/api/system", nil, 200)
+	h.expect("GET", "/api/dns", nil, 200)
+	for _, path := range []string{"/api/servers", "/api/routes", "/api/db/status", "/api/mail/status", "/api/npm", "/api/relay"} {
+		r := h.expect("GET", path, nil, 409)
+		if !strings.Contains(string(r.Body), "node_dns_only") {
+			t.Fatalf("%s: %s", path, r.Body)
+		}
+	}
+	h.expect("POST", "/api/servers", testSpec(u1), 409)
+	if r := h.doTok("GET", "/api/servers", nil, "wrong"); r.Code != 401 {
+		t.Fatalf("without token: %d", r.Code)
+	}
+	if h.d.SFTPAddr() != "" {
+		t.Fatal("SFTP runs on a DNS-only node")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(p.Calls("/api/remote/node/hello")) == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	hello := p.Calls("/api/remote/node/hello")
+	if len(hello) == 0 || hello[0].Body["node_role"] != "dns" {
+		t.Fatalf("hello: %v", hello)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -57,6 +58,28 @@ func (s *dnsSvc) report() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_ = s.s.Report(ctx)
+}
+
+// startDNSOnly is Start op een node met NODE_ROLE=dns: geen servercontainers, routes, SFTP, egress-filter, relay,
+// NPM of MariaDB. Wel de API (systeem, statistieken, uptime-probes, updates, DNS), de hello met de rol, de foutmeldingen
+// en de secundaire nameserver.
+func (d *Daemon) startDNSOnly() error {
+	if err := os.MkdirAll(filepath.Join(d.cfg.DataDir, "state"), 0o711); err != nil {
+		return err
+	}
+	if err := d.listen(d.api.Handler(), false); err != nil {
+		return err
+	}
+	d.log.Info("daemon luistert (alleen DNS)", "tcp", d.tcpAddr, "socket", d.cfg.DaemonSocket, "version", d.deps.Version)
+	d.wg.Add(1)
+	go d.helloLoop()
+	d.wg.Add(1)
+	go d.errorLoop()
+	if d.dns != nil {
+		d.wg.Add(1)
+		go d.dnsLoop()
+	}
+	return nil
 }
 
 func (d *Daemon) dnsLoop() {
