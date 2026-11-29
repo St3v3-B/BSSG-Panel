@@ -301,9 +301,10 @@ See [docs/multi-node.md](docs/multi-node.md). To uninstall: `sudo deploy/uninsta
 > Updates are **real versions only**. The panel offers an update when [`VERSION.md`](VERSION.md) on `main` goes up, and then installs
 > exactly that tagged release commit. Pushes in between are never offered.
 
-Click **Admin, System settings, Updates** (optionally only when CI is green), or run the install one-liner again on the machine.
-Either way `deploy/upgrade.sh` fetches the release, pulls its prebuilt images from GHCR and its daemon binary (checked against
-`SHA256SUMS`), runs a health check and **rolls back automatically** if something fails. Remote nodes get **Update daemon** in
+Click **Admin, Settings, Updates** (optionally only when CI is green), or run the install one-liner again on the machine.
+Either way `deploy/upgrade.sh` fetches the release, pulls its prebuilt images from GHCR and its daemon binary, **verifies the
+cosign signatures and digests** of everything it uses (releases are signed keylessly by the release workflow, with an SBOM per
+image and a Trivy scan before publishing), runs a health check and **rolls back automatically** if something fails. Remote nodes get **Update daemon** in
 **Admin, Nodes**. What changed: [CHANGELOG.md](CHANGELOG.md).
 
 ### Disaster recovery in three steps
@@ -325,6 +326,7 @@ Full walkthrough: [docs/disaster-recovery.md](docs/disaster-recovery.md).
 <details>
 <summary><b>🎮 Minecraft and other games</b></summary>
 
+- **New server wizard**: pick Paper, Fabric, Folia, a Velocity network or a Modrinth/CurseForge modpack, a version and resources within your quota, and land in the console while it installs.
 - **Templates** for Paper, Folia, Fabric, Velocity and any Java JAR (Java 8 to 25), with checksum-verified downloads and a version picker.
 - **Steam games and Terraria**: Valheim, Satisfactory, Palworld, Rust, Counter-Strike 2 and Terraria, with UDP ports and updates.
 - **Live console** over a websocket straight to the node: 500-line backlog, command history, auto-reconnect.
@@ -367,6 +369,8 @@ Requirements (port 25, PTR record) and setup: [docs/mail.md](docs/mail.md) (Dutc
 - **Encrypted** with age while uploading (on by default), with a recovery key you keep offline; `age -d` works without the panel. S3 object lock per location.
 - **Automatic restore tests** in a throwaway container without network, with a notification when one fails.
 - **SHA-256 and MD5** per backup, checked on restore and download.
+- **Monitoring**: Prometheus metrics for panel and daemon with a ready-made Grafana dashboard, a Monitoring page and an **error overview** in Admin, and **uptime checks from outside** (HTTP, TCP, Minecraft ping) with an uptime bar on status pages.
+- **First-run tour** for Panel and Admin, remembered per user.
 - **Usage per user and server** with trends, **quotas** (RAM, disk, CPU, servers, databases, templates, nodes), usage alarms.
 - **Automatic image updates** with a maintenance window, **Discord** webhooks and bot, **status pages**, an activity log.
 - **File manager** with Monaco editor, drag and drop upload, zip support, and built-in **SFTP**.
@@ -433,6 +437,7 @@ flowchart LR
 | [Admin guide](docs/admin-guide.md) | Workspaces, setup wizard, nodes, templates, settings, updates, network isolation, emergency login, uninstall |
 | [Backups](docs/backups.md) | Locations (S3, SFTP, FTP, SMB), encryption, restore tests, checksums, schedules |
 | [Disaster recovery](docs/disaster-recovery.md) | Panel backups, the recovery key, restoring on a new machine |
+| [Monitoring](docs/monitoring.md) | Prometheus metrics, Grafana dashboard, error overview, uptime checks |
 | [Multi-node](docs/multi-node.md) | Join machines, transfer servers |
 | [Minecraft](docs/minecraft.md) | Sleep mode, Velocity, Bedrock, plugins and modpacks, BlueMap |
 | [Steam games and Terraria](docs/steam-games.md) | Ports (UDP), firewall, updates |
@@ -509,7 +514,7 @@ and BSSG Panel to run Minecraft, a few websites and mail for a community with on
 
 ## Roadmap
 
-Next up: monitoring and metrics, a guided tour and Minecraft setup wizard, SSH login with public keys, IPv6, Git submodules for deploys,
+Next up: SSH login with public keys, IPv6, mTLS between panel and nodes, more DNS providers, Git submodules for deploys,
 and more one-click apps and game templates. Out of scope: public sign-up and running your own nameservers.
 What already shipped is in the [changelog](CHANGELOG.md).
 
