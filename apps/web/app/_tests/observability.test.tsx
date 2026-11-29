@@ -138,7 +138,7 @@ describe("Statuspagina", () => {
           title: "Status",
           description: null,
           kind: "server",
-          branding: { panelName: "Panel", logoUrl: null, accentColor: null },
+          branding: { panelName: "Panel", logoUrl: null, accentColor: "#5865f2" },
           overall: "operational",
           updatedAt: new Date(),
           servers: [{ name: "SMP", type: "game", state: "online", players: null, uptime24h: 100, uptime7d: 100, hours: Array(24).fill(100), days: Array(7).fill(100), address: null, checks: [{ kind: "minecraft", label: null, state: "up", uptime30d: 99.5, latencyMs: 40, days: Array(30).fill(100) }] }],
