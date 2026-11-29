@@ -71,7 +71,7 @@ export async function ensureLocalDatabaseHost(nodeId: number): Promise<void> {
 }
 
 /** Views waar de leesrol `mail_reader` (Postfix/Dovecot) SELECT op krijgt; verder niets. */
-export const MAIL_READER_VIEWS = ["v_domains", "v_mailboxes", "v_aliases", "v_senders", "v_display_names"] as const;
+export const MAIL_READER_VIEWS = ["v_domains", "v_mailboxes", "v_aliases", "v_senders", "v_display_names", "v_import_logins"] as const;
 
 /**
  * Leesrol voor de mailstack (alleen als MAIL_DB_PASSWORD gezet is): aanmaken of wachtwoord bijwerken, USAGE op

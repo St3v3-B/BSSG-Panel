@@ -11,6 +11,7 @@ import type { Implementation } from "../trpc-builder";
 import { dmarcRecordValue } from "../dmarc-util";
 import { createDmarcMock } from "./dmarc";
 import { createMailQuarantineMock } from "./mail-quarantine";
+import { createMailFeaturesMock, featureRecords } from "./mail-features";
 
 type QuarantineKeys = "quarantine" | "allowlist" | "trace" | "stats";
 
@@ -68,6 +69,7 @@ function sampleReport(fixed: boolean): s.MailCheckReport {
 }
 
 interface MockDomain {
+  mtaStsMode?: s.MailMtaStsMode;
   id: number;
   domain: string;
   description: string | null;
@@ -86,7 +88,8 @@ interface MockDomain {
   okRecords: Set<string>;
 }
 
-interface MockMailbox extends Omit<s.MailMailbox, "usedBytes"> {
+interface MockMailbox extends Omit<s.MailMailbox, "usedBytes" | "shared" | "memberCount"> {
+  shared?: boolean;
   usedBytes: number | null;
 }
 
@@ -169,6 +172,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     mailboxCount: mailboxes.filter((m) => m.domainId === x.id).length,
     aliasCount: aliases.filter((a) => a.domainId === x.id).length,
     quotaAllocatedMb: mailboxes.filter((m) => m.domainId === x.id).reduce((n, m) => n + m.quotaMb, 0),
+    mtaStsMode: x.mtaStsMode ?? "testing",
   });
   const detail = (x: MockDomain): s.MailDomainDetail => ({ ...toDomain(x), dkim: x.dkim ? { ...x.dkim } : null });
 
@@ -199,6 +203,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
         const actual = good ? [type === "SRV" ? `${priority} ${value}` : value] : [];
         return { id, type, name, value, priority, required: false, where: "dns", section: "autoconfig", status: x.dnsCheckedAt === null ? "unchecked" : good ? "ok" : "missing", actual };
       }),
+      ...featureRecords(x.domain, MAIL_HOSTNAME, x.mtaStsMode ?? "testing", x.dnsCheckedAt !== null && x.dnsStatus === "ok", x.dnsCheckedAt === null),
     ];
     const verification: s.MailVerification | null =
       x.verifiedAt || !x.verifyToken
@@ -214,7 +219,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     const used = mailboxes.filter((m) => m.domainId === dom.id && m.id !== exceptId).reduce((n, m) => n + m.quotaMb, 0);
     if (used + extraMb > dom.maxQuotaMb) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "MAIL_DOMAIN_QUOTA" });
   };
-  const addressTaken = (address: string) => mailboxes.some((m) => m.address === address) || aliases.some((a) => a.address === address);
+  const addressTaken = (address: string) => mailboxes.some((m) => m.address === address) || aliases.some((a) => a.address === address) || features.listTaken(address);
   const fail = (code: TRPCError["code"], message: string): never => {
     throw new TRPCError({ code, message });
   };
@@ -226,7 +231,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     return {
       domains: own.length,
       mailboxes: boxes.length,
-      aliases: aliases.filter((a) => own.includes(a.domainId) && !/^(postmaster|abuse)@/.test(a.address)).length,
+      aliases: aliases.filter((a) => own.includes(a.domainId) && !/^(postmaster|abuse)@/.test(a.address)).length + features.listCount(own),
       storageAllocatedMb: boxes.reduce((n, m) => n + m.quotaMb, 0),
       storageUsedBytes: boxes.reduce((n, m) => n + (m.usedBytes ?? 0), 0),
     };
@@ -246,6 +251,9 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     if (g.storageMb && g.storageMb > 0 && u.storageAllocatedMb + g.storageMb > (l?.maxStorageMb ?? 0)) fail("PRECONDITION_FAILED", "MAIL_QUOTA_STORAGE");
   };
   const ownerOf = (domainId: number) => domains.find((x) => x.id === domainId)?.ownerUserId ?? null;
+
+  // MTA-STS, lijsten, gedeelde mailboxen, import, backups, TLS-RPT en DAV: ./mail-features.ts.
+  const features = createMailFeaturesMock({ id: d.id, domains: () => domains, mailboxes: () => mailboxes, addressTaken, userName: d.userName, aliasCount: (uid) => ownerUsage(uid).aliases });
 
   // ---------- gedeeld (admin: owner = null, klant: owner = eigen id) ----------
   const shared = (owner: (ctx: { session: { userId: number } | null }) => number | null) => {
@@ -294,7 +302,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
         list: ({ input, ctx }) => {
           domain(input.domainId, owner(ctx));
           const q = input.search?.toLowerCase();
-          return mailboxes.filter((m) => m.domainId === input.domainId && (!q || m.address.includes(q) || m.name.toLowerCase().includes(q))).map((m) => ({ ...m }));
+          return mailboxes.filter((m) => m.domainId === input.domainId && (!q || m.address.includes(q) || m.name.toLowerCase().includes(q))).map(features.mailboxOut);
         },
         create: ({ input, ctx }) => {
           const dom = domain(input.domainId, owner(ctx));
@@ -310,7 +318,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
             const a = `${lp}@${dom.domain}`;
             if (lp !== input.localPart && !addressTaken(a)) aliases.push({ id: d.id(), domainId: dom.id, address: a, catchAll: false, goto: [address], active: true, createdAt: new Date() });
           }
-          return { ...m };
+          return features.mailboxOut(m);
         },
         update: ({ input, ctx }) => {
           const m = box(input.id, owner(ctx));
@@ -321,7 +329,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
           if (input.name !== undefined) m.name = input.name;
           if (input.quotaMb !== undefined) m.quotaMb = input.quotaMb;
           if (input.active !== undefined) m.active = input.active;
-          return { ...m };
+          return features.mailboxOut(m);
         },
         setPassword: ({ input, ctx }) => {
           box(input.id, owner(ctx));
@@ -332,6 +340,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
           mailboxes.splice(mailboxes.indexOf(m), 1);
           return ok;
         },
+        ...features.sharedMailboxes(owner, box, (id, o) => domain(id, o), unverified, room),
       } satisfies Implementation["mail"]["mailboxes"],
       aliases: {
         list: ({ input, ctx }) => {
@@ -373,7 +382,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     return uid;
   });
 
-  const myMail: Omit<Implementation["myMail"], QuarantineKeys | "dmarc"> = {
+  const myMail: Omit<Implementation["myMail"], QuarantineKeys | "dmarc" | "tlsrpt"> = {
     quota: ({ ctx }) => {
       const o = overview(ctx.session!.userId);
       return o.enabled ? o : null;
@@ -400,12 +409,22 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
         if (x.verifyTries >= 2) x.verifiedAt = new Date();
         return { ...records(x), cloudflare: null };
       },
+      setMtaSts: ({ input, ctx }) => {
+        const x = domain(input.id, ctx.session!.userId);
+        x.mtaStsMode = input.mode;
+        return { ...records(x), cloudflare: null };
+      },
     },
     mailboxes: customer.mailboxes,
     aliases: customer.aliases,
+    ...features.customer((ctx) => {
+      const uid = ctx.session?.userId ?? 0;
+      if (!overview(uid).enabled) fail("FORBIDDEN", "MAIL_NOT_ENABLED");
+      return uid;
+    }, room),
   };
 
-  const mail: Omit<Implementation["mail"], QuarantineKeys | "dmarc"> = {
+  const mail: Omit<Implementation["mail"], QuarantineKeys | "dmarc" | "tlsrpt"> = {
     status: () => {
       const containers: s.MailContainer[] = enabled
         ? [
@@ -506,9 +525,15 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
         x.dnsStatus = dnsStatusOf(x);
         return records(x);
       },
+      setMtaSts: ({ input }) => {
+        const x = domain(input.id);
+        x.mtaStsMode = input.mode;
+        return records(x);
+      },
     },
     mailboxes: admin.mailboxes,
     aliases: admin.aliases,
+    ...features.admin(room),
     quotas: {
       get: ({ input }) => overview(input.userId),
       set: ({ input }) => {
@@ -537,5 +562,5 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
   const dmarc = createDmarcMock({ id: d.id, domains: () => domains });
   // Quarantaine, toegestane afzenders, trace en statistieken: ./mail-quarantine.ts.
   const qm = createMailQuarantineMock({ domains: () => domains });
-  return { mail: { ...mail, ...qm.mail, dmarc: dmarc.mail }, myMail: { ...myMail, ...qm.myMail, dmarc: dmarc.myMail } };
+  return { mail: { ...mail, ...qm.mail, dmarc: dmarc.mail, tlsrpt: features.tlsrpt.mail }, myMail: { ...myMail, ...qm.myMail, dmarc: dmarc.myMail, tlsrpt: features.tlsrpt.myMail } };
 }

@@ -1926,4 +1926,5 @@ export * from "./hostops-schemas";
 export * from "./mail-schemas";
 export * from "./dmarc-schemas";
 export * from "./mail-quarantine-schemas";
+export * from "./mail-features-schemas";
 export * from "./setup-schemas";

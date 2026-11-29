@@ -302,6 +302,13 @@
       "when": 1795950691647,
       "tag": "0042_ancient_shocker",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1795954726727,
+      "tag": "0043_sparkling_shinobi_shaw",
+      "breakpoints": true
     }
   ]
 }

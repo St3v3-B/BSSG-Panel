@@ -339,3 +339,39 @@ export const WebmailLiveEvent = z.discriminatedUnion("event", [
 export type WebmailLiveEvent = z.infer<typeof WebmailLiveEvent>;
 
 export { MailPassword as WebmailPassword };
+
+// ---------- agenda en contacten (DAV, alleen lezen in de webmail) ----------
+
+/** Verbindingsgegevens voor agenda- en contactprogramma's; `enabled: false` = de DAV-dienst staat uit. */
+export const WebmailDavInfo = z.object({
+  enabled: z.boolean(),
+  /** `https://<MAIL_HOSTNAME>/dav/` (ook voor autodiscovery via /.well-known/caldav en /.well-known/carddav). */
+  serverUrl: z.string().nullable(),
+  /** Persoonlijke map: `https://<MAIL_HOSTNAME>/dav/<adres>/`. */
+  principalUrl: z.string().nullable(),
+  username: z.string(),
+});
+export type WebmailDavInfo = z.infer<typeof WebmailDavInfo>;
+
+export const WebmailDavEvent = z.object({
+  /** UID uit de iCalendar (met de agenda erbij uniek). */
+  uid: z.string(),
+  calendar: z.string(),
+  summary: z.string(),
+  location: z.string().nullable(),
+  start: z.date(),
+  end: z.date().nullable(),
+  allDay: z.boolean(),
+});
+export type WebmailDavEvent = z.infer<typeof WebmailDavEvent>;
+
+export const WebmailDavContact = z.object({
+  uid: z.string(),
+  addressBook: z.string(),
+  name: z.string(),
+  emails: z.array(z.string()),
+  phones: z.array(z.string()),
+  organization: z.string().nullable(),
+});
+export type WebmailDavContact = z.infer<typeof WebmailDavContact>;
+

@@ -567,6 +567,30 @@ export function createWebmailMock(): WebmailImplementation {
       },
     },
     liveToken: () => ({ token: "mock.webmail.token", socketUrl: "wss://node1.test/api/webmail/ws", expiresAt: new Date(Date.now() + 600_000) }),
+    dav: {
+      info: () => ({ enabled: true, serverUrl: "https://mail.panel.test/dav/", principalUrl: `https://mail.panel.test/dav/${MOCK_WEBMAIL_ADDRESS}/`, username: MOCK_WEBMAIL_ADDRESS }),
+      events: ({ input }) => {
+        const day = 86400_000;
+        const base = new Date();
+        base.setHours(0, 0, 0, 0);
+        const all = [
+          { uid: "ev-1", calendar: "Werk", summary: "Teamoverleg", location: "Kantoor", start: new Date(base.getTime() + day + 9.5 * 3600_000), end: new Date(base.getTime() + day + 10.5 * 3600_000), allDay: false },
+          { uid: "ev-2", calendar: "Werk", summary: "Klantgesprek bakkerij", location: null, start: new Date(base.getTime() + 3 * day + 14 * 3600_000), end: new Date(base.getTime() + 3 * day + 15 * 3600_000), allDay: false },
+          { uid: "ev-3", calendar: "Privé", summary: "Verjaardag Anna", location: null, start: new Date(base.getTime() + 9 * day), end: null, allDay: true },
+          { uid: "ev-4", calendar: "Privé", summary: "Tandarts", location: "Centrum", start: new Date(base.getTime() + 40 * day + 8 * 3600_000), end: null, allDay: false },
+        ];
+        return all.filter((e) => e.start.getTime() < Date.now() + input.days * day);
+      },
+      contacts: ({ input }) => {
+        const all = [
+          { uid: "c-1", addressBook: "Contacten", name: "Anna Jansen", emails: ["anna@studio-noord.example"], phones: ["+31 20 123 4567"], organization: "Studio Noord" },
+          { uid: "c-2", addressBook: "Contacten", name: "Bram Visser", emails: ["bram.visser@example.org"], phones: [], organization: null },
+          { uid: "c-3", addressBook: "Contacten", name: "Carla Bakker", emails: ["carla@bakkerij-bakker.example"], phones: ["+31 6 1234 5678"], organization: "Bakkerij Bakker" },
+        ];
+        const q = input.search?.toLowerCase();
+        return q ? all.filter((c) => c.name.toLowerCase().includes(q) || c.emails.some((e) => e.includes(q))) : all;
+      },
+    },
   };
   Object.defineProperty(impl, "__state", { value: st, enumerable: false });
   return impl;
