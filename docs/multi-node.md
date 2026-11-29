@@ -19,9 +19,21 @@ The panel talks to every daemon over HTTPS with a per-node token.
 
 ## Adding a node
 
-1. Create an A record for the new node, for example `node2.example.com`, pointing to the new machine.
-2. In **Admin, Nodes** create a node with that FQDN. The panel shows a **one-time token** and a ready-made install command.
-3. Run the command on the new machine as root (Docker and git required). It looks like this:
+1. In **Admin, Nodes, Add node** fill in a domain for the node, for example `node2.example.com`, and its ports. The panel shows a
+   one-line command with a **join code** (single use, valid for one hour; the node token is not part of it):
+
+   ```bash
+   curl -fsSL https://panel.example.com/join | sudo bash -s -- <join-code>
+   ```
+
+2. Run it as root on the new machine. The script checks the machine, offers to install Docker, waits until the node domain points to
+   the machine (with a connected Cloudflare zone the panel creates the A record itself), downloads the daemon from the panel and checks
+   its SHA-256, and starts the daemon, MariaDB and Caddy. The panel shows the progress live. Details and options are in the
+   [admin guide](admin-guide.md#nodes-adding-machines-join).
+3. Add or check the allocations for the node under **Admin, Nodes** and open the game ports in its firewall.
+
+The older way still works. **New token** on the node page shows a new node token once, together with an install command from a git
+checkout:
 
 ```bash
 git clone --depth 1 https://github.com/St3v3-B/BSSG-Panel.git /opt/panel-node
@@ -31,16 +43,14 @@ ACME_EMAIL='you@example.com' DAEMON_PORT='8080' SFTP_PORT='2022' \
 ```
 
 `--node-only` installs the daemon, its systemd unit, Caddy and its own MariaDB (`deploy/docker-compose.node.yml`). The node needs
-`PANEL_URL`, `NODE_DOMAIN`, `NODE_TOKEN` and `ACME_EMAIL`.
-
-4. Add allocations for the node under **Admin, Nodes**. Lost the token? Regenerate it from the same screen.
+`PANEL_URL`, `NODE_DOMAIN`, `NODE_TOKEN` and `ACME_EMAIL`; without Go on the machine it builds the daemon in a `golang` container.
 
 The panel monitors every node in the background and shows `unknown` for servers on a node it cannot reach. Admins can be notified when
 a node goes offline or comes back.
 
 ## Transfers
 
-Open a server in **Admin, Servers** and choose **Transfer** to move it to another node. The panel:
+Open a server in **Admin, Servers** and choose **Move to node**. The panel:
 
 1. stops the server,
 2. copies its data to the other node (including its databases),
@@ -53,4 +63,6 @@ is updated automatically and needs a restart to use the new address.
 ## Domains per node
 
 Each node has its own domain (`NODE_DOMAIN`) for the console websocket, file transfers and certificates. Websites and game-server
-domains are served by the Caddy on the node where the server runs.
+domains are served by the Caddy on the node where the server runs. A node without usable ports 80/443 can send its HTTP(S) through
+another node or run behind Nginx Proxy Manager; to empty a node for maintenance, use **Maintenance mode** and **Evacuate**. Both are
+described in the [admin guide](admin-guide.md#nodes-adding-machines-join).
