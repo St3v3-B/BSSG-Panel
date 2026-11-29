@@ -107,6 +107,11 @@ const EnvSchema = z
     }),
     DNS_PRIMARY_IPV4: optional.pipe(z.ipv4().optional()),
     DNS_PRIMARY_IPV6: optional.pipe(z.ipv6().optional()),
+    /**
+     * DNS_PRIMARY_HOSTNAME/_IPV4/_IPV6 zijn een startwaarde (alleen als er nog geen primaire rij is). Met 1 zetten ze de
+     * primaire bij elke start (expliciete override; alleen-lezen in Beheer › Instellingen › DNS-server).
+     */
+    DNS_PRIMARY_OVERRIDE: optional.transform((v) => v === "1" || v === "true"),
     DNS_HOSTMASTER: optional,
     PDNS_API_KEY: optional,
     PDNS_DB_PASSWORD: optional,

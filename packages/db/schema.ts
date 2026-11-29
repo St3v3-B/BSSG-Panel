@@ -321,6 +321,8 @@ export const dnsNameservers = pgTable("dns_nameservers", {
   nodeId: integer("node_id").references(() => nodes.id, { onDelete: "cascade" }).unique(),
   /** Uit = niet in de NS-set, geen transfers; de rij (en de sleutel) blijft. */
   enabled: boolean("enabled").notNull().default(true),
+  /** Volgorde in de NS-set (ns1, ns2, …): oplopend, gelijke waarden op rol en hostnaam. Beheer › Instellingen › DNS-server. */
+  position: integer("position").notNull().default(0),
   /** TSIG voor AXFR/IXFR van deze secundaire (hmac-sha256): naam en geheim (base64, versleuteld). Null bij de primaire. */
   tsigKeyName: text("tsig_key_name"),
   tsigAlgorithm: text("tsig_algorithm").notNull().default("hmac-sha256"),

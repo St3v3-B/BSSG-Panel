@@ -203,7 +203,7 @@ export const OBSERVABILITY = [
 export const OWN_DNS = [
   "dns.status", "dns.zones.list", "dns.zones.create", "dns.zones.get", "dns.zones.verify", "dns.zones.delete", "dns.zones.update", "dns.zones.sync",
   "dns.zones.check", "dns.zones.lastCheck", "dns.zones.export", "dns.zones.import", "dns.zones.activity", "dns.records.set", "dns.records.delete",
-  "admin.dnsServer.status", "admin.dnsServer.setEnabled", "admin.dnsServer.syncAll",
+  "admin.dnsServer.status", "admin.dnsServer.setEnabled", "admin.dnsServer.syncAll", "admin.dnsServer.nameservers", "admin.dnsServer.saveNameservers",
 ];
 
 describe("dekking fase 1 + 2 + 3", () => {

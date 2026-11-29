@@ -1,6 +1,5 @@
 "use client";
 /** Beheer › Instellingen › DNS-server: eigen DNS (PowerDNS, compose-profiel dns) aan/uit, status en nameservers. */
-import { Server } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { Badge } from "@/app/_components/ui/badge";
 import { Button } from "@/app/_components/ui/button";
@@ -10,6 +9,7 @@ import { Spinner } from "@/app/_components/ui/spinner";
 import { Switch } from "@/app/_components/mail/primitives";
 import { errorText } from "@/app/_lib/errors";
 import { useT } from "@/app/_lib/i18n";
+import { DnsNameservers } from "./dns-nameservers";
 
 export function DnsServerSettings() {
   const t = useT().ownDns.admin;
@@ -84,26 +84,7 @@ export function DnsServerSettings() {
           )}
         </CardContent>
       </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">{t.nameservers}</CardTitle>
-          <CardDescription>{t.secondaryHint}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ul className="divide-y divide-border rounded-xl border border-border" data-testid="dns-server-nameservers">
-            {s.nameservers.map((n) => (
-              <li key={n.hostname} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-sm">
-                <Server className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                <code className="min-w-0 flex-1 break-all font-mono">{n.hostname}</code>
-                <span className="text-xs text-muted-foreground">{[n.ipv4, n.ipv6].filter(Boolean).join(" · ")}</span>
-                <Badge variant={n.role === "primary" ? "default" : "secondary"}>{t.role[n.role]}</Badge>
-                <Badge variant={!n.enabled ? "secondary" : n.health === "ok" ? "success" : n.health === "unknown" ? "secondary" : "warning"}>{n.enabled ? t.health[n.health] : t.off}</Badge>
-              </li>
-            ))}
-            {s.nameservers.length === 0 && <li className="px-3 py-2.5 text-sm text-muted-foreground">—</li>}
-          </ul>
-        </CardContent>
-      </Card>
+      <DnsNameservers />
     </>
   );
 }
