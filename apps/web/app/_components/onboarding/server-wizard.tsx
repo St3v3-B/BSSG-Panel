@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { hostNodes } from "@/app/_lib/nodes";
 import { DomainVerifyHint } from "@/app/_components/domains/domain-verification";
 import { Alert, AlertDescription } from "@/app/_components/ui/alert";
 import { Badge } from "@/app/_components/ui/badge";
@@ -104,7 +105,7 @@ export function ServerWizard({ me, choiceKey }: { me: Me; choiceKey: string }) {
     return { id: q.id, slug: q.slug, name: q.name, type: q.type, description: q.description ?? null, variables: (q.variables ?? []).filter((v) => v.userEditable), ports: q.ports ?? [], recommended: q.recommended ?? null };
   }, [admin, cur, detail.data, d.quota]);
 
-  const adminNodes = trpc.admin.nodes.list.useQuery(undefined, { enabled: admin });
+  const adminNodes = trpc.admin.nodes.list.useQuery(undefined, { enabled: admin, select: hostNodes });
   const settings = trpc.admin.settings.get.useQuery(undefined, { enabled: admin });
   const nodes = useMemo(
     () =>

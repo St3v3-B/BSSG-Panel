@@ -54,12 +54,12 @@ function npmStatusOf(n: s.Node): s.NodeNpmStatus {
 }
 
 /** Secundaire nameservers in de mock (per node-id). */
-const dnsMock = new Map<number, { enabled: boolean; hostname: string; ipv4: string | null; ipv6: string | null; gen: number; rotatedAt: Date }>();
+const nodeDnsMock = new Map<number, { enabled: boolean; hostname: string; ipv4: string | null; ipv6: string | null; gen: number; rotatedAt: Date }>();
 function dnsStatusOf(n: s.Node): s.NodeDnsStatus {
-  const r = dnsMock.get(n.id);
+  const r = nodeDnsMock.get(n.id);
   const now = new Date();
   const primary = { id: 1, hostname: "ns1.panel.test", role: "primary" as const, nodeId: 1, nodeName: "node1", ipv4: "192.0.2.1", ipv6: null, enabled: true, health: "ok" as const, reportedAt: null, zones: 3, behind: 0 };
-  const secs = [...dnsMock.entries()].map(([id, x]) => ({ id: 10 + id, hostname: x.hostname, role: "secondary" as const, nodeId: id, nodeName: `node${id}`, ipv4: x.ipv4, ipv6: x.ipv6, enabled: x.enabled, health: (x.enabled ? "ok" : "disabled") as s.DnsHealth, reportedAt: x.enabled ? now : null, zones: 3, behind: 0 }));
+  const secs = [...nodeDnsMock.entries()].map(([id, x]) => ({ id: 10 + id, hostname: x.hostname, role: "secondary" as const, nodeId: id, nodeName: `node${id}`, ipv4: x.ipv4, ipv6: x.ipv6, enabled: x.enabled, health: (x.enabled ? "ok" : "disabled") as s.DnsHealth, reportedAt: x.enabled ? now : null, zones: 3, behind: 0 }));
   const list = [primary, ...secs];
   const on = list.filter((x) => x.enabled);
   const warnings: s.NodeDnsStatus["warnings"] = [];
@@ -69,7 +69,7 @@ function dnsStatusOf(n: s.Node): s.NodeDnsStatus {
     ? ["example.test.", "shop.test.", "panel.test."].map((name, i) => ({ name, serial: 2026112900 + i, primarySerial: 2026112900 + i, inSync: true, lastTransferAt: new Date(now.getTime() - 3_600_000), lastRefreshAt: new Date(now.getTime() - 60_000), lagSince: null, error: null }))
     : [];
   return {
-    available: !n.isLocal, enabled: r?.enabled ?? false, hostname: r?.hostname ?? null, suggestedHostname: r?.hostname ?? `ns${dnsMock.size + 2}.panel.test`,
+    available: !n.isLocal, enabled: r?.enabled ?? false, hostname: r?.hostname ?? null, suggestedHostname: r?.hostname ?? `ns${nodeDnsMock.size + 2}.panel.test`,
     ipv4: r?.ipv4 ?? null, ipv6: r?.ipv6 ?? null, nodeIpv4: "198.51.100.20",
     tsig: r ? { name: `panel-ns-node${n.id}-g${r.gen}.`, algorithm: "hmac-sha256", rotatedAt: r.rotatedAt } : null,
     health: r ? (r.enabled ? "ok" : "disabled") : "disabled",
@@ -1106,14 +1106,14 @@ export function createMock(): Implementation {
         dnsStatus: ({ input }) => dnsStatusOf(db.nodes.find((x) => x.id === input.id) ?? notFound("node")),
         setDns: ({ input }) => {
           const n = db.nodes.find((x) => x.id === input.id) ?? notFound("node");
-          const cur = dnsMock.get(n.id);
-          dnsMock.set(n.id, { enabled: input.enabled, hostname: input.hostname, ipv4: input.ipv4, ipv6: input.ipv6, gen: cur?.gen ?? 1, rotatedAt: cur?.rotatedAt ?? new Date() });
+          const cur = nodeDnsMock.get(n.id);
+          nodeDnsMock.set(n.id, { enabled: input.enabled, hostname: input.hostname, ipv4: input.ipv4, ipv6: input.ipv6, gen: cur?.gen ?? 1, rotatedAt: cur?.rotatedAt ?? new Date() });
           return dnsStatusOf(n);
         },
         rotateDnsTsig: ({ input }) => {
           const n = db.nodes.find((x) => x.id === input.id) ?? notFound("node");
-          const cur = dnsMock.get(n.id);
-          if (cur) dnsMock.set(n.id, { ...cur, gen: cur.gen + 1, rotatedAt: new Date() });
+          const cur = nodeDnsMock.get(n.id);
+          if (cur) nodeDnsMock.set(n.id, { ...cur, gen: cur.gen + 1, rotatedAt: new Date() });
           return dnsStatusOf(n);
         },
         checkDnsPort: () => ({ udp: true, tcp: true, error: null, checkedAt: new Date() }),
