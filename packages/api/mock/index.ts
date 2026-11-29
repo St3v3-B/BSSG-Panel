@@ -998,13 +998,13 @@ export function createMock(): Implementation {
           return { ...n, health: nodeHealth(n) };
         },
         create: ({ input }) => {
-          const n: s.Node = { id: id(), ...input, diskQuotaMode: null, isLocal: false, publicIp: null, joinState: null, httpRelayNodeId: null, httpMode: "direct" };
+          const n: s.Node = { id: id(), ...input, role: input.role ?? "full", diskQuotaMode: null, isLocal: false, publicIp: null, joinState: null, httpRelayNodeId: null, httpMode: "direct" };
           db.nodes.push(n);
           return { node: n, token: "mock-node-token", installCommand: `curl -fsSL https://panel.test/install-node.sh | bash -s -- --panel https://panel.test --token mock-node-token` };
         },
         update: ({ input }) => {
           const n = db.nodes.find((x) => x.id === input.id) ?? notFound("node");
-          Object.assign(n, input);
+          Object.assign(n, { ...input, role: input.role ?? n.role });
           return n;
         },
         delete: ({ input }) => ((db.nodes = db.nodes.filter((x) => x.id !== input.id)), ok),
@@ -1013,7 +1013,7 @@ export function createMock(): Implementation {
           const n: s.Node = {
             id: id(), name: input.name, fqdn: input.fqdn ?? `${input.name}.panel.test`, daemonPort: input.daemonPort, sftpPort: input.sftpPort, maxRamMb: input.maxRamMb, maxDiskMb: input.maxDiskMb,
             s3TargetId: input.s3TargetId, diskQuotaMode: null, isLocal: false, supportsDomains: input.supportsDomains, publicPort: input.publicPort ?? (input.supportsDomains ? 443 : 8443), publicIp: null, joinState: "waiting",
-            httpRelayNodeId: input.httpRelayNodeId, httpMode: input.httpRelayNodeId ? "relay" : "direct",
+            httpRelayNodeId: input.httpRelayNodeId, httpMode: input.httpRelayNodeId ? "relay" : "direct", role: input.role,
           };
           db.nodes.push(n);
           return { node: n, joinCommand: "curl -fsSL https://panel.test/join | sudo bash -s -- mock-join-code", expiresAt: new Date(Date.now() + 3_600_000) };

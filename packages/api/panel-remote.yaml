@@ -63,6 +63,13 @@ paths:
                   description: |
                     De node heeft een bereikbare lokale MariaDB (panel-mariadb). Het panel registreert dan een
                     daemon-beheerde `database_hosts`-rij voor de node. De daemon meldt zich opnieuw (hello) als dit verandert.
+                node_role:
+                  type: string
+                  enum: [full, dns]
+                  description: |
+                    NODE_ROLE van de daemon. `dns` (install.sh/join.sh --dns-only): alleen de secundaire nameserver. Het panel
+                    zet `nodes.role` op `dns` als de node geen servers heeft, en terug op `full` als een DNS-only node opnieuw
+                    zonder --dns-only geïnstalleerd is. Ontbreekt (oudere daemon) = niets veranderen.
       responses:
         "204": { description: OK }
         "401": { $ref: "#/components/responses/Unauthorized" }

@@ -669,6 +669,13 @@ export interface operations {
                      *     daemon-beheerde `database_hosts`-rij voor de node. De daemon meldt zich opnieuw (hello) als dit verandert.
                      */
                     has_mariadb?: boolean;
+                    /**
+                     * @description NODE_ROLE van de daemon. `dns` (install.sh/join.sh --dns-only): alleen de secundaire nameserver. Het panel
+                     *     zet `nodes.role` op `dns` als de node geen servers heeft, en terug op `full` als een DNS-only node opnieuw
+                     *     zonder --dns-only geïnstalleerd is. Ontbreekt (oudere daemon) = niets veranderen.
+                     * @enum {string}
+                     */
+                    node_role?: "full" | "dns";
                 };
             };
         };

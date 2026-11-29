@@ -1074,8 +1074,14 @@ export const Node = z.object({
   maintenance: NodeMaintenance.nullable().optional(),
   /** HTTP(S)-ingang: direct (Caddy op 80/443), relay (via httpRelayNodeId) of npm (achter Nginx Proxy Manager). */
   httpMode: z.lazy(() => HttpMode),
+  /** full = gewone node; dns = alleen DNS (nooit een host voor servers, sites, databases of relay). */
+  role: z.lazy(() => NodeRole),
 });
 export type Node = z.infer<typeof Node>;
+
+/** full: servers en sites; dns: alleen een secundaire nameserver (install.sh/join.sh --dns-only). */
+export const NodeRole = z.enum(["full", "dns"]);
+export type NodeRole = z.infer<typeof NodeRole>;
 
 export const HttpMode = z.enum(["direct", "relay", "npm"]);
 export type HttpMode = z.infer<typeof HttpMode>;
@@ -1306,6 +1312,11 @@ export const NodeJoinInput = z.object({
   allocationPorts: z.string().max(100).default("25565-25600"),
   /** HTTP(S) via deze node (die zelf 80/443 heeft): de nieuwe node heeft geen 80/443 nodig. Vereist supportsDomains. */
   httpRelayNodeId: Id.nullable().default(null),
+  /**
+   * dns = een machine die alleen DNS-server is (join.sh --dns-only): geen domeinen (public_port standaard 8443), geen
+   * allocaties, geen relay; hij wordt meteen als secundaire nameserver aangemeld.
+   */
+  role: z.lazy(() => NodeRole).default("full"),
 });
 
 export const NodeJoinStatus = z.object({
@@ -1338,11 +1349,15 @@ export const NodeInput = z.object({
   /** Alleen te zetten van aan naar uit als er geen websites/domeinen op de node staan (NODE_HAS_DOMAINS). */
   supportsDomains: z.boolean().default(true),
   publicPort: z.number().int().min(1).max(65535).default(443),
+  /** Leeg = ongewijzigd (create: full). full → dns alleen zonder servers en allocaties (NODE_HAS_SERVERS). */
+  role: z.lazy(() => NodeRole).optional(),
 });
 
 export const NodeHealth = z.object({
   nodeId: Id,
   online: z.boolean(),
+  /** dns: telt mee voor online/offline, niet voor de capaciteit (RAM, schijf, servers). */
+  role: z.lazy(() => NodeRole).optional(),
   version: z.string().nullable(),
   diskQuotaMode: DiskQuotaMode.nullable(),
   cpuCount: z.number().int().nullable(),

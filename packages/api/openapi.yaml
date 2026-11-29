@@ -164,6 +164,11 @@ tags:
       (korte melding van de server) / `mail_command_failed` (rspamc/doveadm), 504 `timeout`.
   - name: dns
     description: |
+      **DNS-only node** (`NODE_ROLE=dns`, install.sh/join.sh `--dns-only`): de daemon draait in een lichte modus zonder
+      servercontainers, routes, SFTP, egress-filter, relay, NPM of MariaDB. Alleen `/api/system`, `/api/metrics`, `/api/stats`,
+      `/api/uptime/probe`, `/api/update` en `/api/dns*` werken; elk ander endpoint geeft met een geldig node-token 409
+      `node_dns_only` (zonder token gewoon 401).
+
       Secundaire nameserver op deze node (Knot DNS, compose-profiel `dns`, container `DNS_CONTAINER`, standaard
       `panel-knot`). Het panel bepaalt alles (`GET /api/remote/dns`, panel-remote.yaml): aan/uit, adressen van de
       primaire, de catalog zone en de TSIG-sleutel. De daemon schrijft daarmee `$DATA_DIR/dns/knot.conf` (0640, groep
