@@ -8,6 +8,7 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -27,6 +28,11 @@ func TestDockerCaddyDNSChallenge(t *testing.T) {
 	if err := c.SetRoute(ctx, Route{Host: "*.wild.test", DNSChallenge: &DNSChallenge{Provider: "cloudflare", APIToken: tok},
 		Upstream: Upstream{Container: e.siteCtr, Network: e.siteNet, Port: 80}}); err != nil {
 		t.Fatalf("Caddy weigert de DNS-policy: %v", err)
+	}
+	// Het token staat nergens op schijf in de Caddy-container (geen autosave; /data alleen certificaten).
+	e.noAutosave(t)
+	if out, err := exec.Command("docker", "exec", e.caddy, "grep", "-rl", tok, "/config", "/data").CombinedOutput(); err == nil {
+		t.Fatalf("token op schijf in Caddy: %s", out)
 	}
 	var st RouteStatus
 	deadline := time.Now().Add(60 * time.Second)
@@ -50,5 +56,15 @@ func TestDockerCaddyDNSChallenge(t *testing.T) {
 	}
 	if err := c.RemoveRoute(ctx, "*.wild.test"); err != nil {
 		t.Fatal(err)
+	}
+	// Een oude autosave (van vóór persist_config off) haalt de image bij de start weg; de vaste routes
+	// komen uit de Caddyfile.
+	dockerCmd(t, "exec", e.caddy, "sh", "-c", `mkdir -p /config/caddy && echo '{"oud":"`+tok+`"}' > /config/caddy/autosave.json`)
+	dockerCmd(t, "restart", "-t", "2", e.caddy)
+	e.waitAdmin(t)
+	e.noAutosave(t)
+	// (LE-staging geeft .test geen certificaat: de vaste routes via de admin-API controleren.)
+	if fixed, _, err := c.getRoutes(ctx); err != nil || !strings.Contains(fmt.Sprint(fixed), "panel.test") || !strings.Contains(fmt.Sprint(fixed), "node1.test") {
+		t.Fatalf("vaste routes na de herstart: %v %v", fixed, err)
 	}
 }

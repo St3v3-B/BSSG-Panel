@@ -75,7 +75,11 @@ func setupCaddyWith(t *testing.T, image, example string) *caddyEnv {
 	}
 	b := make([]byte, 4)
 	_, _ = rand.Read(b)
-	e := &caddyEnv{t: t, inst: fmt.Sprintf("web-hosting-%d-%s", os.Getpid(), hex.EncodeToString(b))}
+	prefix := os.Getenv("PANEL_TEST_INSTANCE_PREFIX") // eigen run-label per agent
+	if prefix == "" {
+		prefix = "web-hosting"
+	}
+	e := &caddyEnv{t: t, inst: fmt.Sprintf("%s-%d-%s", prefix, os.Getpid(), hex.EncodeToString(b))}
 	labels := []string{"--label", "panel.test=true", "--label", "panel.instance=" + e.inst}
 	t.Cleanup(e.cleanup)
 
@@ -247,6 +251,24 @@ func (e *caddyEnv) get(t *testing.T, url string, ok func(int, string, string) bo
 	return 0, "", ""
 }
 
+// noAutosave: persist_config off uit de Caddyfile staat in de actieve config (ook na wijzigingen via de
+// admin-API), en Caddy heeft geen autosave.json geschreven (die zou DNS-tokens bevatten).
+func (e *caddyEnv) noAutosave(t *testing.T) {
+	t.Helper()
+	resp, err := e.adminHC.Get(e.adminURL + "/config/admin/config/persist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if strings.TrimSpace(string(b)) != "false" {
+		t.Fatalf("admin.config.persist = %q, verwacht false", b)
+	}
+	if out, err := exec.Command("docker", "exec", e.caddy, "sh", "-c", `ls "${XDG_CONFIG_HOME:-/config}/caddy/autosave.json"`).CombinedOutput(); err == nil {
+		t.Fatalf("autosave.json bestaat: %s", out)
+	}
+}
+
 func (e *caddyEnv) caddyNetworks(t *testing.T) string {
 	return dockerCmd(t, "inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}", e.caddy)
 }
@@ -372,6 +394,10 @@ func TestDockerCaddy(t *testing.T) {
 		if _, err := c.Status(ctx, "nope.test"); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("verwacht ErrNotFound, kreeg %v", err)
 		}
+	})
+
+	t.Run("geen autosave van de config", func(t *testing.T) {
+		e.noAutosave(t)
 	})
 
 	t.Run("sync haalt weg, vaste routes blijven", func(t *testing.T) {

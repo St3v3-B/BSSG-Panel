@@ -549,6 +549,17 @@ func TestRoutes(t *testing.T) {
 	if c, b, _ := h.raw("GET", "/api/routes/%2A.tok.test", nil); c != 200 || strings.Contains(string(b), "GEHEIM-TOKEN") {
 		t.Fatal("token in /api/routes/{host}", c)
 	}
+	// Op schijf alleen versleuteld; de Router krijgt het echte token.
+	if b, err := os.ReadFile(filepath.Join(dir, "state", "routes.json")); err != nil || strings.Contains(string(b), "GEHEIM-TOKEN") || !strings.Contains(string(b), "enc:v1:") {
+		t.Fatalf("token leesbaar in routes.json: %v\n%s", err, b)
+	}
+	found := false
+	for _, r := range router.Routes() {
+		found = found || (r.Host == "*.tok.test" && r.DNSChallenge != nil && r.DNSChallenge.APIToken == "GEHEIM-TOKEN")
+	}
+	if !found {
+		t.Fatalf("token niet in de Router: %+v", router.Routes())
+	}
 	h.expect("DELETE", "/api/routes/%2A.tok.test", nil, 204)
 
 	// herstart: Sync met de opgeslagen routes (ook als Caddy ze kwijt is)

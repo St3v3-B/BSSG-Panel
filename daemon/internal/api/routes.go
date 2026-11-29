@@ -2,10 +2,17 @@ package api
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -44,6 +51,7 @@ type RouteWithStatus struct {
 // Routes is de routeset van de daemon (bron van waarheid) met opslag in routes.json.
 type Routes struct {
 	path   string
+	box    *TokenBox
 	router proxy.Router
 	mgr    *server.Manager
 	log    *slog.Logger
@@ -98,22 +106,63 @@ func (r *Routes) Refresh(ctx context.Context, uuid string) {
 	}
 }
 
-// NewRoutes laadt routes.json (als die bestaat).
+// TokenKeyFile is het sleutelbestand (naast routes.json) waarmee DNS-API-tokens op schijf versleuteld worden.
+const TokenKeyFile = "token.key"
+
+// NewRoutes laadt routes.json (als die bestaat). DNS-API-tokens staan daarin versleuteld (zie TokenBox,
+// sleutel in token.key in dezelfde map); een oud bestand met een leesbaar token wordt meteen herschreven.
 func NewRoutes(path string, router proxy.Router, mgr *server.Manager, log *slog.Logger) (*Routes, error) {
-	r := &Routes{path: path, router: router, mgr: mgr, log: log, routes: map[string]Route{}}
+	box, err := LoadTokenBox(filepath.Join(filepath.Dir(path), TokenKeyFile))
+	if err != nil {
+		return nil, err
+	}
+	r := &Routes{path: path, box: box, router: router, mgr: mgr, log: log, routes: map[string]Route{}}
 	var list []Route
 	if err := store.ReadJSON(path, &list); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
+	migrate := false
 	for _, rt := range list {
+		if d := rt.DNSChallenge; d != nil && d.APIToken != "" {
+			if IsSealed(d.APIToken) {
+				tok, err := box.Open(rt.Host, d.APIToken)
+				if err != nil {
+					// Geen token in de log; het panel zet de route opnieuw bij de volgende wijziging van het domein.
+					log.Warn("DNS token of route cannot be decrypted (token.key changed?); route kept without DNS challenge", "host", rt.Host)
+					rt.DNSChallenge = nil
+				} else {
+					rt.DNSChallenge = &DNSChallenge{Provider: d.Provider, APIToken: tok}
+				}
+			} else {
+				migrate = true // oud formaat: leesbaar token
+			}
+		}
 		r.routes[rt.Host] = rt
+	}
+	if migrate {
+		if err := r.saveLocked(); err != nil {
+			log.Warn("routes.json: encrypting the DNS tokens failed", "err", err)
+		} else {
+			log.Info("routes.json: DNS tokens encrypted (migrated from plaintext)")
+		}
 	}
 	return r, nil
 }
 
+// TokenBox geeft de sleutel voor DNS-tokens in de daemon-staat (ook voor relay.json).
+func (r *Routes) TokenBox() *TokenBox { return r.box }
+
+// saveLocked schrijft routes.json; DNS-tokens alleen versleuteld.
 func (r *Routes) saveLocked() error {
 	list := make([]Route, 0, len(r.routes))
 	for _, rt := range r.routes {
+		if d := rt.DNSChallenge; d != nil && d.APIToken != "" {
+			sealed, err := r.box.Seal(rt.Host, d.APIToken)
+			if err != nil {
+				return err
+			}
+			rt.DNSChallenge = &DNSChallenge{Provider: d.Provider, APIToken: sealed}
+		}
 		list = append(list, rt)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Host < list[j].Host })
@@ -379,4 +428,114 @@ func (a *API) removeRoute(w http.ResponseWriter, r *http.Request) {
 		a.log.Warn("route uit Caddy halen mislukt", "host", host, "err", err)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---------- DNS-tokens op schijf ----------
+
+// TokenBox versleutelt DNS-API-tokens voor opslag in de daemon-staat (routes.json, relay.json) met
+// AES-256-GCM. De sleutel (32 willekeurige bytes) staat in een eigen bestand met mode 0600 in de
+// state-map en wordt aangemaakt als hij ontbreekt. Bewust geen afleiding van NODE_TOKEN: dat token kan
+// geroteerd worden, en dan zouden de opgeslagen tokens onleesbaar worden.
+//
+// Formaat in het JSON-veld api_token: "enc:v1:" + base64url(nonce || ciphertext). De hostnaam is de
+// associated data, zodat een versleuteld token niet naar een andere route gekopieerd kan worden.
+type TokenBox struct{ aead cipher.AEAD }
+
+const sealedPrefix = "enc:v1:"
+
+// IsSealed: s is een versleuteld token (en geen leesbaar token uit een oud bestand).
+func IsSealed(s string) bool { return strings.HasPrefix(s, sealedPrefix) }
+
+// LoadTokenBox leest de sleutel uit path, of maakt hem aan (0600) als het bestand niet bestaat.
+func LoadTokenBox(path string) (*TokenBox, error) {
+	key, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		key, err = createTokenKey(path)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("token key %s: %w", path, err)
+	}
+	if len(key) != 32 {
+		return nil, fmt.Errorf("token key %s: expected 32 bytes, found %d", path, len(key))
+	}
+	if fi, err := os.Stat(path); err == nil && fi.Mode().Perm()&0o077 != 0 {
+		_ = os.Chmod(path, 0o600)
+	}
+	return newTokenBox(key)
+}
+
+func newTokenBox(key []byte) (*TokenBox, error) {
+	blk, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(blk)
+	if err != nil {
+		return nil, err
+	}
+	return &TokenBox{aead: aead}, nil
+}
+
+func createTokenKey(path string) ([]byte, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return os.ReadFile(path) // tegelijk aangemaakt
+	}
+	if err != nil {
+		return nil, err
+	}
+	_, err = f.Write(key)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+		return nil, err
+	}
+	return key, nil
+}
+
+func tokenAAD(host string) []byte { return []byte("panel-dns-token-v1|" + strings.ToLower(host)) }
+
+// Seal versleutelt tok voor host. Een al versleuteld token komt ongewijzigd terug.
+func (b *TokenBox) Seal(host, tok string) (string, error) {
+	if tok == "" || IsSealed(tok) {
+		return tok, nil
+	}
+	nonce := make([]byte, b.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	ct := b.aead.Seal(nonce, nonce, []byte(tok), tokenAAD(host))
+	return sealedPrefix + base64.RawURLEncoding.EncodeToString(ct), nil
+}
+
+// errTokenOpen bevat bewust niets van de invoer.
+var errTokenOpen = errors.New("DNS token cannot be decrypted")
+
+// Open ontsleutelt een met Seal versleuteld token van host. Een leesbaar (oud) token komt ongewijzigd terug.
+func (b *TokenBox) Open(host, s string) (string, error) {
+	if !IsSealed(s) {
+		return s, nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(s, sealedPrefix))
+	ns := b.aead.NonceSize()
+	if err != nil || len(raw) < ns+b.aead.Overhead() {
+		return "", errTokenOpen
+	}
+	pt, err := b.aead.Open(nil, raw[:ns], raw[ns:], tokenAAD(host))
+	if err != nil {
+		return "", errTokenOpen
+	}
+	return string(pt), nil
 }
