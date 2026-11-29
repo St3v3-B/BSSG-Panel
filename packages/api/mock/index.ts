@@ -122,6 +122,8 @@ export function createMock(): Implementation {
     countdowns: new Map<string, s.RestartCountdownStatus>(),
     bluemap: new Map<string, number>(),
     curseforgeKey: false,
+    /** Rondleiding per gebruiker en deel. */
+    tours: new Map<number, Map<s.TourId, s.TourProgress>>(),
     subusers: [] as Array<{ serverUuid: string; userId: number; permissions: s.Permission[]; createdAt: Date }>,
     apiKeys: [] as s.ApiKey[],
     terminalDisabled: new Set<string>(),
@@ -166,6 +168,13 @@ export function createMock(): Implementation {
     const ok = ["paper", "folia", "fabric"].includes(x.templateSlug);
     const dom = db.domains.find((d) => d.id === db.bluemap.get(uuid)) ?? null;
     return { supported: ok, reason: ok ? null : "NOT_SUPPORTED", enabled: db.bluemap.has(uuid), version: db.bluemap.has(uuid) ? "5.4" : null, domain: dom, url: dom?.verifiedAt ? `https://${dom.hostname}/` : null, port: BLUEMAP_PORT };
+  };
+  /** Nep-installatie: na een paar seconden klaar (gestopt, of gestart als dat gevraagd was). */
+  const finishInstall = (x: { status: s.ServerStatus }, start = true) => {
+    const t = setTimeout(() => {
+      if (x.status === "installing") x.status = start ? "online" : "offline";
+    }, Number(process.env.MOCK_INSTALL_MS ?? 6000));
+    (t as { unref?: () => void }).unref?.();
   };
   const isMcProxy = (x: (typeof db.servers)[number]) => x.templateName === "Velocity";
   const network = (x: (typeof db.servers)[number]): s.ServerNetwork => {
@@ -244,7 +253,7 @@ export function createMock(): Implementation {
     return {
       quota: q,
       usage: usageOf(uid),
-      templates: db.templates.filter((t) => !q.templateIds || q.templateIds.includes(t.id)).map((t) => ({ id: t.id, name: t.name, type: t.type })),
+      templates: db.templates.filter((t) => !q.templateIds || q.templateIds.includes(t.id)).map((t) => ({ id: t.id, slug: t.slug, name: t.name, type: t.type })),
       nodes: db.nodes.filter((n) => !q.nodeIds || q.nodeIds.includes(n.id)).map((n) => ({ id: n.id, name: n.name, supportsDomains: n.supportsDomains })),
     };
   };
@@ -421,6 +430,21 @@ export function createMock(): Implementation {
       },
       testWebhook: () => ok,
       quota: ({ ctx }) => overview(uid(ctx)),
+      tours: ({ ctx }) => [...(db.tours.get(uid(ctx))?.values() ?? [])],
+      saveTour: ({ input, ctx }) => {
+        if (input.tour === "admin" && uid(ctx) !== 1) throw new TRPCError({ code: "FORBIDDEN", message: "NOT_ADMIN" });
+        const m = db.tours.get(uid(ctx)) ?? new Map<s.TourId, s.TourProgress>();
+        const prev = m.get(input.tour);
+        const p: s.TourProgress = { tour: input.tour, version: Math.max(prev?.version ?? 0, input.version), status: input.status, updatedAt: new Date() };
+        m.set(input.tour, p);
+        db.tours.set(uid(ctx), m);
+        return p;
+      },
+      resetTour: ({ input, ctx }) => {
+        const m = db.tours.get(uid(ctx));
+        if (m) input.tour ? m.delete(input.tour) : m.clear();
+        return ok;
+      },
       ...nm.account,
       push: rt.push,
     },
@@ -435,9 +459,25 @@ export function createMock(): Implementation {
         if (!o) throw new TRPCError({ code: "FORBIDDEN", message: "NO_QUOTA" });
         const tpl = o.templates.find((t) => t.id === input.templateId) ?? (() => { throw new TRPCError({ code: "FORBIDDEN", message: "TEMPLATE_NOT_ALLOWED" }); })();
         if (o.usage.servers + 1 > o.quota.maxServers) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "QUOTA_EXCEEDED: servers" });
+        for (const [k, max, used] of [["ram", o.quota.maxRamMb, o.usage.ramMb + input.limits.ramMb], ["disk", o.quota.maxDiskMb, o.usage.diskMb + input.limits.diskMb], ["cpu", o.quota.maxCpuPct, o.usage.cpuPct + input.limits.cpuPct]] as const)
+          if (used > max) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `QUOTA_EXCEEDED: ${k}` });
         const base = db.servers.find((x) => x.type === tpl.type) ?? db.servers[0]!;
-        const x = { ...clone(base), uuid: crypto.randomUUID(), name: input.name, ownerId: u, owner: user(u), status: "installing" as const, limits: { ...input.limits, swapMb: 0 } };
+        const full = db.templates.find((t) => t.id === tpl.id)!;
+        const uuid = crypto.randomUUID();
+        let allocs: s.Allocation[] = [];
+        if (tpl.type === "game") {
+          allocs = db.allocations.filter((a) => a.nodeId === input.nodeId && !a.serverUuid).slice(0, input.ports);
+          if (allocs.length < input.ports) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "NO_FREE_ALLOCATIONS" });
+          allocs.forEach((a, i) => Object.assign(a, { serverUuid: uuid, primary: i === 0 }));
+        }
+        const x = {
+          ...clone(base), uuid, shortId: uuid.slice(0, 8), name: input.name, ownerId: u, owner: user(u), status: "installing" as const, limits: { ...input.limits, swapMb: 0 },
+          templateName: full.name, templateSlug: full.slug, allocations: allocs, primaryAddress: allocs[0] ? `${allocs[0].ip}:${allocs[0].port}` : null,
+          variables: full.variables.map((v) => ({ ...v, value: input.variables[v.key] ?? v.default })),
+          sleep: { supported: ["paper", "folia", "fabric"].includes(full.slug), enabled: false, idleMinutes: 10 },
+        };
         db.servers.push(x);
+        finishInstall(x);
         return detail(x, u);
       },
       updateOwnLimits: ({ input }) => ((srv(input.uuid).limits = { ...input.limits, swapMb: 0 }), ok),
@@ -499,7 +539,7 @@ export function createMock(): Implementation {
         for (const v of x.variables) if (v.key in input.variables) v.value = input.variables[v.key]!;
         return ok;
       },
-      reinstall: ({ input }) => ((srv(input.uuid).status = "installing"), ok),
+      reinstall: ({ input }) => ((srv(input.uuid).status = "installing"), finishInstall(srv(input.uuid), false), ok),
       notifications: ({ input }) => db.notif.get(input.uuid) ?? { webhook: { set: false, hint: null }, autoRestart: false, autoRestartMax: 3 },
       updateNotifications: ({ input }) => {
         const prev = db.notif.get(input.uuid) ?? { webhook: { set: false, hint: null }, autoRestart: false, autoRestartMax: 3 };
@@ -604,6 +644,32 @@ export function createMock(): Implementation {
         input.source.type === "curseforge"
           ? { name: "Forge-free Pack", minecraftVersion: "1.21.5", loaderVersion: "0.16.14", filesInstalled: 40, filesSkipped: 2, overridesApplied: 9, reinstalled: true, serverPack: false, notDownloadable: [{ name: "Some Locked Mod", filename: "locked-1.0.jar", path: "mods/locked-1.0.jar", url: "https://www.curseforge.com/minecraft/mc-mods/locked/files/1" }] }
           : { name: "Mock pack", minecraftVersion: "1.21.5", loaderVersion: "0.16.14", filesInstalled: 12, filesSkipped: 3, overridesApplied: 5, reinstalled: true, serverPack: false, notDownloadable: [] },
+      templateVersions: ({ input, ctx }) => {
+        const t = db.templates.find((x) => x.id === input.templateId) ?? notFound("template");
+        if (uid(ctx) !== 1) {
+          const o = overview(uid(ctx));
+          if (!o) throw new TRPCError({ code: "FORBIDDEN", message: "NO_QUOTA" });
+          if (!o.templates.some((x) => x.id === t.id)) throw new TRPCError({ code: "FORBIDDEN", message: "TEMPLATE_NOT_ALLOWED" });
+        }
+        const mc = [{ id: "1.21.5", stable: true }, { id: "1.21.4", stable: true }, { id: "1.21.3", stable: true }, { id: "1.21.4-rc1", stable: false }];
+        if (t.slug === "fabric") return { variables: { version: "MINECRAFT_VERSION", build: null, loader: "LOADER_VERSION" }, versions: mc.filter((v) => v.stable), builds: [], loaderVersions: [{ id: "0.16.14", stable: true }, { id: "0.16.13", stable: true }] };
+        if (t.slug === "velocity") return { variables: { version: "VELOCITY_VERSION", build: "BUILD", loader: null }, versions: [{ id: "3.4.0-SNAPSHOT", stable: true }, { id: "3.3.0-SNAPSHOT", stable: true }], builds: input.minecraftVersion && input.minecraftVersion !== "latest" ? ["500", "499"] : [], loaderVersions: [] };
+        if (t.slug === "paper" || t.slug === "folia") return { variables: { version: "MINECRAFT_VERSION", build: "BUILD", loader: null }, versions: mc, builds: input.minecraftVersion && input.minecraftVersion !== "latest" ? ["120", "119"] : [], loaderVersions: [] };
+        return { variables: { version: null, build: null, loader: null }, versions: [], builds: [], loaderVersions: [] };
+      },
+      searchModpacks: ({ input, ctx }) => {
+        if (uid(ctx) !== 1 && !overview(uid(ctx))) throw new TRPCError({ code: "FORBIDDEN", message: "NO_QUOTA" });
+        if (input.source === "curseforge" && !db.curseforgeKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "CURSEFORGE_DISABLED" });
+        const all: s.ContentHit[] =
+          input.source === "curseforge"
+            ? [{ source: "curseforge", projectId: "123456", name: "Forge-free Pack", description: "A Fabric modpack on CurseForge", author: "someone", downloads: 5000, iconUrl: null, url: "https://www.curseforge.com/minecraft/modpacks/forge-free-pack" }]
+            : [
+                { source: "modrinth", projectId: "cool-pack", name: "Cool Pack", description: "A Fabric modpack", author: "someone", downloads: 1000, iconUrl: null, url: "https://modrinth.com/modpack/cool-pack" },
+                { source: "modrinth", projectId: "fabulously-optimized", name: "Fabulously Optimized", description: "Performance pack", author: "robotkoer", downloads: 9_000_000, iconUrl: null, url: "https://modrinth.com/modpack/fabulously-optimized" },
+              ];
+        const hits = all.filter((h) => h.name.toLowerCase().includes(input.query.trim().toLowerCase()));
+        return { hits, total: hits.length };
+      },
       versionOptions: () => ({
         variables: { version: "MINECRAFT_VERSION", build: "BUILD", loader: null },
         versions: [{ id: "1.21.5", stable: true }, { id: "1.21.4", stable: true }, { id: "1.21.3", stable: true }, { id: "1.21.4-rc1", stable: false }],
@@ -995,6 +1061,7 @@ export function createMock(): Implementation {
             installedAt: null, createdAt: new Date(),
           };
           db.servers.push(x);
+          finishInstall(x, input.startOnInstall);
           return detail(x, uid(ctx));
         },
         updateLimits: ({ input }) => ((srv(input.uuid).limits = input.limits), ok),
@@ -1018,7 +1085,7 @@ export function createMock(): Implementation {
         changeTemplate: ({ input }) => {
           const t = db.templates.find((y) => y.id === input.templateId) ?? notFound("template");
           srv(input.uuid).templateName = t.name;
-          if (input.reinstall) srv(input.uuid).status = "installing";
+          if (input.reinstall) (srv(input.uuid).status = "installing"), finishInstall(srv(input.uuid), false);
           return ok;
         },
       },

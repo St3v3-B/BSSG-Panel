@@ -356,6 +356,23 @@ export const serverVariables = pgTable("server_variables", {
   value: text("value").notNull(),
 }, (t) => [primaryKey({ columns: [t.serverId, t.key] })]);
 
+/**
+ * Rondleiding bij het eerste gebruik, per gebruiker en per deel (`user` = Panel, `admin` = Beheer). `version` = de
+ * hoogste stapversie die de gebruiker gezien heeft (doorlopen of overgeslagen); stappen met een hogere versie
+ * verschijnen later alsnog. Geen rij = nooit gezien.
+ */
+export const userTours = pgTable("user_tours", {
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  tour: text("tour", { enum: ["user", "admin"] }).notNull(),
+  version: integer("version").notNull(),
+  status: text("status", { enum: ["completed", "skipped"] }).notNull(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.userId, t.tour] }),
+  check("user_tours_tour", sql`${t.tour} in ('user', 'admin')`),
+  check("user_tours_status", sql`${t.status} in ('completed', 'skipped')`),
+]);
+
 export const subusers = pgTable("subusers", {
   serverId: integer("server_id").notNull().references(() => servers.id, { onDelete: "cascade" }),
   userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),

@@ -157,6 +157,18 @@ export const contract = {
       rename: mutation("user", byId.extend({ name: s.PasskeyName }), s.Passkey),
       delete: mutation("user", byId, s.Ok),
     },
+    /**
+     * Rondleiding bij het eerste gebruik: wat deze gebruiker per deel (Panel/Beheer) gezien heeft. Ontbreekt een deel,
+     * dan heeft hij het nooit gezien. Per gebruiker in de database, dus op elk apparaat hetzelfde.
+     */
+    tours: query("user", none, z.array(s.TourProgress)),
+    /**
+     * Doorlopen of overgeslagen tot en met `version` (nooit lager dan wat er al staat). Deel `admin` alleen voor
+     * admins (FORBIDDEN `NOT_ADMIN`). Geen API-sleutels (FORBIDDEN `NOT_WITH_API_KEY`).
+     */
+    saveTour: mutation("user", z.object({ tour: s.TourId, version: z.number().int().min(1).max(1000), status: s.TourStatus }), s.TourProgress),
+    /** "Rondleiding opnieuw": wist de stand van één deel, of zonder `tour` van beide. Geen API-sleutels. */
+    resetTour: mutation("user", z.object({ tour: s.TourId.optional() }), s.Ok),
     /** Eigen quotum met verbruik en keuzelijsten; null = geen quotum (kan zelf geen servers maken). */
     quota: query("user", none, s.QuotaOverview.nullable()),
     /** Eigen Discord-webhook voor meldingen (nooit de volledige URL terug). */
@@ -448,6 +460,18 @@ export const contract = {
     importModpack: mutation("user", server.extend({ source: s.ModpackSource, reinstall: z.boolean().default(true) }), s.ModpackResult),
     /** Versiekiezer; `minecraftVersion` bepaalt de builds (Paper/Folia/Velocity). Eigenaar of admin. */
     versionOptions: query("user", server.extend({ minecraftVersion: z.string().max(40).optional() }), s.VersionOptions),
+    /**
+     * Wizard "Nieuwe Minecraft-server": dezelfde versiekiezer vóór de server bestaat, voor een template. Admins: elke
+     * template; anderen alleen templates uit hun quotum (FORBIDDEN `NO_QUOTA` / `TEMPLATE_NOT_ALLOWED`). Andere
+     * templates dan Paper/Folia/Velocity/Fabric geven een lege kiezer.
+     */
+    templateVersions: query("user", z.object({ templateId: s.Id, minecraftVersion: z.string().max(40).optional() }), s.VersionOptions),
+    /**
+     * Wizard: modpacks zoeken (Fabric) vóór de server bestaat, voor wie servers mag aanmaken (admin of quotum, anders
+     * FORBIDDEN `NO_QUOTA`). CurseForge zonder API-sleutel: PRECONDITION_FAILED `CURSEFORGE_DISABLED`. Importeren gaat
+     * daarna met `importModpack` op de nieuwe server.
+     */
+    searchModpacks: query("user", z.object({ source: s.ModpackSearchSource, query: z.string().max(100).default(""), offset: z.number().int().min(0).max(10000).default(0) }), s.ContentSearchResult),
   },
 
   /**

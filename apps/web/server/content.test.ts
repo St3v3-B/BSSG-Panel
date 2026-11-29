@@ -295,3 +295,30 @@ describe("versiekiezer", () => {
     await expect(alice.api.content.versionOptions({ uuid: paper })).rejects.toMatchObject({ code: "BAD_GATEWAY" });
   });
 });
+
+describe("wizard: versies en modpacks vóór de server bestaat", () => {
+  it("templateVersions: admin elke template, gebruiker alleen met quotum en toegestane template", async () => {
+    const paperId = await h.templateId("paper");
+    const fabricId = await h.templateId("fabric");
+    const a = await admin.api.content.templateVersions({ templateId: paperId, minecraftVersion: "1.21.5" });
+    expect(a).toMatchObject({ variables: { version: "MINECRAFT_VERSION", build: "BUILD", loader: null }, builds: ["112", "100", "99"] });
+    const f = await admin.api.content.templateVersions({ templateId: fabricId });
+    expect(f.variables.loader).toBe("LOADER_VERSION");
+    expect(f.versions.map((v) => v.id)).toEqual(["1.21.5", "1.21.4"]);
+    await expect(bob.api.content.templateVersions({ templateId: paperId })).rejects.toMatchObject({ code: "FORBIDDEN", message: "NO_QUOTA" });
+    await admin.api.admin.users.setQuota({ id: bob.id, maxRamMb: 4096, maxDiskMb: 4096, maxCpuPct: 200, maxServers: 2, maxDatabases: 0, templateIds: [fabricId], nodeIds: null, maxPortsPerServer: 1 });
+    await expect(bob.api.content.templateVersions({ templateId: paperId })).rejects.toMatchObject({ code: "FORBIDDEN", message: "TEMPLATE_NOT_ALLOWED" });
+    expect((await bob.api.content.templateVersions({ templateId: fabricId })).loaderVersions[0]).toEqual({ id: "0.16.14", stable: true });
+    await expect(admin.api.content.templateVersions({ templateId: 999999 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("searchModpacks: Fabric-modpacks op Modrinth; CurseForge zonder sleutel uit; zonder quotum geweigerd", async () => {
+    const r = await bob.api.content.searchModpacks({ source: "modrinth", query: "pack" });
+    expect(r.hits[0]).toMatchObject({ source: "modrinth", projectId: "LP" });
+    const url = decodeURIComponent(searchUrls.at(-1)!);
+    expect(url).toContain("project_type:modpack");
+    expect(url).toContain("categories:fabric");
+    await expect(admin.api.content.searchModpacks({ source: "curseforge", query: "x" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "CURSEFORGE_DISABLED" });
+    await expect(sub.api.content.searchModpacks({ source: "modrinth", query: "x" })).rejects.toMatchObject({ code: "FORBIDDEN", message: "NO_QUOTA" });
+  });
+});

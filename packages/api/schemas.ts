@@ -1688,8 +1688,8 @@ export type QuotaUsage = z.infer<typeof QuotaUsage>;
 export const QuotaOverview = z.object({
   quota: QuotaInput,
   usage: QuotaUsage,
-  /** Templates en nodes waaruit de gebruiker mag kiezen (al gefilterd op het quotum). */
-  templates: z.array(z.object({ id: Id, name: z.string(), type: ServerType })),
+  /** Templates en nodes waaruit de gebruiker mag kiezen (al gefilterd op het quotum). `slug` herkent de wizard (paper, fabric, …). */
+  templates: z.array(z.object({ id: Id, slug: z.string(), name: z.string(), type: ServerType })),
   nodes: z.array(z.object({ id: Id, name: z.string(), supportsDomains: z.boolean() })),
 });
 export type QuotaOverview = z.infer<typeof QuotaOverview>;
@@ -2253,3 +2253,20 @@ export const CurseforgeSettings = z.object({ keySet: z.boolean() });
 export type CurseforgeSettings = z.infer<typeof CurseforgeSettings>;
 /** `apiKey: null` wist de sleutel (CurseForge uit). De sleutel wordt bij het opslaan bij CurseForge gecontroleerd. */
 export const CurseforgeSettingsInput = z.object({ apiKey: z.string().trim().min(20).max(200).regex(/^[A-Za-z0-9$./+=_-]+$/).nullable() });
+
+// ---------- rondleiding bij het eerste gebruik ----------
+
+/** De twee delen van de rondleiding: Panel (iedereen) en Beheer (admins). */
+export const TourId = z.enum(["user", "admin"]);
+export type TourId = z.infer<typeof TourId>;
+export const TourStatus = z.enum(["completed", "skipped"]);
+export type TourStatus = z.infer<typeof TourStatus>;
+/** Wat de gebruiker van een deel gezien heeft: `version` = hoogste stapversie (stappen met een hogere versie komen later alsnog). */
+export const TourProgress = z.object({ tour: TourId, version: z.number().int().min(0), status: TourStatus, updatedAt: z.date() });
+export type TourProgress = z.infer<typeof TourProgress>;
+
+// ---------- wizard "Nieuwe Minecraft-server" ----------
+
+/** Modpack-bronnen in de wizard (CurseForge alleen met API-sleutel; alleen Fabric-packs). */
+export const ModpackSearchSource = z.enum(["modrinth", "curseforge"]);
+export type ModpackSearchSource = z.infer<typeof ModpackSearchSource>;
