@@ -115,4 +115,27 @@ describe.skipIf(!hasDocker)("join.sh met HTTP(S)-relay (dry-run)", () => {
     await expect(join_(mkdtempSync(join(tmpdir(), "join-root-")), "code-6", "--http-mode", "npm")).rejects.toMatchObject({ stderr: expect.stringMatching(/relay node/) });
     await expect(join_(mkdtempSync(join(tmpdir(), "join-root-")), "code-7", "--http-mode", "relay")).rejects.toMatchObject({ stderr: expect.stringMatching(/direct or npm/) });
   });
+
+  it("--dns-secondary: DNS_SECONDARY=1, IPv6 en compose-map in panel.env, uitleg over poort 53; blijft bij omzetten", async () => {
+    answer = base();
+    const root = mkdtempSync(join(tmpdir(), "join-root-"));
+    const { stdout } = await join_(root, "code-8", "--dns-secondary", "--ipv6", "2001:db8::50");
+    const env = readFileSync(join(root, "etc/panel/panel.env"), "utf8");
+    expect(env).toMatch(/^DNS_SECONDARY=1$/m);
+    expect(env).toMatch(/^NODE_PUBLIC_IPV6=2001:db8::50$/m);
+    expect(env).toMatch(/^NODE_COMPOSE_DIR=\/opt\/panel-node$/m);
+    expect(stdout).toMatch(/secondary nameserver: yes/);
+    expect(stdout).toMatch(/allow 53\/udp and 53\/tcp from anywhere/);
+    // Opnieuw joinen zonder de vlag houdt de keuze; omzetten van de HTTP-modus ook.
+    await join_(root, "code-9");
+    expect(readFileSync(join(root, "etc/panel/panel.env"), "utf8")).toMatch(/^DNS_SECONDARY=1$/m);
+    await run("bash", [SRC, "--dry-run", "--root", root, "--http-mode", "direct"]);
+    expect(readFileSync(join(root, "etc/panel/panel.env"), "utf8")).toMatch(/^DNS_SECONDARY=1$/m);
+    // Zonder de vlag: uit, geen uitleg.
+    const root2 = mkdtempSync(join(tmpdir(), "join-root-"));
+    const r2 = await join_(root2, "code-10");
+    expect(readFileSync(join(root2, "etc/panel/panel.env"), "utf8")).toMatch(/^DNS_SECONDARY=0$/m);
+    expect(r2.stdout).not.toMatch(/Secondary nameserver/);
+    await expect(join_(mkdtempSync(join(tmpdir(), "join-root-")), "code-11", "--dns-secondary", "--ipv6", "nope")).rejects.toMatchObject({ stderr: expect.stringMatching(/invalid IPv6/) });
+  });
 });

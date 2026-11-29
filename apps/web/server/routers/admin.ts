@@ -1,4 +1,5 @@
 import { npmAlerts } from "../npm";
+import { dnsAlerts } from "../dns-secondary";
 import { assertServerTypeEnabled } from "../setup/features";
 import { deleteUserSessions } from "../session";
 import { emergencyAlerts } from "../emergency";
@@ -312,6 +313,7 @@ export const admin = {
         .filter((h) => h.online && h.diskTotalBytes && h.diskFreeBytes !== null && h.diskFreeBytes / h.diskTotalBytes < 0.1)
         .map((h) => ({ kind: "disk_low" as const, message: `Less than 10% disk space free on node ${nodes.find((n) => n.id === h.nodeId)?.name}`, at: now, serverUuid: null, nodeId: h.nodeId })),
       ...npmAlerts(nodes, now),
+      ...(await dnsAlerts(now)),
     ];
     return { nodes: health, alerts, serverCount: srv?.n ?? 0, userCount: usr?.n ?? 0 };
   }) satisfies A["dashboard"],

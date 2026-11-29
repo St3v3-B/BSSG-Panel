@@ -11,6 +11,7 @@ import { getDb, schema } from "./db";
 import { cfg, getNodeLive, isStale } from "./node-cache";
 import { notify, serverHookOf, targetForServer, type Target } from "./notify";
 import { sampleUptime } from "./status-pages";
+import { checkNameservers } from "./dns-secondary";
 
 type NodeRow = typeof schema.nodes.$inferSelect;
 
@@ -117,6 +118,7 @@ export async function monitorTick(now = Date.now()): Promise<void> {
   try {
     await checkNodes();
     await checkSsl();
+    await checkNameservers();
     await sampleUptime();
   } catch (e) {
     console.error("[monitor]", e);

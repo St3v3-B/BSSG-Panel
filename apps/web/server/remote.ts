@@ -26,6 +26,7 @@ import { getTerminalEnabled } from "./settings";
 import { applyServerState } from "./node-cache";
 import { relayConfigFor, storeRelayReport } from "./relay";
 import { npmConfigFor, storeNpmReport } from "./npm";
+import { dnsConfigFor, enrollNode, storeDnsReport } from "./dns-secondary";
 import { finishDeploy, runPendingRedeploy } from "./deploy";
 import { ingestPlayerEvents, recordStateTransition } from "./player-activity";
 import { reportError } from "./observability/errors";
@@ -525,6 +526,58 @@ export const reportNpmStatus = remoteHandler(async (req, node) => {
   if (!b) return error(400, "bad_request");
   await storeNpmReport(node, b);
   return noContent();
+});
+
+// ---------- secundaire nameserver (zie ./dns-secondary) ----------
+
+export const getDnsConfig = remoteHandler(async (_req, node) => json(200, await dnsConfigFor(node)));
+
+const isoOrNull = z.string().max(40).nullable().optional();
+export const reportDnsStatus = remoteHandler(async (req, node) => {
+  const b = await body(
+    req,
+    z.object({
+      enabled: z.boolean(),
+      configured: z.boolean().optional(),
+      running: z.boolean(),
+      tsig_key_name: z.string().max(260).optional(),
+      error: z.string().max(4000).nullable().optional(),
+      zones: z
+        .array(
+          z.object({
+            name: z.string().min(1).max(260),
+            serial: z.number().int().min(0).max(4294967295).nullable(),
+            catalog: z.boolean().optional(),
+            last_transfer_at: isoOrNull,
+            last_refresh_at: isoOrNull,
+            expires_in_s: z.number().int().nullable().optional(),
+            error: z.string().max(4000).nullable().optional(),
+          }),
+        )
+        .max(20000)
+        .nullable(),
+      errors: z.array(z.string().max(4000)).max(200).nullable().optional(),
+      checked_at: isoOrNull,
+    }),
+  );
+  if (!b) return error(400, "bad_request");
+  await storeDnsReport(node, { ...b, zones: b.zones ?? [], errors: b.errors ?? [] });
+  return noContent();
+});
+
+export const enrollDns = remoteHandler(async (req, node) => {
+  const raw = await req.text().catch(() => "");
+  let parsed: unknown = {};
+  try {
+    parsed = raw ? JSON.parse(raw) : {};
+  } catch {
+    return error(400, "bad_request");
+  }
+  const r = z.object({ ipv4: z.ipv4().optional(), ipv6: z.ipv6().optional() }).safeParse(parsed);
+  if (!r.success) return error(400, "bad_request");
+  const out = await enrollNode(node, r.data);
+  if (out === "local") return error(409, "dns_local_is_primary", "the panel machine runs the primary nameserver");
+  return json(200, out);
 });
 
 // ---------- fouten van de daemon (foutenoverzicht) ----------
