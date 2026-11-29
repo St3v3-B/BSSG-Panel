@@ -66,6 +66,7 @@ export const en = {
       blocked: { title: "Account blocked", text: "Your account has been blocked by an administrator. Get in touch if you think this is a mistake." },
       discord: { title: "Discord sign-in failed", text: "Discord returned an error. Please try again." },
       ratelimit: { title: "Too many attempts", text: "Too many sign-in attempts from your network. Wait a minute and try again." },
+      totp_locked: { title: "Too many wrong codes", text: "For your security you were signed out after too many wrong authenticator codes. Sign in again and wait 10 minutes before entering a code." },
       denied: { title: "Sign-in cancelled", text: "You declined access in Discord." },
       state: { title: "Sign-in session expired", text: "Signing in took too long or the link was invalid. Please try again." },
       discord_off: { title: "Discord sign-in is not set up", text: "An administrator can connect Discord in Admin > Settings. Sign in with your username and password instead." },
