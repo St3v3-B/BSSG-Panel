@@ -130,7 +130,8 @@ You need `files.read` to browse and download, and `files.write` for everything t
 ## SFTP
 
 SFTP is handy for many files at once, with tools like FileZilla or WinSCP. The **SFTP** card on the **Settings** tab shows the exact
-connection details with copy buttons, and is where you set your SFTP password for that server.
+connection details with copy buttons, and is where you set your SFTP password for that server. The same card, for any of
+your servers, is on the **SFTP & SSH** tab of the **API** page.
 
 | Field | Value |
 |---|---|
@@ -306,12 +307,23 @@ Admins can turn the terminal off per server or for the whole panel; SFTP keeps w
 
 ## API keys
 
-Under **Account, API keys** you create keys for scripts and tools.
+Everything for scripts and tools is on the **API** page (`/developers`) in the menu. It has four tabs:
+
+| Tab | What is there |
+|---|---|
+| **Keys** | Create, review and revoke API keys |
+| **Quick start** | Base URL, the three steps to get going, examples in curl, Python and JavaScript, and **Try it** |
+| **Documentation** | Every endpoint, grouped per section, with search |
+| **SFTP & SSH** | Per server: the SFTP details, your SFTP password, the `ssh` command and a link to Git deploy |
+
+The **Account** page only links to it (old links to `/account#api-keys` still work via that card).
+
+On the **Keys** tab:
 
 - Pick a name, the permissions the key may use and optionally an expiry date. The key is shown **once**; copy it right away.
 - A key never gives more than you have yourself: on each server it gets the overlap of its permissions and yours. A key never
   gives admin access.
-- Send it as a bearer token (`Authorization: Bearer <key>`), or use it as the SFTP password.
+- Send it as a bearer token (`Authorization: Bearer <key>`), or use it as the SFTP/SSH password.
 - Optionally limit a key to some of your servers. Keys are rate limited (120 requests per minute).
 - The list shows the first characters of each key and when it was last used. Delete a key to revoke it immediately.
 
@@ -321,12 +333,22 @@ The panel has a small, stable REST API at `https://panel.example.com/api/v1` for
 actions, console commands, files (list, read, write, delete), backups (list, create, restore) and databases. It uses the same
 permissions as the panel and only accepts API keys (`Authorization: Bearer <key>`), never your browser session.
 
-The **Developers** page in the panel documents every endpoint with examples in curl, Python and JavaScript for your own domain,
-and lets you try GET requests with a key. The OpenAPI 3.1 description is at `/api/v1/openapi.json`.
+On the API page:
+
+- **Quick start** fills in your panel's address and one of your own servers (pick another one from the list). The examples only
+  contain actions you may do on that server, and never a real key: they read it from the `PANEL_KEY` environment variable.
+- **Documentation** only lists what you can use with a key: endpoints that need a permission you don't have on any of your
+  servers, or that belong to a feature the admin turned off (such as backups or databases), are hidden, with a note saying how
+  many. Should the API ever get admin-only endpoints, only admins see them, marked **Admins only**.
+- **Try it** sends read-only `GET` requests to this panel only, with a key you paste. The key stays in the page's memory
+  (it is not stored, not put in the URL, and your browser cookies are not sent). Other methods are refused.
+
+The OpenAPI 3.1 description is at `/api/v1/openapi.json`.
 
 ```bash
-curl -H "Authorization: Bearer $KEY" https://panel.example.com/api/v1/servers
-curl -H "Authorization: Bearer $KEY" -X POST -H 'content-type: application/json' \
+export PANEL_KEY="<your API key>"
+curl -H "Authorization: Bearer $PANEL_KEY" https://panel.example.com/api/v1/servers
+curl -H "Authorization: Bearer $PANEL_KEY" -X POST -H 'content-type: application/json' \
   -d '{"action":"restart"}' https://panel.example.com/api/v1/servers/<uuid>/power
 ```
 
