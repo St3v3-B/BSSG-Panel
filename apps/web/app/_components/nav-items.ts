@@ -1,11 +1,49 @@
 "use client";
-import { Activity, BookOpen, Gauge, Database, FileCode2, Globe, Import, Inbox, LayoutDashboard, Mail, Package, Receipt, Route, Server, Settings, ShieldAlert, Users, type LucideIcon } from "lucide-react";
+import {
+  Activity,
+  BarChart3,
+  Blocks,
+  BookOpen,
+  Database,
+  DatabaseZap,
+  FileCode2,
+  Gauge,
+  Globe,
+  HardDrive,
+  Import,
+  Inbox,
+  LayoutDashboard,
+  LogIn,
+  Mail,
+  Network,
+  Package,
+  Puzzle,
+  Receipt,
+  ReceiptText,
+  RefreshCw,
+  Route,
+  Server,
+  Settings,
+  Shield,
+  ShieldAlert,
+  SlidersHorizontal,
+  SquareTerminal,
+  User,
+  Users,
+  Webhook,
+  Container,
+  BellRing,
+  type LucideIcon,
+} from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { usePathname } from "next/navigation";
 import { usePhpMyAdmin } from "@/app/_hooks/use-phpmyadmin";
 import { useT } from "@/app/_lib/i18n";
 import { useUpdatesSummary } from "@/app/_components/admin/version-notices";
 import { useFeatures } from "@/app/_components/setup/use-features";
+
+/** De twee werkruimtes: Panel (eigen dingen, voor iedereen) en Beheer (alles onder /admin, alleen admins). */
+export type Workspace = "panel" | "admin";
 
 export interface NavItem {
   href: string;
@@ -15,99 +53,166 @@ export interface NavItem {
   /** Precies deze pagina is open (aria-current). */
   current: boolean;
   icon: LucideIcon;
-  children?: NavItem[];
   /** Stip met uitleg (bv. "Update beschikbaar"). */
   dot?: string;
 }
 
-export interface NavSection {
-  id: "panel" | "admin";
+export interface NavGroup {
+  id: string;
   title: string;
   items: NavItem[];
 }
 
-/** Enige bron voor de navigatie: gebruikt door de zijbalk (desktop) en de lade (mobiel). */
+export const isAdminPath = (pathname: string) => pathname === "/admin" || pathname.startsWith("/admin/");
+
+/** De werkruimte volgt het pad; wie geen admin is zit altijd in Panel (ook op de weigerpagina van /admin). */
+export function workspaceOf(pathname: string, isAdmin: boolean): Workspace {
+  return isAdmin && isAdminPath(pathname) ? "admin" : "panel";
+}
+
+interface Spec {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  /** Extra paden die bij dit item horen (bv. /servers/... bij "Mijn servers"). */
+  also?: string[];
+  dot?: string;
+}
+
+/** Markeert in een werkruimte het item met de langste passende prefix als actief. */
+function resolve(pathname: string, groups: { id: string; title: string; items: Spec[] }[]): NavGroup[] {
+  const is = (href: string) => pathname === href || pathname === `${href}/`;
+  const under = (href: string) => is(href) || (href !== "/" && pathname.startsWith(`${href}/`));
+  let best: { href: string; len: number } | null = null;
+  for (const g of groups)
+    for (const it of g.items)
+      for (const p of [it.href, ...(it.also ?? [])])
+        if (under(p) && (!best || p.length > best.len)) best = { href: it.href, len: p.length };
+  return groups.map((g) => ({
+    id: g.id,
+    title: g.title,
+    items: g.items.map((it) => ({ href: it.href, label: it.label, icon: it.icon, dot: it.dot, active: best?.href === it.href, current: is(it.href) })),
+  }));
+}
+
+/** Enige bron voor de navigatie: zijbalk (desktop), lade (mobiel), broodkruimels en commandopalet. */
 export function useNav(isAdmin: boolean) {
   const pathname = usePathname() ?? "/";
   const t = useT();
-  const is = (href: string) => pathname === href || pathname === `${href}/`;
-  const under = (href: string) => is(href) || pathname.startsWith(`${href}/`);
-  const mk = (href: string, label: string, icon: LucideIcon, active: boolean, children?: NavItem[]): NavItem => ({ href, label, icon, active, current: is(href), children });
-
+  const s = t.shell;
+  const workspace = workspaceOf(pathname, isAdmin);
   const features = useFeatures();
-  const sub = t.admin2.sub;
-  const settingsChildren = [
-    mk("/admin/settings", sub.general, Settings, is("/admin/settings")),
-    ...(features.databases ? [mk("/admin/settings/database-hosts", sub.databaseHosts, Settings, under("/admin/settings/database-hosts"))] : []),
-    mk("/admin/settings/dns-providers", sub.dnsProviders, Settings, under("/admin/settings/dns-providers")),
-    ...(features.backups ? [mk("/admin/settings/backup-storage", sub.s3Targets, Settings, under("/admin/settings/backup-storage"))] : []),
-    mk("/admin/settings/image-updates", sub.imageUpdates, Settings, under("/admin/settings/image-updates")),
-    mk("/admin/settings/email", t.notif2.smtpNav, Settings, under("/admin/settings/email")),
-    mk("/admin/settings/updates", sub.updates, Settings, under("/admin/settings/updates")),
-    mk("/admin/settings/billing", t.billing.nav.settings, Settings, under("/admin/settings/billing")),
-  ];
-  const mn = t.mail.nav;
-  const mailChildren = [
-    mk("/admin/mail", mn.overview, Mail, is("/admin/mail")),
-    mk("/admin/mail/domains", mn.domains, Globe, under("/admin/mail/domains")),
-    mk("/admin/mail/queue", mn.queue, Inbox, under("/admin/mail/queue")),
-    mk("/admin/mail/quarantine", t.mailq.nav.quarantine, ShieldAlert, under("/admin/mail/quarantine")),
-    mk("/admin/mail/trace", t.mailq.nav.trace, Route, under("/admin/mail/trace")),
-  ];
-  const n = t.admin2.nav;
-  const upd = useUpdatesSummary(isAdmin).data;
-  const dot = (on: boolean | undefined) => (isAdmin && on ? t.nodeUpdates.navDot : undefined);
-  const updatesChild = settingsChildren.find((c) => c.href === "/admin/settings/updates");
-  if (updatesChild) updatesChild.dot = dot(!!upd?.panelUpdates);
   const pma = usePhpMyAdmin();
-  const panelItems: NavItem[] = [{ ...mk("/", t.nav.myServers, Server, pathname === "/" || under("/servers")), current: pathname === "/" }];
-  if (features.statusPages) panelItems.push(mk("/status-pages", t.statusPage.navTitle, Globe, under("/status-pages")));
-  panelItems.push(mk("/usage", t.rt.usage.nav, Gauge, under("/usage")));
-  panelItems.push(mk("/developers", t.devaccess.developers.nav, BookOpen, under("/developers")));
-  if (pma.info?.visible && features.databases) {
-    panelItems.push(mk("/databases", t.phpmyadmin.nav, Database, under("/databases")));
-  }
   // Pakketten/facturatie: alleen tonen als ze aanstaan (of de gebruiker al abonnementen/facturen heeft).
   const billing = trpc.billing.status.useQuery(undefined, { staleTime: 60_000, retry: false });
   const b = billing.data;
-  if (b?.plansEnabled) panelItems.push(mk("/plans", t.billing.nav.plans, Package, under("/plans")));
-  if (b && (b.billingEnabled || b.hasSubscriptions)) panelItems.push(mk("/billing", t.billing.nav.billing, Receipt, under("/billing")));
   // Mail: alleen als de gebruiker mailhosting heeft (myMail.quota is dan niet null).
   const myMail = trpc.myMail.quota.useQuery(undefined, { staleTime: 60_000, retry: false });
-  if (myMail.data) panelItems.push(mk("/mail", t.mail.my.nav, Mail, under("/mail")));
-  const sections: NavSection[] = [{ id: "panel", title: t.nav.panelSection, items: panelItems }];
+  const upd = useUpdatesSummary(isAdmin).data;
+  const dot = (on: boolean | undefined) => (isAdmin && on ? t.nodeUpdates.navDot : undefined);
+
+  // ---------- Panel: wat elke gebruiker heeft (ook een admin, als gewone gebruiker) ----------
+  const services: Spec[] = [{ href: "/", label: t.nav.myServers, icon: Server, also: ["/servers"] }];
+  if (features.statusPages) services.push({ href: "/status-pages", label: t.statusPage.navTitle, icon: Globe });
+  if (pma.info?.visible && features.databases) services.push({ href: "/databases", label: t.phpmyadmin.nav, icon: Database });
+  if (myMail.data) services.push({ href: "/mail", label: t.mail.my.nav, icon: Mail });
+  const usage: Spec[] = [{ href: "/usage", label: t.rt.usage.nav, icon: Gauge }];
+  if (b?.plansEnabled) usage.push({ href: "/plans", label: t.billing.nav.plans, icon: Package });
+  if (b && (b.billingEnabled || b.hasSubscriptions)) usage.push({ href: "/billing", label: t.billing.nav.billing, icon: Receipt });
+  const accountItems: Spec[] = [
+    { href: "/account", label: t.nav.account, icon: User },
+    { href: "/developers", label: s.items.api, icon: BookOpen },
+  ];
+  const panel = resolve(pathname, [
+    { id: "services", title: s.groups.services, items: services },
+    { id: "usage", title: s.groups.usage, items: usage },
+    { id: "account", title: s.groups.account, items: accountItems },
+  ]);
+
+  // ---------- Beheer: alles onder /admin, in groepen ----------
+  let admin: NavGroup[] = [];
   if (isAdmin) {
-    sections.push({
-      id: "admin",
-      title: t.nav.adminSection,
+    const n = t.admin2.nav;
+    const sub = t.admin2.sub;
+    const mn = t.mail.nav;
+    const groups: { id: string; title: string; items: Spec[] }[] = [
+      {
+        id: "overview",
+        title: s.groups.overview,
+        items: [
+          { href: "/admin", label: n.dashboard, icon: LayoutDashboard },
+          { href: "/admin/activity", label: n.activity, icon: Activity },
+        ],
+      },
+      {
+        id: "infra",
+        title: s.groups.infra,
+        items: [
+          { href: "/admin/servers", label: n.servers, icon: Server },
+          { href: "/admin/nodes", label: n.nodes, icon: Network, dot: dot((upd?.outdatedNodes.length ?? 0) > 0) },
+          { href: "/admin/templates", label: n.templates, icon: FileCode2 },
+          { href: "/admin/import", label: t.hostops.imp.nav, icon: Import },
+        ],
+      },
+      {
+        id: "users",
+        title: s.groups.users,
+        items: [
+          { href: "/admin/users", label: n.users, icon: Users },
+          { href: "/admin/usage", label: t.rt.usage.adminNav, icon: Gauge },
+          ...(b?.plansEnabled ? [{ href: "/admin/plans", label: t.billing.nav.adminPlans, icon: Package }] : []),
+          ...(b?.plansEnabled || b?.billingEnabled ? [{ href: "/admin/billing", label: t.billing.nav.adminBilling, icon: Receipt }] : []),
+          { href: "/admin/settings/billing", label: s.items.billingSettings, icon: ReceiptText },
+        ],
+      },
+    ];
+    if (features.mail)
+      groups.push({
+        id: "mail",
+        title: s.groups.mail,
+        items: [
+          { href: "/admin/mail", label: mn.overview, icon: Mail },
+          { href: "/admin/mail/domains", label: mn.domains, icon: Globe },
+          { href: "/admin/mail/queue", label: mn.queue, icon: Inbox },
+          { href: "/admin/mail/quarantine", label: t.mailq.nav.quarantine, icon: ShieldAlert },
+          { href: "/admin/mail/trace", label: t.mailq.nav.trace, icon: Route },
+          { href: "/admin/mail/security", label: t.mailsec.nav.security, icon: Shield },
+          { href: "/admin/mail/dmarc", label: t.dmarc.adminLink, icon: BarChart3 },
+        ],
+      });
+    groups.push({
+      id: "system",
+      title: s.groups.system,
       items: [
-        mk("/admin", n.dashboard, LayoutDashboard, is("/admin")),
-        mk("/admin/servers", n.servers, Server, under("/admin/servers")),
-        { ...mk("/admin/nodes", n.nodes, Server, under("/admin/nodes")), dot: dot((upd?.outdatedNodes.length ?? 0) > 0) },
-        mk("/admin/users", n.users, Users, under("/admin/users")),
-        mk("/admin/usage", t.rt.usage.adminNav, Gauge, under("/admin/usage")),
-        mk("/admin/templates", n.templates, FileCode2, under("/admin/templates")),
-        mk("/admin/import", t.hostops.imp.nav, Import, under("/admin/import")),
-        ...(b?.plansEnabled ? [mk("/admin/plans", t.billing.nav.adminPlans, Package, under("/admin/plans"))] : []),
-        ...(b?.plansEnabled || b?.billingEnabled ? [mk("/admin/billing", t.billing.nav.adminBilling, Receipt, under("/admin/billing"))] : []),
-        ...(features.mail ? [mk("/admin/mail", mn.mail, Mail, under("/admin/mail"), mailChildren)] : []),
-        mk("/admin/activity", n.activity, Activity, under("/admin/activity")),
-        { ...mk("/admin/settings", n.settings, Settings, under("/admin/settings"), settingsChildren), dot: dot(!!upd?.panelUpdates) },
+        { href: "/admin/settings", label: sub.general, icon: SlidersHorizontal },
+        { href: "/admin/settings/features", label: s.items.features, icon: Blocks },
+        { href: "/admin/settings/login", label: s.items.login, icon: LogIn },
+        { href: "/admin/settings/email", label: t.notif2.smtpNav, icon: Mail },
+        { href: "/admin/settings/notifications", label: s.items.notifications, icon: BellRing },
+        { href: "/admin/settings/updates", label: sub.updates, icon: RefreshCw, dot: dot(!!upd?.panelUpdates) },
+        { href: "/admin/settings/image-updates", label: sub.imageUpdates, icon: Container },
+        ...(features.backups ? [{ href: "/admin/settings/backup-storage", label: sub.s3Targets, icon: HardDrive }] : []),
+        { href: "/admin/settings/dns-providers", label: sub.dnsProviders, icon: Webhook },
+        ...(features.databases ? [{ href: "/admin/settings/database-hosts", label: sub.databaseHosts, icon: DatabaseZap }] : []),
+        { href: "/admin/settings/mail-host", label: s.items.mailHost, icon: Settings },
+        { href: "/admin/settings/terminal", label: s.items.terminal, icon: SquareTerminal },
+        { href: "/admin/settings/curseforge", label: s.items.curseforge, icon: Puzzle },
       ],
     });
+    admin = resolve(pathname, groups);
   }
-  const account = mk("/account", t.nav.account, Settings, is("/account"));
-  /** Broodkruimels voor de smalle balk bovenaan. */
+
+  const groups = workspace === "admin" ? admin : panel;
+  /** Er staat iets klaar in Beheer (stip op de wissel als je in Panel zit). */
+  const adminDot = dot(!!upd?.panelUpdates || (upd?.outdatedNodes.length ?? 0) > 0);
+
+  /** Broodkruimels: Beheer › groep › pagina, of in Panel alleen de pagina. */
   const crumbs: string[] = [];
-  for (const s of sections) {
-    for (const it of s.items) {
+  for (const g of groups)
+    for (const it of g.items) {
       if (!it.active) continue;
-      if (s.id === "admin") crumbs.push(t.nav.admin);
+      if (workspace === "admin") crumbs.push(s.ws.admin, g.title);
       crumbs.push(it.label);
-      const c = it.children?.find((x) => x.current || (x.href !== "/admin/settings" && x.href !== "/admin/mail" && x.active));
-      if (c) crumbs.push(c.label);
     }
-  }
-  if (account.active) crumbs.push(account.label);
-  return { pathname, sections, account, crumbs };
+  return { pathname, workspace, groups, panel, admin, crumbs, adminDot };
 }
