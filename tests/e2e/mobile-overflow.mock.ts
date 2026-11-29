@@ -6,6 +6,8 @@ const PAGES = [
   "/",
   "/account",
   "/servers/new",
+  "/servers/new/valheim",
+  "/servers/new/php",
   `/servers/${GAME}`,
   `/servers/${GAME}/files`,
   `/servers/${GAME}/databases`,
