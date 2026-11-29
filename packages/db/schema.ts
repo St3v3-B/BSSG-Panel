@@ -274,6 +274,47 @@ export const nodeJoinCodes = pgTable("node_join_codes", {
   createdAt: createdAt(),
 });
 
+/**
+ * Nameservers van de eigen DNS (zie docs/dns.md): de primaire (PowerDNS op de panelmachine, role primary) en de
+ * secundaires op nodes (Knot DNS, role secondary, één rij per node). Gedeeld contract met de primaire (dns-primary):
+ * NS-records van alle zones, allow-axfr/also-notify en de TSIG-sleutels komen uit deze tabel (`enabled`).
+ * De secundaire haalt zijn configuratie met GET /api/remote/dns en meldt zijn zones met POST /api/remote/dns/status.
+ */
+export const dnsNameservers = pgTable("dns_nameservers", {
+  id: pk(),
+  /** NS-hostnaam zonder punt aan het eind, bv. ns2.example.com */
+  hostname: text("hostname").notNull().unique(),
+  ipv4: text("ipv4"),
+  ipv6: text("ipv6"),
+  /** primary | secondary */
+  role: text("role").notNull(),
+  /** De node waarop hij draait (primary: de lokale node). Eén rij per node. */
+  nodeId: integer("node_id").references(() => nodes.id, { onDelete: "cascade" }).unique(),
+  /** Uit = niet in de NS-set, geen transfers; de rij (en de sleutel) blijft. */
+  enabled: boolean("enabled").notNull().default(true),
+  /** TSIG voor AXFR/IXFR van deze secundaire (hmac-sha256): naam en geheim (base64, versleuteld). Null bij de primaire. */
+  tsigKeyName: text("tsig_key_name"),
+  tsigAlgorithm: text("tsig_algorithm").notNull().default("hmac-sha256"),
+  tsigKeyEnc: text("tsig_key_enc"),
+  tsigRotatedAt: ts("tsig_rotated_at"),
+  /** Laagste serial over alle zones bij de laatste melding (snel overzicht; per zone in `status`). */
+  lastSerial: bigint("last_serial", { mode: "number" }),
+  /** unknown | ok | lagging | unreachable | disabled */
+  health: text("health").notNull().default("unknown"),
+  /** Laatste melding van de secundaire, per zone, plus de afgeleide achterstand. Tijden als ISO-tekst. */
+  status: jsonb("status").$type<{
+    running: boolean;
+    error: string | null;
+    zones: { name: string; serial: number | null; primarySerial: number | null; lastTransferAt: string | null; lastRefreshAt: string | null; lagSince: string | null; error: string | null }[];
+    errors: string[];
+    reportedAt: string;
+  }>(),
+  /** Laatste controle van poort 53 vanaf het panel. */
+  portCheck: jsonb("port_check").$type<{ udp: boolean; tcp: boolean; error: string | null; checkedAt: string }>(),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [check("dns_nameservers_role", sql`${t.role} in ('primary', 'secondary')`)]);
+
 export const templates = pgTable("templates", {
   id: pk(),
   slug: text("slug").notNull().unique(),
