@@ -11,6 +11,7 @@ import {
   bigint,
   boolean,
   check,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -1149,6 +1150,100 @@ export const serverEvents = pgTable("server_events", {
   kind: text("kind").notNull(),
   at: ts("at").notNull().defaultNow(),
 }, (t) => [index("server_events_server_idx").on(t.serverId, t.at), index("server_events_at_idx").on(t.at)]);
+
+// ---------- observability (docs/monitoring.md) ----------
+
+/**
+ * Monitoringpagina in Beheer: één waarde per meetreeks per minuut (sleutel bv. `trpc.requests`, `node.3.cpu`).
+ * Bewaartermijn 14 dagen (retention.ts); geen gebruikers- of serverdata in de sleutels.
+ */
+export const monitoringSamples = pgTable("monitoring_samples", {
+  key: text("key").notNull(),
+  at: ts("at").notNull(),
+  value: doublePrecision("value").notNull(),
+}, (t) => [primaryKey({ columns: [t.key, t.at] }), index("monitoring_samples_at_idx").on(t.at)]);
+
+/**
+ * Foutenoverzicht in Beheer: fouten gegroepeerd op `fingerprint` (bron + soort + genormaliseerde oorzaak). Teksten zijn
+ * al geschoond (geen e-mailadressen, IP's, tokens, wachtwoorden). `samples`: de laatste 10 voorvallen.
+ * `resolved_at` gevuld = opgelost; een nieuw voorval daarna opent de groep opnieuw (en meldt hem opnieuw).
+ */
+export const errorGroups = pgTable("error_groups", {
+  id: pk(),
+  fingerprint: text("fingerprint").notNull().unique(),
+  /** server_crash | backup | backup_verify | deploy | install | import | update | clone | move | daemon | panel_5xx */
+  source: text("source").notNull(),
+  /** Korte soort binnen de bron, bv. `oom`, `exit`, `caddy_sync`, `servers.power`. */
+  kind: text("kind").notNull(),
+  cause: text("cause").notNull(),
+  lastMessage: text("last_message").notNull(),
+  count: integer("count").notNull().default(1),
+  firstSeenAt: ts("first_seen_at").notNull().defaultNow(),
+  lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+  resolvedAt: ts("resolved_at"),
+  resolvedBy: integer("resolved_by").references(() => users.id, { onDelete: "set null" }),
+  serverId: integer("server_id").references(() => servers.id, { onDelete: "set null" }),
+  nodeId: integer("node_id").references(() => nodes.id, { onDelete: "set null" }),
+  /** Pad binnen het panel naar de details/log. */
+  link: text("link"),
+  samples: jsonb("samples").$type<{ at: string; message: string; serverId: number | null }[]>().notNull().default(sql`'[]'::jsonb`),
+}, (t) => [index("error_groups_last_seen_idx").on(t.lastSeenAt), index("error_groups_server_idx").on(t.serverId)]);
+
+/**
+ * Uptime-checks van buitenaf (vanaf het panel en optioneel vanaf een andere node). Het doel ligt vast op een domein
+ * (`http`) of allocation (`tcp`/`minecraft`) van de server zelf: nooit een vrije URL of host (SSRF).
+ * `auto` = automatisch aangemaakt voor een site met een domein; verwijderen zet hem dan alleen uit.
+ */
+export const uptimeChecks = pgTable("uptime_checks", {
+  id: pk(),
+  serverId: integer("server_id").notNull().references(() => servers.id, { onDelete: "cascade" }),
+  /** http | tcp | minecraft */
+  kind: text("kind").notNull(),
+  domainId: integer("domain_id").references(() => domains.id, { onDelete: "cascade" }),
+  allocationId: integer("allocation_id").references(() => allocations.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull().default(true),
+  auto: boolean("auto").notNull().default(false),
+  intervalSeconds: integer("interval_seconds").notNull().default(60),
+  /** Melding na zoveel mislukte checks op rij (en weer bij herstel). */
+  failThreshold: integer("fail_threshold").notNull().default(3),
+  fromNodeId: integer("from_node_id").references(() => nodes.id, { onDelete: "set null" }),
+  /** unknown | up | down */
+  state: text("state").notNull().default("unknown"),
+  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+  /** Er is een "down"-melding verstuurd (de herstelmelding volgt bij de eerste geslaagde check). */
+  alerted: boolean("alerted").notNull().default(false),
+  lastCheckedAt: ts("last_checked_at"),
+  nextCheckAt: ts("next_check_at").notNull().defaultNow(),
+  lastLatencyMs: integer("last_latency_ms"),
+  lastError: text("last_error"),
+  createdAt: createdAt(),
+}, (t) => [
+  index("uptime_checks_server_idx").on(t.serverId),
+  index("uptime_checks_due_idx").on(t.nextCheckAt),
+  uniqueIndex("uptime_checks_domain_uq").on(t.domainId, t.kind),
+  uniqueIndex("uptime_checks_allocation_uq").on(t.allocationId, t.kind),
+]);
+
+/** Elke uitkomst van een uptime-check (7 dagen; per bron: `panel` of een node). */
+export const uptimeResults = pgTable("uptime_results", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  checkId: integer("check_id").notNull().references(() => uptimeChecks.id, { onDelete: "cascade" }),
+  at: ts("at").notNull().defaultNow(),
+  ok: boolean("ok").notNull(),
+  latencyMs: integer("latency_ms"),
+  error: text("error"),
+  /** null = vanaf het panel, anders de node die de check deed. */
+  nodeId: integer("node_id").references(() => nodes.id, { onDelete: "set null" }),
+}, (t) => [index("uptime_results_check_idx").on(t.checkId, t.at), index("uptime_results_at_idx").on(t.at)]);
+
+/** Uptime per check per dag (UTC), voor de 30/90-dagenbalk; 90 dagen bewaard. */
+export const uptimeDaily = pgTable("uptime_daily", {
+  checkId: integer("check_id").notNull().references(() => uptimeChecks.id, { onDelete: "cascade" }),
+  day: text("day").notNull(),
+  okCount: integer("ok_count").notNull().default(0),
+  total: integer("total").notNull().default(0),
+  latencySumMs: bigint("latency_sum_ms", { mode: "number" }).notNull().default(0),
+}, (t) => [primaryKey({ columns: [t.checkId, t.day] })]);
 
 // ---------- mail (schema `mail`) ----------
 // Het panel schrijft; Postfix/Dovecot lezen alleen de views met de rol `mail_reader` (boot.ts).

@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { MailBackupVerification } from "./backup-verify-schemas";
 import { NodeMaintenance } from "./hostops-schemas";
+import { PublicUptimeCheck } from "./observability-schemas";
 
 // ---------- basis ----------
 
@@ -1737,9 +1738,13 @@ export const NotificationEvent = z.enum([
   "mail_security",
   /** Je bent domeinbeheerder van een maildomein geworden, je rechten veranderden of je bent verwijderd. */
   "mail_access",
+  /** Een uptime-check van buitenaf faalt N keer op rij, en weer bij herstel. */
+  "uptime",
+  /** Admin: een nieuwe soort fout in het foutenoverzicht (of een opgeloste die terugkomt). */
+  "error_new",
 ]);
 export type NotificationEvent = z.infer<typeof NotificationEvent>;
-export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "panel_update", "mail_security"];
+export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "panel_update", "mail_security", "error_new"];
 /** `push`: Web Push naar de browsers/apparaten van de gebruiker (account.push). */
 export const NotificationChannel = z.enum(["panel", "discord", "email", "push"]);
 export type NotificationChannel = z.infer<typeof NotificationChannel>;
@@ -1772,6 +1777,8 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   /** Mailserver: uitgaande limiet overschreden / mailbox geblokkeerd, IP geblokkeerd na brute force (alleen admins). */
   mail_security: { panel: true, discord: true, email: true, push: true },
   mail_access: { panel: true, discord: false, email: true, push: false },
+  uptime: { panel: true, discord: true, email: true, push: true },
+  error_new: { panel: true, discord: true, email: false, push: false },
 };
 
 export const EmailAddress = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -1887,6 +1894,8 @@ export const PublicStatusServer = z.object({
   hours: z.array(z.number().nullable()),
   days: z.array(z.number().nullable()),
   address: z.string().nullable(),
+  /** Uptime-checks van buitenaf (uptimebalk per dienst); leeg = geen checks. */
+  checks: z.array(PublicUptimeCheck).default([]),
 });
 export type PublicStatusServer = z.infer<typeof PublicStatusServer>;
 export const PublicStatus = z.object({
@@ -2253,3 +2262,4 @@ export const CurseforgeSettings = z.object({ keySet: z.boolean() });
 export type CurseforgeSettings = z.infer<typeof CurseforgeSettings>;
 /** `apiKey: null` wist de sleutel (CurseForge uit). De sleutel wordt bij het opslaan bij CurseForge gecontroleerd. */
 export const CurseforgeSettingsInput = z.object({ apiKey: z.string().trim().min(20).max(200).regex(/^[A-Za-z0-9$./+=_-]+$/).nullable() });
+export * from "./observability-schemas";
