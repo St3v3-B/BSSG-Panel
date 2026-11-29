@@ -13,12 +13,17 @@
 # installer komen van de terminal (/dev/tty), ook als dit script via een pipe binnenkomt. Staat het panel er al
 # (/etc/panel/panel.env) en zijn er geen opties, dan draait het deploy/upgrade.sh in de bestaande checkout.
 #
-# Omgeving: PANEL_DIR (standaard /opt/bssg-panel), PANEL_GIT_URL (standaard de GitHub-repo), PANEL_REF (standaard
-# main), INSTALL_DOCKER (1/0, standaard 1).
+# Versie: zonder PANEL_REF de nieuwste release op main (de laatste commit op main die VERSION.md wijzigde, dezelfde die
+# upgrade.sh installeert). Op een release haalt install.sh kant-en-klare images en de daemon-binary in plaats van alles
+# te bouwen (zie docs/installation.md). PANEL_REF=main = de nieuwste commit van main (wordt lokaal gebouwd).
+#
+# Omgeving: PANEL_DIR (standaard /opt/bssg-panel), PANEL_GIT_URL (standaard de GitHub-repo), PANEL_REF (branch; leeg =
+# nieuwste release op main), INSTALL_DOCKER (1/0, standaard 1).
 set -euo pipefail
 
 PANEL_DIR="${PANEL_DIR:-/opt/bssg-panel}"
 PANEL_GIT_URL="${PANEL_GIT_URL:-https://github.com/St3v3-B/BSSG-Panel.git}"
+RELEASE_ONLY=0; [ -n "${PANEL_REF:-}" ] || RELEASE_ONLY=1
 PANEL_REF="${PANEL_REF:-main}"
 INSTALL_DOCKER="${INSTALL_DOCKER:-1}"
 ENV_FILE=/etc/panel/panel.env
@@ -65,18 +70,34 @@ if [ -f "$ENV_FILE" ] && [ $# -eq 0 ]; then
   exec "$repo/deploy/upgrade.sh"
 fi
 
+# Without PANEL_REF: move the checkout to the latest release on the branch (last first-parent commit that changed
+# VERSION.md), but never backwards past $1 (the commit the checkout was at before updating).
+release_checkout() {
+  [ "$RELEASE_ONLY" = 1 ] || return 0
+  local rel
+  rel="$(git -C "$PANEL_DIR" log -1 --first-parent --format=%H HEAD -- VERSION.md 2>/dev/null || true)"
+  [ -n "$rel" ] && [ "$rel" != "$(git -C "$PANEL_DIR" rev-parse HEAD)" ] || return 0
+  if [ -n "${1:-}" ] && ! git -C "$PANEL_DIR" merge-base --is-ancestor "$1" "$rel"; then return 0; fi
+  log "using the latest release ($(git -C "$PANEL_DIR" log -1 --format=%h "$rel"); set PANEL_REF=main for the newest commit)"
+  git -C "$PANEL_DIR" reset -q --hard "$rel"
+}
+
 if [ -d "$PANEL_DIR/.git" ]; then
   log "updating $PANEL_DIR"
+  before="$(git -C "$PANEL_DIR" rev-parse HEAD)"
   git -C "$PANEL_DIR" diff --quiet && git -C "$PANEL_DIR" diff --cached --quiet \
     || die "$PANEL_DIR has local changes; commit or remove them first"
   git -C "$PANEL_DIR" fetch -q origin "$PANEL_REF"
   git -C "$PANEL_DIR" checkout -q "$PANEL_REF" 2>/dev/null || git -C "$PANEL_DIR" checkout -q -b "$PANEL_REF" FETCH_HEAD
   git -C "$PANEL_DIR" merge -q --ff-only FETCH_HEAD || die "$PANEL_DIR cannot be fast-forwarded to $PANEL_REF"
+  git -C "$PANEL_DIR" fetch -q --tags origin 2>/dev/null || true
+  release_checkout "$before"
 elif [ -e "$PANEL_DIR" ] && [ -n "$(ls -A "$PANEL_DIR" 2>/dev/null)" ]; then
   die "$PANEL_DIR exists and is not a git checkout; choose another PANEL_DIR"
 else
   log "downloading BSSG Panel to $PANEL_DIR"
   git clone -q --branch "$PANEL_REF" "$PANEL_GIT_URL" "$PANEL_DIR"
+  release_checkout
 fi
 cd "$PANEL_DIR"
 log "version $(git rev-parse --short HEAD)"
