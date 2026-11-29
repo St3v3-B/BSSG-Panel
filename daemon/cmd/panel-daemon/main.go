@@ -15,6 +15,7 @@ import (
 	"panel/daemon/internal/config"
 	"panel/daemon/internal/daemon"
 	"panel/daemon/internal/engine"
+	"panel/daemon/internal/paneldr"
 	"panel/daemon/proxy"
 )
 
@@ -27,6 +28,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		fmt.Println(version)
 		return
+	}
+	// Panelbackups (disaster recovery): deploy/panel-backup.sh en deploy/panel-restore.sh gebruiken dit.
+	if len(os.Args) > 1 && os.Args[1] == "dr" {
+		os.Exit(paneldr.Main(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	level := slog.LevelInfo
 	if os.Getenv("DAEMON_DEBUG") == "1" {
