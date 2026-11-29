@@ -41,15 +41,17 @@ docker compose --env-file /etc/panel/panel.env -f deploy/docker-compose.yml ps
 
 ## Slow panel: finding slow queries
 
-PostgreSQL's `pg_stat_statements` shows which queries take the time. It needs a preload library, so it is a one-time change to the `postgres`
-service: add `command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=top"]` (in a
-`docker-compose.override.yml` next to the compose file, so upgrades keep it), restart the service and create the extension once:
+PostgreSQL's `pg_stat_statements` shows which queries take the time. It needs a preload library. `ALTER SYSTEM` stores that in the data
+volume (`postgresql.auto.conf`), so it survives restarts and upgrades without changing the compose file:
 
 ```bash
-docker exec -it panel-postgres psql -U panel -d panel -c 'create extension if not exists pg_stat_statements'
-docker exec -it panel-postgres psql -U panel -d panel -c "select round(mean_exec_time::numeric, 2) ms, calls, left(query, 120) from pg_stat_statements order by total_exec_time desc limit 15"
+docker exec panel-postgres psql -U panel -d panel -c "alter system set shared_preload_libraries = 'pg_stat_statements'"
+docker restart panel-postgres        # a few seconds without database; restart the panel too if it keeps erroring
+docker exec panel-postgres psql -U panel -d panel -c 'create extension if not exists pg_stat_statements'
+docker exec panel-postgres psql -U panel -d panel -c "select round(mean_exec_time::numeric, 2) as ms, calls, left(query, 120) from pg_stat_statements order by total_exec_time desc limit 15"
 ```
 
+To switch it off again: `alter system reset shared_preload_libraries`, `drop extension pg_stat_statements` and restart the container.
 The overhead is small (a few percent at most). `select pg_stat_statements_reset()` starts counting again. Include the output in an issue if a page is
 slow.
 
