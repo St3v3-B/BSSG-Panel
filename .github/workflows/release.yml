@@ -1,13 +1,20 @@
 # Nieuwe versie in VERSION.md op main → tag v<versie> + GitHub-release. Panels bieden die commit als update aan.
 # Daarna, voor precies die commit:
-#   - daemon-binaries panel-daemon-linux-{amd64,arm64} (statisch, -X main.commit=<sha> zoals install.sh) + SHA256SUMS
-#     als release-assets;
+#   - daemon-binaries panel-daemon-linux-{amd64,arm64} (statisch, -X main.commit=<sha> zoals install.sh);
 #   - de zelfgebouwde images (panel, phpMyAdmin, Caddy, mail) naar ghcr.io/<owner>/bssg-panel-<naam>:<versie> en
 #     :latest, multi-arch (linux/amd64 + linux/arm64, elk op een eigen runner, daarna één manifest-lijst).
-# install.sh gebruikt die op een checkout die precies op de release staat (zie docs/installation.md, "Prebuilt images");
-# ontbreken ze, dan bouwt hij zelf. Handmatig (Actions > release > Run workflow, versie invullen): de assets en images
-# van een bestaande tag opnieuw bouwen (bv. een release van vóór deze workflow, of na een mislukte run).
-# Alleen GITHUB_TOKEN; packages zijn bij de eerste push privé: eenmalig public zetten (docs/installation.md).
+# Veilige releases (docs/development.md, "Verifying a release"; SECURITY.md):
+#   - per image en architectuur een SBOM (syft, SPDX-JSON) als cosign-attestation én als release-asset;
+#   - Trivy op elk image: SARIF naar GitHub code scanning, en de release stopt bij een CRITICAL kwetsbaarheid waarvoor
+#     een fix bestaat (uitzonderingen met reden en vervaldatum in .trivyignore);
+#   - elk image ondertekend op digest (cosign keyless, GitHub OIDC; --recursive: de manifest-lijst en elke architectuur);
+#   - IMAGES (naam + digest per image), SHA256SUMS (daemon-binaries, IMAGES, SBOM's) en elke binary ondertekend met
+#     cosign sign-blob (<bestand>.sigstore.json). SHA256SUMS en SHA256SUMS.sigstore.json komen als laatste: het panel biedt
+#     een update pas aan als beide er staan (apps/web/server/updates.ts), en install.sh verifieert ze (PANEL_VERIFY).
+# install.sh gebruikt dit op een checkout die precies op de release staat (zie docs/installation.md, "Prebuilt images");
+# ontbreekt iets, dan bouwt hij zelf. Handmatig (Actions > release > Run workflow, vanaf main, versie invullen): de assets
+# en images van een bestaande tag opnieuw bouwen (bv. een release van vóór deze workflow, of na een mislukte run).
+# Alleen GITHUB_TOKEN + OIDC; packages zijn bij de eerste push privé: eenmalig public zetten (docs/installation.md).
 name: release
 on:
   push:
@@ -23,6 +30,9 @@ permissions:
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
+env:
+  COSIGN_VERSION: v3.1.4 # zelfde versie als install.sh (COSIGN_VERSION)
+  TRIVY_VERSION: v0.76.2
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -34,6 +44,10 @@ jobs:
       build: ${{ steps.t.outputs.build }}
       latest: ${{ steps.t.outputs.latest }}
     steps:
+      # install.sh accepteert alleen handtekeningen van release.yml op refs/heads/main.
+      - name: Only from main
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::run the release workflow from main (signatures are only accepted from release.yml@refs/heads/main)"; exit 1; }
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -83,7 +97,7 @@ jobs:
     if: needs.release.outputs.build == '1'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -102,12 +116,20 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.commit=$SHA" \
               -o "../dist/panel-daemon-linux-$arch" ./cmd/panel-daemon
           done
-          cd ../dist && sha256sum panel-daemon-linux-amd64 panel-daemon-linux-arm64 > SHA256SUMS && cat SHA256SUMS
-      - name: Upload release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          V: ${{ needs.release.outputs.version }}
-        run: gh release upload "v$V" dist/panel-daemon-linux-amd64 dist/panel-daemon-linux-arm64 dist/SHA256SUMS --clobber
+      - name: SBOM of the daemon (Go modules)
+        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
+        with:
+          path: daemon
+          format: spdx-json
+          output-file: dist/sbom-panel-daemon.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-daemon
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 3
 
   images:
     needs: release
@@ -131,6 +153,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # cosign keyless (attest)
+      security-events: write # Trivy-SARIF naar code scanning
     steps:
       - uses: actions/checkout@v7
         with:
@@ -186,6 +210,64 @@ jobs:
           outputs: type=image,name=${{ steps.meta.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.platform.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}-${{ matrix.platform.arch }}
+      - name: Image reference
+        id: ref
+        env:
+          IMG: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: echo "ref=$IMG@$DIGEST" >> "$GITHUB_OUTPUT"
+
+      # ---- SBOM
+      - name: SBOM (syft, SPDX-JSON)
+        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
+        with:
+          image: ${{ steps.ref.outputs.ref }}
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ github.token }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.image.name }}-${{ matrix.platform.arch }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      # ---- kwetsbaarheden
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          cache: true
+      - name: Trivy report (SARIF)
+        id: sarif
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ github.token }}
+          TRIVY_DB_REPOSITORY: mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2
+        run: trivy image --scanners vuln --severity CRITICAL,HIGH,MEDIUM --format sarif --output trivy.sarif "$REF"
+      - name: Upload SARIF to code scanning
+        if: always() && steps.sarif.outcome == 'success'
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-${{ matrix.image.name }}-${{ matrix.platform.arch }}
+      - name: Trivy gate (CRITICAL with a fix fails the release; exceptions in .trivyignore)
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ github.token }}
+          TRIVY_DB_REPOSITORY: mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2
+        run: |
+          ign=(); [ -f .trivyignore ] && ign=(--ignorefile .trivyignore) # ontbreekt bij het herbouwen van een oude tag
+          trivy image --scanners vuln --severity CRITICAL --ignore-unfixed "${ign[@]}" --exit-code 1 "$REF"
+
+      # ---- SBOM als ondertekende attestation op de digest van deze architectuur
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - name: Attest SBOM
+        env:
+          REF: ${{ steps.ref.outputs.ref }}
+          SBOM: sbom-${{ matrix.image.name }}-${{ matrix.platform.arch }}.spdx.json
+        run: cosign attest --yes --type spdxjson --predicate "$SBOM" "$REF"
+
       - name: Keep digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -196,6 +278,12 @@ jobs:
           path: digests/*
           if-no-files-found: error
           retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-sbom-${{ matrix.image.name }}-${{ matrix.platform.arch }}
+          path: sbom-${{ matrix.image.name }}-${{ matrix.platform.arch }}.spdx.json
+          if-no-files-found: error
+          retention-days: 3
 
   manifest:
     needs: [release, images]
@@ -208,6 +296,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # cosign keyless (sign)
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -221,6 +310,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Multi-arch manifest :<version> (and :latest)
+        id: m
         env:
           V: ${{ needs.release.outputs.version }}
           LATEST: ${{ needs.release.outputs.latest }}
@@ -232,3 +322,68 @@ jobs:
           [ "${#refs[@]}" = 2 ] || { echo "expected 2 digests (amd64, arm64), got ${#refs[@]}"; exit 1; }
           docker buildx imagetools create "${tags[@]}" "${refs[@]}"
           docker buildx imagetools inspect "$img:$V"
+          digest="$(docker buildx imagetools inspect "$img:$V" --format '{{json .Manifest}}' | jq -r .digest)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for $img:$V"; exit 1; }
+          echo "ref=$img@$digest" >> "$GITHUB_OUTPUT"
+          mkdir -p images && echo "$NAME $img@$digest" > "images/$NAME"
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - name: Sign by digest (manifest list and every platform)
+        env:
+          REF: ${{ steps.m.outputs.ref }}
+        run: cosign sign --yes --recursive "$REF"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-image-${{ matrix.name }}
+          path: images/*
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: [release, daemon, manifest]
+    if: needs.release.outputs.build == '1'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write # cosign keyless (sign-blob)
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: release-*
+          merge-multiple: true
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+      - name: IMAGES, SHA256SUMS and signatures
+        working-directory: dist
+        run: |
+          # IMAGES: "<name> ghcr.io/<owner>/bssg-panel-<name>@sha256:<digest>" per image (install.sh compares the digests).
+          for n in web phpmyadmin caddy postfix dovecot rspamd unbound radicale; do
+            [ -f "$n" ] || { echo "no digest for image $n"; exit 1; }
+            cat "$n"; rm "$n"
+          done > IMAGES
+          cat IMAGES
+          sha256sum panel-daemon-linux-amd64 panel-daemon-linux-arm64 IMAGES sbom-*.spdx.json > SHA256SUMS
+          cat SHA256SUMS
+          for f in panel-daemon-linux-amd64 panel-daemon-linux-arm64 SHA256SUMS; do
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+          done
+          # Self-check with exactly what install.sh checks.
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+      - name: Upload release assets (SHA256SUMS and its signature last)
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          V: ${{ needs.release.outputs.version }}
+        run: |
+          # Bij opnieuw bouwen: eerst de oude SHA256SUMS weg, zodat er nooit een oude SHA256SUMS naast nieuwe bestanden staat.
+          gh release delete-asset "v$V" SHA256SUMS -y 2>/dev/null || true
+          gh release upload "v$V" panel-daemon-linux-amd64 panel-daemon-linux-arm64 panel-daemon-linux-amd64.sigstore.json \
+            panel-daemon-linux-arm64.sigstore.json IMAGES sbom-*.spdx.json --clobber
+          gh release upload "v$V" SHA256SUMS.sigstore.json --clobber
+          gh release upload "v$V" SHA256SUMS --clobber
