@@ -14,6 +14,7 @@ import { backupSecurityNl } from "./backup-security-nl";
 import { mailSecurityNl } from "./mail-security-nl";
 import { drNl } from "./dr-nl";
 import { onboardingNl } from "./onboarding-nl";
+import { serverWizardNl } from "./server-wizard-nl";
 import { obsNl } from "./obs-nl";
 
 import { webmailNl } from "./webmail-nl";
@@ -3480,6 +3481,7 @@ export const nl: Dict = {
   shell: shellNl,
   dr: drNl,
   onb: onboardingNl,
+  swz: serverWizardNl,
   obs: obsNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

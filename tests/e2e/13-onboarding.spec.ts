@@ -74,6 +74,8 @@ test("wizard: new Paper server via the steps, then the console with the installa
   await asAdmin(context);
 
   await page.goto("/");
+  await page.getByTestId("new-server").click();
+  await expect(page).toHaveURL(/\/servers\/new$/);
   await page.getByTestId("new-minecraft").click();
   await expect(page).toHaveURL(/\/servers\/new\/minecraft/);
   const next = page.getByTestId("wizard-next");

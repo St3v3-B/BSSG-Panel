@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TRPCError } from "@trpc/server";
-import type { Implementation, ServerDetail } from "@panel/api";
+import type { ServerDetail } from "@panel/api";
 import { UserDetail } from "@/app/_components/admin/user-detail";
 import { DeleteOwnCard, OwnLimitsCard } from "@/app/_components/quota/own-server-cards";
-import { NewServerForm } from "@/app/_components/quota/new-server-form";
 import { QuotaUsageTable } from "@/app/_components/quota/quota-usage";
 import OverviewPage from "@/app/(panel)/page";
 import { renderWithTrpc, sessionFor } from "./utils";
@@ -23,13 +21,20 @@ const admin = { session: sessionFor("admin"), locale: "en" as const };
 const input = (bodies: Array<{ path: string; input: unknown }>, p: string) => bodies.filter((b) => b.path === p).map((b) => b.input);
 
 describe("overzicht", () => {
-  it("gebruiker met quotum ziet de knop en verbruik; admin zonder quotum niet", async () => {
+  it("gebruiker met quotum ziet de knop Nieuwe server en verbruik; admin ziet de knop zonder quotumkaart; zonder quotum geen knop", async () => {
     renderWithTrpc(<OverviewPage />, user);
-    expect(await screen.findByRole("link", { name: /New server/ })).toBeTruthy();
+    const link = await screen.findByRole("link", { name: /New server/ });
+    expect(link.getAttribute("href")).toBe("/servers/new");
+    expect(link.closest("[data-tour='new-server']") ?? link.getAttribute("data-tour")).toBeTruthy();
     expect((await screen.findByTestId("quota-ram")).textContent).toContain("2048");
     expect(screen.getByTestId("quota-ram").textContent).toContain("4096");
     cleanup();
     renderWithTrpc(<OverviewPage />, admin);
+    await screen.findByTestId("server-list");
+    expect(await screen.findByRole("link", { name: /New server/ })).toBeTruthy();
+    expect(screen.queryByTestId("quota-card")).toBeNull();
+    cleanup();
+    renderWithTrpc(<OverviewPage />, { ...user, patch: (m) => void ((m.account as Mutable<typeof m.account>).quota = () => null) });
     await screen.findByTestId("server-list");
     expect(screen.queryByRole("link", { name: /New server/ })).toBeNull();
   });
@@ -43,26 +48,6 @@ describe("overzicht: Panel toont alleen eigen servers, ook voor admins", () => {
     expect(screen.queryByTestId("server-scope")).toBeNull();
     expect(screen.queryByRole("button", { name: "All servers" })).toBeNull();
     expect(calls.some((c) => c.includes("servers.list"))).toBe(true);
-  });
-});
-
-describe("nieuwe server", () => {
-  it("toont restruimte, blokkeert boven het quotum en stuurt de limieten mee", async () => {
-    const { bodies } = renderWithTrpc(<NewServerForm />, user);
-    const ram = (await screen.findByRole("spinbutton", { name: "Memory (MB)" })) as HTMLInputElement;
-    expect(screen.getAllByText("Up to 2048").length).toBeGreaterThan(0);
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Mijn server" } });
-    fireEvent.change(ram, { target: { value: "5000" } });
-    expect((screen.getByRole("button", { name: /Create server/ }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(ram, { target: { value: "1024" } });
-    fireEvent.click(screen.getByRole("button", { name: /Create server/ }));
-    await waitFor(() => expect(push).toHaveBeenCalled());
-    expect(input(bodies, "servers.create")[0]).toMatchObject({ name: "Mijn server", limits: { ramMb: 1024 }, ports: 1 });
-  });
-
-  it("zonder quotum een melding", async () => {
-    renderWithTrpc(<NewServerForm />, admin);
-    expect((await screen.findByText(/don't have a quota/)).textContent).toBeTruthy();
   });
 });
 
@@ -90,20 +75,6 @@ describe("eigen server", () => {
     fireEvent.click(btn);
     await waitFor(() => expect(push).toHaveBeenCalledWith("/"));
     expect(input(bodies, "servers.deleteOwn")[0]).toEqual({ uuid: owned.uuid, confirmName: "Creative" });
-  });
-
-  it("serverfout wordt getoond", async () => {
-    renderWithTrpc(<NewServerForm />, {
-      ...user,
-      patch: (m: Implementation) => {
-        (m.servers as Mutable<typeof m.servers>).create = () => {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "QUOTA_EXCEEDED: ram" });
-        };
-      },
-    });
-    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "x" } });
-    fireEvent.click(screen.getByRole("button", { name: /Create server/ }));
-    expect((await screen.findByText(/more than your quota/)).textContent).toBeTruthy();
   });
 });
 

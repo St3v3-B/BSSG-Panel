@@ -57,21 +57,29 @@ test("quota user creates, sees and cannot exceed their own server quota", async 
   await page.goto("/");
   await expect(page.getByTestId("quota-card")).toBeVisible();
   await page.getByRole("link", { name: /New server/ }).click();
-  await expect(page).toHaveURL(/\/servers\/new/);
-  await page.getByLabel("Name", { exact: true }).fill("Own sleeper");
-  await page.getByLabel("Template").selectOption({ label: "IT sleeper (alleen integratietest)" });
-  await page.locator("#own-ram").fill("256");
-  await page.locator("#own-disk").fill("512");
-  await page.locator("#own-cpu").fill("100");
-  await page.getByRole("button", { name: "Create server" }).click();
+  await expect(page).toHaveURL(/\/servers\/new$/);
+  // Keuzescherm: de integratietemplate staat onder "Andere games"; daarna de wizard.
+  await page.getByTestId("category-games").getByRole("link", { name: /IT sleeper/ }).click();
+  await expect(page.getByTestId("server-wizard")).toBeVisible();
+  const next = page.getByTestId("wizard-next");
+  await page.getByLabel("Server name").fill("Own sleeper");
+  await next.click();
+  if ((await page.getByTestId("wizard-heading").textContent()) === "Settings") await next.click();
+  await expect(page.getByTestId("wizard-heading")).toHaveText("Resources");
+  await page.getByLabel("Memory (MB)").fill("256");
+  await page.getByLabel("CPU (%)").fill("100");
+  await page.getByLabel("Disk (MB)").fill("512");
+  await next.click();
+  await expect(page.getByTestId("ports-auto")).toBeVisible();
+  await next.click();
+  await page.getByTestId("wizard-create").click();
   await expect(page).toHaveURL(/\/servers\/[0-9a-f-]{36}/, { timeout: 30_000 });
   saveState({ quotaUser: page.url().match(/servers\/([0-9a-f-]{36})/)![1] });
   await expect(page.getByRole("heading", { name: "Own sleeper" })).toBeVisible();
 
-  // limit reached: the form says so and the button is disabled
+  // limit reached: the choice screen and the wizard say so, and creating does not go further
   await page.goto("/servers/new");
-  await expect(page.getByText("Your server limit is reached.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Create server" })).toBeDisabled();
+  await expect(page.getByTestId("chooser-quota-full")).toBeVisible();
 });
 
 test("quota user can change limits within quota and sees the settings cards", async ({ page, context }) => {
@@ -314,7 +322,8 @@ test("quota user deletes their own server after typing its name; quota is freed"
   await expect(page).toHaveURL(/localhost:\d+\/$/, { timeout: 60_000 });
   await expect(page.getByText("Own sleeper")).toHaveCount(0);
   await page.goto("/servers/new");
-  await expect(page.getByText("Your server limit is reached.")).toHaveCount(0);
+  await expect(page.getByTestId("server-chooser")).toBeVisible();
+  await expect(page.getByTestId("chooser-quota-full")).toHaveCount(0);
 });
 
 test.afterAll(async () => {

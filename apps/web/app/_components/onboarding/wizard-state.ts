@@ -57,6 +57,15 @@ export const initialState = (): WizardState => ({
 /** Volledige admin, of een gebruiker met quotum. */
 export const canCreateMinecraft = (me: Pick<Me, "isAdmin" | "totpEnabled" | "totpVerified">, quota: QuotaOverview | null | undefined): boolean => (me.isAdmin && me.totpEnabled && me.totpVerified) || !!quota;
 
+/** Grenzen voor de middelen: admin tot de node, gebruiker tot wat er in het quotum over is. */
+export function boundsFor(admin: boolean, quota: QuotaOverview | null | undefined, node: { maxRamMb: number; maxDiskMb: number } | undefined): Bounds {
+  const o = quota;
+  const left = o ? { ram: Math.max(0, o.quota.maxRamMb - o.usage.ramMb), cpu: Math.max(0, o.quota.maxCpuPct - o.usage.cpuPct), disk: Math.max(0, o.quota.maxDiskMb - o.usage.diskMb) } : null;
+  return admin
+    ? { ram: { min: 64, max: node?.maxRamMb || 1_048_576 }, cpu: { min: 0, max: 6400 }, disk: { min: 64, max: node?.maxDiskMb || 10_485_760 } }
+    : { ram: { min: 64, max: left?.ram ?? 0 }, cpu: { min: 1, max: Math.min(6400, left?.cpu ?? 0) }, disk: { min: 64, max: left?.disk ?? 0 } };
+}
+
 /** Template-slug per soort; een modpack draait op Fabric. */
 export const slugOf = (k: WizardKind): string => (k === "modpack" ? "fabric" : k);
 
@@ -116,8 +125,9 @@ export interface StepContext {
 
 export type Errors = Partial<Record<string, string>>;
 
-const num = (v: string) => (v.trim() === "" ? NaN : Number(v));
-function range(v: string, b: { min: number; max: number }, w: Dict["onb"]["wizard"]): string | undefined {
+export const num = (v: string) => (v.trim() === "" ? NaN : Number(v));
+/** Fout als `v` geen geheel getal binnen `b` is (ook gebruikt door de wizard "Nieuwe server"). */
+export function range(v: string, b: { min: number; max: number }, w: Dict["onb"]["wizard"]): string | undefined {
   const n = num(v);
   if (!Number.isInteger(n) || n < b.min || n > b.max) return b.max >= b.min ? w.errRange(b.min, b.max) : w.quotaNoRoom;
   return undefined;
@@ -209,7 +219,7 @@ export function stepForError(err: unknown): StepId | null {
 
 // ---------- vervolgstappen op de serverpagina ----------
 
-/** Wat na het aanmaken nog moet gebeuren (modpack, whitelist, starten); de serverpagina voert het uit. */
+/** Wat na het aanmaken nog moet gebeuren (modpack, whitelist, starten, app); de serverpagina voert het uit. */
 export interface FollowUp {
   modpack?: { source: ModpackSource; name: string };
   whitelist?: string[];
@@ -217,8 +227,14 @@ export interface FollowUp {
   start?: boolean;
   /** Fout bij het zetten van de slaapstand direct na het aanmaken. */
   sleepError?: string;
+  /** Wizard "Nieuwe server" (games en websites): de installatie volgen, ook zonder verdere stappen. */
+  generic?: boolean;
+  /** One-click app die na de installatie via apps.install op de site komt (admin-gegevens worden na het starten gewist). */
+  app?: { id: string; name: string; admin: { username: string; email: string } | null; jobId?: number };
+  /** Domein dat de wizard direct na het aanmaken toevoegde (of de fout daarbij). */
+  domain?: { hostname: string; error?: string };
   /** Voortgang: wat al klaar is. */
-  done?: Partial<Record<"modpack" | "whitelist" | "start", true>>;
+  done?: Partial<Record<"modpack" | "whitelist" | "start" | "app", true>>;
   notDownloadable?: Array<{ name: string; path: string; url: string | null }>;
   createdAt: number;
 }

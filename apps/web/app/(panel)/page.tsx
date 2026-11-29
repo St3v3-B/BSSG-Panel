@@ -1,5 +1,5 @@
 "use client";
-import { Pickaxe, Plus, Server } from "lucide-react";
+import { Plus, Server } from "lucide-react";
 import Link from "next/link";
 import { trpc } from "@/lib/trpc";
 import { QuotaMeters } from "@/app/_components/quota/quota-meters";
@@ -39,23 +39,12 @@ export default function OverviewPage() {
         title={t.overview.title}
         description={servers.data ? t.overview.summary(list.length, online) : t.overview.fallback}
         actions={
-          canWizard || quota.data ? (
-            <div className="flex flex-wrap gap-2">
-              {canWizard && (
-                <Button asChild data-tour="new-server">
-                  <Link href="/servers/new/minecraft" data-testid="new-minecraft">
-                    <Pickaxe /> {t.onb.wizard.open}
-                  </Link>
-                </Button>
-              )}
-              {quota.data && (
-                <Button asChild variant={canWizard ? "outline" : "default"}>
-                  <Link href="/servers/new">
-                    <Plus /> {t.quota.newServer}
-                  </Link>
-                </Button>
-              )}
-            </div>
+          canWizard ? (
+            <Button asChild data-tour="new-server">
+              <Link href="/servers/new" data-testid="new-server">
+                <Plus /> {t.swz.open}
+              </Link>
+            </Button>
           ) : undefined
         }
       />

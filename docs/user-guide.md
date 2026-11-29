@@ -27,6 +27,7 @@ panel has its own domains.
 - [REST API](#rest-api)
 - [Notifications and the Discord bot](#notifications-and-the-discord-bot)
 - [Quotas: creating your own servers](#quotas-creating-your-own-servers)
+- [New server](#new-server)
 - [Mail and webmail](#mail-and-webmail)
 
 ## Finding your way
@@ -262,6 +263,7 @@ hundreds of servers. Without a search term you get the pages of the panel. For a
 - **→** (or the arrow button on a row) on a server or website shows its actions: open, console, start, restart, stop, create a backup,
   files and statistics. You only see actions your permissions allow (for example no start/stop without `power`).
 - On a server page the palette starts with the actions for that server.
+- **New server** and **New Minecraft server** are actions too, if you may create servers (see [New server](#new-server)).
 - In the console and the file editor Ctrl+K keeps its usual meaning there; use the button instead.
 
 ## Live updates
@@ -406,11 +408,46 @@ the servers you may control.
 
 ## Quotas: creating your own servers
 
-If an admin gave you a quota you can create servers yourself (**New server**) within it: total RAM, disk, CPU, number of
-servers and databases, allowed templates and nodes. Your usage is shown on the home page.
+If an admin gave you a quota you can create servers yourself (**New server**, see below) within it: total RAM, disk, CPU,
+number of servers, ports per server and databases, allowed templates and nodes. Your usage is shown on the home page.
 
-For Minecraft there is a guided wizard, **New Minecraft server** (on the home page and in the command palette); see
-[Minecraft › New Minecraft server wizard](minecraft.md#new-minecraft-server-wizard).
+## New server
+
+Administrators, and users with a quota, have a **New server** button on the home page (also in the command palette). It
+opens a choice screen with cards per category. You only see what you may create: with a quota only the templates in it,
+and categories the admin turned off (games or websites) are hidden.
+
+| Category | Choices |
+|---|---|
+| **Minecraft** | Opens the [New Minecraft server wizard](minecraft.md#new-minecraft-server-wizard) (Paper, Fabric, Folia, Velocity network, modpack) |
+| **Other games** | Valheim, Satisfactory, Palworld, Rust, Counter-Strike 2, Terraria, generic Java and generic Node.js (see [steam-games.md](steam-games.md)) |
+| **Website** | Static website, PHP (you choose the version in the wizard), Node.js, Adminer |
+| **One-click apps** | WordPress, Grav and Nextcloud on a new PHP website. WordPress and Nextcloud need a database: they are only offered when databases are on and your quota has room for one |
+
+The wizard for games and websites has these steps; your choices are kept in the tab (also after a refresh) until you create
+the server, and **Start over** clears them.
+
+1. **Name**.
+2. **Settings**: the template variables you may change yourself (for example the server name, password or maximum number
+   of players), checked against the rules of the template. Choices with fixed values are a list. For PHP you also pick the
+   PHP version.
+3. **Resources**: memory, CPU and disk. With a quota you see how much is left; the template's recommended values are filled
+   in (capped to your quota). Admins get the default limits from the settings.
+4. **Node and ports**: admins choose the node and one port per port of the template (Valheim's Steam query port must be the
+   game port + 1, Satisfactory needs a second, reliable port). With a quota the panel picks free ports for you; for games
+   with several ports you choose how many (at least the required ones, at most what your quota allows). Open the listed ports
+   with the same protocol (UDP/TCP) in your firewall. Websites have no ports.
+5. **Domain** (websites): optionally connect a domain straight away (and redirect `www.`). After creating, the domain is
+   added to the site; you prove ownership with the TXT record shown there and on the **Domains** tab, which also lists the
+   A/AAAA records. If you already have a server, the wizard shows the TXT value so you can set it in advance.
+6. **App** (WordPress, Nextcloud): optionally create an administrator account. The password is generated and shown once
+   on the **Apps** tab when the installation is done.
+7. **Summary**: check everything and create. Errors from the panel (for example "quota exceeded" or "no free port") take
+   you back to the step that fixes them.
+
+After creating you land on the server page: game servers on the console, websites on the logs, with a card that follows
+the installation, then installs the app (with a link to its progress and login details) and shows the domain
+verification. You can close the card when everything is done.
 
 ## Mail and webmail
 

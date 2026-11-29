@@ -8,7 +8,7 @@ import { logActivity } from "../activity";
 import { forbidApiKey } from "../apikey";
 import { call, daemonFor } from "../daemon";
 import { getDb, schema, type Db } from "../db";
-import { buildServerSpec, templatePorts, validateVariables } from "../spec";
+import { buildServerSpec, templateExtras, templatePorts, validateVariables } from "../spec";
 import { pickFreeAllocations } from "../port-pick";
 import { fetchServerByUuid, imagePolicyOf, requireServer, serverVariables, toDetail, userPublic } from "../servers-data";
 import { deleteServerFully } from "./admin";
@@ -97,14 +97,26 @@ export const quotaAccount: Pick<Implementation["account"], "quota"> = {
     const [q] = await db.select().from(schema.userQuotas).where(eq(schema.userQuotas.userId, uid(ctx)));
     if (!q) return null;
     const [templates, nodes, usage] = await Promise.all([
-      db.select({ id: schema.templates.id, slug: schema.templates.slug, name: schema.templates.name, type: schema.templates.type }).from(schema.templates).orderBy(asc(schema.templates.type), asc(schema.templates.name)),
+      db.select().from(schema.templates).orderBy(asc(schema.templates.type), asc(schema.templates.name)),
       db.select({ id: schema.nodes.id, name: schema.nodes.name, supportsDomains: schema.nodes.supportsDomains }).from(schema.nodes).where(isNull(schema.nodes.maintenance)).orderBy(asc(schema.nodes.id)),
       usageFor(db, [uid(ctx)]),
     ]);
     return {
       quota: quotaOf(q),
       usage: usage.get(uid(ctx))!,
-      templates: templates.filter((t) => !q.templateIds || q.templateIds.includes(t.id)),
+      // Met wat de wizard nodig heeft: alleen de variabelen die de gebruiker mag invullen, poorten en aanbevolen limieten.
+      templates: templates
+        .filter((t) => !q.templateIds || q.templateIds.includes(t.id))
+        .map((t) => ({
+          id: t.id,
+          slug: t.slug,
+          name: t.name,
+          type: t.type,
+          description: t.description,
+          variables: t.variables.filter((v) => v.user_editable).map((v) => ({ key: v.key, name: v.name, description: v.description ?? null, default: v.default, userEditable: true, pattern: v.pattern ?? null })),
+          ports: templatePorts(t).map((p) => ({ env: p.env, name: p.name ?? null, protocol: p.protocol, offset: p.offset ?? null, exact: p.exact, required: p.required })),
+          recommended: templateExtras(t).recommended,
+        })),
       nodes: nodes.filter((n) => !q.nodeIds || q.nodeIds.includes(n.id)),
     };
   },

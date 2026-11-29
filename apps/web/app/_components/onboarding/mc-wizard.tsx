@@ -6,9 +6,9 @@
  * De staat blijft in dit tabblad bewaard (sessionStorage), ook na een refresh.
  */
 import type { ContentHit, Me, ModpackSearchSource } from "@panel/api";
-import { Boxes, Check, Feather, Layers, Network, Package, Zap, type LucideIcon } from "lucide-react";
+import { Boxes, Feather, Layers, Network, Package, Zap, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription } from "@/app/_components/ui/alert";
@@ -26,6 +26,7 @@ import { useT } from "@/app/_lib/i18n";
 import {
   STEPS,
   KINDS,
+  boundsFor,
   buildVariables,
   canCreateMinecraft,
   clearState,
@@ -50,6 +51,7 @@ import {
   type WizardKind,
   type WizardState,
 } from "./wizard-state";
+import { SumRow, WizardStepNav } from "./wizard-parts";
 
 const KIND_ICON: Record<WizardKind, LucideIcon> = { paper: Zap, fabric: Feather, folia: Layers, velocity: Network, modpack: Package };
 const EULA_URL = "https://aka.ms/MinecraftEULA";
@@ -111,10 +113,7 @@ export function MinecraftWizard({ me }: { me: Me }) {
   const allocationId = s.allocationId != null && free.some((a) => a.id === s.allocationId) ? s.allocationId : (free[0]?.id ?? null);
 
   const o = quota.data;
-  const left = o ? { ram: Math.max(0, o.quota.maxRamMb - o.usage.ramMb), cpu: Math.max(0, o.quota.maxCpuPct - o.usage.cpuPct), disk: Math.max(0, o.quota.maxDiskMb - o.usage.diskMb) } : null;
-  const bounds: Bounds = admin
-    ? { ram: { min: 64, max: node?.maxRamMb || 1_048_576 }, cpu: { min: 0, max: 6400 }, disk: { min: 64, max: node?.maxDiskMb || 10_485_760 } }
-    : { ram: { min: 64, max: left?.ram ?? 0 }, cpu: { min: 1, max: Math.min(6400, left?.cpu ?? 0) }, disk: { min: 64, max: left?.disk ?? 0 } };
+  const bounds: Bounds = boundsFor(admin, o, node);
   const quotaFull = !admin && !!o && o.usage.servers >= o.quota.maxServers;
 
   // Standaardlimieten zodra je bij de middelen komt (velocity heeft weinig nodig).
@@ -222,31 +221,7 @@ export function MinecraftWizard({ me }: { me: Me }) {
 
   return (
     <div className="mx-auto max-w-3xl space-y-5" data-testid="mc-wizard">
-      <nav aria-label={w.title}>
-        <ol className="scrollbar-none flex gap-1 overflow-x-auto pb-1" data-testid="wizard-steps">
-          {STEPS.map((id, i) => {
-            const cur = i === s.step;
-            const reachable = i <= maxStep && !pending;
-            return (
-              <li key={id} className="shrink-0">
-                <button
-                  type="button"
-                  onClick={() => reachable && go(i)}
-                  disabled={!reachable}
-                  aria-current={cur ? "step" : undefined}
-                  className={cn(
-                    "flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    cur ? "bg-primary/15 text-primary" : reachable ? "text-foreground/80 hover:bg-accent" : "text-muted-foreground/60",
-                  )}
-                >
-                  <span className={cn("grid size-5 place-items-center rounded-full text-[11px]", cur ? "bg-primary text-primary-foreground" : i < s.step ? "bg-success/20 text-success" : "bg-muted")}>{i < s.step ? <Check className="size-3" aria-hidden /> : i + 1}</span>
-                  {w.steps[id]}
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
+      <WizardStepNav label={w.title} steps={STEPS.map((id) => ({ id, label: w.steps[id] }))} current={s.step} maxStep={maxStep} disabled={pending} onGo={go} />
 
       <Card>
         <CardContent className="space-y-5 p-5 sm:p-6">
@@ -460,18 +435,6 @@ export function MinecraftWizard({ me }: { me: Me }) {
         </CardContent>
       </Card>
       <p className="text-center text-xs text-muted-foreground">{w.restoreNote}</p>
-    </div>
-  );
-}
-
-function SumRow({ label, children, onEdit, editLabel }: { label: string; children: ReactNode; onEdit: () => void; editLabel: string }) {
-  return (
-    <div className="flex items-start gap-3 px-4 py-3">
-      <dt className="w-32 shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 flex-1 break-words">{children}</dd>
-      <Button variant="link" size="sm" className="h-auto p-0" onClick={onEdit} aria-label={`${editLabel}: ${label}`}>
-        {editLabel}
-      </Button>
     </div>
   );
 }
