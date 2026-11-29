@@ -1,4 +1,5 @@
 import { npmAlerts } from "../npm";
+import { dnsAccessFor } from "../dns/quota";
 import { dnsAlerts } from "../dns-secondary";
 import { assertServerTypeEnabled } from "../setup/features";
 import { deleteUserSessions } from "../session";
@@ -232,6 +233,7 @@ async function adminUsers(where: SQL | undefined, opts: { cursor?: number | null
   if (opts.limit) q = q.limit(opts.limit);
   const rows = await q;
   const owner = await getOwnerDiscordId();
+  const dns = await dnsAccessFor(rows.map((r) => r.u.id));
   return rows.map((r) => ({
     ...userPublic(r.u),
     blocked: r.u.blocked,
@@ -248,6 +250,7 @@ async function adminUsers(where: SQL | undefined, opts: { cursor?: number | null
     email: r.u.email && r.u.emailVerifiedAt ? r.u.email : null,
     inviteExpiresAt: r.inviteExpiresAt ?? null,
     passwordChangeRequired: r.u.passwordChangeRequired,
+    dns: (({ allowed, limit, zones }) => ({ allowed, limit, zones }))(dns.get(r.u.id)!.access),
   }));
 }
 

@@ -16,6 +16,7 @@ import { deleteServerFully } from "./admin";
 import { assertPlanDatabaseRoom, planForServer } from "../billing/plans";
 import type { Ctx } from "@panel/api";
 import { assertNotInMaintenance } from "../node-maintenance";
+import { dnsAccessOf, readDnsAccessSettings } from "../dns/quota";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type QuotaRow = typeof schema.userQuotas.$inferSelect;
@@ -255,6 +256,20 @@ export const quotaAdmin = {
         .values({ userId: id, ...q })
         .onConflictDoUpdate({ target: schema.userQuotas.userId, set: { ...q, updatedAt: new Date() } });
       await logActivity({ action: "admin.user.quota.set", userId: uid(ctx), metadata: { targetUserId: id, from: prev ? quotaOf(prev) : null, to: q }, ip: ctx.ip, ctx });
+      return ok;
+    },
+    getDnsAccess: async ({ input }) => {
+      const [u] = await getDb().select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.id, input.id), eq(schema.users.isEmergency, false)));
+      if (!u) throw new TRPCError({ code: "NOT_FOUND", message: "USER_NOT_FOUND" });
+      const i = await dnsAccessOf(input.id);
+      return { override: i.override, plan: i.plan, settings: await readDnsAccessSettings(), isAdmin: i.isAdmin, effective: i.access };
+    },
+    setDnsZones: async ({ input, ctx }) => {
+      const db = getDb();
+      const [u] = await db.select().from(schema.users).where(eq(schema.users.id, input.id));
+      if (!u || u.isEmergency) throw new TRPCError({ code: "NOT_FOUND", message: "USER_NOT_FOUND" });
+      await db.update(schema.users).set({ maxDnsZones: input.maxZones }).where(eq(schema.users.id, input.id));
+      await logActivity({ action: "admin.user.dns_zones.set", userId: uid(ctx), metadata: { targetUserId: input.id, from: u.maxDnsZones, to: input.maxZones }, ip: ctx.ip, ctx });
       return ok;
     },
     clearQuota: async ({ input, ctx }) => {

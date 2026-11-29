@@ -9,7 +9,7 @@ import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { domainVerifyValue } from "../domain-verify";
 import { httpIp, nodeIp } from "../relay";
-import { canEditRecord, permissionsOf, type ZoneRow } from "./access";
+import { canEditRecord, permissionsOf, zoneReadOnly, type ZoneRow } from "./access";
 import { applyZoneAcl, catalogZone, ensureCatalogZone, listNameservers, toApiNameserver } from "./nameservers";
 import { pdns, PdnsError, PdnsUnreachableError, type PdnsRrset, type RrsetChange } from "./pdns";
 import { planManaged, type CurrentRrset, type Desired, type ManagedRow } from "./plan";
@@ -291,7 +291,7 @@ export function zoneStatus(z: ZoneRow): DnsZone["status"] {
   return z.syncError ? "error" : "active";
 }
 
-export function toZone(z: ZoneRow, role: DnsZoneRole, ownerName: string | null): DnsZone {
+export function toZone(z: ZoneRow, role: DnsZoneRole, ownerName: string | null, readOnly = false): DnsZone {
   const lc = z.lastCheck as { status?: "ok" | "warning" | "error" } | null;
   return {
     id: z.id,
@@ -307,6 +307,7 @@ export function toZone(z: ZoneRow, role: DnsZoneRole, ownerName: string | null):
     lastCheckedAt: z.lastCheckedAt,
     lastCheckStatus: lc?.status ?? null,
     createdAt: z.createdAt,
+    readOnly,
   };
 }
 
@@ -332,7 +333,8 @@ export async function zoneDetail(z: ZoneRow, role: DnsZoneRole): Promise<DnsZone
   const db = getDb();
   const [owner] = await db.select({ name: schema.users.name }).from(schema.users).where(eq(schema.users.id, z.ownerUserId));
   const nameservers = (await listNameservers({ enabledOnly: true })).map(toApiNameserver);
-  const base = toZone(z, role, owner?.name ?? null);
+  const readOnly = await zoneReadOnly(role, z);
+  const base = toZone(z, role, owner?.name ?? null, readOnly);
   const zone = normZone(z.name);
   const glue = nameservers.filter((n) => under(n.hostname, zone)).map((n) => ({ hostname: n.hostname, ipv4: n.ipv4, ipv6: n.ipv6 }));
   let rrsets: DnsRrset[] = [];
@@ -376,7 +378,7 @@ export async function zoneDetail(z: ZoneRow, role: DnsZoneRole): Promise<DnsZone
       checkedAt: c?.checkedAt ? new Date(c.checkedAt) : null,
     };
   }
-  return { ...base, rrsets, conflictList: z.conflicts.map((c) => ({ ...c, source: c.source as DnsManagedSource })), nameservers, glue, ds, dnskey, verification, serial, negativeTtl: DNS_NEGATIVE_TTL, permissions: permissionsOf(role) };
+  return { ...base, rrsets, conflictList: z.conflicts.map((c) => ({ ...c, source: c.source as DnsManagedSource })), nameservers, glue, ds, dnskey, verification, serial, negativeTtl: DNS_NEGATIVE_TTL, permissions: permissionsOf(role, readOnly) };
 }
 
 /** Eigen waarden van één RRset in PowerDNS (zonder de beheerde). */

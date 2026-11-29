@@ -10,6 +10,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { apiKeyOf } from "../apikey";
 import { getDb, schema } from "../db";
 import { isFullAdmin } from "../servers-data";
+import { notAllowed, ownerMayEdit } from "./quota";
 
 export type ZoneRow = typeof schema.dnsZones.$inferSelect;
 
@@ -40,23 +41,37 @@ export async function zoneRole(ctx: Ctx, z: Pick<ZoneRow, "id" | "name" | "owner
   return null;
 }
 
-export async function requireZone(ctx: Ctx, id: number, need: "read" | "records" | "manage" = "read"): Promise<{ z: ZoneRow; role: DnsZoneRole }> {
+/**
+ * Alleen-lezen: de eigenaar heeft geen toegang (meer) tot eigen DNS (dns/quota.ts). Geldt voor iedereen behalve een
+ * volledige admin, dus ook voor subusers, domeinbeheerders en API-sleutels.
+ */
+export async function zoneReadOnly(role: DnsZoneRole, z: Pick<ZoneRow, "ownerUserId">): Promise<boolean> {
+  if (role === "admin") return false;
+  return !(await ownerMayEdit(z.ownerUserId));
+}
+
+/**
+ * Zone met de rol van de aanroeper. `write` (standaard: alles behalve `read`) weigert met FORBIDDEN `DNS_NOT_ALLOWED`
+ * als de zone alleen-lezen is; verwijderen, de activiteit en de synchronisatie van de panelrecords geven `write: false`.
+ */
+export async function requireZone(ctx: Ctx, id: number, need: "read" | "records" | "manage" = "read", opts: { write?: boolean } = {}): Promise<{ z: ZoneRow; role: DnsZoneRole; readOnly: boolean }> {
   const [z] = await getDb().select().from(schema.dnsZones).where(eq(schema.dnsZones.id, id));
   if (!z) throw new TRPCError({ code: "NOT_FOUND", message: "DNS_ZONE_NOT_FOUND" });
   const role = await zoneRole(ctx, z);
   // Geen rol: zelfde antwoord als een zone die niet bestaat (geen namen raden).
   if (!role) throw new TRPCError({ code: "NOT_FOUND", message: "DNS_ZONE_NOT_FOUND" });
   if (need === "manage" && role !== "admin" && role !== "owner") throw new TRPCError({ code: "FORBIDDEN", message: "OWNER_ONLY" });
-  if (need === "records" && role === "mail") {
-    /* mail mag alleen mailrecords: controleert canEditRecord per record */
-  }
-  return { z, role };
+  // mail mag alleen mailrecords: dat controleert canEditRecord per record.
+  const readOnly = await zoneReadOnly(role, z);
+  if (readOnly && (opts.write ?? need !== "read")) throw notAllowed();
+  return { z, role, readOnly };
 }
 
-export const permissionsOf = (role: DnsZoneRole) => ({
-  records: role !== "mail",
-  mailRecords: true,
-  manage: role === "admin" || role === "owner",
+export const permissionsOf = (role: DnsZoneRole, readOnly = false) => ({
+  records: !readOnly && role !== "mail",
+  mailRecords: !readOnly,
+  manage: !readOnly && (role === "admin" || role === "owner"),
+  delete: role === "admin" || role === "owner",
 });
 
 const MAIL_PREFIXES = ["_dmarc", "_mta-sts", "mta-sts", "_smtp._tls", "autoconfig", "autodiscover", "_autodiscover._tcp", "_imaps._tcp", "_submissions._tcp", "_caldavs._tcp", "_carddavs._tcp", "_bssg-verify"];
