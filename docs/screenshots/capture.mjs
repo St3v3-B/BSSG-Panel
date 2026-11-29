@@ -42,7 +42,7 @@ const SHOTS = {
   developers: ["/developers#docs", "dm", BOTH],
   mail: ["/admin/mail", "d", BOTH],
   "mail-security": ["/admin/mail/security", "d", BOTH],
-  "disaster-recovery": ["/admin/settings/disaster-recovery", "d", BOTH],
+  "disaster-recovery": ["/admin/backups/disaster-recovery", "d", BOTH],
   usage: ["/usage", "d", BOTH],
   palette: ["/", "d", BOTH, openPalette],
   "home-menu": ["/", "m", ["dark"], openMenu],
@@ -66,6 +66,13 @@ async function settle(page) {
   await page.waitForTimeout(1200);
   // Hide the Next.js dev indicator.
   await page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
+  // The first-run tour would cover the page: skip it (it is stored, so it stays away).
+  for (let i = 0; i < 2; i++) {
+    const tour = page.getByTestId("tour");
+    if (!(await tour.isVisible().catch(() => false))) break;
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(400);
+  }
 }
 
 async function shoot(browser, name, [path, vps, themes, action]) {
