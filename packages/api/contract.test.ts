@@ -96,6 +96,13 @@ describe("mock via de echte router (output-validatie)", () => {
     await caller.admin.dnsProviders.list();
     await caller.admin.activity.search({});
     await caller.admin.settings.get();
+    // realtime-ui: palet, push, verbruik
+    expect((await caller.search.global({ q: "smp" })).hits.some((h) => h.kind === "server")).toBe(true);
+    expect((await caller.account.push.config()).publicKey).toHaveLength(87);
+    expect((await caller.usage.mine({ range: "24h" })).points).toHaveLength(288);
+    for (const range of ["7d", "30d"] as const) await caller.usage.mine({ range });
+    expect((await caller.admin.usage.users({ range: "7d", sort: "cpu" })).items.length).toBeGreaterThan(0);
+    await caller.admin.usage.user({ userId: 2, range: "7d" });
   });
 
   it("admin maakt een server aan voor een andere gebruiker", async () => {

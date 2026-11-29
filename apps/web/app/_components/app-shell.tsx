@@ -16,15 +16,28 @@ import { NotificationBell } from "@/app/_components/notifications/notification-c
 import { LOCALE_NAME, LocaleSwitcher } from "@/app/_components/locale-switcher";
 import { useNav, type NavItem, type NavSection } from "@/app/_components/nav-items";
 import { LOCALES, useLocale, useT } from "@/app/_lib/i18n";
+import { CommandPalette, PaletteAnnouncer } from "@/app/_components/command-palette";
+import { RealtimeProvider, useLiveState } from "@/app/_lib/realtime/provider";
+import { initPwa } from "@/app/_lib/pwa";
 
 const COLLAPSE_KEY = "panel.sidebar.collapsed";
 
 /** Paginakader: persistente zijbalk (md en breder), smalle balk bovenaan en uitschuifbare lade op mobiel. */
 export function AppShell({ me, children }: { me: Me; children: ReactNode }) {
+  return (
+    <RealtimeProvider>
+      <Shell me={me}>{children}</Shell>
+      <PaletteAnnouncer />
+    </RealtimeProvider>
+  );
+}
+
+function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   // Pagina's die het hele vlak naast de zijbalk vullen (phpMyAdmin ingebed).
   const pathname = usePathname() ?? "/";
   const fullBleed = pathname === "/databases" || pathname.startsWith("/databases/");
+  useEffect(() => initPwa(), []);
   useEffect(() => {
     // Tussen md en lg standaard ingeklapt; een bewuste keuze (opgeslagen) wint altijd.
     let saved: string | null = null;
@@ -94,11 +107,14 @@ function TopBar({ me, collapsed, onToggle }: { me: Me; collapsed: boolean; onTog
           </ol>
         </nav>
         <div className="ml-auto flex items-center gap-1 md:hidden">
+          <CommandPalette me={me} />
           <NotificationBell />
           <UserMenu me={me} />
         </div>
         <div id="topbar-slot" className="ml-auto hidden items-center gap-2 md:flex" />
-        <div className="hidden md:flex">
+        <div className="hidden items-center gap-1 md:flex">
+          <LiveDot />
+          <CommandPalette me={me} />
           <NotificationBell />
         </div>
       </div>
@@ -314,5 +330,18 @@ function UserMenu({ me, sidebar = false, collapsed = false }: { me: Me; sidebar?
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** Kleine stip: live verbonden (groen) of terugval op polling (oranje), met uitleg als tooltip en voor schermlezers. */
+function LiveDot() {
+  const t = useT().rt.live;
+  const state = useLiveState();
+  const label = state === "live" ? t.live : state === "connecting" ? t.connecting : t.offline;
+  return (
+    <span className="grid size-8 place-items-center" title={label} data-testid="live-dot" data-state={state}>
+      <span className={cn("size-2 rounded-full", state === "live" ? "bg-success/70" : state === "connecting" ? "bg-muted-foreground/50" : "bg-warning")} aria-hidden />
+      <span className="sr-only">{label}</span>
+    </span>
   );
 }
