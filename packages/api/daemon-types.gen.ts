@@ -2688,6 +2688,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/dns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Toestand van de secundaire nameserver op deze node */
+        get: operations["getDnsState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dns/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * DNS-configuratie nu bij het panel ophalen en toepassen
+         * @description Het panel roept dit aan na een wijziging (aan/uit, nieuwe TSIG-sleutel, andere primaire). Zonder aanroep haalt
+         *     de daemon hem elke minuut op. Synchroon: schrijft knot.conf, start/stopt de dienst (`deploy/dns.sh`, kan bij de
+         *     eerste keer een minuut duren door het ophalen van de image) en herlaadt Knot. Daarna een statusmelding.
+         */
+        post: operations["refreshDns"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/npm": {
         parameters: {
             query?: never;
@@ -4195,6 +4234,47 @@ export interface components {
             managed_hosts: number;
             conflicts: string[];
             hosts: components["schemas"]["NpmHostState"][];
+            /** Format: date-time */
+            checked_at?: string;
+        };
+        DnsZoneState: {
+            /** @description Zonenaam met punt aan het eind */
+            name: string;
+            /**
+             * Format: int64
+             * @description null = (nog) niet geladen
+             */
+            serial: number | null;
+            /** @description De catalog zone zelf */
+            catalog?: boolean;
+            /**
+             * Format: date-time
+             * @description Wanneer de daemon de huidige serial voor het eerst zag
+             */
+            last_transfer_at?: string | null;
+            /**
+             * Format: date-time
+             * @description Laatste geslaagde SOA-controle bij de primaire (uit de expire-timer)
+             */
+            last_refresh_at?: string | null;
+            /** Format: int64 */
+            expires_in_s?: number | null;
+            error?: string | null;
+        };
+        DnsSecondaryState: {
+            /** @description Het panel wil een secundaire op deze node */
+            enabled: boolean;
+            /** @description knot.conf staat er (met sleutel en primaire) */
+            configured: boolean;
+            /** @description De Knot-container draait en antwoordt op knotc */
+            running: boolean;
+            tsig_key_name?: string;
+            catalog?: string;
+            primaries?: string[];
+            error?: string | null;
+            zones: components["schemas"]["DnsZoneState"][];
+            /** @description Laatste fout- en waarschuwingsregels uit de log van Knot (max 20) */
+            errors: string[];
             /** Format: date-time */
             checked_at?: string;
         };
@@ -8374,6 +8454,66 @@ export interface operations {
             };
             /** @description Deze node is niet aan deze edge toegewezen */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDnsState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnsSecondaryState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    refreshDns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Toegepast; de nieuwe toestand */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnsSecondaryState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description `dns_apply_failed`: dns.sh of knotc faalde (`message`) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `panel_unreachable`: configuratie niet op te halen */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -218,6 +218,90 @@ paths:
         "204": { description: OK }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /api/remote/dns:
+    get:
+      operationId: getDnsConfig
+      summary: Configuratie van de secundaire nameserver op deze node
+      description: |
+        De daemon haalt dit bij de start, elke minuut en na `POST /api/dns/refresh` op (node-token). Bevat het
+        TSIG-geheim van deze node (versleuteld in `dns_nameservers.tsig_key_enc`); alleen voor de node zelf.
+        `enabled: false` = geen secundaire op deze node (de daemon stopt de dienst en verwijdert knot.conf).
+        `primaries`: IPv4/IPv6 van de primaire (rol primary in `dns_nameservers`), poort 53.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DnsConfig" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/remote/dns/status:
+    post:
+      operationId: reportDnsStatus
+      summary: Toestand van de secundaire nameserver (serial per zone, transfers, fouten)
+      description: Elke minuut zolang de secundaire aan staat, en direct na een wijziging. Zelfde vorm als `GET /api/dns` (openapi.yaml, DnsSecondaryState).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled, running, zones]
+              properties:
+                enabled: { type: boolean }
+                configured: { type: boolean }
+                running: { type: boolean }
+                tsig_key_name: { type: string }
+                error: { type: [string, "null"], maxLength: 500 }
+                zones:
+                  type: array
+                  maxItems: 20000
+                  items:
+                    type: object
+                    required: [name, serial]
+                    properties:
+                      name: { type: string }
+                      serial: { type: [integer, "null"], format: int64 }
+                      catalog: { type: boolean }
+                      last_transfer_at: { type: [string, "null"], format: date-time }
+                      last_refresh_at: { type: [string, "null"], format: date-time }
+                      expires_in_s: { type: [integer, "null"], format: int64 }
+                      error: { type: [string, "null"] }
+                errors: { type: array, items: { type: string } }
+                checked_at: { type: string, format: date-time }
+      responses:
+        "204": { description: OK }
+        "400": { description: Ongeldige body }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/remote/dns/enroll:
+    post:
+      operationId: enrollDnsSecondary
+      summary: Deze node wil als secundaire nameserver meedoen (install.sh/join.sh --dns-secondary)
+      description: |
+        De daemon roept dit bij de start aan als `DNS_SECONDARY=1` in panel.env staat en het panel nog geen secundaire
+        voor deze node heeft (GET /api/remote/dns gaf `enabled: false` zonder `known`). Het panel maakt dan een
+        secundaire voor deze node aan (hostnaam `ns<n>.<NS-domein>`, IP's van de node, nieuwe TSIG-sleutel), maar
+        **alleen als er nog geen rij voor deze node is**: een eerdere keuze van de admin (ook uit) blijft gelden.
+        Antwoord: de configuratie zoals `GET /api/remote/dns`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ipv4: { type: string, description: "NODE_PUBLIC_IP" }
+                ipv6: { type: string, description: "NODE_PUBLIC_IPV6" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DnsConfig" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { description: "`dns_local_is_primary`: de lokale node (panelmachine) is de primaire" }
+
   /api/join/exchange:
     post:
       operationId: joinExchange
@@ -674,6 +758,27 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
   schemas:
+    DnsConfig:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        known: { type: boolean, description: "Het panel heeft een rij voor deze node (ook als hij uit staat)" }
+        hostname: { type: string, description: "NS-hostnaam van deze node" }
+        catalog: { type: string, description: "Catalog zone (RFC 9432), met punt, standaard catalog.invalid." }
+        primaries: { type: array, items: { type: string }, description: "IP-adressen van de primaire (poort 53)" }
+        tsig:
+          type: object
+          required: [name, algorithm, secret]
+          properties:
+            name: { type: string, description: "Sleutelnaam met punt, bv. panel-ns-node2-g1." }
+            algorithm: { type: string, enum: [hmac-sha256] }
+            secret: { type: string, description: base64 }
+        rrl:
+          type: object
+          properties:
+            rate_limit: { type: integer, minimum: 1, description: "Antwoorden per seconde per netblok (mod-rrl)" }
+            slip: { type: integer, minimum: 0, maximum: 100 }
     NpmConfig:
       type: object
       required: [enabled]

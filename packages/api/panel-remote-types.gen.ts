@@ -168,6 +168,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remote/dns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Configuratie van de secundaire nameserver op deze node
+         * @description De daemon haalt dit bij de start, elke minuut en na `POST /api/dns/refresh` op (node-token). Bevat het
+         *     TSIG-geheim van deze node (versleuteld in `dns_nameservers.tsig_key_enc`); alleen voor de node zelf.
+         *     `enabled: false` = geen secundaire op deze node (de daemon stopt de dienst en verwijdert knot.conf).
+         *     `primaries`: IPv4/IPv6 van de primaire (rol primary in `dns_nameservers`), poort 53.
+         */
+        get: operations["getDnsConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote/dns/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Toestand van de secundaire nameserver (serial per zone, transfers, fouten)
+         * @description Elke minuut zolang de secundaire aan staat, en direct na een wijziging. Zelfde vorm als `GET /api/dns` (openapi.yaml, DnsSecondaryState).
+         */
+        post: operations["reportDnsStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote/dns/enroll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deze node wil als secundaire nameserver meedoen (install.sh/join.sh --dns-secondary)
+         * @description De daemon roept dit bij de start aan als `DNS_SECONDARY=1` in panel.env staat en het panel nog geen secundaire
+         *     voor deze node heeft (GET /api/remote/dns gaf `enabled: false` zonder `known`). Het panel maakt dan een
+         *     secundaire voor deze node aan (hostnaam `ns<n>.<NS-domein>`, IP's van de node, nieuwe TSIG-sleutel), maar
+         *     **alleen als er nog geen rij voor deze node is**: een eerdere keuze van de admin (ook uit) blijft gelden.
+         *     Antwoord: de configuratie zoals `GET /api/remote/dns`.
+         */
+        post: operations["enrollDnsSecondary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/join/exchange": {
         parameters: {
             query?: never;
@@ -450,6 +517,30 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        DnsConfig: {
+            enabled: boolean;
+            /** @description Het panel heeft een rij voor deze node (ook als hij uit staat) */
+            known?: boolean;
+            /** @description NS-hostnaam van deze node */
+            hostname?: string;
+            /** @description Catalog zone (RFC 9432), met punt, standaard catalog.invalid. */
+            catalog?: string;
+            /** @description IP-adressen van de primaire (poort 53) */
+            primaries?: string[];
+            tsig?: {
+                /** @description Sleutelnaam met punt, bv. panel-ns-node2-g1. */
+                name: string;
+                /** @enum {string} */
+                algorithm: "hmac-sha256";
+                /** @description base64 */
+                secret: string;
+            };
+            rrl?: {
+                /** @description Antwoorden per seconde per netblok (mod-rrl) */
+                rate_limit?: number;
+                slip?: number;
+            };
+        };
         NpmConfig: {
             enabled: boolean;
             /** @description Adminpoort van NPM vanaf de node, bv. http://127.0.0.1:81 */
@@ -786,6 +877,116 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    getDnsConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnsConfig"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    reportDnsStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                    configured?: boolean;
+                    running: boolean;
+                    tsig_key_name?: string;
+                    error?: string | null;
+                    zones: {
+                        name: string;
+                        /** Format: int64 */
+                        serial: number | null;
+                        catalog?: boolean;
+                        /** Format: date-time */
+                        last_transfer_at?: string | null;
+                        /** Format: date-time */
+                        last_refresh_at?: string | null;
+                        /** Format: int64 */
+                        expires_in_s?: number | null;
+                        error?: string | null;
+                    }[];
+                    errors?: string[];
+                    /** Format: date-time */
+                    checked_at?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ongeldige body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    enrollDnsSecondary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description NODE_PUBLIC_IP */
+                    ipv4?: string;
+                    /** @description NODE_PUBLIC_IPV6 */
+                    ipv6?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnsConfig"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description `dns_local_is_primary`: de lokale node (panelmachine) is de primaire */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     joinExchange: {
