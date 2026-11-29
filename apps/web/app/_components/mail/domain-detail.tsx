@@ -383,7 +383,7 @@ export function MailDomainDetailView({ id }: { id: number }) {
     { key: "apps" as const, label: t.detail.tabs.apps, icon: MonitorSmartphone },
     ...(unverified || !can("quarantine") ? [] : [{ key: "traffic" as const, label: tq.domainTab, icon: ChartColumn }]),
     // Beheerders en activiteit: klantkant, voor de eigenaar en volledige beheerders (recht admins).
-    ...(!isAdmin && can("admins") ? [{ key: "admins" as const, label: ta.tabs.admins, icon: ShieldUser }, { key: "activity" as const, label: ta.tabs.activity, icon: History }] : []),
+    ...(can("admins") ? [{ key: "admins" as const, label: ta.tabs.admins, icon: ShieldUser }, { key: "activity" as const, label: ta.tabs.activity, icon: History }] : []),
   ];
   const shown = tabs.some((x) => x.key === tab) ? tab : "mailboxes";
   return (

@@ -80,7 +80,7 @@ export function buildOpenApi(baseUrl: string): Json {
       title: "Panel API",
       version: "1.0.0",
       description:
-        "Scriptable access to your servers with an API key (Account → API keys). Send `Authorization: Bearer <key>`. " +
+        "Scriptable access to your servers with an API key (API → Keys, /developers). Send `Authorization: Bearer <key>`. " +
         "Permissions are exactly those in the panel: your own servers plus servers where you are a subuser, " +
         "intersected with the key's scopes and (optionally) limited to the key's servers. Keys never reach admin functions. " +
         "Rate limit: 120 requests per minute per key (429 with Retry-After). Errors are JSON `{error, message}`.",
@@ -90,7 +90,7 @@ export function buildOpenApi(baseUrl: string): Json {
     tags: [{ name: "account" }, { name: "servers" }, { name: "files" }, { name: "backups" }, { name: "databases" }],
     paths,
     components: {
-      securitySchemes: { apiKey: { type: "http", scheme: "bearer", description: "API key from Account → API keys" } },
+      securitySchemes: { apiKey: { type: "http", scheme: "bearer", description: "API key from API → Keys (/developers)" } },
       schemas: { Error: ERROR },
       responses: {
         Error: { description: "Error", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },

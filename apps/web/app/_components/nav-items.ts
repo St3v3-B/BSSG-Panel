@@ -106,8 +106,8 @@ export function useNav(isAdmin: boolean) {
   // Pakketten/facturatie: alleen tonen als ze aanstaan (of de gebruiker al abonnementen/facturen heeft).
   const billing = trpc.billing.status.useQuery(undefined, { staleTime: 60_000, retry: false });
   const b = billing.data;
-  // Mail: alleen als de gebruiker mailhosting heeft (myMail.quota is dan niet null).
-  const myMail = trpc.myMail.quota.useQuery(undefined, { staleTime: 60_000, retry: false });
+  // Mail: als de gebruiker mailhosting heeft (eigen pakket) of minstens één maildomein beheert (domeinbeheerder).
+  const myMail = trpc.myMail.access.useQuery(undefined, { staleTime: 60_000, retry: false });
   const upd = useUpdatesSummary(isAdmin).data;
   const dot = (on: boolean | undefined) => (isAdmin && on ? t.nodeUpdates.navDot : undefined);
 
@@ -115,7 +115,7 @@ export function useNav(isAdmin: boolean) {
   const services: Spec[] = [{ href: "/", label: t.nav.myServers, icon: Server, also: ["/servers"] }];
   if (features.statusPages) services.push({ href: "/status-pages", label: t.statusPage.navTitle, icon: Globe });
   if (pma.info?.visible && features.databases) services.push({ href: "/databases", label: t.phpmyadmin.nav, icon: Database });
-  if (myMail.data) services.push({ href: "/mail", label: t.mail.my.nav, icon: Mail });
+  if (myMail.data?.enabled) services.push({ href: "/mail", label: t.mail.my.nav, icon: Mail });
   const usage: Spec[] = [{ href: "/usage", label: t.rt.usage.nav, icon: Gauge }];
   if (b?.plansEnabled) usage.push({ href: "/plans", label: t.billing.nav.plans, icon: Package });
   if (b && (b.billingEnabled || b.hasSubscriptions)) usage.push({ href: "/billing", label: t.billing.nav.billing, icon: Receipt });
