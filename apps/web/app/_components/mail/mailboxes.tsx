@@ -4,7 +4,8 @@ import { useMemo, useState } from "react";
 import type { MailDomainDetail, MailMailbox } from "@panel/api";
 import { MailLocalPart } from "@panel/api/schemas";
 import { trpc } from "@/lib/trpc";
-import { useMailScope } from "./scope";
+import { useDomainAccess, useMailScope } from "./scope";
+import type { MailDomainPermission } from "@panel/api";
 import { QueryError } from "@/app/_components/query-error";
 import { Alert, AlertDescription } from "@/app/_components/ui/alert";
 import { Button } from "@/app/_components/ui/button";
@@ -39,7 +40,10 @@ function Avatar({ text, muted }: { text: string; muted?: boolean }) {
   );
 }
 
-function MailboxRow({ m, onEdit, onReset, onSecurity, onDelete, onMembers, onImport }: { m: MailMailbox; onEdit: () => void; onReset: () => void; onSecurity: () => void; onDelete: () => void; onMembers: () => void; onImport: () => void }) {
+function MailboxRow({ m, can, onEdit, onReset, onSecurity, onDelete, onMembers, onImport }: { m: MailMailbox; can: (p: MailDomainPermission) => boolean; onEdit: () => void; onReset: () => void; onSecurity: () => void; onDelete: () => void; onMembers: () => void; onImport: () => void }) {
+  // Gedeelde mailboxen vallen onder het recht `shared`, gewone onder `mailboxes` (zoals op de server).
+  const manage = m.shared ? can("shared") : can("mailboxes");
+  const anyMenu = manage || can("imports") || can("security");
   const all = useT();
   const t = all.mail.mailboxes;
   const tx = all.mailx;
@@ -81,7 +85,8 @@ function MailboxRow({ m, onEdit, onReset, onSecurity, onDelete, onMembers, onImp
         </div>
       </div>
       <div className="whitespace-nowrap text-sm max-md:hidden">{login}</div>
-      <Switch checked={m.active} onCheckedChange={(v) => update.mutate({ id: m.id, active: v })} label={t.activeLabel(m.address)} disabled={update.isPending} />
+      <Switch checked={m.active} onCheckedChange={(v) => update.mutate({ id: m.id, active: v })} label={t.activeLabel(m.address)} disabled={update.isPending || !manage} />
+      {anyMenu ? (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon-sm" aria-label={t.menu(m.address)} data-testid="mailbox-menu">
@@ -89,30 +94,42 @@ function MailboxRow({ m, onEdit, onReset, onSecurity, onDelete, onMembers, onImp
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={onEdit}>
-            <Pencil /> {t.edit}
-          </DropdownMenuItem>
-          {m.shared ? (
-            <DropdownMenuItem onSelect={onMembers} data-testid="mailbox-members">
-              <Users /> {tx.shared.menu}
-            </DropdownMenuItem>
-          ) : (
-            <DropdownMenuItem onSelect={onReset}>
-              <KeyRound /> {t.resetPassword}
+          {manage && (
+            <DropdownMenuItem onSelect={onEdit}>
+              <Pencil /> {t.edit}
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem onSelect={onImport}>
-            <Download /> {tx.imports.menu}
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={onSecurity} data-testid="mailbox-security-open">
-            <Shield /> {all.mailsec.mailbox.menu}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={onDelete} className="text-destructive [&_svg]:text-destructive" data-testid="mailbox-delete">
-            <Trash2 /> {t.delete}
-          </DropdownMenuItem>
+          {manage &&
+            (m.shared ? (
+              <DropdownMenuItem onSelect={onMembers} data-testid="mailbox-members">
+                <Users /> {tx.shared.menu}
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem onSelect={onReset}>
+                <KeyRound /> {t.resetPassword}
+              </DropdownMenuItem>
+            ))}
+          {can("imports") && (
+            <DropdownMenuItem onSelect={onImport}>
+              <Download /> {tx.imports.menu}
+            </DropdownMenuItem>
+          )}
+          {can("security") && (
+            <DropdownMenuItem onSelect={onSecurity} data-testid="mailbox-security-open">
+              <Shield /> {all.mailsec.mailbox.menu}
+            </DropdownMenuItem>
+          )}
+          {manage && <DropdownMenuSeparator />}
+          {manage && (
+            <DropdownMenuItem onSelect={onDelete} className="text-destructive [&_svg]:text-destructive" data-testid="mailbox-delete">
+              <Trash2 /> {t.delete}
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
+      ) : (
+        <span className="size-8" aria-hidden />
+      )}
     </li>
   );
 }
@@ -293,6 +310,7 @@ export function MailboxesPanel({ domain }: { domain: MailDomainDetail }) {
   const [members, setMembers] = useState<MailMailbox | null>(null);
   const [importing, setImporting] = useState<MailMailbox | null>(null);
   const tx = useT().mailx;
+  const { can } = useDomainAccess(domain);
   const del = api.mailboxes.delete.useMutation({
     onSuccess: () => {
       setDeleting(null);
@@ -309,16 +327,21 @@ export function MailboxesPanel({ domain }: { domain: MailDomainDetail }) {
   const atLimit = domain.maxMailboxes > 0 && (q.data?.length ?? domain.mailboxCount) >= domain.maxMailboxes;
 
   if (q.error) return <QueryError error={q.error} />;
-  const addButton = (
-    <div className="flex flex-wrap gap-2">
-      <Button onClick={() => setCreating(true)} disabled={atLimit} data-testid="mailbox-add">
-        <Plus /> {t.add}
-      </Button>
-      <Button variant="outline" onClick={() => setSharedOpen(true)} disabled={atLimit} data-testid="mailbox-add-shared">
-        <Share2 /> {tx.shared.add}
-      </Button>
-    </div>
-  );
+  const addButton =
+    can("mailboxes") || can("shared") ? (
+      <div className="flex flex-wrap gap-2">
+        {can("mailboxes") && (
+          <Button onClick={() => setCreating(true)} disabled={atLimit} data-testid="mailbox-add">
+            <Plus /> {t.add}
+          </Button>
+        )}
+        {can("shared") && (
+          <Button variant="outline" onClick={() => setSharedOpen(true)} disabled={atLimit} data-testid="mailbox-add-shared">
+            <Share2 /> {tx.shared.add}
+          </Button>
+        )}
+      </div>
+    ) : undefined;
   return (
     <div className="space-y-4">
       {q.data && q.data.length > 0 && (
@@ -364,7 +387,7 @@ export function MailboxesPanel({ domain }: { domain: MailDomainDetail }) {
           </div>
           <ul className="divide-y divide-border" data-testid="mailbox-table" aria-label={t.address}>
             {list.map((m) => (
-              <MailboxRow key={m.id} m={m} onEdit={() => setEditing(m)} onReset={() => setResetting(m)} onSecurity={() => setSecuring(m)} onDelete={() => (del.reset(), setDeleting(m))} onMembers={() => setMembers(m)} onImport={() => setImporting(m)} />
+              <MailboxRow key={m.id} m={m} can={can} onEdit={() => setEditing(m)} onReset={() => setResetting(m)} onSecurity={() => setSecuring(m)} onDelete={() => (del.reset(), setDeleting(m))} onMembers={() => setMembers(m)} onImport={() => setImporting(m)} />
             ))}
           </ul>
         </Card>

@@ -13,6 +13,7 @@ import { createDmarcMock } from "./dmarc";
 import { createMailQuarantineMock } from "./mail-quarantine";
 import { createMailFeaturesMock, featureRecords } from "./mail-features";
 import { createMailSecurityMock } from "./mail-security";
+import { DEFAULT_MAIL_DOMAIN_PERMISSIONS, MAIL_DOMAIN_PERMISSIONS } from "../mail-admins-schemas";
 
 type QuarantineKeys = "quarantine" | "allowlist" | "trace" | "stats";
 
@@ -94,7 +95,10 @@ interface MockMailbox extends Omit<s.MailMailbox, "usedBytes" | "shared" | "memb
   usedBytes: number | null;
 }
 
-export function createMailMock(d: { id: () => number; userName: (id: number) => string | null }): { mail: Implementation["mail"]; myMail: Implementation["myMail"] } {
+type MockUser = { id: number; discordId: string; name: string | null; avatarUrl: string | null };
+const FULL_ACCESS = (role: "admin" | "owner"): s.MailDomainAccess => ({ role, permissions: [...MAIL_DOMAIN_PERMISSIONS], canDelete: true });
+
+export function createMailMock(d: { id: () => number; userName: (id: number) => string | null; users?: () => MockUser[] }): { mail: Implementation["mail"]; myMail: Implementation["myMail"] } {
   let enabled = true;
   let report: s.MailCheckReport | null = { ...sampleReport(false), checkedAt: ago(25 * 60_000) };
   const domains: MockDomain[] = [
@@ -157,7 +161,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
 
   /** `owner` = klant (alleen eigen domeinen), null = admin. */
   const domain = (id: number, owner: number | null = null) => domains.find((x) => x.id === id && (owner === null || x.ownerUserId === owner)) ?? notFound("MAIL_DOMAIN_NOT_FOUND");
-  const toDomain = (x: MockDomain): s.MailDomain => ({
+  const toDomain = (x: MockDomain, access: s.MailDomainAccess = FULL_ACCESS("admin")): s.MailDomain => ({
     id: x.id,
     domain: x.domain,
     description: x.description,
@@ -174,8 +178,65 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     aliasCount: aliases.filter((a) => a.domainId === x.id).length,
     quotaAllocatedMb: mailboxes.filter((m) => m.domainId === x.id).reduce((n, m) => n + m.quotaMb, 0),
     mtaStsMode: x.mtaStsMode ?? "testing",
+    access,
   });
-  const detail = (x: MockDomain): s.MailDomainDetail => ({ ...toDomain(x), dkim: x.dkim ? { ...x.dkim } : null });
+  const detail = (x: MockDomain, access?: s.MailDomainAccess): s.MailDomainDetail => ({ ...toDomain(x, access), dkim: x.dkim ? { ...x.dkim } : null });
+  const accessFor = (o: number | null) => (o === null ? FULL_ACCESS("admin") : FULL_ACCESS("owner"));
+
+  // ---------- domeinbeheerders (in de mock alleen beheren; de rechten zelf dwingt de mock niet af) ----------
+  const domainAdmins = new Map<number, Array<{ userId: number; permissions: s.MailDomainPermission[]; createdAt: Date; addedBy: number | null }>>([
+    [4, [{ userId: 3, permissions: [...DEFAULT_MAIL_DOMAIN_PERMISSIONS], createdAt: ago(5 * D), addedBy: 2 }]],
+  ]);
+  const users = () => d.users?.() ?? [];
+  const adminOut = (domainId: number, a: { userId: number; permissions: s.MailDomainPermission[]; createdAt: Date; addedBy: number | null }): s.MailDomainAdmin => {
+    const u = users().find((x) => x.id === a.userId);
+    return {
+      domainId,
+      user: { id: a.userId, discordId: u?.discordId ?? "100000000000000000", name: u?.name ?? d.userName(a.userId), avatarUrl: u?.avatarUrl ?? null },
+      permissions: [...a.permissions],
+      addedBy: a.addedBy === null ? null : { id: a.addedBy, name: d.userName(a.addedBy) },
+      createdAt: a.createdAt,
+    };
+  };
+  const domainAdminProcs = (owner: (ctx: { session: { userId: number } | null }) => number | null): Implementation["mail"]["domainAdmins"] => ({
+    list: ({ input, ctx }) => {
+      domain(input.domainId, owner(ctx));
+      return (domainAdmins.get(input.domainId) ?? []).map((a) => adminOut(input.domainId, a));
+    },
+    invite: ({ input, ctx }) => {
+      const x = domain(input.domainId, owner(ctx));
+      const who = input.who.trim();
+      const u = /^\d{15,21}$/.test(who) ? users().find((y) => y.discordId === who) : users().find((y) => y.name?.toLowerCase() === who.toLowerCase());
+      if (!u) fail("NOT_FOUND", "USER_NOT_FOUND");
+      if (u!.id === x.ownerUserId) fail("BAD_REQUEST", "MAIL_DOMAIN_ADMIN_IS_OWNER");
+      const list = domainAdmins.get(x.id) ?? [];
+      if (list.some((a) => a.userId === u!.id)) fail("CONFLICT", "MAIL_DOMAIN_ADMIN_EXISTS");
+      const row = { userId: u!.id, permissions: MAIL_DOMAIN_PERMISSIONS.filter((p) => input.permissions.includes(p)), createdAt: new Date(), addedBy: ctx.session?.userId ?? null };
+      domainAdmins.set(x.id, [...list, row]);
+      return adminOut(x.id, row);
+    },
+    update: ({ input, ctx }) => {
+      const x = domain(input.domainId, owner(ctx));
+      const row = (domainAdmins.get(x.id) ?? []).find((a) => a.userId === input.userId) ?? notFound("MAIL_DOMAIN_ADMIN_NOT_FOUND");
+      row.permissions = MAIL_DOMAIN_PERMISSIONS.filter((p) => input.permissions.includes(p));
+      return adminOut(x.id, row);
+    },
+    remove: ({ input, ctx }) => {
+      const x = domain(input.domainId, owner(ctx));
+      const list = domainAdmins.get(x.id) ?? [];
+      if (!list.some((a) => a.userId === input.userId)) notFound("MAIL_DOMAIN_ADMIN_NOT_FOUND");
+      domainAdmins.set(x.id, list.filter((a) => a.userId !== input.userId));
+      return ok;
+    },
+  });
+  const activityOf = (x: MockDomain): s.MailDomainActivityPage => ({
+    items: [
+      { id: 3, action: "mail.mailbox.create", user: { id: 3, name: null }, role: "manager", metadata: { address: `info@${x.domain}`, quotaMb: 1024 }, at: ago(2 * H) },
+      { id: 2, action: "mail.domain_admin.invite", user: { id: x.ownerUserId ?? 1, name: d.userName(x.ownerUserId ?? 1) }, role: "owner", metadata: { domain: x.domain, targetUserId: 3, permissions: [...DEFAULT_MAIL_DOMAIN_PERMISSIONS] }, at: ago(5 * D) },
+      { id: 1, action: "admin.mail.domain.mark_verified", user: { id: 1, name: d.userName(1) }, role: "admin", metadata: { domain: x.domain }, at: ago(14 * D) },
+    ],
+    nextCursor: null,
+  });
 
   const records = (x: MockDomain): s.MailDnsRecords => {
     const st = (id: string, required: boolean, actualOk: string[], actualBad: string[]): Pick<s.MailDnsRecord, "status" | "actual"> =>
@@ -273,8 +334,8 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     };
     return {
       domains: {
-        list: ({ ctx }) => domains.filter((x) => owner(ctx) === null || x.ownerUserId === owner(ctx)).map(toDomain),
-        get: ({ input, ctx }) => detail(domain(input.id, owner(ctx))),
+        list: ({ ctx }) => domains.filter((x) => owner(ctx) === null || x.ownerUserId === owner(ctx)).map((x) => toDomain(x, accessFor(owner(ctx)))),
+        get: ({ input, ctx }) => detail(domain(input.id, owner(ctx)), accessFor(owner(ctx))),
         delete: ({ input, ctx }) => {
           const x = domain(input.id, owner(ctx));
           domains.splice(domains.indexOf(x), 1);
@@ -298,7 +359,9 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
           const r = records(x);
           return owner(ctx) === null ? r : { ...r, cloudflare: null };
         },
-      } satisfies Pick<Implementation["mail"]["domains"], "list" | "get" | "delete" | "dnsRecords" | "checkDns">,
+        activity: ({ input, ctx }) => activityOf(domain(input.id, owner(ctx))),
+      } satisfies Pick<Implementation["mail"]["domains"], "list" | "get" | "delete" | "dnsRecords" | "checkDns" | "activity">,
+      domainAdmins: domainAdminProcs(owner),
       mailboxes: {
         list: ({ input, ctx }) => {
           domain(input.domainId, owner(ctx));
@@ -388,6 +451,13 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
       const o = overview(ctx.session!.userId);
       return o.enabled ? o : null;
     },
+    access: ({ ctx }) => {
+      const uid = ctx.session!.userId;
+      const own = overview(uid).enabled;
+      const managed = [...domainAdmins.values()].filter((l) => l.some((a) => a.userId === uid)).length;
+      return { enabled: own || managed > 0, ownMail: own, ownedDomains: own ? domains.filter((x) => x.ownerUserId === uid).length : 0, managedDomains: managed };
+    },
+    domainAdmins: customer.domainAdmins,
     domains: {
       ...customer.domains,
       create: ({ input, ctx }) => {
@@ -398,7 +468,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
         if (domains.some((x) => x.domain === input.domain)) fail("CONFLICT", "MAIL_DOMAIN_TAKEN");
         const x: MockDomain = { id: d.id(), domain: input.domain, description: input.description, maxMailboxes: 0, maxQuotaMb: 0, dnsStatus: "pending", dnsCheckedAt: null, active: true, createdAt: new Date(), ownerUserId: uid, verifiedAt: null, verifyToken: Math.random().toString(36).slice(2, 14) + Math.random().toString(36).slice(2, 14), verifyTries: 0, dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: new Date(), rotatedAt: null }, okRecords: new Set() };
         domains.push(x);
-        return detail(x);
+        return detail(x, FULL_ACCESS("owner"));
       },
       verify: async ({ input, ctx }) => {
         const uid = ctx.session!.userId;
@@ -532,6 +602,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
         return records(x);
       },
     },
+    domainAdmins: admin.domainAdmins,
     mailboxes: admin.mailboxes,
     aliases: admin.aliases,
     ...features.admin(room),

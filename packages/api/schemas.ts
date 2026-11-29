@@ -1651,6 +1651,8 @@ export const NotificationEvent = z.enum([
   "panel_update",
   /** Admin: mailserver, uitgaande limiet overschreden / mailbox geblokkeerd, IP geblokkeerd na brute force. */
   "mail_security",
+  /** Je bent domeinbeheerder van een maildomein geworden, je rechten veranderden of je bent verwijderd. */
+  "mail_access",
 ]);
 export type NotificationEvent = z.infer<typeof NotificationEvent>;
 export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "panel_update", "mail_security"];
@@ -1685,6 +1687,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   panel_update: { panel: true, discord: false, email: false, push: true },
   /** Mailserver: uitgaande limiet overschreden / mailbox geblokkeerd, IP geblokkeerd na brute force (alleen admins). */
   mail_security: { panel: true, discord: true, email: true, push: true },
+  mail_access: { panel: true, discord: false, email: true, push: false },
 };
 
 export const EmailAddress = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -2132,6 +2135,7 @@ export * from "./dmarc-schemas";
 export * from "./mail-quarantine-schemas";
 export * from "./mail-features-schemas";
 export * from "./mail-security-schemas";
+export * from "./mail-admins-schemas";
 export * from "./setup-schemas";
 
 // ---------- Minecraft: BlueMap ----------

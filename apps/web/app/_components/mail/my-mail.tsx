@@ -86,14 +86,31 @@ export function MyMailPage() {
   const t = useT().mail.my;
   const addLabel = useT().mail.domains.add;
   useDocumentTitle(t.docTitle);
+  const ta = useT().maila;
+  const acc = trpc.myMail.access.useQuery();
   const q = trpc.myMail.quota.useQuery();
-  if (q.error) return <QueryError error={q.error} />;
-  if (q.isPending)
+  if (q.error || acc.error) return <QueryError error={(q.error ?? acc.error)!} />;
+  if (q.isPending || acc.isPending)
     return (
       <div className="space-y-4" aria-busy>
         <Skeleton className="h-10 w-48" />
         <Skeleton className="h-32 rounded-2xl" />
         <Skeleton className="h-56 rounded-2xl" />
+      </div>
+    );
+  // Alleen domeinbeheerder (geen eigen mailhosting): de beheerde domeinen, zonder quota en zonder "domein toevoegen".
+  if (!q.data && acc.data.enabled)
+    return (
+      <div className="space-y-6" data-testid="my-mail-managed-only">
+        <PageHeader title={t.title} description={ta.my.managedOnly} />
+        <section className="space-y-2">
+          <h2 className="text-sm font-semibold text-muted-foreground">{ta.my.managedTitle}</h2>
+          <MailDomainList />
+        </section>
+        <section className="space-y-3">
+          <QuarantineLinks />
+        </section>
+        <ConnectionInfo example={t.exampleAddress} />
       </div>
     );
   if (!q.data)
@@ -134,7 +151,7 @@ export function MyMailPage() {
       </section>
       <section className="space-y-2">
         <h2 className="text-sm font-semibold text-muted-foreground">{t.domainsTitle}</h2>
-        {o.usage.domains === 0 ? (
+        {o.usage.domains === 0 && acc.data.managedDomains === 0 ? (
           <Card data-testid="my-mail-empty">
             <EmptyState
               icon={Globe}
@@ -154,7 +171,7 @@ export function MyMailPage() {
           <MailDomainList />
         )}
       </section>
-      {o.usage.domains > 0 && (
+      {o.usage.domains + acc.data.managedDomains > 0 && (
         <section className="space-y-3">
           <QuarantineLinks />
           <MailStatsCard showDomainPicker />

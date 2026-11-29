@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, ArrowRight, AtSign, Check, Globe, Inbox, Plus, Search, UserRound, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, AtSign, Check, Globe, Inbox, Plus, Search, ShieldCheck, UserRound, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -26,6 +26,16 @@ import { PasswordField } from "./forms";
 import { UnverifiedBadge } from "./domain-detail";
 import { QuotaBar, RelativeTime, Switch } from "./primitives";
 import { useMailScope } from "./scope";
+
+/** Label "beheerder" voor een domein dat de gebruiker voor een ander beheert. */
+export function ManagerBadge({ owner }: { owner: string | null }) {
+  const t = useT().maila;
+  return (
+    <Badge variant="info" title={t.badgeTitle(owner)} data-testid="domain-manager-badge">
+      <ShieldCheck /> {t.badge}
+    </Badge>
+  );
+}
 
 function DomainCard({ d }: { d: MailDomain }) {
   const t = useT().mail;
@@ -58,6 +68,7 @@ function DomainCard({ d }: { d: MailDomain }) {
               <UserRound /> {d.owner.name}
             </Badge>
           )}
+          {!isAdmin && d.access.role === "manager" && <ManagerBadge owner={d.owner?.name ?? null} />}
         </div>
         <div className="relative mt-4 grid grid-cols-2 gap-3 text-sm">
           <div className="flex items-center gap-2">

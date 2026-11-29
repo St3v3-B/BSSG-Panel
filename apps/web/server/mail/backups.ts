@@ -23,6 +23,7 @@ import { removeObject, s3Credentials } from "../lib/s3";
 import { nextRuns } from "../lib/cron";
 import { mailDaemon } from "./daemon";
 import { ADMIN, customerScope, daemonCall, domainRow, log, mailboxRow, type Scope } from "./router";
+import { accessOf, domainsWith } from "./access";
 
 type PolicyRow = typeof schema.mailBackupPolicies.$inferSelect;
 type BackupRow = typeof schema.mailBackups.$inferSelect;
@@ -314,10 +315,10 @@ export async function mailBackupTick(now = new Date()): Promise<void> {
 
 // ---------- rechten ----------
 
-/** Domeinen van de klant (scope); null = admin (alles). */
+/** Domeinen van de klant (eigen en beheerd met het recht `backups`); null = admin (alles). */
 async function ownDomainIds(scope: Scope): Promise<number[] | null> {
   if (scope.userId === null) return null;
-  return (await getDb().select({ id: schema.mailDomains.id }).from(schema.mailDomains).where(eq(schema.mailDomains.ownerUserId, scope.userId))).map((r) => r.id);
+  return ((await domainsWith(scope, "backups")) ?? []).map((r) => r.id);
 }
 
 /** Run met de items die de scope mag zien (klant: alleen mailboxen in eigen domeinen; geen → NOT_FOUND). */
@@ -348,7 +349,8 @@ async function restore(scope: Scope, input: { itemId: number; folder: string | n
   // De mailbox moet (weer) bestaan: herstel gaat naar het huidige adres, in een domein dat de scope mag beheren.
   const [mb] = await getDb().select().from(schema.mailMailboxes).where(eq(schema.mailMailboxes.address, item.address));
   if (!mb) err("NOT_FOUND", "MAIL_MAILBOX_NOT_FOUND");
-  await mailboxRow(mb!.id, scope);
+  const mbDomain = await domainRow(mb!.domainId);
+  await mailboxRow(mb!.id, scope, "backups");
   const target = await targetOf(b.s3TargetId);
   const [running] = await getDb().update(I).set({ restoreStatus: "running", restoreFolder: input.folder, restoreError: null, restoredAt: null }).where(eq(I.id, item.id)).returning();
   try {
@@ -359,12 +361,13 @@ async function restore(scope: Scope, input: { itemId: number; folder: string | n
     await getDb().update(I).set({ restoreStatus: "failed", restoreError: (e as Error).message.slice(0, 1000), restoredAt: new Date() }).where(eq(I.id, item.id));
     throw e;
   }
-  await logActivity({ action: `${scope.userId === null ? "admin.mail" : "mail"}.backup.restore`, userId, metadata: { backupId: b.id, itemId: item.id, address: item.address, folder: input.folder } });
+  const role = (await accessOf(scope, mbDomain))?.role ?? null;
+  await logActivity({ action: `${scope.userId === null ? "admin.mail" : "mail"}.backup.restore`, userId, mailDomainId: mbDomain.id, metadata: { backupId: b.id, itemId: item.id, address: item.address, folder: input.folder, ...(role ? { role } : {}) } });
   return itemOut(running!);
 }
 
 async function folders(scope: Scope, mailboxId: number) {
-  const m = await mailboxRow(mailboxId, scope);
+  const m = await mailboxRow(mailboxId, scope, "backups");
   const d = await mailDaemon();
   const r = await daemonCall(() => d.mailboxFolders(m.address));
   return { folders: (r.folders ?? []).map((f) => ({ name: f.name, messages: typeof f.messages === "number" ? f.messages : null })) };
@@ -453,7 +456,7 @@ export const mailBackups: Implementation["mail"]["backups"] = {
 export const myMailBackups: Implementation["myMail"]["backups"] = {
   list: async ({ input, ctx }) => {
     const scope = await customerScope(ctx);
-    const d = await domainRow(input.domainId, getDb(), false, scope);
+    const d = await domainRow(input.domainId, getDb(), false, scope, "backups");
     const boxes = (await getDb().select({ a: schema.mailMailboxes.address }).from(schema.mailMailboxes).where(eq(schema.mailMailboxes.domainId, d.id))).map((r) => r.a);
     if (!boxes.length) return [];
     const ids = [...new Set((await getDb().select({ id: I.backupId }).from(I).where(inArray(I.address, boxes))).map((r) => r.id))];

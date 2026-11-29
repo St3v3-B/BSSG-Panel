@@ -7,6 +7,7 @@ import { domainVerifyNl } from "./domain-verify-nl";
 import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
 import { mailFeaturesNl } from "./mail-features-nl";
+import { mailAdminsNl } from "./mail-admins-nl";
 import { realtimeNl } from "./realtime-nl";
 import { apiHubNl } from "./api-hub-nl";
 import { mailSecurityNl } from "./mail-security-nl";
@@ -1291,6 +1292,12 @@ export const nl: Dict = {
       MAIL_QUEUE_ITEM_NOT_FOUND: "Dit bericht staat niet meer in de wachtrij.",
       DMARC_REPORT_NOT_FOUND: "Dit DMARC-rapport bestaat niet (meer).",
       MAIL_NOT_ENABLED: "Mailhosting staat niet aan voor je account. Vraag het een beheerder.",
+      MAIL_DOMAIN_PERMISSION: "Je hebt als domeinbeheerder geen recht voor deze actie. Vraag het de eigenaar van het domein.",
+      MAIL_OWNER_ONLY: "Alleen de eigenaar van het domein (of een admin) kan dit.",
+      MAIL_DOMAIN_ADMIN_EXISTS: "Deze gebruiker is al domeinbeheerder van dit domein.",
+      MAIL_DOMAIN_ADMIN_IS_OWNER: "Dit is de eigenaar van het domein; die heeft al alle rechten.",
+      MAIL_DOMAIN_ADMIN_SELF: "Je kunt je eigen rechten niet wijzigen.",
+      MAIL_DOMAIN_ADMIN_NOT_FOUND: "Deze domeinbeheerder bestaat niet (meer).",
       MAIL_QUOTA_DOMAINS: "Het maximale aantal maildomeinen is bereikt.",
       MAIL_QUOTA_MAILBOXES: "Het maximale aantal mailboxen is bereikt.",
       MAIL_QUOTA_ALIASES: "Het maximale aantal aliassen is bereikt.",
@@ -2405,6 +2412,7 @@ export const nl: Dict = {
       deploy_succeeded: "Deploy geslaagd",
       panel_update: "Panelupdate beschikbaar (admin)",
       mail_security: "Mailbeveiliging: limiet, blokkade, brute force (admin)",
+      mail_access: "Toegang tot een maildomein (domeinbeheerder)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Meldingen",
@@ -3452,6 +3460,7 @@ export const nl: Dict = {
   dmarc: dmarcNl,
   mailq: mailQuarantineNl,
   mailx: mailFeaturesNl,
+  maila: mailAdminsNl,
   mailsec: mailSecurityNl,
   shell: shellNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
