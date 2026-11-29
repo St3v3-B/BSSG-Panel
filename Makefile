@@ -3,7 +3,7 @@ SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
 GO ?= go
 
-.PHONY: check install openapi ts go db-migrate-test upgrade-test uninstall-test get-test prebuilt-test caddy-headers-test panel-dr-test dev integration e2e fmt
+.PHONY: check audit install openapi ts go db-migrate-test upgrade-test uninstall-test get-test prebuilt-test caddy-headers-test panel-dr-test dev integration e2e fmt
 
 check: install openapi ts go db-migrate-test upgrade-test uninstall-test get-test prebuilt-test caddy-headers-test panel-dr-test
 	@echo "make check: alles groen"
@@ -34,6 +34,12 @@ dev:
 # Browser-e2e (Playwright) tegen echt panel + daemon.
 e2e:
 	bash tests/e2e/run.sh
+
+# Bekende kwetsbaarheden (ook in CI, check.yml job audit). Niet in check: heeft de actuele databases van internet nodig.
+GOVULNCHECK_VERSION ?= v1.9.0
+audit:
+	cd daemon && $(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+	pnpm audit --prod --audit-level high
 
 # Alleen de orchestrator draait dit (zie CLAUDE.md).
 integration:
