@@ -14,6 +14,8 @@
 {$MAIL_HOSTNAME} {
 	# Security headers (defaults only), see ../global.d/headers/.
 	import /etc/caddy/global.d/headers/site*.caddyfile
+	# Compression (zstd, gzip) of text responses only, see global.d/encode/.
+	import /etc/caddy/global.d/encode/*.caddyfile
 	reverse_proxy panel:3000 {
 		header_up X-Panel-Site webmail
 	}

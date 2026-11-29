@@ -39,6 +39,9 @@ const config: NextConfig = {
   outputFileTracingRoot: join(here, "../.."),
   transpilePackages: ["@panel/api", "@panel/db"],
   poweredByHeader: false,
+  // Comprimeren doet Caddy (zstd/gzip, alleen tekst, niet voor streams en downloads: deploy/caddy/global.d/encode/),
+  // niet het Node-proces van het panel.
+  compress: false,
   // Alleen `next dev`: ook via 127.0.0.1 openen (WSL, testomgevingen); anders blokkeert Next de dev-bronnen en hydrateert de pagina niet.
   allowedDevOrigins: ["127.0.0.1"],
   async headers() {

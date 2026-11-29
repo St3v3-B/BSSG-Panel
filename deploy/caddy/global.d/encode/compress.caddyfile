@@ -1,0 +1,43 @@
+# Compression for the fixed sites served by the panel machine: the panel, phpMyAdmin (/phpmyadmin/) and the webmail
+# site $MAIL_HOSTNAME. Imported in those site blocks as /etc/caddy/global.d/encode/*.caddyfile (not *.caddy, so it is
+# not read as global options; an older mount without this folder simply has no compression).
+#
+# zstd first, then gzip (the stock Caddy build has no Brotli encoder; `caddy list-modules` shows http.encoders.*).
+# Only text-like types are compressed (explicit list instead of Caddy's default, which also matches
+# text/event-stream and application/x-*): never server-sent events, websockets (101, never encoded), archives,
+# images or the backup and attachment downloads (excluded by path as well, so Range requests and Content-Length
+# stay intact). A response that already has a Content-Encoding is passed on unchanged. Next itself does not
+# compress (compress: false in apps/web/next.config.ts): Caddy does it once, with zstd, outside the panel process.
+#
+# The same list is used for customer sites by the daemon (daemon/proxy/encode.go); keep them in sync.
+@panel_compressible {
+	not path /api/backups/*/download /api/webmail/attachments/download* /api/*/download/*
+}
+encode @panel_compressible zstd gzip {
+	minimum_length 1024
+	match {
+		header Content-Type text/html*
+		header Content-Type text/css*
+		header Content-Type text/plain*
+		header Content-Type text/javascript*
+		header Content-Type text/xml*
+		header Content-Type text/csv*
+		header Content-Type text/markdown*
+		header Content-Type text/x-component*
+		header Content-Type application/javascript*
+		header Content-Type application/json*
+		header Content-Type application/ld+json*
+		header Content-Type application/manifest+json*
+		header Content-Type application/xml*
+		header Content-Type application/xhtml+xml*
+		header Content-Type application/rss+xml*
+		header Content-Type application/atom+xml*
+		header Content-Type application/wasm*
+		header Content-Type image/svg+xml*
+		header Content-Type image/x-icon*
+		header Content-Type image/vnd.microsoft.icon*
+		header Content-Type font/ttf*
+		header Content-Type font/otf*
+		header Content-Type application/vnd.ms-fontobject*
+	}
+}

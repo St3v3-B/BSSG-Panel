@@ -302,4 +302,34 @@ describe("admin.activity.search", () => {
     expect((await admin.api.admin.activity.search({ action: "admin" })).items.length).toBeGreaterThan(3);
     expect((await admin.api.admin.activity.search({ action: "admin.serv" })).items).toEqual([]);
   });
+
+  it("op server: regels met server_id én van een verwijderde server (metadata.serverUuid), gepagineerd zonder dubbelen", async () => {
+    const [srv] = await getDb()
+      .insert(schema.servers)
+      .values({ name: "zoek", ownerId: admin.id, nodeId: h.localNodeId, templateId: await h.templateId("testgame"), type: "game", cpuPct: 100, ramMb: 512, diskMb: 1024 })
+      .returning();
+    const gone = "0f0e0d0c-0b0a-4909-8807-060504030201";
+    const db = getDb();
+    for (let i = 0; i < 3; i++) {
+      await db.insert(schema.activityLog).values({ action: "test.search.live", serverId: srv!.id, metadata: {} });
+      await db.insert(schema.activityLog).values({ action: "test.search.gone", serverId: null, metadata: { serverUuid: gone, serverName: "weg" } });
+    }
+    // Ook de bestaande server via metadata (oude regels zonder server_id): geen dubbelen als beide kloppen.
+    await db.insert(schema.activityLog).values({ action: "test.search.live", serverId: srv!.id, metadata: { serverUuid: srv!.uuid } });
+    const all: number[] = [];
+    let cursor: string | null = null;
+    do {
+      const p: Awaited<ReturnType<typeof admin.api.admin.activity.search>> = await admin.api.admin.activity.search({ serverUuid: srv!.uuid, action: "test.search", limit: 2, cursor });
+      all.push(...p.items.map((i) => i.id));
+      cursor = p.nextCursor;
+    } while (cursor);
+    expect(all).toHaveLength(4);
+    expect([...all].sort((a, b) => b - a)).toEqual(all);
+    const g = await admin.api.admin.activity.search({ serverUuid: gone, limit: 2 });
+    expect(g.items.map((i) => [i.action, i.serverName])).toEqual([["test.search.gone", "weg"], ["test.search.gone", "weg"]]);
+    expect(g.nextCursor).not.toBeNull();
+    const g2 = await admin.api.admin.activity.search({ serverUuid: gone, limit: 2, cursor: g.nextCursor });
+    expect(g2.items).toHaveLength(1);
+    expect(g2.nextCursor).toBeNull();
+  });
 });

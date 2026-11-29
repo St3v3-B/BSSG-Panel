@@ -1,6 +1,6 @@
 /**
  * Incrementele backups (restic): instellingen per server en de repository
- * `s3:<endpoint>/<bucket>/restic/<uuid>` met een eigen willekeurig wachtwoord (versleuteld in
+ * `s3:<endpoint>/<bucket>/restic/<uuid>` (SFTP/FTP/SMB: `<map>/restic/<uuid>` op de locatie) met een eigen willekeurig wachtwoord (versleuteld in
  * server_backup_settings.restic_password_enc). Het wachtwoord gaat per opdracht naar de daemon en
  * verder nergens heen. Zie docs/backups.md.
  */
@@ -10,7 +10,7 @@ import { randomBytes } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { getDb, schema } from "./db";
 import { decrypt, encrypt } from "./lib/crypto";
-import { isS3, s3Credentials } from "./lib/s3";
+import { s3Credentials, supportsIncremental } from "./lib/s3";
 import { targetForNode, type S3Row } from "./backups";
 
 type SettingsRow = typeof schema.serverBackupSettings.$inferSelect;
@@ -66,8 +66,8 @@ export async function ensureRepo(serverId: number, nodeId: number): Promise<Repo
   }
   // Doel weg (verwijderd) of nog niets: nieuw doel; een bestaand wachtwoord blijft (zelfde repo-pad op het nieuwe doel).
   const target = await targetForNode(nodeId);
-  // restic gebruikt alleen S3; SFTP, FTP en SMB kunnen alleen volledige backups.
-  if (!isS3(target)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "INCREMENTAL_NEEDS_S3" });
+  // restic: S3 direct, SFTP via zijn sftp-backend, FTP/SMB via rclone op de node.
+  if (!supportsIncremental(target)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "INCREMENTAL_UNSUPPORTED" });
   const t = schema.serverBackupSettings;
   await db.insert(t).values({ serverId }).onConflictDoNothing();
   // Het wachtwoord alleen zetten als er nog geen is: bij twee gelijktijdige eerste backups wint de eerste

@@ -1101,7 +1101,11 @@ export interface paths {
          * Incrementele backup (restic-snapshot) naar de repository van de server
          * @description restic draait in een kortlevende container (`panel.role=install`, naam `panel-<uuid>-restic-<hex>`, uid 1000,
          *     geen capabilities, read-only rootfs, serverdata read-only op `/home/container`, netwerk `panel-site-<uuid>`).
-         *     Repository `s3:<endpoint>/<bucket>/restic/<uuid>` (bij de eerste backup aangemaakt). Dumps komen in de snapshot onder
+         *     Repository `s3:<endpoint>/<bucket>/restic/<uuid>`, voor SFTP `<path>/restic/<uuid>` via restics eigen sftp-backend
+         *     (ssh met de vastgelegde `host_key`, StrictHostKeyChecking, wachtwoord via askpass uit de omgeving) en voor FTP/SMB
+         *     `<path>/restic/<uuid>` (smb: `<share>/<path>/…`) via een kortlevende rclone-container (`panel-<uuid>-restic-<hex>-rclone`,
+         *     `rclone serve restic` op 127.0.0.1 in een netwerk-namespace die alleen de restic-container deelt; config alleen in
+         *     de omgeving). Bij de eerste backup aangemaakt. Dumps komen in de snapshot onder
          *     `/_databases/{name}.sql`. Na de backup `restic forget` volgens `retention` (met `--prune` als `prune`).
          *     Voortgang via `backup_progress` (preparing → dumping → archiving → finishing); resultaat via
          *     `POST /api/remote/backups/{backup_id}` met `snapshot_id`. Eén backup/herstel tegelijk per server (ook met tar.zst);
@@ -3208,7 +3212,7 @@ export interface components {
              */
             allow_special: boolean;
         };
-        /** @description Backuplocatie, alleen voor de duur van het verzoek; de daemon bewaart ze niet. `kind` s3 (standaard) gebruikt endpoint/bucket/sleutels; sftp, ftp en smb gebruiken host/port/username/password/path (smb ook share en domain, ftp ook ftp_tls) en laten de S3-velden leeg. SFTP vereist host_key (authorized_keys-formaat) voor backups. Incrementele (restic) backups gebruiken alleen S3. */
+        /** @description Backuplocatie, alleen voor de duur van het verzoek; de daemon bewaart ze niet. `kind` s3 (standaard) gebruikt endpoint/bucket/sleutels; sftp, ftp en smb gebruiken host/port/username/password/path (smb ook share en domain, ftp ook ftp_tls) en laten de S3-velden leeg. SFTP vereist host_key (authorized_keys-formaat) voor backups. Incrementele (restic) backups kunnen naar alle vier (SFTP ook dan alleen met host_key). */
         S3Credentials: {
             /** @enum {string} */
             kind?: "s3" | "sftp" | "ftp" | "smb";

@@ -1259,7 +1259,7 @@ export const S3Target = z.object({
   ftpTls: z.boolean(),
   /** SFTP: vingerafdruk (SHA256:…) van de vastgelegde host-sleutel; null = nog niet getest. */
   hostKeyFingerprint: z.string().nullable(),
-  /** Incrementele (restic) backups kunnen alleen naar S3. */
+  /** Incrementele (restic) backups: S3, SFTP (met vastgelegde host-sleutel), FTP en SMB (via rclone op de node). */
   supportsIncremental: z.boolean(),
 });
 const RemoteHost = z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.:\[\]-]+$/, "host name or IP address");

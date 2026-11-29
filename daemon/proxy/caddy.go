@@ -353,7 +353,7 @@ func upstreamHandler(r Route) (map[string]any, error) {
 			}}},
 		}, nil
 	}
-	routes := []any{map[string]any{"handle": []any{map[string]any{
+	routes := []any{map[string]any{"handle": []any{encodeHandler(), map[string]any{
 		"handler":   "reverse_proxy",
 		"upstreams": []map[string]string{{"dial": net.JoinHostPort(r.Upstream.Container, strconv.Itoa(r.Upstream.Port))}},
 	}}}}

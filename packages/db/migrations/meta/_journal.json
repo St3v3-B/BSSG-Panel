@@ -323,6 +323,13 @@
       "when": 1795957405953,
       "tag": "0045_large_vengeance",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1795957853168,
+      "tag": "0046_unique_vulture",
+      "breakpoints": true
     }
   ]
 }

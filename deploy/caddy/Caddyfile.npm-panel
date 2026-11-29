@@ -16,6 +16,8 @@
 http://{$PANEL_DOMAIN} {
 	# Security headers (defaults only), see global.d/headers/.
 	import /etc/caddy/global.d/headers/panel*.caddyfile
+	# Compression (zstd, gzip) of text responses only, see global.d/encode/.
+	import /etc/caddy/global.d/encode/*.caddyfile
 	redir /phpmyadmin /phpmyadmin/ 308
 	handle_path /phpmyadmin/* {
 		reverse_proxy phpmyadmin:80

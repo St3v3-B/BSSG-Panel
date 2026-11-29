@@ -7,7 +7,7 @@ import { FORWARDING_VAR, SECRET_VAR, isProxy, proxyMembers } from "../network";
 import { setVariables } from "./network";
 import { ALL_PERMISSIONS, parseTemplate, type Implementation, type NodeHealth, type Node as NodeOut, type AdminUser, type TemplateDetail } from "@panel/api";
 import { TRPCError } from "@trpc/server";
-import { and, asc, count, eq, gt, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, ilike, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { logActivity } from "../activity";
 import { dropServerDatabases } from "./databases";
@@ -739,8 +739,18 @@ export const admin = {
       if (input.userId) conds.push(eq(schema.activityLog.userId, input.userId));
       if (input.action) conds.push(or(eq(schema.activityLog.action, input.action), sql`${schema.activityLog.action} like ${`${input.action.replace(/[\\%_]/g, "\\$&")}.%`}`));
       if (input.serverUuid) {
+        // `server_id = x OR metadata->>'serverUuid' = uuid` in één query laat de planner vaak de hele tabel van achteren
+        // af lopen (de OR past op geen enkele index-volgorde). Daarom twee begrensde lookups op hun eigen index
+        // (activity_server_idx en activity_meta_server_uuid_idx), samengevoegd, en dan de pagina op die id's.
         const [srv] = await getDb().select({ id: schema.servers.id }).from(schema.servers).where(eq(schema.servers.uuid, input.serverUuid));
-        conds.push(or(srv ? eq(schema.activityLog.serverId, srv.id) : undefined, sql`${schema.activityLog.metadata}->>'serverUuid' = ${input.serverUuid}`));
+        const cursor = input.cursor && /^\d+$/.test(input.cursor) ? Number(input.cursor) : null;
+        const L = schema.activityLog;
+        const branch = (c: SQL) =>
+          getDb().select({ id: L.id }).from(L).where(and(c, ...conds, cursor !== null ? lt(L.id, cursor) : undefined)).orderBy(desc(L.id)).limit(input.limit + 1);
+        const [a, b] = await Promise.all([srv ? branch(eq(L.serverId, srv.id)) : Promise.resolve([]), branch(sql`${L.metadata}->>'serverUuid' = ${input.serverUuid}`)]);
+        const ids = [...new Set([...a, ...b].map((r) => r.id))].sort((x, y) => y - x).slice(0, input.limit + 1);
+        if (!ids.length) return { items: [], nextCursor: null };
+        return activityPage(inArray(L.id, ids), input);
       }
       return activityPage(and(...conds), input);
     },

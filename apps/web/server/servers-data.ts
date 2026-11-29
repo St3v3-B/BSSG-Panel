@@ -21,16 +21,21 @@ const owner = alias(schema.users, "owner");
 export async function fetchServers(where: SQL | undefined, opts: { orderBy?: "name" | "id_desc"; limit?: number } = {}) {
   const db = getDb();
   let q = db
-    .select({ server: schema.servers, owner, node: schema.nodes, template: schema.templates })
+    .select({ server: schema.servers, owner, node: schema.nodes })
     .from(schema.servers)
     .innerJoin(owner, eq(owner.id, schema.servers.ownerId))
     .innerJoin(schema.nodes, eq(schema.nodes.id, schema.servers.nodeId))
-    .innerJoin(schema.templates, eq(schema.templates.id, schema.servers.templateId))
     .where(where)
     .$dynamic();
   q = opts.orderBy === "id_desc" ? q.orderBy(desc(schema.servers.id)) : q.orderBy(asc(schema.servers.name), asc(schema.servers.id));
   if (opts.limit) q = q.limit(opts.limit);
-  const rows = await q;
+  const base = await q;
+  // Templates apart (één keer per template, niet per server meegejoind): een template is ~10 KB (YAML, installscript,
+  // variabelen), dus bij honderden servers scheelt dat megabytes per lijst. servers.template_id is NOT NULL met FK.
+  const tplIds = [...new Set(base.map((r) => r.server.templateId))];
+  const tpls = tplIds.length ? await db.select().from(schema.templates).where(inArray(schema.templates.id, tplIds)) : [];
+  const tplBy = new Map(tpls.map((t) => [t.id, t]));
+  const rows = base.filter((r) => tplBy.has(r.server.templateId)).map((r) => ({ ...r, template: tplBy.get(r.server.templateId)! }));
   const ids = rows.map((r) => r.server.id);
   const allocs = ids.length
     ? await db.select().from(schema.allocations).where(inArray(schema.allocations.serverId, ids)).orderBy(asc(schema.allocations.port))
@@ -39,11 +44,16 @@ export async function fetchServers(where: SQL | undefined, opts: { orderBy?: "na
     ? await db.select({ serverId: schema.domains.serverId, hostname: schema.domains.hostname }).from(schema.domains).where(inArray(schema.domains.serverId, ids)).orderBy(asc(schema.domains.id))
     : [];
   const defaultImagePolicy = (await getImageUpdateSettings()).defaultPolicy;
+  // Eén keer groeperen (niet per server de hele lijst filteren: dat is kwadratisch bij honderden servers).
+  const allocsBy = new Map<number, typeof allocs>();
+  for (const a of allocs) if (a.serverId !== null) (allocsBy.get(a.serverId) ?? allocsBy.set(a.serverId, []).get(a.serverId)!).push(a);
+  const domsBy = new Map<number, string[]>();
+  for (const d of doms) if (d.serverId !== null) (domsBy.get(d.serverId) ?? domsBy.set(d.serverId, []).get(d.serverId)!).push(d.hostname);
   return rows.map((r) => ({
     ...r,
     defaultImagePolicy,
-    allocations: allocs.filter((a) => a.serverId === r.server.id).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.port - b.port),
-    domains: doms.filter((d) => d.serverId === r.server.id).map((d) => d.hostname),
+    allocations: (allocsBy.get(r.server.id) ?? []).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.port - b.port),
+    domains: domsBy.get(r.server.id) ?? [],
   }));
 }
 

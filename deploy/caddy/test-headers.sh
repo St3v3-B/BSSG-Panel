@@ -35,9 +35,9 @@ ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; FAIL=1; }
 
 mkdir -p "$TMP/run" "$TMP/global.d" "$TMP/stub"
-cp -r "$HERE/global.d/headers" "$TMP/global.d/headers"
+cp -r "$HERE/global.d/headers" "$HERE/global.d/encode" "$TMP/global.d/"
 # For `caddy validate`: like production (only the snippets, no test options).
-mkdir -p "$TMP/prod.d" && cp -r "$HERE/global.d/headers" "$TMP/prod.d/headers"
+mkdir -p "$TMP/prod.d" && cp -r "$HERE/global.d/headers" "$HERE/global.d/encode" "$TMP/prod.d/"
 cat > "$TMP/global.d/test.caddy" <<'EOF'
 local_certs
 skip_install_trust
@@ -50,7 +50,29 @@ cat > "$TMP/stub/Caddyfile" <<'EOF'
 	admin off
 	auto_https off
 }
+# Compression test (global.d/encode/): 3 KiB bodies of several types (static, so with Content-Length).
+(big) {
+	@html path /big.html
+	header @html Content-Type "text/html; charset=utf-8"
+	respond @html "{$BIG}"
+	@css path /big.css
+	header @css Content-Type "text/css"
+	respond @css "{$BIG}"
+	@sse path /events
+	header @sse Content-Type text/event-stream
+	respond @sse "{$BIG}"
+	@zst path /archive.tar.zst
+	header @zst Content-Type application/zstd
+	respond @zst "{$BIG}"
+	@dl path /api/backups/7/download
+	header @dl Content-Type "text/plain; charset=utf-8"
+	respond @dl "{$BIG}"
+	@small path /small.html
+	header @small Content-Type "text/html; charset=utf-8"
+	respond @small "small"
+}
 :3000 {
+	import big
 	header Content-Security-Policy "default-src 'self'; frame-ancestors 'none'"
 	header X-Frame-Options DENY
 	header Referrer-Policy same-origin
@@ -59,6 +81,7 @@ cat > "$TMP/stub/Caddyfile" <<'EOF'
 	respond "panel"
 }
 :80 {
+	import big
 	@php path *.php /
 	header @php Server "Apache/2.4.65 (Debian)"
 	header @php X-Frame-Options SAMEORIGIN
@@ -73,7 +96,8 @@ http://:9000 {
 EOF
 
 docker network create "${LABELS[@]}" "$NET" >/dev/null
-docker run -d "${LABELS[@]}" --name "panel-test-$RUN-stub" --network "$NET" --network-alias panel --network-alias phpmyadmin \
+BIG="$(printf 'compress me %.0s' $(seq 1 256))"
+docker run -d "${LABELS[@]}" --name "panel-test-$RUN-stub" --network "$NET" --network-alias panel --network-alias phpmyadmin -e "BIG=$BIG" \
   -v "$TMP/stub/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$TMP/run:/run/panel" "$IMAGE" >/dev/null
 
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
@@ -140,6 +164,27 @@ expect "mail: own CSP of the panel unchanged" "$h" "^content-security-policy: de
 expect "mail: one X-Frame-Options" "$h" '^x-frame-options:'
 expect "mail: no Server header" "$h" '^server:' 0
 
+# Compression (global.d/encode/): zstd preferred, gzip otherwise, only text types >= 1 KiB, never SSE, archives or
+# backup downloads, and not on the node domain (daemon streams).
+# encoding <host> <path> <accept>: the Content-Encoding of the answer ("" = none).
+encoding() { { curl -sk -o /dev/null -D - -H "Accept-Encoding: $3" --resolve "$1:$PORT:127.0.0.1" "https://$1:$PORT$2" || true; } | tr -d '\r' | sed -nE 's/^[Cc]ontent-[Ee]ncoding: *//p'; }
+want_enc() {
+  local got; got="$(encoding "$2" "$3" "$4")"
+  if [ "$got" = "$5" ]; then ok "$1"; else bad "$1 (Content-Encoding '$got', want '$5')"; fi
+}
+want_enc "compress: panel HTML with zstd" panel.test /big.html "zstd, gzip" zstd
+want_enc "compress: panel HTML with gzip" panel.test /big.html "gzip" gzip
+want_enc "compress: panel without Accept-Encoding" panel.test /big.html "identity" ""
+want_enc "compress: small response not compressed" panel.test /small.html "zstd, gzip" ""
+want_enc "compress: server-sent events never" panel.test /events "zstd, gzip" ""
+want_enc "compress: zstd archive not again" panel.test /archive.tar.zst "zstd, gzip" ""
+want_enc "compress: backup download never" panel.test /api/backups/7/download "zstd, gzip" ""
+want_enc "compress: phpMyAdmin CSS" panel.test /phpmyadmin/big.css "zstd, gzip" zstd
+want_enc "compress: webmail HTML" mail.panel.test /big.html "zstd, gzip" zstd
+h="$(curl -sk -o /dev/null -D - -H 'Accept-Encoding: zstd' --resolve "panel.test:$PORT:127.0.0.1" "https://panel.test:$PORT/big.html" | tr -d '\r')"
+expect "compress: Vary: Accept-Encoding" "$h" '^[Vv]ary: Accept-Encoding'
+expect "compress: security headers still there" "$h" '^[Xx]-[Cc]ontent-[Tt]ype-[Oo]ptions: nosniff$'
+
 # Customer site as the daemon adds it (route "panel-dyn-<host>" in server "panel" via the admin socket).
 route='{"@id":"panel-dyn-klant.test","match":[{"host":["klant.test"]}],"handle":[{"handler":"static_response","body":"klant","headers":{"X-Frame-Options":["ALLOWALL-test"]}}],"terminal":true}'
 curl -sS --fail-with-body --unix-socket "$TMP/run/caddy-admin.sock" -H 'Content-Type: application/json' -X POST -d "$route" \
@@ -173,5 +218,6 @@ done
 adapted="$(docker run --rm "${LABELS[@]}" "${ENVS[@]}" -v "$HERE/Caddyfile:/etc/caddy/Caddyfile:ro" -v "$TMP/prod.d:/etc/caddy/global.d:ro" \
   -v "$HERE/mail:/etc/caddy/mail:ro" "$IMAGE" caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null)"
 expect "adapt: header snippets present" "$adapted" '"Strict-Transport-Security"'
+expect "adapt: compression present" "$adapted" '"handler":"encode"'
 
 if [ "$FAIL" = 0 ]; then echo "caddy headers: all green"; else echo "caddy headers: FAILED"; exit 1; fi
