@@ -215,3 +215,24 @@ describe("helpers", () => {
     expect(summarizeRuns([{ status: "completed", conclusion: "skipped" }, { status: "completed", conclusion: "success" }])).toBe("success");
   });
 });
+
+describe("melding panel_update (scheduler)", () => {
+  it("één melding per versie naar de admins, niet naar gewone gebruikers", async () => {
+    const { updatesTick, resetUpdatesTick } = await import("./updates");
+    const { delivery, resetNotify } = await import("./notify");
+    const { getDb, schema } = await import("./db");
+    const { eq } = await import("drizzle-orm");
+    delivery.inline = true;
+    resetNotify();
+    resetUpdatesTick();
+    process.env.PANEL_COMMIT = sha("c");
+    expect(await updatesTick()).toBe(true);
+    const inbox = await getDb().select().from(schema.notifications).where(eq(schema.notifications.event, "panel_update"));
+    expect(inbox.map((n) => n.userId)).toEqual([admin.id]);
+    expect(inbox[0]!.link).toBe("/admin/settings/updates");
+    resetUpdatesTick();
+    resetSummaryCache();
+    expect(await updatesTick()).toBe(false); // zelfde versie: niet opnieuw
+    expect(await updatesTick()).toBe(false); // binnen het halfuur: niets
+  });
+});

@@ -123,7 +123,7 @@ describe("caches bijwerken en terugvallen op polling", () => {
       <RealtimeProvider options={{ createSource: (u) => new FakeSource(u) }}>
         <Probe />
       </RealtimeProvider>,
-      { session: sessionFor("admin"), patch: (m) => void (m.inbox.unreadCount = () => ({ count: unread })) },
+      { session: sessionFor("admin"), patch: (m) => void Object.assign(m.inbox, { unreadCount: () => ({ count: unread }) }) },
     );
     await waitFor(() => expect(screen.getByTestId("smp").textContent).toBe("online"));
     expect(screen.getByTestId("every").textContent).toBe("10000"); // nog niet live: polling zoals vroeger
@@ -192,10 +192,12 @@ describe("commandopalet", () => {
       locale: "en",
       patch: (m) => {
         const orig = m.search.global;
-        m.search.global = async (a) => {
-          const r = await orig(a);
-          return { hits: [...r.hits, { kind: "server", id: "x", title: "Gedeeld", subtitle: null, href: "/servers/00000000-0000-4000-8000-000000000001", serverUuid: "00000000-0000-4000-8000-000000000001", status: "offline", permissions: ["files.read"] }] };
-        };
+        Object.assign(m.search, {
+          global: async (a: Parameters<typeof orig>[0]) => {
+            const r = await orig(a);
+            return { hits: [...r.hits, { kind: "server", id: "x", title: "Gedeeld", subtitle: null, href: "/servers/00000000-0000-4000-8000-000000000001", serverUuid: "00000000-0000-4000-8000-000000000001", status: "offline", permissions: ["files.read"] }] };
+          },
+        });
       },
     });
     fireEvent.click(screen.getByTestId("palette-open"));

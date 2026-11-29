@@ -82,12 +82,36 @@ Shows counts and alerts: emergency login used, node offline, failed installs, fa
   change it on their account page. Delete all **passkeys** of a user (for example after a lost device) or end all their sessions.
 - **Mail**: give a user mail hosting with their own limits (domains, mailboxes, aliases, storage), see [mail.md](mail.md#mailhosting-voor-klanten) (Dutch).
 
+### Usage per user
+
+**Admin → Usage** lists every user with servers, with the CPU, memory and disk of their own servers and the storage of their backups
+(sort by any column, search by name or Discord ID, period 24 hours, 7 or 30 days). Click a user for the same overview they see under
+**Usage**: totals over time, backup storage per day and a table per server. CPU/memory/disk come from the existing per-minute
+measurements (`server_stats`); the panel only adds one row per user per day for the backup trend (`usage_daily`, 90 days).
+
 ### Servers
 
 Create servers for any user and choose node, template, limits and ports. You can change limits live, change the
 owner, ports and variables, suspend a server with a reason, switch its template (optionally reinstalling),
 reinstall, delete, or **transfer** it to another node (see [multi-node.md](multi-node.md)). A toggle controls whether a game
 server may have domains attached.
+
+### Live updates, command palette and push
+
+- **Live updates** go over one Server-Sent Events stream per browser tab (`GET /api/events` on the panel domain; same origin, so the
+  CSP needs nothing extra). Caddy passes `text/event-stream` through unbuffered; if you put another proxy in front (Nginx Proxy Manager,
+  Cloudflare), make sure it does not buffer or time out long-lived responses (the panel sends a heartbeat every 25 seconds). Without the
+  stream the UI simply polls as before. Events are filtered per user with the same rules as the API (owner, subuser permissions, full
+  admin with 2FA). While at least one browser is connected the panel fetches live stats from each node every 10 seconds and the progress
+  of running backups every 2 seconds, instead of every browser polling the daemon. With several panel processes behind a load balancer a
+  browser only gets the events of its own process (the rest it picks up by polling).
+- The **command palette** (Ctrl/Cmd+K) searches servers, websites, databases, domains, mailboxes and, for admins, users on the server.
+- **Push notifications** need no external account: the panel generates its own VAPID key pair on first use (stored encrypted in
+  `settings`, key `vapid_keys_enc`) and sends encrypted messages straight to the browser's push service. The panel only accepts
+  subscriptions from the known push services (`fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.push.apple.com`,
+  `*.notify.windows.com`), so it can never be made to call other hosts. Outgoing HTTPS from the panel container to those hosts must be
+  allowed. Devices that report 404/410 or fail five times in a row are removed automatically. Admins additionally get a **Panel update
+  available** notification (once per version) when a newer panel version is found.
 
 ### Activity log
 
