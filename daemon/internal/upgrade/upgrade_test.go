@@ -161,3 +161,64 @@ func TestStatusFetchError(t *testing.T) {
 		t.Fatalf("expected nil numbers: %+v", st)
 	}
 }
+
+func TestParseAndCompareVersions(t *testing.T) {
+	if v := ParseVersion("# Version\n\n0.2.0\n\nText 1.2.3 in a sentence.\n"); v != "0.2.0" {
+		t.Fatalf("parse: %q", v)
+	}
+	if v := ParseVersion("  v1.10.3 \n"); v != "1.10.3" {
+		t.Fatalf("parse v-prefix: %q", v)
+	}
+	if v := ParseVersion("# Version\nnone here\n"); v != "" {
+		t.Fatalf("parse none: %q", v)
+	}
+	for _, c := range []struct {
+		a, b string
+		want int
+	}{{"0.10.0", "0.9.9", 1}, {"1.0.0", "1.0.0", 0}, {"0.2.0", "0.2.1", -1}, {"2.0.0", "10.0.0", -1}} {
+		if got := CompareVersions(c.a, c.b); got != c.want {
+			t.Fatalf("compare %s %s = %d", c.a, c.b, got)
+		}
+	}
+}
+
+// Met VERSION.md: alleen een hogere versie is een update; het doel is de release-commit, niet de tip van main.
+func TestStatusVersions(t *testing.T) {
+	versions := map[string]string{"HEAD": "0.2.0", "origin/main": "0.3.0"}
+	s, _, _ := newSvc(t, func(_ context.Context, _ string, args ...string) (string, error) {
+		j := strings.Join(args, " ")
+		switch {
+		case strings.Contains(j, "show HEAD:VERSION.md"):
+			return "# Version\n\n" + versions["HEAD"] + "\n", nil
+		case strings.Contains(j, "show origin/main:VERSION.md"):
+			return "# Version\n\n" + versions["origin/main"] + "\n", nil
+		case strings.Contains(j, "--format=%H origin/main -- VERSION.md"):
+			return "rel\n", nil
+		case strings.Contains(j, "rev-list --count HEAD..rel"):
+			return "4\n", nil
+		case strings.Contains(j, "rev-list"):
+			return "1\n", nil
+		case strings.HasSuffix(j, "HEAD..rel"):
+			return "rel\x1f\x1frelease 0.3.0\x1f\n", nil
+		case strings.Contains(j, "HEAD..origin/main"):
+			t.Fatalf("must use the release, not origin/main: %s", j)
+		}
+		return "ccc\x1f\x1fcur\x1f\n", nil
+	})
+	st, err := s.Status(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.CurrentVersion == nil || *st.CurrentVersion != "0.2.0" || st.LatestVersion == nil || *st.LatestVersion != "0.3.0" || st.Release == nil || *st.Release != "rel" {
+		t.Fatalf("versions: %+v", st)
+	}
+	if st.Behind == nil || *st.Behind != 4 || len(st.Commits) != 1 || st.Commits[0].Message != "release 0.3.0" {
+		t.Fatalf("update: %+v", st)
+	}
+	// Zelfde versie op main (alleen pushes, geen nieuwe versie): geen update.
+	versions["origin/main"] = "0.2.0"
+	st, err = s.Status(context.Background(), false)
+	if err != nil || st.Behind == nil || *st.Behind != 0 || len(st.Commits) != 0 {
+		t.Fatalf("no update expected: %v %+v", err, st)
+	}
+}

@@ -24,6 +24,13 @@ Thanks for helping. Issues and pull requests are welcome.
 - **Tests must not touch a real installation.** Label Docker objects with `panel.test=true` and a run label, use random free ports and temporary directories.
 - The interface is available in English and Dutch; add both strings for new text.
 
+## Releasing a version
+
+Installed panels only update when the version in [`VERSION.md`](VERSION.md) goes up. To release: add the changes to
+[`CHANGELOG.md`](CHANGELOG.md), raise the number in `VERSION.md` (`MAJOR.MINOR.PATCH`: patch for fixes, minor for features, major for
+breaking changes) and commit that on `main`. The release workflow then tags `v<version>` and creates a GitHub release; panels offer exactly
+that commit as the update.
+
 ## Reporting security issues
 
 Do not open a public issue. See [SECURITY.md](SECURITY.md).

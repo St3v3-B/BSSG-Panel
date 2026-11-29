@@ -66,3 +66,42 @@ describe("panelversie", () => {
     expect(versionInfo(null)).toEqual({ currentVersion: null, latestVersion: null, behind: null, upToDate: null, checkedAt: null });
   });
 });
+
+describe("versies uit VERSION.md", () => {
+  const rel = (cur: string | undefined) => {
+    if (cur === undefined) delete process.env.PANEL_VERSION;
+    else process.env.PANEL_VERSION = cur;
+  };
+
+  it("hogere versie op main: update naar die versie", () => {
+    running(SHA);
+    rel("0.2.0");
+    expect(versionInfo(st({ current_version: "0.2.0", latest_version: "0.3.0", behind: 4, commits: [{}] }))).toMatchObject({ currentVersion: "0.2.0", latestVersion: "0.3.0", behind: 4, upToDate: false });
+  });
+
+  it("alleen pushes, geen nieuw versienummer: geen update", () => {
+    running(SHA);
+    rel("0.2.0");
+    expect(versionInfo(st({ current_version: "0.2.0", latest_version: "0.2.0", behind: 0, commits: [] }))).toMatchObject({ currentVersion: "0.2.0", latestVersion: "0.2.0", behind: 0, upToDate: true });
+  });
+
+  it("numeriek vergelijken (0.10.0 > 0.9.9) en nooit terug naar een lagere versie", () => {
+    running(SHA);
+    rel("0.10.0");
+    expect(versionInfo(st({ current_version: "0.10.0", latest_version: "0.9.9", behind: 0 }))).toMatchObject({ upToDate: true, behind: 0 });
+    rel("0.9.9");
+    expect(versionInfo(st({ current_version: "0.9.9", latest_version: "0.10.0", behind: 3 }))).toMatchObject({ upToDate: false, latestVersion: "0.10.0" });
+  });
+
+  it("zonder ingebakken versie: die van de checkout", () => {
+    running(SHA);
+    rel(undefined);
+    expect(versionInfo(st({ current_version: "1.0.0", latest_version: "1.0.1", behind: 2 }))).toMatchObject({ currentVersion: "1.0.0", latestVersion: "1.0.1", upToDate: false });
+  });
+
+  it("checkout zonder VERSION.md: de eerste release is een update", () => {
+    running(SHA);
+    rel(undefined);
+    expect(versionInfo(st({ current_version: null, latest_version: "0.2.0", behind: 5 }))).toMatchObject({ currentVersion: null, latestVersion: "0.2.0", behind: 5, upToDate: false });
+  });
+});

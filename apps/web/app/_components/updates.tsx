@@ -125,7 +125,7 @@ export function UpdatesAdmin() {
                 </Badge>
               ) : behind !== null && behind > 0 ? (
                 <Badge variant="warning">
-                  <ArrowUpCircle /> {t.statusBehind(behind)}
+                  <ArrowUpCircle /> {data.latestVersion ? t.statusNewVersion(data.latestVersion) : t.statusBehind(behind)}
                 </Badge>
               ) : (
                 <span className="space-y-1">
@@ -185,7 +185,7 @@ export function UpdatesAdmin() {
         <CardHeader>
           <CardTitle className="text-base">{t.available}</CardTitle>
           <CardDescription>
-            {count === 0 ? t.upToDate : t.availableCount(count)}
+            {count === 0 ? t.upToDate : data.latestVersion ? t.changesIn(data.latestVersion, count) : t.availableCount(count)}
             {count > data.available.length && data.available.length > 0 ? ` ${t.shownOf(data.available.length, count)}` : ""}
           </CardDescription>
         </CardHeader>
@@ -226,7 +226,7 @@ export function UpdatesAdmin() {
         <DialogContent>
           <DialogTitle>{t.confirmTitle}</DialogTitle>
           <DialogDescription className="mt-2 text-sm text-muted-foreground">{data.currentVersion && data.latestVersion && count > 0 ? `${t.fromTo(data.currentVersion, data.latestVersion)}. ` : ""}
-            {t.confirmText(count)}</DialogDescription>
+            {data.latestVersion ? t.confirmVersion(data.latestVersion) : t.confirmText(count)}</DialogDescription>
           {start.error && <p className="mt-3 text-sm text-destructive">{errorText(start.error)}</p>}
           <div className="mt-5 flex justify-end gap-2">
             <DialogClose asChild>

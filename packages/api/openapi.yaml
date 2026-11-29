@@ -3378,9 +3378,12 @@ components:
         log_tail: { type: string, description: "Laatste ~40 regels van het laatste log" }
         daemon_version: { type: string }
         daemon_commit: { type: string }
-        current_number: { type: [integer, "null"], description: "git rev-list --count HEAD (versienummer = 0.1.<n>); null = onbekend" }
-        latest_number: { type: [integer, "null"], description: "git rev-list --count origin/main; null = onbekend" }
-        behind: { type: [integer, "null"], description: "Exact aantal commits in HEAD..origin/main (commits is begrensd op 50); null = onbekend" }
+        current_number: { type: [integer, "null"], description: "git rev-list --count HEAD (alleen nog als fallback zonder VERSION.md); null = onbekend" }
+        latest_number: { type: [integer, "null"], description: "git rev-list --count van het doel (release of origin/main); null = onbekend" }
+        behind: { type: [integer, "null"], description: "Aantal commits tot de volgende versie (HEAD..release, zonder VERSION.md HEAD..origin/main); 0 = geen hogere versie; null = onbekend" }
+        current_version: { type: [string, "null"], description: "Versie uit VERSION.md in de checkout (MAJOR.MINOR.PATCH); null = geen" }
+        latest_version: { type: [string, "null"], description: "Versie uit VERSION.md op origin/main; null = geen" }
+        release: { type: [string, "null"], description: "Laatste commit op origin/main die VERSION.md wijzigde: het doel van een upgrade naar origin/main; null = geen VERSION.md" }
         last_fetch: { type: [string, "null"], format: date-time, description: "Laatste geslaagde git fetch (mtime van FETCH_HEAD); null = nooit" }
 
     Players:

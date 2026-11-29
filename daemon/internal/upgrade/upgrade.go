@@ -78,8 +78,13 @@ type Status struct {
 	// Versienummers: aantal commits tot en met HEAD / origin/main (`git rev-list --count`); nil = onbekend.
 	CurrentNumber *int `json:"current_number"`
 	LatestNumber  *int `json:"latest_number"`
-	// Exact aantal commits in HEAD..origin/main (Commits is begrensd op 50).
+	// Commits tot de volgende versie: HEAD..release (Commits is begrensd op 50); 0 als er geen hogere versie is.
 	Behind *int `json:"behind"`
+	// Versies uit VERSION.md in HEAD en op origin/main (MAJOR.MINOR.PATCH); nil = geen VERSION.md.
+	CurrentVersion *string `json:"current_version"`
+	LatestVersion  *string `json:"latest_version"`
+	// Release: de laatste commit op origin/main die VERSION.md wijzigde (het doel van een upgrade); nil = geen.
+	Release *string `json:"release"`
 	// Laatste geslaagde `git fetch` (mtime van FETCH_HEAD, RFC 3339); nil = nooit.
 	LastFetch *string `json:"last_fetch"`
 }
@@ -169,21 +174,87 @@ func (s *Service) Status(ctx context.Context, fetch bool) (Status, error) {
 	if cs := parseCommits(out); len(cs) == 1 {
 		st.Current = cs[0]
 	}
-	if out, err := s.git(ctx, "log", "-n", "50", format, "HEAD..origin/main"); err == nil {
-		st.Commits = append(st.Commits, parseCommits(out)...)
-	} else if st.FetchError == nil {
-		e := err.Error()
-		st.FetchError = &e
+	st.CurrentVersion = s.versionAt(ctx, "HEAD")
+	st.LatestVersion = s.versionAt(ctx, "origin/main")
+	// Met versies: alleen een hogere versie is een update, en het doel is de release-commit (niet de tip van main).
+	target := "origin/main"
+	newer := true
+	if st.LatestVersion != nil {
+		if out, err := s.git(ctx, "log", "-1", "--format=%H", "origin/main", "--", VersionFile); err == nil && strings.TrimSpace(out) != "" {
+			r := strings.TrimSpace(out)
+			st.Release = &r
+			target = r
+		}
+		newer = st.CurrentVersion == nil || CompareVersions(*st.LatestVersion, *st.CurrentVersion) > 0
+	}
+	if newer {
+		if out, err := s.git(ctx, "log", "-n", "50", format, "HEAD.."+target); err == nil {
+			st.Commits = append(st.Commits, parseCommits(out)...)
+		} else if st.FetchError == nil {
+			e := err.Error()
+			st.FetchError = &e
+		}
+		st.Behind = s.count(ctx, "HEAD.."+target)
+	} else {
+		zero := 0
+		st.Behind = &zero
 	}
 	st.CurrentNumber = s.count(ctx, "HEAD")
-	st.LatestNumber = s.count(ctx, "origin/main")
-	st.Behind = s.count(ctx, "HEAD..origin/main")
+	st.LatestNumber = s.count(ctx, target)
 	st.LastFetch = s.lastFetch(ctx)
 	if b, err := os.ReadFile(filepath.Join(s.UpgradeDir, "status.json")); err == nil && json.Valid(b) {
 		st.Upgrade = json.RawMessage(bytes.TrimSpace(b))
 	}
 	st.LogTail = s.logTail(40)
 	return st, nil
+}
+
+// VersionFile bevat het versienummer van het panel (eerste regel met alleen MAJOR.MINOR.PATCH).
+const VersionFile = "VERSION.md"
+
+var versionLine = regexp.MustCompile(`^\s*v?(\d+\.\d+\.\d+)\s*$`)
+
+// ParseVersion haalt het versienummer uit de inhoud van VERSION.md; "" = geen.
+func ParseVersion(content string) string {
+	for _, l := range strings.Split(content, "\n") {
+		if m := versionLine.FindStringSubmatch(l); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// CompareVersions vergelijkt twee MAJOR.MINOR.PATCH-versies numeriek: -1, 0 of 1.
+func CompareVersions(a, b string) int {
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < 3; i++ {
+		var x, y int
+		if i < len(pa) {
+			x, _ = strconv.Atoi(pa[i])
+		}
+		if i < len(pb) {
+			y, _ = strconv.Atoi(pb[i])
+		}
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+// versionAt geeft de versie in VERSION.md op rev, of nil.
+func (s *Service) versionAt(ctx context.Context, rev string) *string {
+	out, err := s.git(ctx, "show", rev+":"+VersionFile)
+	if err != nil {
+		return nil
+	}
+	if v := ParseVersion(out); v != "" {
+		return &v
+	}
+	return nil
 }
 
 // count geeft `git rev-list --count <rev>`, of nil als dat niet lukt.

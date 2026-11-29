@@ -121,5 +121,26 @@ setup
 for i in 1 2 3 4 5; do push "echo w$i > app.txt" "c$i"; "$UP" >/dev/null 2>&1; sleep 1; done
 check "3 logs kept" test "$(ls "$PANEL_UPGRADE_DIR"/upgrade-*.log | wc -l)" = 3
 
+echo "== versions (VERSION.md): only a higher number is an update, the target is the release commit"
+setup
+push 'printf "# Version\n\n1.0.0\n" > VERSION.md' "release 1.0.0"; R1="$(git -C "$W/work" rev-parse HEAD)"
+"$UP" >"$W/out" 2>&1; rc=$?
+check "to 1.0.0" test "$rc" = 0 -a "$(head_of)" = "$R1"
+push 'echo dev1 > app.txt' "work in progress"
+"$UP" --check >"$W/out" 2>&1
+check "check: a push without a new version is no update" grep -q "up to date" "$W/out"
+"$UP" >"$W/out" 2>&1; rc=$?
+check "upgrade: stays at 1.0.0" test "$rc" = 0 -a "$(head_of)" = "$R1" && grep -q "already up to date" "$W/out"
+push 'printf "# Version\n\n1.1.0\n" > VERSION.md' "release 1.1.0"; R2="$(git -C "$W/work" rev-parse HEAD)"
+push 'echo dev2 > app.txt' "after the release"
+"$UP" --check >"$W/out" 2>&1
+check "check: version 1.1.0 available" grep -q "version 1.1.0 available" "$W/out"
+"$UP" >"$W/out" 2>&1; rc=$?
+check "upgrade goes to the release commit, not the tip" test "$rc" = 0 -a "$(head_of)" = "$R2"
+"$UP" --ref "$(git -C "$W/work" rev-parse HEAD)" >"$W/out" 2>&1
+check "an explicit sha still works" test "$(head_of)" = "$(git -C "$W/work" rev-parse HEAD)"
+"$UP" >"$W/out" 2>&1; rc=$?
+check "never back to an older release from a newer checkout" test "$rc" = 0 -a "$(head_of)" = "$(git -C "$W/work" rev-parse HEAD)"
+
 echo
 [ "$FAILS" = 0 ] && echo "all ok" || { echo "$FAILS failed"; exit 1; }

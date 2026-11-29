@@ -31,7 +31,7 @@ describe("Updates-pagina", () => {
     expect(within(list).getByText("CI passed")).toBeTruthy();
     expect(within(list).getByText("CI running")).toBeTruthy();
     expect(screen.getByText(/Commit 15efeda0/)).toBeTruthy();
-    expect(screen.getByText("2 new commits on origin/main")).toBeTruthy();
+    expect(screen.getByText("Changes in version 0.1.506 (2 commits)")).toBeTruthy();
   });
 
   it("Update panel vraagt bevestiging en start met onlyIfCiGreen (standaard aan)", async () => {
@@ -74,10 +74,10 @@ describe("Updates-pagina", () => {
     renderWithTrpc(<UpdatesAdmin />, { ...en, patch: withStatus({ currentVersion: "0.1.504", latestVersion: "0.1.577", behind: 73, upToDate: false, checkedAt }) });
     expect((await screen.findByTestId("current-version")).textContent).toBe("0.1.504");
     expect(screen.getByTestId("latest-version").textContent).toBe("0.1.577");
-    expect(within(screen.getByTestId("update-status")).getByText("73 updates behind")).toBeTruthy();
+    expect(within(screen.getByTestId("update-status")).getByText("Version 0.1.577 available")).toBeTruthy();
     expect(screen.getByTestId("last-checked").textContent).toMatch(/5 min ago/);
     // De lijst is begrensd: de telling komt uit `behind`, niet uit de lengte van de lijst.
-    expect(screen.getByText(/73 new commits on origin\/main/)).toBeTruthy();
+    expect(screen.getByText(/Changes in version 0\.1\.577 \(73 commits\)/)).toBeTruthy();
     expect(screen.getByText(/Showing the newest 2 of 73/)).toBeTruthy();
   });
 
@@ -102,6 +102,6 @@ describe("Updates-pagina", () => {
     await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(btn);
     expect(await screen.findByText(/0\.1\.504 → 0\.1\.506/)).toBeTruthy();
-    expect(screen.getByText(/2 updates achter/)).toBeTruthy();
+    expect(screen.getByText(/op versie 0\.1\.506/)).toBeTruthy();
   });
 });
