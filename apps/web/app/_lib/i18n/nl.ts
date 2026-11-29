@@ -1,6 +1,7 @@
 /** Nederlandse UI-teksten. Het type `Dict` dwingt dezelfde sleutels af als `en.ts`. */
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
+import { mailQuarantineNl } from "./mail-quarantine-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -3391,5 +3392,6 @@ export const nl: Dict = {
   },
   webmail: webmailNl,
   setup: setupNl,
+  mailq: mailQuarantineNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

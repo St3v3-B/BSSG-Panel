@@ -270,6 +270,9 @@ describe("Domeindetail", () => {
     const tab = await screen.findByRole("tab", { name: /Mailboxen/ });
     tab.focus();
     fireEvent.keyDown(tab, { key: "End" });
+    const traffic = screen.getByRole("tab", { name: /Verkeer/ });
+    expect(traffic.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(traffic, { key: "ArrowLeft" });
     const apps = screen.getByRole("tab", { name: /Mailprogramma/ });
     expect(apps.getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(apps, { key: "ArrowLeft" });

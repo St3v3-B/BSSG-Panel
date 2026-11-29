@@ -4,6 +4,7 @@
  */
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
+import { mailQuarantineEn } from "./mail-quarantine-en";
 
 export const en = {
   common: {
@@ -3392,6 +3393,7 @@ export const en = {
   },
   webmail: webmailEn,
   setup: setupEn,
+  mailq: mailQuarantineEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

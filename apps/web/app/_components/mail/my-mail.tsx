@@ -1,4 +1,6 @@
 "use client";
+import { QuarantineLinks } from "@/app/_components/mail-quarantine/links";
+import { MailStatsCard } from "@/app/_components/mail-quarantine/mail-stats";
 /**
  * Mailhosting voor klanten (pagina Mail): quotakaart, eigen domeinen, de wizard (verificatie → DNS) en de
  * instellingen voor mailprogramma's. Domeinlijst, DNS-records, mailboxen en aliassen zijn dezelfde componenten als in
@@ -152,6 +154,12 @@ export function MyMailPage() {
           <MailDomainList />
         )}
       </section>
+      {o.usage.domains > 0 && (
+        <section className="space-y-3">
+          <QuarantineLinks />
+          <MailStatsCard showDomainPicker />
+        </section>
+      )}
       <ConnectionInfo example={t.exampleAddress} />
     </div>
   );
