@@ -159,6 +159,47 @@ describe("mail.security (admin)", () => {
     expect(await rateLimitEntries(await securitySettings())).toEqual([]);
   });
 
+  it("limiet uit het pakket: mailbox > klant > pakket > standaard; meerdere pakketten = het ruimste; alleen lopende abonnementen", async () => {
+    const db = getDb();
+    const [tpl] = await db.select().from(schema.templates).where(eq(schema.templates.type, "web"));
+    const base = { description: "", type: "web" as const, templateIds: [tpl!.id], ramMb: 256, cpuPct: 50, diskMb: 1024, allocations: 0, mailDomains: 1, mailMailboxes: 5, mailAliases: 5, mailStorageMb: 1024 };
+    const [p1] = await db.insert(schema.plans).values({ ...base, name: "Mail S", mailSendLimitHour: 30, mailSendLimitDay: null }).returning();
+    const [p2] = await db.insert(schema.plans).values({ ...base, name: "Mail L", mailSendLimitHour: 60, mailSendLimitDay: 0 }).returning();
+    const [s1] = await db.insert(schema.subscriptions).values({ userId: alice.id, planId: p1!.id, status: "active", free: true }).returning();
+    try {
+      // Pakket: uur uit het pakket, dag de standaard.
+      expect(await rateLimitEntries(await securitySettings())).toEqual([{ address: "info@klant.test", hour: 30, day: 500 }]);
+      expect((await admin.api.mail.mailboxSecurity.get({ id: aliceBox })).effective).toEqual({ hour: 30, day: 500, hourSource: "plan", daySource: "default" });
+      // Twee lopende pakketten: het ruimste per venster (0 = geen limiet wint).
+      const [s2] = await db.insert(schema.subscriptions).values({ userId: alice.id, planId: p2!.id, status: "past_due", free: true }).returning();
+      expect(await rateLimitEntries(await securitySettings())).toEqual([{ address: "info@klant.test", hour: 60, day: 0 }]);
+      // Een opgezegd of opgeschort abonnement telt niet.
+      await db.update(schema.subscriptions).set({ status: "canceled" }).where(eq(schema.subscriptions.id, s2!.id));
+      expect(await rateLimitEntries(await securitySettings())).toEqual([{ address: "info@klant.test", hour: 30, day: 500 }]);
+      // Klant gaat voor het pakket, de mailbox voor de klant.
+      await admin.api.mail.security.setCustomerLimits({ userId: alice.id, sendLimitHour: 20, sendLimitDay: null });
+      expect((await admin.api.mail.mailboxSecurity.get({ id: aliceBox })).effective).toEqual({ hour: 20, day: 500, hourSource: "customer", daySource: "default" });
+      const v = await admin.api.mail.mailboxSecurity.update({ id: aliceBox, sendLimitHour: 7 });
+      expect(v.effective).toMatchObject({ hour: 7, hourSource: "mailbox" });
+      await admin.api.mail.mailboxSecurity.update({ id: aliceBox, sendLimitHour: null });
+      await admin.api.mail.security.setCustomerLimits({ userId: alice.id, sendLimitHour: null, sendLimitDay: null });
+      // Een pakketwijziging gaat meteen naar de daemon (lopende abonnementen).
+      fake.ratelimits.length = 0;
+      const plan = (await admin.api.admin.plans.list()).find((p) => p.id === p1!.id)!;
+      expect(plan).toMatchObject({ mailSendLimitHour: 30, mailSendLimitDay: null });
+      const { id: _id, templates: _t, activeSubscriptions: _a, ...input } = plan;
+      await admin.api.admin.plans.update({ ...input, id: p1!.id, mailSendLimitDay: 250 });
+      expect(fake.ratelimits.at(-1)?.mailboxes).toEqual([{ address: "info@klant.test", hour: 30, day: 250 }]);
+      await expect(admin.api.admin.plans.update({ ...input, id: p1!.id, mailSendLimitHour: -1 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    } finally {
+      await db.delete(schema.subscriptions).where(eq(schema.subscriptions.userId, alice.id));
+      await db.delete(schema.plans).where(eq(schema.plans.id, p1!.id));
+      await db.delete(schema.plans).where(eq(schema.plans.id, p2!.id));
+    }
+    expect(await rateLimitEntries(await securitySettings())).toEqual([]);
+    expect(s1!.id).toBeGreaterThan(0);
+  });
+
   it("overschrijdingen uit de gebeurtenissen; automatisch blokkeren bij 3× de limiet; deblokkeren", async () => {
     await ingestEvents([rl("info@klant.test", { sent: 100, refused: 5 }) as never], null);
     let hits = await admin.api.mail.security.sendHits();

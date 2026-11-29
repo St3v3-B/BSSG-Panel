@@ -124,7 +124,8 @@ export const MailAppPasswordName = z.string().trim().min(1).max(60);
 export const MailAppPasswordCreated = z.object({ appPassword: MailAppPassword, password: z.string() });
 export type MailAppPasswordCreated = z.infer<typeof MailAppPasswordCreated>;
 
-export const MailLimitSource = z.enum(["mailbox", "customer", "default"]);
+/** Waar een limiet vandaan komt, in volgorde van voorrang: mailbox > klant > pakket (plans.mail_send_limit_*) > standaard. */
+export const MailLimitSource = z.enum(["mailbox", "customer", "plan", "default"]);
 
 export const MailMailboxSecurity = z.object({
   mailboxId: Id,

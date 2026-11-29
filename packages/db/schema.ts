@@ -992,6 +992,13 @@ export const plans = pgTable("plans", {
   mailMailboxes: integer("mail_mailboxes").notNull().default(0),
   mailAliases: integer("mail_aliases").notNull().default(0),
   mailStorageMb: integer("mail_storage_mb").notNull().default(0),
+  /**
+   * Uitgaande limiet (ontvangers) per mailbox van de klant, per uur/dag; null = de standaard (settings `mail.security`),
+   * 0 = geen limiet. Volgorde: mailbox > klant (mail.customer_limits) > pakket > standaard; meerdere lopende pakketten:
+   * het ruimste (0 wint).
+   */
+  mailSendLimitHour: integer("mail_send_limit_hour"),
+  mailSendLimitDay: integer("mail_send_limit_day"),
   /** Aantal poorten (allocations) van een game-server; 0 voor websites. */
   allocations: integer("allocations").notNull().default(1),
   /** Prijs per maand in centen; 0 = gratis. */

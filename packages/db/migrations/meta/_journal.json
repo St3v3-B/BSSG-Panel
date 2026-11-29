@@ -372,6 +372,13 @@
       "when": 1795971807183,
       "tag": "0052_complex_yellowjacket",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1795972581900,
+      "tag": "0053_smiling_mindworm",
+      "breakpoints": true
     }
   ]
 }
