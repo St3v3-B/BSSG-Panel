@@ -92,6 +92,13 @@ type Config struct {
 	DNSBLResolver string // MAIL_DNSBL_RESOLVER: "" = panel-unbound (anders systeem), "system", of host:poort
 	NTPServer     string // MAIL_NTP_SERVER
 	DiskPath      string // MAIL_DISK_PATH: map op de host voor de schijfcheck
+
+	// TmpDir: map op de host voor tijdelijke bestanden (herstel: het gedownloade object; import: wachtwoordbestanden).
+	TmpDir string
+	// ImportImage (MAIL_IMPORT_IMAGE): image met imapsync voor mailimports.
+	ImportImage string
+	// ImportUID: uid:gid waaronder imapsync draait (de image draait als nobody).
+	ImportUser string
 }
 
 func (c *Config) defaults() {
@@ -111,6 +118,9 @@ func (c *Config) defaults() {
 	def(&c.CaddyTLSAddr, "127.0.0.1:443")
 	def(&c.NTPServer, "pool.ntp.org")
 	def(&c.DiskPath, "/var/lib/docker")
+	def(&c.TmpDir, os.TempDir())
+	def(&c.ImportImage, DefaultImportImage)
+	def(&c.ImportUser, "65534:65534")
 }
 
 // Service is de mailbeheerder van de lokale node.
@@ -128,6 +138,10 @@ type Service struct {
 
 	qMu    sync.Mutex
 	qCache map[string]qHeaders // quarantaine: kopregels per queue-id
+
+	jobs jobs // import, backup, herstel (jobs.go)
+	// Engine: containers en netwerken voor mailimports (nil = geen import mogelijk).
+	Engine ImportEngine
 }
 
 // New maakt de service.

@@ -64,6 +64,8 @@ type Routes struct {
 	relayed func() bool
 	// mail: maildomeinen met autoconfig-/autodiscover-routes (mail_autoconfig.go, mail-autoconfig.json).
 	mail map[string]bool
+	// mtaSts: maildomeinen die ook een route mta-sts.<domein> krijgen (MTA-STS-policy van het panel).
+	mtaSts map[string]bool
 	// mailOn: autoconfig-routes zetten (SetMailAutoconfig; alleen lokale node met HTTP_MODE=direct).
 	mailOn bool
 

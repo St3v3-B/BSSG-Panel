@@ -28,9 +28,11 @@ const MailAutoconfigUpstream = "panel:3000"
 // maxAutoconfigDomains: bovengrens van de set (openapi: maxItems 10000).
 const maxAutoconfigDomains = 10000
 
-// MailAutoconfig is het MailAutoconfig-schema.
+// MailAutoconfig is het MailAutoconfig-schema. MTASTS is een deelverzameling van Domains: die krijgen ook een route
+// mta-sts.<domein> (de MTA-STS-policy, ook door het panel geserveerd).
 type MailAutoconfig struct {
 	Domains []string `json:"domains"`
+	MTASTS  []string `json:"mta_sts,omitempty"`
 }
 
 // autoconfigHosts: de twee hostnamen van een maildomein.
@@ -51,10 +53,15 @@ func (r *Routes) loadMail() error {
 		}
 		return err
 	}
-	r.mail = map[string]bool{}
+	r.mail, r.mtaSts = map[string]bool{}, map[string]bool{}
 	for _, d := range m.Domains {
 		if d = normHost(d); validMailDomain(d) {
 			r.mail[d] = true
+		}
+	}
+	for _, d := range m.MTASTS {
+		if d = normHost(d); r.mail[d] {
+			r.mtaSts[d] = true
 		}
 	}
 	return nil
@@ -77,7 +84,21 @@ func mailRoute(host string) proxy.Route {
 	return proxy.Route{Host: host, Upstream: proxy.Upstream{Dial: MailAutoconfigUpstream}}
 }
 
-// mailRouteForLocked: de autoconfig-route voor host als die bij een maildomein uit de set hoort (r.mu vast).
+// mailHostsLocked: alle hostnamen met een mailroute (autoconfig., autodiscover. en mta-sts.), r.mu vast.
+func mailHosts(mail, sts map[string]bool) map[string]bool {
+	out := make(map[string]bool, 3*len(mail))
+	for d := range mail {
+		for _, h := range autoconfigHosts(d) {
+			out[h] = true
+		}
+		if sts[d] {
+			out["mta-sts."+d] = true
+		}
+	}
+	return out
+}
+
+// mailRouteForLocked: de mailroute voor host als die bij een maildomein uit de set hoort (r.mu vast).
 func (r *Routes) mailRouteForLocked(host string) (proxy.Route, bool) {
 	if !r.mailOn {
 		return proxy.Route{}, false
@@ -87,10 +108,13 @@ func (r *Routes) mailRouteForLocked(host string) (proxy.Route, bool) {
 			return mailRoute(host), true
 		}
 	}
+	if d, ok := strings.CutPrefix(host, "mta-sts."); ok && r.mtaSts[d] {
+		return mailRoute(host), true
+	}
 	return proxy.Route{}, false
 }
 
-// restoreMail zet na het weghalen van eigen routes de autoconfig-route terug op die hostnamen (als ze bij een
+// restoreMail zet na het weghalen van eigen routes de mailroute terug op die hostnamen (als ze bij een
 // maildomein horen): de website ging voor, nu is de hostnaam weer vrij.
 func (r *Routes) restoreMail(ctx context.Context, hosts []string) {
 	r.mu.Lock()
@@ -111,40 +135,54 @@ func (r *Routes) restoreMail(ctx context.Context, hosts []string) {
 	}
 }
 
-// mailRoutesLocked: de proxy-routes voor de mail-autoconfig (r.mu vast).
+// mailRoutesLocked: de proxy-routes voor de mail-autoconfig en MTA-STS (r.mu vast).
 func (r *Routes) mailRoutesLocked() []proxy.Route {
 	if !r.mailOn {
 		return nil
 	}
-	out := make([]proxy.Route, 0, 2*len(r.mail))
-	for d := range r.mail {
-		for _, h := range autoconfigHosts(d) {
-			out = append(out, mailRoute(h))
-		}
+	hosts := mailHosts(r.mail, r.mtaSts)
+	out := make([]proxy.Route, 0, len(hosts))
+	for h := range hosts {
+		out = append(out, mailRoute(h))
 	}
 	return out
 }
 
 // MailDomains geeft de huidige set (gesorteerd).
 func (r *Routes) MailDomains() []string {
+	return r.MailConfig().Domains
+}
+
+// MailConfig geeft de huidige set met de MTA-STS-domeinen (gesorteerd).
+func (r *Routes) MailConfig() MailAutoconfig {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]string, 0, len(r.mail))
-	for d := range r.mail {
+	return MailAutoconfig{Domains: sortedKeys(r.mail), MTASTS: sortedKeys(r.mtaSts)}
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for d := range m {
 		out = append(out, d)
 	}
 	sort.Strings(out)
 	return out
 }
 
-// SetMailDomains vervangt de set, bewaart hem en zet alleen de verschillen in de Router (eigen routes op dezelfde
-// hostnaam gaan voor en worden niet aangeraakt). Ongeldige of dubbele namen: fout, en er verandert niets.
+// SetMailDomains vervangt de set zonder MTA-STS (zie SetMailConfig).
 func (r *Routes) SetMailDomains(ctx context.Context, domains []string) error {
-	if len(domains) > maxAutoconfigDomains {
+	return r.SetMailConfig(ctx, MailAutoconfig{Domains: domains})
+}
+
+// SetMailConfig vervangt de set, bewaart hem en zet alleen de verschillen in de Router (eigen routes op dezelfde
+// hostnaam gaan voor en worden niet aangeraakt). Ongeldige of dubbele namen, of een MTA-STS-domein dat niet in de
+// set staat: fout, en er verandert niets.
+func (r *Routes) SetMailConfig(ctx context.Context, cfg MailAutoconfig) error {
+	if len(cfg.Domains) > maxAutoconfigDomains || len(cfg.MTASTS) > maxAutoconfigDomains {
 		return fmt.Errorf("%w: more than %d domains", errInvalidAutoconfig, maxAutoconfigDomains)
 	}
-	next := make(map[string]bool, len(domains))
-	for _, raw := range domains {
+	next := make(map[string]bool, len(cfg.Domains))
+	for _, raw := range cfg.Domains {
 		d := normHost(raw)
 		if !validMailDomain(d) {
 			return fmt.Errorf("%w: invalid domain %q", errInvalidAutoconfig, raw)
@@ -154,43 +192,39 @@ func (r *Routes) SetMailDomains(ctx context.Context, domains []string) error {
 		}
 		next[d] = true
 	}
-	r.mu.Lock()
-	prev := r.mail
-	r.mail = next
-	list := make([]string, 0, len(next))
-	for d := range next {
-		list = append(list, d)
+	nextSts := make(map[string]bool, len(cfg.MTASTS))
+	for _, raw := range cfg.MTASTS {
+		d := normHost(raw)
+		if !next[d] {
+			return fmt.Errorf("%w: mta_sts domain %q is not in domains", errInvalidAutoconfig, raw)
+		}
+		nextSts[d] = true
 	}
-	sort.Strings(list)
-	err := store.WriteJSON(r.mailPath(), MailAutoconfig{Domains: list})
+	r.mu.Lock()
+	prev, prevSts := r.mail, r.mtaSts
+	r.mail, r.mtaSts = next, nextSts
+	err := store.WriteJSON(r.mailPath(), MailAutoconfig{Domains: sortedKeys(next), MTASTS: sortedKeys(nextSts)})
 	if err != nil {
-		r.mail = prev
+		r.mail, r.mtaSts = prev, prevSts
 		r.mu.Unlock()
 		return err
 	}
-	own := func(h string) bool { _, ok := r.routes[h]; return ok }
-	var add, remove []string
 	if !r.mailOn {
 		// Niet gerouteerd: alleen bewaren.
 		r.mu.Unlock()
 		return nil
 	}
-	for d := range next {
-		if !prev[d] {
-			for _, h := range autoconfigHosts(d) {
-				if !own(h) {
-					add = append(add, h)
-				}
-			}
+	own := func(h string) bool { _, ok := r.routes[h]; return ok }
+	before, after := mailHosts(prev, prevSts), mailHosts(next, nextSts)
+	var add, remove []string
+	for h := range after {
+		if !before[h] && !own(h) {
+			add = append(add, h)
 		}
 	}
-	for d := range prev {
-		if !next[d] {
-			for _, h := range autoconfigHosts(d) {
-				if !own(h) {
-					remove = append(remove, h)
-				}
-			}
+	for h := range before {
+		if !after[h] && !own(h) {
+			remove = append(remove, h)
 		}
 	}
 	r.mu.Unlock()
@@ -215,7 +249,7 @@ var errInvalidAutoconfig = errors.New("invalid autoconfig")
 // ---------- handlers ----------
 
 func (a *API) mailGetAutoconfig(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, MailAutoconfig{Domains: a.routes.MailDomains()})
+	writeJSON(w, http.StatusOK, a.routes.MailConfig())
 }
 
 func (a *API) mailPutAutoconfig(w http.ResponseWriter, r *http.Request) {
@@ -227,7 +261,7 @@ func (a *API) mailPutAutoconfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "domains is required")
 		return
 	}
-	if err := a.routes.SetMailDomains(r.Context(), body.Domains); err != nil {
+	if err := a.routes.SetMailConfig(r.Context(), body); err != nil {
 		if errors.Is(err, errInvalidAutoconfig) {
 			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 			return

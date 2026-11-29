@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/netip"
 
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/spec"
@@ -98,3 +99,21 @@ func (s *Server) WasRunning() bool {
 
 // StartAfter start de server op de achtergrond.
 func (s *Server) StartAfter() { _ = s.Power("start") }
+
+// CreatePoolNetwork maakt een bridge-netwerk met een /28 uit de netwerkpool (zoals panel-site-<uuid>) en geeft het
+// subnet (nul als Docker koos: geen pool). Voor tijdelijke netwerken buiten servers om (mailimport).
+func (m *Manager) CreatePoolNetwork(ctx context.Context, name string, labels map[string]string) (netip.Prefix, error) {
+	if err := m.createNetwork(ctx, name, labels, serverSubnetBits); err != nil {
+		return netip.Prefix{}, err
+	}
+	nets, err := m.eng.ListNetworks(ctx, labels)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	for _, n := range nets {
+		if n.Name == name {
+			return n.Subnet, nil
+		}
+	}
+	return netip.Prefix{}, nil
+}
