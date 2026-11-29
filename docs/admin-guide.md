@@ -406,7 +406,7 @@ mandatory authenticator code (TOTP). Treat it as a break-glass account.
 - **Set or reset** it on the panel host: `sudo deploy/install.sh --set-emergency-password`. It asks for a password
   (at least 14 characters) and prints a new QR code and secret once; scan it right away. Running it again replaces the
   password and the TOTP secret, ends the account's sessions and lifts a global lockout (see below).
-- **Disable** it: `docker exec -it panel-web node apps/web/emergency-cli.mjs --disable` (removes password and secret,
+- **Disable** it: `sudo deploy/install.sh --disable-emergency` (or `docker exec panel-web node apps/web/emergency-cli.mjs --disable`) (removes password and secret,
   blocks the account, ends its sessions). Setting a password again enables it.
 - **Log in** through the small *Emergency login* link on the login page: password and the 6-digit code together.
   The session counts as admin with 2FA verified, under the same rules as any admin session.
