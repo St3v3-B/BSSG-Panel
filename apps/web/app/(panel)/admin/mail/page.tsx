@@ -2,6 +2,7 @@
 import { BarChart3, Globe } from "lucide-react";
 import Link from "next/link";
 import { MailOverview } from "@/app/_components/mail/overview";
+import { DavCard, MailBackupPolicies } from "@/app/_components/mail/features";
 import { PageHeader } from "@/app/_components/page-header";
 import { Button } from "@/app/_components/ui/button";
 import { useDocumentTitle } from "@/app/_hooks/use-document-title";
@@ -32,6 +33,10 @@ export default function AdminMailPage() {
         }
       />
       <MailOverview />
+      <div className="mt-5 grid gap-5 lg:grid-cols-2">
+        <DavCard />
+        <MailBackupPolicies />
+      </div>
     </>
   );
 }

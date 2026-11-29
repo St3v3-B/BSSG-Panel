@@ -2,6 +2,7 @@
  * Implementatie van webmail.* (packages/api/webmail-contract.ts). Elke procedure gebruikt uitsluitend het
  * mailboxadres uit de sessie (ctx.session.address); invoer bevat nooit een mailbox.
  */
+import { davContacts, davEvents, davInfo } from "../mail/dav";
 import {
   folderView,
   groupThreads,
@@ -560,6 +561,12 @@ export const webmailProcedures: WebmailImplementation = {
     const { token, claims } = await signJwt({ iss: env.PANEL_URL, aud: env.NODE_DOMAIN, sub: `mailbox:${s.mailboxId}`, purpose: "webmail", mailbox: s.address });
     const host = node ? nodeHost(node) : env.NODE_DOMAIN;
     return { token, socketUrl: `wss://${host}/api/webmail/ws`, expiresAt: new Date(claims.exp * 1000) };
+  },
+  // Agenda en contacten (alleen lezen, zie server/mail/dav.ts); het adres komt uit de sessie.
+  dav: {
+    info: async ({ ctx }) => davInfo(sess(ctx).address),
+    events: async ({ input, ctx }) => davEvents(sess(ctx).address, input.days),
+    contacts: async ({ input, ctx }) => davContacts(sess(ctx).address, input.search),
   },
 };
 

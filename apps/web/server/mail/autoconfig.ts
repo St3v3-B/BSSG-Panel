@@ -92,6 +92,18 @@ export async function autoconfigDomains(): Promise<string[]> {
   return [...new Set(rows.filter((r) => pointsHere(r.check)).map((r) => normDomain(r.domain)).filter((d): d is string => !!d))].sort();
 }
 
+/**
+ * Domeinen met een MTA-STS-route (mta-sts.<domein>): actief, geverifieerd, een modus (niet none) en bij de laatste
+ * DNS-controle wees `mta-sts.<domein>` hierheen (anders zou Caddy vergeefs een certificaat aanvragen).
+ */
+export async function mtaStsDomains(): Promise<string[]> {
+  const rows = await getDb()
+    .select({ domain: schema.mailDomains.domain, check: schema.mailDomains.dnsLastCheck, mode: schema.mailDomains.mtaStsMode })
+    .from(schema.mailDomains)
+    .where(and(eq(schema.mailDomains.active, true), isNotNull(schema.mailDomains.verifiedAt)));
+  return [...new Set(rows.filter((r) => r.mode !== "none" && r.check?.mta_sts_host?.status === "ok").map((r) => normDomain(r.domain)).filter((d): d is string => !!d))].sort();
+}
+
 // ---------- sync naar de daemon ----------
 
 const RESYNC_MS = 3_600_000;
@@ -108,11 +120,12 @@ export async function syncAutoconfig(now = Date.now(), force = false, client?: M
   syncing = true;
   try {
     const domains = getEnv().MAIL_HOSTNAME ? await autoconfigDomains() : [];
-    const key = domains.join(",");
+    const mtaSts = getEnv().MAIL_HOSTNAME ? await mtaStsDomains() : [];
+    const key = `${domains.join(",")}|${mtaSts.join(",")}`;
     if (!force && last && last.key === key && now - last.at < RESYNC_MS) return false;
     const d = client ?? (await mailDaemon());
     try {
-      await d.putMailAutoconfig({ domains });
+      await d.putMailAutoconfig({ domains, mta_sts: mtaSts });
     } catch (e) {
       // Daemon zonder mail (remote/oud): niets te doen, één keer melden.
       if (e instanceof DaemonHttpError && (e.status === 404 || e.status === 405)) {

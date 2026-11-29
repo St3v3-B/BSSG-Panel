@@ -6,7 +6,7 @@
  * packages/db), die alleen geverifieerde domeinen bevatten. Daemon-aanroepen gaan naar de lokale node (mail/daemon.ts).
  */
 import { deleteMailboxSessions } from "../webmail/session";
-import type { Ctx, Implementation, MailAlias, MailDnsRecords, MailDomain, MailDomainDetail, MailMailbox } from "@panel/api";
+import type { Ctx, Implementation, MailAlias, MailDnsRecords, MailDomain, MailDomainDetail, MailList, MailMailbox, MailMailboxMember } from "@panel/api";
 import { TRPCError } from "@trpc/server";
 import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, ne, or, sql, sum } from "drizzle-orm";
 import { logActivity } from "../activity";
@@ -20,11 +20,14 @@ import { lastReport, reportForEnable, requireMailHostname, runChecks } from "./c
 import { buildRecords, dnsStatusOf, generateDkimKey, hashMailPassword, lookupRecords, nextSelector, splitGoto, toStored, withStoredStatus, type RecordContext } from "./core";
 import { mailDaemon } from "./daemon";
 import { quarantineAdmin, quarantineCustomer } from "./quarantine";
+import { clearMtaStsCache, normMtaStsMode } from "./mta-sts";
+import { randomBytes } from "node:crypto";
 import { assertDomainAllowed, assertOwnerRoom, countsAsAlias, judgeVerification, newVerifyToken, ownerUsage, quotaOverview, requireMyMail, SYSTEM_LOCAL_PARTS, UNVERIFIED_TTL_MS, verifyName, verifyValue } from "./quota";
 
 type DomainRow = typeof schema.mailDomains.$inferSelect;
 type MailboxRow = typeof schema.mailMailboxes.$inferSelect;
 type AliasRow = typeof schema.mailAliases.$inferSelect;
+type ListRow = typeof schema.mailLists.$inferSelect;
 type Tx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 
 const ok = { ok: true as const };
@@ -34,16 +37,16 @@ const err = (code: TRPCError["code"], message: string): never => {
 
 /** Wie handelt: admin (alles, `userId: null`) of een klant (alleen domeinen met owner_user_id = userId). */
 export type Scope = { userId: number | null };
-const ADMIN: Scope = { userId: null };
-const ownedBy = (scope: Scope) => (scope.userId === null ? undefined : eq(schema.mailDomains.ownerUserId, scope.userId));
+export const ADMIN: Scope = { userId: null };
+export const ownedBy = (scope: Scope) => (scope.userId === null ? undefined : eq(schema.mailDomains.ownerUserId, scope.userId));
 
 /** Activiteitenlog: `admin.mail.<actie>` voor admins, `mail.<actie>` voor klanten. */
-async function log(ctx: Ctx, action: string, metadata: Record<string, unknown>, scope: Scope = ADMIN) {
+export async function log(ctx: Ctx, action: string, metadata: Record<string, unknown>, scope: Scope = ADMIN) {
   await logActivity({ action: `${scope.userId === null ? "admin.mail" : "mail"}.${action}`, userId: ctx.session?.userId ?? null, metadata, ip: ctx.ip, ctx });
 }
 
 /** Daemonfout → tRPC; 409 mail_not_configured → PRECONDITION_FAILED MAIL_NOT_CONFIGURED. */
-async function daemonCall<T>(fn: () => Promise<T>): Promise<T> {
+export async function daemonCall<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e) {
@@ -64,7 +67,7 @@ async function daemonDelete(fn: () => Promise<unknown>): Promise<void> {
 
 // ---------- domeinen ----------
 
-async function domainRow(id: number, tx: Tx | ReturnType<typeof getDb> = getDb(), lock = false, scope: Scope = ADMIN): Promise<DomainRow> {
+export async function domainRow(id: number, tx: Tx | ReturnType<typeof getDb> = getDb(), lock = false, scope: Scope = ADMIN): Promise<DomainRow> {
   const q = tx
     .select()
     .from(schema.mailDomains)
@@ -114,6 +117,7 @@ function toDomain(d: DomainRow, u: Usage): MailDomain {
     mailboxCount: u.mailboxes,
     aliasCount: u.aliases,
     quotaAllocatedMb: u.quotaMb,
+    mtaStsMode: normMtaStsMode(d.mtaStsMode),
   };
 }
 
@@ -150,9 +154,24 @@ export async function mailIps(): Promise<{ ipv4: string | null; ipv6: string | n
   return { ipv4, ipv6 };
 }
 
+/** Setting: de DAV-dienst (agenda/contacten) staat aan (bijgehouden door mail.dav.enable/disable, zie dav.ts). */
+export const DAV_SETTING = "mail.dav_enabled";
+
+export async function davEnabledSetting(): Promise<boolean> {
+  const [r] = await getDb().select({ v: schema.settings.value }).from(schema.settings).where(eq(schema.settings.key, DAV_SETTING));
+  return r?.v === true;
+}
+
 async function recordContext(d: DomainRow): Promise<RecordContext> {
   const k = await activeDkim(d.id);
-  return { domain: d.domain, mailHostname: getEnv().MAIL_HOSTNAME ?? null, ...(await mailIps()), dkim: k ? { selector: k.selector, publicKey: k.publicKey } : null };
+  return {
+    domain: d.domain,
+    mailHostname: getEnv().MAIL_HOSTNAME ?? null,
+    ...(await mailIps()),
+    dkim: k ? { selector: k.selector, publicKey: k.publicKey } : null,
+    mtaStsMode: normMtaStsMode(d.mtaStsMode),
+    davEnabled: await davEnabledSetting(),
+  };
 }
 
 async function cloudflareFor(domain: string) {
@@ -290,7 +309,9 @@ async function addressTaken(tx: Tx, address: string): Promise<boolean> {
   const [m] = await tx.select({ id: schema.mailMailboxes.id }).from(schema.mailMailboxes).where(eq(schema.mailMailboxes.address, address));
   if (m) return true;
   const [a] = await tx.select({ id: schema.mailAliases.id }).from(schema.mailAliases).where(eq(schema.mailAliases.address, address));
-  return !!a;
+  if (a) return true;
+  const [l] = await tx.select({ id: schema.mailLists.id }).from(schema.mailLists).where(eq(schema.mailLists.address, address));
+  return !!l;
 }
 
 /**
@@ -324,15 +345,87 @@ async function checkDomainLimits(tx: Tx, d: DomainRow, o: { addMailbox: boolean;
 
 const isUnique = (e: unknown) => (e as { code?: string })?.code === "23505" || (e as { cause?: { code?: string } })?.cause?.code === "23505";
 
-function toMailbox(m: MailboxRow, usedBytes: number | null = null): MailMailbox {
-  return { id: m.id, domainId: m.domainId, localPart: m.localPart, address: m.address, name: m.name, quotaMb: m.quotaMb, usedBytes, lastLogin: m.lastLogin, active: m.active, createdAt: m.createdAt };
+function toMailbox(m: MailboxRow, usedBytes: number | null = null, memberCount = 0): MailMailbox {
+  return { id: m.id, domainId: m.domainId, localPart: m.localPart, address: m.address, name: m.name, quotaMb: m.quotaMb, usedBytes, lastLogin: m.lastLogin, active: m.active, createdAt: m.createdAt, shared: m.shared, memberCount };
+}
+
+async function memberCounts(ids: number[]): Promise<Map<number, number>> {
+  if (!ids.length) return new Map();
+  const rows = await getDb()
+    .select({ id: schema.mailMailboxMembers.mailboxId, n: count() })
+    .from(schema.mailMailboxMembers)
+    .where(inArray(schema.mailMailboxMembers.mailboxId, ids))
+    .groupBy(schema.mailMailboxMembers.mailboxId);
+  return new Map(rows.map((r) => [r.id, Number(r.n)]));
+}
+
+async function membersOf(mailboxId: number): Promise<MailMailboxMember[]> {
+  const rows = await getDb()
+    .select({ memberId: schema.mailMailboxMembers.memberId, address: schema.mailMailboxes.address, rights: schema.mailMailboxMembers.rights, sendAs: schema.mailMailboxMembers.sendAs })
+    .from(schema.mailMailboxMembers)
+    .innerJoin(schema.mailMailboxes, eq(schema.mailMailboxes.id, schema.mailMailboxMembers.memberId))
+    .where(eq(schema.mailMailboxMembers.mailboxId, mailboxId))
+    .orderBy(asc(schema.mailMailboxes.address));
+  return rows.map((r) => ({ memberId: r.memberId, address: r.address, rights: r.rights === "read" ? "read" : "write", sendAs: r.sendAs }));
+}
+
+/** Dovecot-ACL van een gedeelde mailbox bij de daemon (fouten gaan door naar de aanroeper). */
+async function pushAcl(m: MailboxRow, members: MailMailboxMember[]): Promise<void> {
+  const d = await mailDaemon();
+  await daemonCall(() => d.putMailboxAcl(m.address, { members: members.map((x) => ({ address: x.address, rights: x.rights })) }));
+}
+
+function toList(l: ListRow, members: string[]): MailList {
+  return { id: l.id, domainId: l.domainId, address: l.address, name: l.name, membersOnly: l.membersOnly, active: l.active, members, createdAt: l.createdAt };
+}
+
+async function listMembers(ids: number[]): Promise<Map<number, string[]>> {
+  const out = new Map<number, string[]>(ids.map((id) => [id, []]));
+  if (!ids.length) return out;
+  const rows = await getDb()
+    .select({ id: schema.mailListMembers.listId, a: schema.mailListMembers.address })
+    .from(schema.mailListMembers)
+    .where(inArray(schema.mailListMembers.listId, ids))
+    .orderBy(asc(schema.mailListMembers.address));
+  for (const r of rows) out.get(r.id)?.push(r.a);
+  return out;
+}
+
+async function listRow(tx: Tx | ReturnType<typeof getDb>, id: number, scope: Scope): Promise<ListRow> {
+  const [r] = await tx
+    .select({ l: schema.mailLists })
+    .from(schema.mailLists)
+    .innerJoin(schema.mailDomains, eq(schema.mailDomains.id, schema.mailLists.domainId))
+    .where(and(eq(schema.mailLists.id, id), ownedBy(scope)));
+  return r?.l ?? err("NOT_FOUND", "MAIL_LIST_NOT_FOUND");
+}
+
+/**
+ * Lijsten waarop alleen leden mogen posten naar de daemon (Rspamd-map lists.map). Alle actieve lijsten met
+ * members_only van actieve, geverifieerde domeinen. Best effort: fouten in de log; mailTick probeert het elk uur opnieuw.
+ */
+export async function pushLists(): Promise<boolean> {
+  if (!getEnv().MAIL_HOSTNAME) return false;
+  const rows = await getDb()
+    .select({ id: schema.mailLists.id, address: schema.mailLists.address })
+    .from(schema.mailLists)
+    .innerJoin(schema.mailDomains, eq(schema.mailDomains.id, schema.mailLists.domainId))
+    .where(and(eq(schema.mailLists.membersOnly, true), eq(schema.mailLists.active, true), eq(schema.mailDomains.active, true), isNotNull(schema.mailDomains.verifiedAt)));
+  const members = await listMembers(rows.map((r) => r.id));
+  try {
+    await (await mailDaemon()).putLists({ lists: rows.map((r) => ({ address: r.address, members: members.get(r.id) ?? [] })) });
+    return true;
+  } catch (e) {
+    console.warn(`[mail] lists: ${(e as Error).message}`);
+    return false;
+  }
 }
 
 function toAlias(a: AliasRow): MailAlias {
   return { id: a.id, domainId: a.domainId, address: a.address, catchAll: a.address.startsWith("@"), goto: splitGoto(a.goto), active: a.active, createdAt: a.createdAt };
 }
 
-async function mailboxRow(id: number, scope: Scope = ADMIN): Promise<MailboxRow> {
+export async function mailboxRow(id: number, scope: Scope = ADMIN): Promise<MailboxRow> {
   const [r] = await getDb()
     .select({ m: schema.mailMailboxes })
     .from(schema.mailMailboxes)
@@ -373,12 +466,13 @@ const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 // ---------- gedeelde procedures (admin en klant) ----------
 
-type ScopeOf = (ctx: Ctx) => Promise<Scope>;
+export type ScopeOf = (ctx: Ctx) => Promise<Scope>;
 type MailImpl = Implementation["mail"];
 type Shared = {
-  domains: Pick<MailImpl["domains"], "list" | "get" | "delete" | "dnsRecords" | "checkDns">;
+  domains: Pick<MailImpl["domains"], "list" | "get" | "delete" | "dnsRecords" | "checkDns" | "setMtaSts">;
   mailboxes: MailImpl["mailboxes"];
   aliases: MailImpl["aliases"];
+  lists: MailImpl["lists"];
 };
 
 function sharedProcedures(scopeOf: ScopeOf): Shared {
@@ -421,6 +515,18 @@ function sharedProcedures(scopeOf: ScopeOf): Shared {
         await log(ctx, "domain.check_dns", { id: r.domainId, domain: r.domain, dnsStatus: r.dnsStatus }, scope);
         return r;
       },
+
+      setMtaSts: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        const d = await domainRow(input.id, getDb(), false, scope);
+        const [row] = await getDb().update(schema.mailDomains).set({ mtaStsMode: input.mode }).where(eq(schema.mailDomains.id, d.id)).returning();
+        clearMtaStsCache(d.domain);
+        // Route mta-sts.<domein> erbij of eraf (bij de volgende DNS-controle, of meteen als die al klopte).
+        const { syncAutoconfig } = await import("./autoconfig");
+        await syncAutoconfig(Date.now(), true).catch((e) => console.warn(`[mail] autoconfig: ${(e as Error).message}`));
+        await log(ctx, "domain.mta_sts", { id: d.id, domain: d.domain, from: normMtaStsMode(d.mtaStsMode), to: input.mode }, scope);
+        return dnsView(row ?? d, scope);
+      },
     },
 
     mailboxes: {
@@ -434,7 +540,8 @@ function sharedProcedures(scopeOf: ScopeOf): Shared {
           .where(and(eq(schema.mailMailboxes.domainId, input.domainId), pattern ? or(ilike(schema.mailMailboxes.address, pattern), ilike(schema.mailMailboxes.name, pattern)) : undefined))
           .orderBy(asc(schema.mailMailboxes.localPart));
         const used = rows.length ? ((await usedBytesOf(rows.map((m) => m.address))) ?? new Map<string, number>()) : new Map<string, number>();
-        return rows.map((m) => toMailbox(m, used.get(m.address) ?? null));
+        const members = await memberCounts(rows.filter((m) => m.shared).map((m) => m.id));
+        return rows.map((m) => toMailbox(m, used.get(m.address) ?? null, members.get(m.id) ?? 0));
       },
 
       create: async ({ input, ctx }) => {
@@ -495,6 +602,7 @@ function sharedProcedures(scopeOf: ScopeOf): Shared {
       setPassword: async ({ input, ctx }) => {
         const scope = await scopeOf(ctx);
         const m = await mailboxRow(input.id, scope);
+        if (m.shared) err("PRECONDITION_FAILED", "MAIL_SHARED_NO_LOGIN");
         await getDb().update(schema.mailMailboxes).set({ passwordHash: await hashMailPassword(input.password) }).where(eq(schema.mailMailboxes.id, m.id));
         // Nieuw wachtwoord (admin of klant): ook alle webmail-sessies van deze mailbox weg.
         await deleteMailboxSessions(m.id);
@@ -512,6 +620,67 @@ function sharedProcedures(scopeOf: ScopeOf): Shared {
         await getDb().delete(schema.mailMailboxes).where(eq(schema.mailMailboxes.id, m.id));
         await log(ctx, "mailbox.delete", { id: m.id, address: m.address }, scope);
         return ok;
+      },
+
+      createShared: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        // Niemand logt zelf in: een willekeurig wachtwoord dat nergens bewaard wordt.
+        const passwordHash = await hashMailPassword(randomBytes(32).toString("base64url"));
+        let m: MailboxRow;
+        try {
+          m = await getDb().transaction(async (tx) => {
+            const d = await domainRow(input.domainId, tx, true, scope);
+            requireVerified(d);
+            const address = `${input.localPart}@${d.domain}`;
+            if (await addressTaken(tx, address)) err("CONFLICT", "MAIL_ADDRESS_EXISTS");
+            if (d.ownerUserId !== null) await assertOwnerRoom(tx, d.ownerUserId, { mailboxes: 1, storageMb: input.quotaMb });
+            await checkDomainLimits(tx, d, { addMailbox: true, quotaMb: input.quotaMb });
+            const [r] = await tx.insert(schema.mailMailboxes).values({ domainId: d.id, localPart: input.localPart, address, name: input.name, passwordHash, quotaMb: input.quotaMb, shared: true }).returning();
+            return r!;
+          });
+        } catch (e) {
+          if (isUnique(e)) err("CONFLICT", "MAIL_ADDRESS_EXISTS");
+          throw e;
+        }
+        await log(ctx, "mailbox.create_shared", { id: m.id, address: m.address, quotaMb: m.quotaMb }, scope);
+        return toMailbox(m);
+      },
+
+      members: async ({ input, ctx }) => {
+        const m = await mailboxRow(input.mailboxId, await scopeOf(ctx));
+        return membersOf(m.id);
+      },
+
+      setMembers: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        const m = await mailboxRow(input.mailboxId, scope);
+        if (!m.shared) err("PRECONDITION_FAILED", "MAIL_NOT_SHARED");
+        const owner = (await domainRow(m.domainId)).ownerUserId;
+        const ids = [...new Set(input.members.map((x) => x.memberId))];
+        const found = ids.length
+          ? await getDb()
+              .select({ m: schema.mailMailboxes, owner: schema.mailDomains.ownerUserId })
+              .from(schema.mailMailboxes)
+              .innerJoin(schema.mailDomains, eq(schema.mailDomains.id, schema.mailMailboxes.domainId))
+              .where(inArray(schema.mailMailboxes.id, ids))
+          : [];
+        // Alleen gewone mailboxen in domeinen van dezelfde eigenaar (een klant kan zo geen andermans mailbox toevoegen).
+        for (const id of ids) {
+          const f = found.find((x) => x.m.id === id);
+          if (!f || f.m.id === m.id || f.m.shared || f.owner !== owner) err("BAD_REQUEST", "MAIL_INVALID_MEMBER");
+        }
+        const want = ids.map((id) => {
+          const i = input.members.find((x) => x.memberId === id)!;
+          return { memberId: id, address: found.find((x) => x.m.id === id)!.m.address, rights: i.rights, sendAs: i.sendAs } as MailMailboxMember;
+        });
+        // Eerst Dovecot (mislukt dat, dan verandert er niets), dan de database (mail.v_senders voor "versturen als").
+        await pushAcl(m, want);
+        await getDb().transaction(async (tx) => {
+          await tx.delete(schema.mailMailboxMembers).where(eq(schema.mailMailboxMembers.mailboxId, m.id));
+          if (want.length) await tx.insert(schema.mailMailboxMembers).values(want.map((w) => ({ mailboxId: m.id, memberId: w.memberId, rights: w.rights, sendAs: w.sendAs })));
+        });
+        await log(ctx, "mailbox.set_members", { id: m.id, address: m.address, members: want.map((w) => `${w.address}:${w.rights}${w.sendAs ? "+send" : ""}`) }, scope);
+        return membersOf(m.id);
       },
     },
 
@@ -575,6 +744,77 @@ function sharedProcedures(scopeOf: ScopeOf): Shared {
         return ok;
       },
     },
+
+    lists: {
+      list: async ({ input, ctx }) => {
+        await domainRow(input.domainId, getDb(), false, await scopeOf(ctx));
+        const rows = await getDb().select().from(schema.mailLists).where(eq(schema.mailLists.domainId, input.domainId)).orderBy(asc(schema.mailLists.address));
+        const members = await listMembers(rows.map((r) => r.id));
+        return rows.map((r) => toList(r, members.get(r.id) ?? []));
+      },
+
+      create: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        let res: { l: ListRow; members: string[] };
+        try {
+          res = await getDb().transaction(async (tx) => {
+            const d = await domainRow(input.domainId, tx, true, scope);
+            requireVerified(d);
+            const address = `${input.localPart}@${d.domain}`;
+            if (await addressTaken(tx, address)) err("CONFLICT", "MAIL_ADDRESS_EXISTS");
+            if (d.ownerUserId !== null) await assertOwnerRoom(tx, d.ownerUserId, { aliases: 1 });
+            const members = await validateTargets(tx, address, input.members, scope).catch((e) => {
+              if (e instanceof TRPCError && e.message === "MAIL_INVALID_TARGET") err("BAD_REQUEST", "MAIL_INVALID_MEMBER");
+              throw e;
+            });
+            const [l] = await tx.insert(schema.mailLists).values({ domainId: d.id, address, name: input.name, membersOnly: input.membersOnly, active: input.active }).returning();
+            await tx.insert(schema.mailListMembers).values(members.map((a) => ({ listId: l!.id, address: a })));
+            return { l: l!, members: members.sort() };
+          });
+        } catch (e) {
+          if (isUnique(e)) err("CONFLICT", "MAIL_ADDRESS_EXISTS");
+          throw e;
+        }
+        await pushLists();
+        await log(ctx, "list.create", { id: res.l.id, address: res.l.address, members: res.members.length, membersOnly: res.l.membersOnly }, scope);
+        return toList(res.l, res.members);
+      },
+
+      update: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        const cur = await listRow(getDb(), input.id, scope);
+        const l = await getDb().transaction(async (tx) => {
+          const set: Partial<ListRow> = {};
+          if (input.name !== undefined) set.name = input.name;
+          if (input.membersOnly !== undefined) set.membersOnly = input.membersOnly;
+          if (input.active !== undefined) set.active = input.active;
+          if (input.members) {
+            const members = await validateTargets(tx, cur.address, input.members, scope).catch((e) => {
+              if (e instanceof TRPCError && e.message === "MAIL_INVALID_TARGET") err("BAD_REQUEST", "MAIL_INVALID_MEMBER");
+              throw e;
+            });
+            await tx.delete(schema.mailListMembers).where(eq(schema.mailListMembers.listId, cur.id));
+            await tx.insert(schema.mailListMembers).values(members.map((a) => ({ listId: cur.id, address: a })));
+          }
+          if (!Object.keys(set).length) return cur;
+          const [r] = await tx.update(schema.mailLists).set(set).where(eq(schema.mailLists.id, cur.id)).returning();
+          return r!;
+        });
+        await pushLists();
+        const members = (await listMembers([l.id])).get(l.id) ?? [];
+        await log(ctx, "list.update", { id: l.id, address: l.address, changes: Object.fromEntries(Object.entries(input).filter(([k, v]) => k !== "id" && v !== undefined && k !== "members")), ...(input.members ? { members: members.length } : {}) }, scope);
+        return toList(l, members);
+      },
+
+      delete: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        const cur = await listRow(getDb(), input.id, scope);
+        await getDb().delete(schema.mailLists).where(eq(schema.mailLists.id, cur.id));
+        await pushLists();
+        await log(ctx, "list.delete", { id: cur.id, address: cur.address }, scope);
+        return ok;
+      },
+    },
   };
 }
 
@@ -582,7 +822,7 @@ function sharedProcedures(scopeOf: ScopeOf): Shared {
 
 const adminShared = sharedProcedures(async () => ADMIN);
 
-export const mail: Omit<Implementation["mail"], "dmarc"> = {
+export const mail: Omit<Implementation["mail"], "dmarc" | "tlsrpt" | "imports" | "backups" | "dav"> = {
   // Quarantaine, toegestane afzenders, trace en statistieken: ./quarantine.ts.
   ...quarantineAdmin,
   status: async () => {
@@ -765,6 +1005,8 @@ export const mail: Omit<Implementation["mail"], "dmarc"> = {
           else if (r.id === "spf") changes.spf = await setTxtByPrefix(token, zone.id, r.name, "v=spf1", r.value);
           else if (r.id === "dkim") changes.dkim = await setTxtByPrefix(token, zone.id, r.name, "v=DKIM1", r.value);
           else if (r.id === "dmarc") changes.dmarc = await setTxtByPrefix(token, zone.id, r.name, "v=DMARC1", r.value);
+          else if (r.id === "mta_sts") changes.mtaSts = await setTxtByPrefix(token, zone.id, r.name, "v=STSv1", r.value);
+          else if (r.id === "tlsrpt") changes.tlsrpt = await setTxtByPrefix(token, zone.id, r.name, "v=TLSRPTv1", r.value);
         }
       } catch (e) {
         if (e instanceof CloudflareError) err("BAD_GATEWAY", `CLOUDFLARE_ERROR: ${e.message}`);
@@ -777,6 +1019,7 @@ export const mail: Omit<Implementation["mail"], "dmarc"> = {
 
   mailboxes: adminShared.mailboxes,
   aliases: adminShared.aliases,
+  lists: adminShared.lists,
 
   quotas: {
     get: async ({ input }) => {
@@ -840,14 +1083,14 @@ async function requireUser(id: number) {
 // ---------- klant (myMail.*) ----------
 
 /** Alleen met MAIL_HOSTNAME en een mailquota met enabled; daarna altijd beperkt tot de eigen domeinen. */
-const customerScope: ScopeOf = async (ctx) => {
+export const customerScope: ScopeOf = async (ctx) => {
   const userId = ctx.session!.userId;
   await requireMyMail(userId);
   return { userId };
 };
 const customerShared = sharedProcedures(customerScope);
 
-export const myMail: Omit<Implementation["myMail"], "dmarc"> = {
+export const myMail: Omit<Implementation["myMail"], "dmarc" | "tlsrpt" | "imports" | "backups"> = {
   ...quarantineCustomer,
   quota: async ({ ctx }) => {
     const o = await quotaOverview(ctx.session!.userId, totalUsedBytes);
@@ -893,4 +1136,5 @@ export const myMail: Omit<Implementation["myMail"], "dmarc"> = {
 
   mailboxes: customerShared.mailboxes,
   aliases: customerShared.aliases,
+  lists: customerShared.lists,
 };

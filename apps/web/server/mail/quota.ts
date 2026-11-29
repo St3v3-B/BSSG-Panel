@@ -62,7 +62,8 @@ export async function ownerUsage(db: Db | Tx, userId: number): Promise<Omit<Mail
       (select count(*)::int from mail.mailboxes m join mail.domains d on d.id = m.domain_id where d.owner_user_id = ${userId}) as mailboxes,
       (select coalesce(sum(m.quota_mb), 0)::int from mail.mailboxes m join mail.domains d on d.id = m.domain_id where d.owner_user_id = ${userId}) as storage,
       (select count(*)::int from mail.aliases a join mail.domains d on d.id = a.domain_id
-        where d.owner_user_id = ${userId} and a.address not like 'postmaster@%' and a.address not like 'abuse@%') as aliases`);
+        where d.owner_user_id = ${userId} and a.address not like 'postmaster@%' and a.address not like 'abuse@%')
+      + (select count(*)::int from mail.lists l join mail.domains d on d.id = l.domain_id where d.owner_user_id = ${userId}) as aliases`);
   return { domains: Number(r?.domains ?? 0), mailboxes: Number(r?.mailboxes ?? 0), aliases: Number(r?.aliases ?? 0), storageAllocatedMb: Number(r?.storage ?? 0) };
 }
 

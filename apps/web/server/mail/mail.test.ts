@@ -387,7 +387,7 @@ describe("DNS en DKIM", () => {
   it("dnsRecords zonder controle: alles unchecked; checkDns live", async () => {
     const before = await admin.api.mail.domains.dnsRecords({ id: d1 });
     expect(before.records.every((r) => r.status === "unchecked")).toBe(true);
-    expect(before.records.map((r) => r.id)).toEqual(["a", "mx", "spf", "dkim", "dmarc", "ptr", "autoconfig", "autodiscover", "srv_autodiscover", "srv_imaps", "srv_submissions"]);
+    expect(before.records.map((r) => r.id)).toEqual(["a", "mx", "spf", "dkim", "dmarc", "ptr", "autoconfig", "autodiscover", "srv_autodiscover", "srv_imaps", "srv_submissions", "mta_sts", "mta_sts_host", "tlsrpt"]);
     expect(before.cloudflare).toBeNull();
     const pub = (await admin.api.mail.domains.get({ id: d1 })).dkim!.publicKey;
     zone["mail.panel.test"] = { a: ["203.0.113.10"] };

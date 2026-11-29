@@ -12,7 +12,7 @@
  * mail-domein worden dezelfde paden herschreven vóór de webmail.
  */
 import { NextResponse, type NextRequest } from "next/server";
-import { autoconfigHostDomain, autoconfigTarget } from "./mail/autoconfig-paths";
+import { autoconfigHostDomain, autoconfigTarget, MTA_STS_API, mtaStsHostDomain } from "./mail/autoconfig-paths";
 import { isWebmailRequest, webmailMockOpen } from "./webmail/site";
 
 // /manifest.webmanifest: de browser haalt het PWA-manifest ook zonder sessie op (de extensie is te lang voor de regex hieronder);
@@ -48,6 +48,10 @@ export function authProxy(req: NextRequest): NextResponse {
   if (isWebmailRequest(req.headers)) return webmailProxy(req);
   // autoconfig.<domein> / autodiscover.<domein>: alleen de autoconfig-paden.
   if (autoconfigHostDomain(req.headers.get("host"))) return autoconfigRewrite(req) ?? notFound();
+  // mta-sts.<domein>: alleen de MTA-STS-policy (RFC 8461), de rest 404.
+  if (mtaStsHostDomain(req.headers.get("host"))) {
+    return pathname === "/.well-known/mta-sts.txt" ? NextResponse.rewrite(new URL(MTA_STS_API, req.url)) : notFound();
+  }
   // Panel-domein: de webmail bestaat hier niet (behalve in mockmodus tijdens ontwikkeling).
   if ((under(pathname, "/webmail") || under(pathname, "/api/webmail")) && !webmailMockOpen()) return notFound();
   if (process.env.PANEL_MOCK === "1") return NextResponse.next();

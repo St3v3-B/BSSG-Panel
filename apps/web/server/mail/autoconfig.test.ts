@@ -189,15 +189,15 @@ describe("sync naar de daemon", () => {
     h.daemon.override = (r) => (r.path === "/api/mail/autoconfig" ? { status: 204 } : undefined);
     const t = Date.now();
     expect(await syncAutoconfig(t)).toBe(true);
-    expect(puts().at(-1)!.body).toEqual({ domains: ["klant.test"] });
+    expect(puts().at(-1)!.body).toEqual({ domains: ["klant.test"], mta_sts: [] });
     expect(await syncAutoconfig(t + 15_000)).toBe(false);
     await getDb().update(schema.mailDomains).set({ verifiedAt: new Date() }).where(eqDomain("nieuw.test"));
     expect(await syncAutoconfig(t + 30_000)).toBe(true);
-    expect(puts().at(-1)!.body).toEqual({ domains: ["klant.test", "nieuw.test"] });
+    expect(puts().at(-1)!.body).toEqual({ domains: ["klant.test", "nieuw.test"], mta_sts: [] });
     // DNS van zonder.test wijst nu hierheen (autodiscover): erbij.
     await getDb().update(schema.mailDomains).set({ dnsLastCheck: { autodiscover: { status: "ok", actual: ["203.0.113.10"] } } }).where(eqDomain("zonder.test"));
     expect(await syncAutoconfig(t + 45_000)).toBe(true);
-    expect(puts().at(-1)!.body).toEqual({ domains: ["klant.test", "nieuw.test", "zonder.test"] });
+    expect(puts().at(-1)!.body).toEqual({ domains: ["klant.test", "nieuw.test", "zonder.test"], mta_sts: [] });
     expect(await syncAutoconfig(t + 45_000 + 3_600_000)).toBe(true);
     expect(puts()).toHaveLength(4);
   });

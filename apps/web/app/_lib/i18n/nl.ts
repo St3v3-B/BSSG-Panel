@@ -4,6 +4,7 @@ import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
 import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
+import { mailFeaturesNl } from "./mail-features-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -3135,6 +3136,7 @@ export const nl: Dict = {
         srv_autodiscover: "Outlook: waar de instellingen staan",
         srv_imaps: "Mailprogramma's vinden de IMAP-server (poort 993)",
         srv_submissions: "Mailprogramma's vinden de SMTP-server (poort 465)",
+        ...mailFeaturesNl.purpose,
       },
       autoconfigTitle: "Automatisch instellen in mailprogramma's",
       autoconfigText: "Niet verplicht, wel handig: met deze records vinden Outlook, Thunderbird en andere mailprogramma's de server, poorten en gebruikersnaam zelf. Mail werkt ook zonder.",
@@ -3438,5 +3440,6 @@ export const nl: Dict = {
   domainVerify: domainVerifyNl,
   dmarc: dmarcNl,
   mailq: mailQuarantineNl,
+  mailx: mailFeaturesNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };
