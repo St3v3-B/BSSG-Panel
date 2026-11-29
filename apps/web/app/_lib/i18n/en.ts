@@ -7,6 +7,7 @@ import { shellEn } from "./shell-en";
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
+import { dnsEn } from "./dns-en";
 import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
 import { mailFeaturesEn } from "./mail-features-en";
@@ -3472,6 +3473,7 @@ export const en = {
   rt: realtimeEn,
   bsec: backupSecurityEn,
   domainVerify: domainVerifyEn,
+  ownDns: dnsEn,
   mcx: mcExtrasEn,
   dmarc: dmarcEn,
   mailq: mailQuarantineEn,

@@ -23,18 +23,15 @@ export function resetDnsCache(): void {
   cache = null;
 }
 
-/** Alles wat nodig is staat in panel.env. */
+/** Alles wat nodig is staat in panel.env (de hostnaam van de primaire is optioneel: anders ns1.<NS-domein>). */
 export function dnsConfigured(): boolean {
   const e = getEnv();
-  return !!(e.PDNS_API_KEY && e.PDNS_DB_PASSWORD && e.DNS_PRIMARY_HOSTNAME);
+  return !!(e.PDNS_API_KEY && e.PDNS_DB_PASSWORD);
 }
 
 export async function assertDnsEnabled(): Promise<void> {
   if (!(await isDnsEnabled())) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "DNS_DISABLED" });
 }
-
-/** De catalog zone met punt. */
-export const catalogZone = () => `${getEnv().DNS_CATALOG_ZONE}.`;
 
 /** SOA-rname uit DNS_HOSTMASTER (hostmaster@x → hostmaster.x.). */
 export function soaRname(): string {

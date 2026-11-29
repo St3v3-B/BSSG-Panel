@@ -45,10 +45,10 @@ done
 docker run --rm "${LABELS[@]}" \
   -v "$DEPLOY:/deploy:ro" -v "$WORK/sc:/templates:ro" \
   koalaman/shellcheck:stable -x /deploy/install.sh /deploy/test.sh /deploy/join/join.sh /deploy/uninstall.sh /deploy/test-uninstall.sh \
-    /deploy/mail.sh /deploy/dns.sh /deploy/test/mail-stack.sh /deploy/panel-env-apply.sh /deploy/test-prebuilt.sh \
+    /deploy/mail.sh /deploy/dns-primary.sh /deploy/test/mail-stack.sh /deploy/panel-env-apply.sh /deploy/test-prebuilt.sh \
     /deploy/panel-backup.sh /deploy/panel-restore.sh /deploy/test-panel-dr.sh /deploy/mail/postfix/dns-resolver.sh \
   || fail "shellcheck deploy/*.sh"
-pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/dns.sh, deploy/test/mail-stack.sh, deploy/panel-env-apply.sh, deploy/test-prebuilt.sh"
+pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/dns-primary.sh, deploy/test/mail-stack.sh, deploy/panel-env-apply.sh, deploy/test-prebuilt.sh"
 docker run --rm "${LABELS[@]}" -v "$DEPLOY/mail:/mail:ro" koalaman/shellcheck:stable -s sh \
   /mail/tls.sh /mail/postfix/entrypoint.sh /mail/postfix/mail-reload.sh /mail/dovecot/entrypoint.sh /mail/dovecot/mail-reload.sh \
   /mail/rspamd/entrypoint.sh /mail/rspamd/mail-reload.sh || fail "shellcheck deploy/mail (POSIX sh)"
@@ -206,7 +206,7 @@ sed -i 's/^MAIL_HOSTNAME=.*/MAIL_HOSTNAME=/' "$MS_ENV"
 rc=0; PATH="$WORK/stubbin:$PATH" PANEL_ENV_FILE="$MS_ENV" bash "$DEPLOY/mail.sh" enable >/dev/null 2>&1 || rc=$?
 [ "$rc" = 3 ] && grep -qx 'COMPOSE_PROFILES=other' "$MS_ENV" && pass "mail.sh enable without MAIL_HOSTNAME: exit 3 (mail_not_configured), nothing changed" || fail "mail.sh enable without MAIL_HOSTNAME: rc=$rc"
 
-# Own DNS (profile dns, docs/dns.md): compose config without and with the profile, and deploy/dns.sh.
+# Own DNS (profile dns, docs/dns.md): compose config without and with the profile, and deploy/dns-primary.sh.
 check_cfg "without the profile dns: no pdns/dnsdist, nothing on port 53; postgres on panel-dns-db, panel on panel-dns-api" \
   "!c.services.pdns&&!c.services.dnsdist&&'dns-db' in c.services.postgres.networks&&'dns-api' in c.services.panel.networks&&c.networks['dns-db'].internal===true&&c.networks['dns-api'].internal===true"
 DNS_ENV="$WORK/dns.env"
@@ -225,19 +225,21 @@ grep -qx 'launch=gpgsql' "$DEPLOY/dns/pdns.conf" && grep -qx 'gpgsql-dnssec=yes'
   && grep -q '^proxy-protocol-from=' "$DEPLOY/dns/pdns.conf" && grep -qx 'allow-axfr-ips=' "$DEPLOY/dns/pdns.conf" && grep -qx 'default-ksk-algorithm=ecdsap256sha256' "$DEPLOY/dns/pdns.conf" \
   && grep -q 'api-key={{ PDNS_API_KEY }}' "$DEPLOY/dns/templates.d/panel.j2" && ! grep -q 'api-key' "$DEPLOY/dns/pdns.conf" \
   && pass "pdns.conf: gpgsql with DNSSEC, AXFR only via zone metadata, ECDSAP256SHA256, proxy protocol; API key only in the template" || fail "deploy/dns/pdns.conf"
+grep -qx 'send-signed-notify=no' "$DEPLOY/dns/pdns.conf" && grep -qx 'zone-metadata-cache-ttl=0' "$DEPLOY/dns/pdns.conf" \
+  && pass "pdns.conf: unsigned NOTIFY (secondaries each have their own key), no metadata cache" || fail "deploy/dns/pdns.conf: send-signed-notify/zone-metadata-cache-ttl"
 grep -q 'MaxQPSIPRule' "$DEPLOY/dns/dnsdist.conf" && grep -q 'QTypeRule(DNSQType.ANY)' "$DEPLOY/dns/dnsdist.conf" && grep -q 'useProxyProtocol = true' "$DEPLOY/dns/dnsdist.conf" \
   && pass "dnsdist.conf: rate limit per source (TC), ANY over UDP -> TC, proxy protocol to PowerDNS" || fail "deploy/dns/dnsdist.conf"
-PANEL_ENV_FILE="$DNS_ENV" bash "$DEPLOY/dns.sh" bogus >/dev/null 2>&1 && fail "dns.sh bogus should fail" || true
+PANEL_ENV_FILE="$DNS_ENV" bash "$DEPLOY/dns-primary.sh" bogus >/dev/null 2>&1 && fail "dns.sh bogus should fail" || true
 printf '#!/bin/sh\necho "docker $*" >> "%s"\n' "$WORK/dnssh-docker.log" > "$WORK/stubbin/docker"; chmod +x "$WORK/stubbin/docker"
-PATH="$WORK/stubbin:$PATH" PANEL_ENV_FILE="$DNS_ENV" bash "$DEPLOY/dns.sh" enable || fail "dns.sh enable"
+PATH="$WORK/stubbin:$PATH" PANEL_ENV_FILE="$DNS_ENV" bash "$DEPLOY/dns-primary.sh" enable || fail "dns.sh enable"
 grep -qx 'COMPOSE_PROFILES=other,dns' "$DNS_ENV" && [ "$(stat -c %a "$DNS_ENV")" = 600 ] && grep -q 'pull --quiet pdns dnsdist$' "$WORK/dnssh-docker.log" \
   && grep -q 'up -d --no-build --no-deps pdns dnsdist$' "$WORK/dnssh-docker.log" && pass "dns.sh enable: COMPOSE_PROFILES=other,dns, pull + up --no-deps pdns dnsdist" || { cat "$WORK/dnssh-docker.log"; fail "dns.sh enable"; }
-PATH="$WORK/stubbin:$PATH" PANEL_ENV_FILE="$DNS_ENV" bash "$DEPLOY/dns.sh" disable || fail "dns.sh disable"
+PATH="$WORK/stubbin:$PATH" PANEL_ENV_FILE="$DNS_ENV" bash "$DEPLOY/dns-primary.sh" disable || fail "dns.sh disable"
 grep -qx 'COMPOSE_PROFILES=other' "$DNS_ENV" && grep -q -- '--profile dns stop pdns dnsdist$' "$WORK/dnssh-docker.log" && pass "dns.sh disable: dns out of COMPOSE_PROFILES, services stopped" || fail "dns.sh disable"
 sed -i 's/^PDNS_API_KEY=.*/PDNS_API_KEY=/' "$DNS_ENV"
-rc=0; PATH="$WORK/stubbin:$PATH" PANEL_ENV_FILE="$DNS_ENV" bash "$DEPLOY/dns.sh" enable >/dev/null 2>&1 || rc=$?
+rc=0; PATH="$WORK/stubbin:$PATH" PANEL_ENV_FILE="$DNS_ENV" bash "$DEPLOY/dns-primary.sh" enable >/dev/null 2>&1 || rc=$?
 [ "$rc" = 3 ] && grep -qx 'COMPOSE_PROFILES=other' "$DNS_ENV" && pass "dns.sh enable without PDNS_API_KEY: exit 3 (dns_not_configured), nothing changed" || fail "dns.sh enable without PDNS_API_KEY: rc=$rc"
-out="$(PANEL_ENV_FILE="$DNS_ENV" DNS_DRY_RUN=1 bash "$DEPLOY/dns.sh" status)" && grep -q 'ps -a pdns dnsdist' <<<"$out" && pass "dns.sh status (dry run)" || fail "dns.sh status"
+out="$(PANEL_ENV_FILE="$DNS_ENV" DNS_DRY_RUN=1 bash "$DEPLOY/dns-primary.sh" status)" && grep -q 'ps -a pdns dnsdist' <<<"$out" && pass "dns.sh status (dry run)" || fail "dns.sh status"
 
 # deploy/panel-env-apply.sh (started by the daemon after PUT /api/panel-env): dry run, commands only printed.
 PE_ENV="$WORK/panelenv.env"; cp "$MAIL_ENV" "$PE_ENV"

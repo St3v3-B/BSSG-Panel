@@ -15,7 +15,7 @@ import { OWNER, useHarness, type TestUser } from "../test/harness";
 import { acmeToken } from "./acme";
 import { acmeDnsRoute } from "./acme-route";
 import { setCheckOverrides } from "./check";
-import { ensureTsigKey, listNameservers, nameserversChanged, tsigKeyName } from "./nameservers";
+import { listNameservers, nameserversChanged, setTsigForNode, upsertNameserver } from "../dns-nameservers";
 import { PdnsClient } from "./pdns";
 import { resetDnsCache } from "./state";
 import { dnsTouch } from "./zones";
@@ -377,29 +377,30 @@ describe("ACME DNS-01 via het panel (wildcards)", () => {
 
 describe("contract met de secundaires (dns_nameservers)", () => {
   let nsId = 0;
-  it("een secundaire erbij: TSIG-sleutel, NS in alle zones, ACL en NOTIFY-doelen per zone en op de catalog zone", async () => {
+  it("een secundaire erbij (zoals dns-secondary): TSIG-sleutel in PowerDNS, NS in alle zones, TSIG-ALLOW-AXFR en ALSO-NOTIFY per zone en op de catalog zone", async () => {
     const [node] = await getDb().insert(schema.nodes).values({ name: "ns-node", fqdn: "node2.test", tokenHash: "h".repeat(64) }).returning();
-    const [row] = await getDb().insert(schema.dnsNameservers).values({ hostname: "ns2.panel.test", ipv4: "198.51.100.7", ipv6: "2001:db8::7", role: "secondary", nodeId: node!.id }).returning();
-    nsId = row!.id;
-    const k = await ensureTsigKey(nsId);
-    expect(k).toEqual({ name: tsigKeyName(nsId), algorithm: "hmac-sha256", secret: expect.any(String) });
-    expect(Buffer.from(k.secret, "base64").length).toBe(32);
-    expect(await ensureTsigKey(nsId)).toEqual(k); // idempotent
-    const r = await nameserversChanged();
-    expect(r.errors).toBe(0);
+    const row = await upsertNameserver({ nodeId: node!.id, role: "secondary", hostname: "ns2.panel.test", ipv4: "198.51.100.7", ipv6: "2001:db8::7" });
+    nsId = row.id;
+    const k = await setTsigForNode(node!.id);
+    expect(k.name).toBe(`panel-ns-node${node!.id}-g1.`);
+    expect(await nameserversChanged()).toEqual([]);
     const api = new PdnsClient(st.apiUrl, st.apiKey);
+    const keyName = k.name.replace(/\.$/, "");
+    expect((await api.getTsigKey(keyName))?.key).toBe(k.secret);
     for (const zone of [ZONE, "catalog.invalid"]) {
-      expect(await api.getMetadata(zone, "TSIG-ALLOW-AXFR")).toEqual([k.name]);
-      expect((await api.getMetadata(zone, "ALLOW-AXFR-FROM")).sort()).toEqual(["198.51.100.7", "2001:db8::7"].sort());
+      expect(await api.getMetadata(zone, "TSIG-ALLOW-AXFR")).toEqual([keyName]);
+      expect(await api.getMetadata(zone, "ALLOW-AXFR-FROM")).toEqual([]);
       expect((await api.getMetadata(zone, "ALSO-NOTIFY")).sort()).toEqual(["198.51.100.7:53", "[2001:db8::7]:53"].sort());
     }
     const z = await alice.api.dns.zones.get({ id: zoneId });
     expect(z.nameservers.map((n) => n.hostname)).toEqual(["ns1.panel.test", "ns2.panel.test"]);
     expect(z.rrsets.find((x) => x.name === "@" && x.type === "NS")!.values.map((v) => v.value).sort()).toEqual(["ns1.panel.test", "ns2.panel.test"]);
     expect((await listNameservers({ enabledOnly: true })).length).toBe(2);
-    // Het geheim staat versleuteld in de tabel.
-    const [stored] = await getDb().select().from(schema.dnsNameservers).where(eq(schema.dnsNameservers.id, nsId));
-    expect(stored!.tsigKeyEnc).not.toContain(k.secret);
+    // Roteren: nieuwe sleutel in PowerDNS, de oude weg.
+    const k2 = await setTsigForNode(node!.id);
+    await nameserversChanged();
+    expect(await api.getTsigKey(keyName)).toBeNull();
+    expect(await api.getMetadata(ZONE, "TSIG-ALLOW-AXFR")).toEqual([k2.name.replace(/\.$/, "")]);
   });
 
   it("uitgezet: geen NS meer en geen AXFR-recht", async () => {

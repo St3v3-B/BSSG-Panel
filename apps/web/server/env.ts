@@ -108,7 +108,6 @@ const EnvSchema = z
     DNS_PRIMARY_IPV4: optional.pipe(z.ipv4().optional()),
     DNS_PRIMARY_IPV6: optional.pipe(z.ipv6().optional()),
     DNS_HOSTMASTER: optional,
-    DNS_CATALOG_ZONE: optional.transform((v) => (v ?? "catalog.invalid").toLowerCase().replace(/\.$/, "")),
     PDNS_API_KEY: optional,
     PDNS_DB_PASSWORD: optional,
     PDNS_API_URL: optional.transform((v) => (v ?? "http://panel-pdns:8081").replace(/\/+$/, "")),

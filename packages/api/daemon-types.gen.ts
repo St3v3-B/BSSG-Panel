@@ -1699,10 +1699,10 @@ export interface paths {
         put?: never;
         /**
          * Eigen DNS-server starten (compose-profiel dns, docs/dns.md)
-         * @description `$PANEL_REPO_DIR/deploy/dns.sh enable` met `PANEL_ENV_FILE` in de omgeving: zet `dns` in `COMPOSE_PROFILES` in
+         * @description `$PANEL_REPO_DIR/deploy/dns-primary.sh enable` met `PANEL_ENV_FILE` in de omgeving: zet `dns` in `COMPOSE_PROFILES` in
          *     panel.env en start panel-pdns en panel-dnsdist met `--no-deps` (de rest van de stack wordt niet aangeraakt).
          *     Synchroon (los van de aanvraag, hoogstens 10 min). Het panel maakt vooraf de database pdns aan. Exitcode 3 van het
-         *     script = 409 `dns_not_configured`, exitcode 4 = 409 `port_53_in_use`.
+         *     script = 409 `dns_not_configured`, exitcode 4 = 409 `port_53_in_use`. (Niet `/api/dns`: dat is de secundaire op een node.)
          */
         post: operations["enablePdns"];
         delete?: never;
@@ -1720,7 +1720,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Eigen DNS-server stoppen (`deploy/dns.sh disable`; de zones blijven in de database pdns) */
+        /** Eigen DNS-server stoppen (`deploy/dns-primary.sh disable`; de zones blijven in de database pdns) */
         post: operations["disablePdns"];
         delete?: never;
         options?: never;
@@ -6713,7 +6713,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["MailNotLocal"];
-            /** @description `dns_not_configured` (DNS_PRIMARY_HOSTNAME, PDNS_API_KEY of PDNS_DB_PASSWORD leeg) of `port_53_in_use` */
+            /** @description `dns_not_configured` (PDNS_API_KEY of PDNS_DB_PASSWORD leeg) of `port_53_in_use` */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6722,7 +6722,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description dns.sh faalde (`message` bevat het einde van stderr) */
+            /** @description dns-primary.sh faalde (`message` bevat het einde van stderr) */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -6751,7 +6751,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["MailNotLocal"];
-            /** @description dns.sh faalde */
+            /** @description dns-primary.sh faalde */
             500: {
                 headers: {
                     [name: string]: unknown;

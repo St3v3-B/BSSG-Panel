@@ -15,7 +15,7 @@ func setup(t *testing.T) (*Service, *[]string) {
 	if err := os.MkdirAll(filepath.Join(dir, "deploy"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "deploy", "dns.sh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "deploy", "dns-primary.sh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	var calls []string
@@ -34,7 +34,7 @@ func TestEnableDisable(t *testing.T) {
 	if err := s.Disable(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(*calls) != 2 || *calls == nil || (*calls)[0] != "PANEL_ENV_FILE=/tmp/x.env dns.sh enable" || (*calls)[1] != "PANEL_ENV_FILE=/tmp/x.env dns.sh disable" {
+	if len(*calls) != 2 || *calls == nil || (*calls)[0] != "PANEL_ENV_FILE=/tmp/x.env dns-primary.sh enable" || (*calls)[1] != "PANEL_ENV_FILE=/tmp/x.env dns-primary.sh disable" {
 		t.Fatalf("calls: %v", *calls)
 	}
 }
@@ -43,7 +43,7 @@ func TestExitCodes(t *testing.T) {
 	s, _ := setup(t)
 	for code, want := range map[int]error{3: ErrNotConfigured, 4: ErrPortInUse} {
 		s.Run = func(context.Context, []string, string, ...string) (string, string, int, error) {
-			return "", "dns.sh: boom", code, nil
+			return "", "dns-primary.sh: boom", code, nil
 		}
 		if err := s.Enable(context.Background()); !errors.Is(err, want) || !strings.Contains(err.Error(), "boom") {
 			t.Fatalf("code %d: %v", code, err)

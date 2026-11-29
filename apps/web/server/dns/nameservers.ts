@@ -1,104 +1,103 @@
 /**
- * Nameservers van alle zones (tabel dns_nameservers) en de koppeling met de secundaires. Contract met agent/dns-secondary,
- * zie docs/dns.md ("Contract with the secondaries"): dns-secondary schrijft de rijen van de secundaires en roept daarna
- * `nameserversChanged()` aan; het panel maakt de TSIG-sleutels (`ensureTsigKey`).
+ * De PowerDNS-kant van het contract met de secundaires (docs/dns.md, "Contract with the secondaries"). De lijst zelf
+ * staat in `dns_nameservers` en wordt beheerd via ../dns-nameservers.ts (van agent/dns-secondary). Hier:
+ *
+ * - de listener (`onNameserversChanged`): TSIG-sleutels in PowerDNS, op alle zones en de catalog zone
+ *   TSIG-ALLOW-AXFR + ALLOW-AXFR-FROM + ALSO-NOTIFY, NS-records (en glue van NS-hostnamen in een eigen zone) van alle
+ *   zones, en een NOTIFY;
+ * - `registerDnsPrimary({ zoneSerials, hasZone })` voor de status en de glue-uitleg van de secundaires;
+ * - de primaire rij uit panel.env (DNS_PRIMARY_*), anders `ensurePrimary()` (ns1.<NS-domein>).
  */
-import { randomBytes } from "node:crypto";
 import type { DnsNameserver } from "@panel/api";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { normZone } from "@panel/api";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { getDb, schema } from "../db";
+import { catalogZone, ensurePrimary, listNameservers, onNameserversChanged, registerDnsPrimary, upsertNameserver, type Nameserver } from "../dns-nameservers";
 import { getEnv } from "../env";
-import { decrypt, encrypt } from "../lib/crypto";
 import { pdns, PdnsError } from "./pdns";
-import { catalogZone, isDnsEnabled } from "./state";
+import { isDnsEnabled } from "./state";
 
-export type NameserverRow = typeof schema.dnsNameservers.$inferSelect;
+export { catalogZone, listNameservers, nameserversChanged, type Nameserver } from "../dns-nameservers";
 
-export const tsigKeyName = (id: number) => `panel-ns-${id}`;
-
-export async function listNameservers(o: { enabledOnly?: boolean } = {}): Promise<NameserverRow[]> {
-  const rows = await getDb()
-    .select()
-    .from(schema.dnsNameservers)
-    .where(o.enabledOnly ? eq(schema.dnsNameservers.enabled, true) : undefined)
-    .orderBy(sql`case when ${schema.dnsNameservers.role} = 'primary' then 0 else 1 end`, asc(schema.dnsNameservers.hostname));
-  return rows;
-}
-
-export const toNameserver = (r: NameserverRow): DnsNameserver => ({
+const HEALTH = ["unknown", "ok", "lagging", "unreachable", "disabled"] as const;
+export const toApiNameserver = (r: Nameserver): DnsNameserver => ({
   hostname: r.hostname,
   ipv4: r.ipv4,
   ipv6: r.ipv6,
-  role: r.role === "primary" ? "primary" : "secondary",
-  health: (["unknown", "ok", "lagging", "down"].includes(r.health) ? r.health : "unknown") as DnsNameserver["health"],
+  role: r.role,
+  health: (HEALTH as readonly string[]).includes(r.health) ? (r.health as DnsNameserver["health"]) : "unknown",
 });
 
+/** TSIG-sleutelnaam zoals PowerDNS hem gebruikt (zonder punt). */
+const keyName = (n: string) => n.replace(/\.$/, "");
+
 /**
- * De primaire uit panel.env (DNS_PRIMARY_HOSTNAME, DNS_PRIMARY_IPV4/6, anders NODE_PUBLIC_IP) in de tabel. Geeft true
- * als er iets veranderde (dan moeten de zones bijgewerkt worden).
+ * De primaire in dns_nameservers: met DNS_PRIMARY_HOSTNAME (+ DNS_PRIMARY_IPV4/6, anders NODE_PUBLIC_IP) uit panel.env,
+ * anders de standaard van dns-nameservers.ts (ns1.<NS-domein>). Geeft true als er iets veranderde.
  */
 export async function ensurePrimaryRow(): Promise<boolean> {
   const e = getEnv();
-  if (!e.DNS_PRIMARY_HOSTNAME) return false;
-  const ipv4 = e.DNS_PRIMARY_IPV4 ?? e.NODE_PUBLIC_IP ?? null;
-  const ipv6 = e.DNS_PRIMARY_IPV6 ?? null;
   const db = getDb();
   const [cur] = await db.select().from(schema.dnsNameservers).where(eq(schema.dnsNameservers.role, "primary"));
+  if (!e.DNS_PRIMARY_HOSTNAME) {
+    if (cur) return false;
+    return !!(await ensurePrimary());
+  }
+  const ipv4 = e.DNS_PRIMARY_IPV4 ?? e.NODE_PUBLIC_IP ?? cur?.ipv4 ?? null;
+  const ipv6 = e.DNS_PRIMARY_IPV6 ?? cur?.ipv6 ?? null;
   if (cur && cur.hostname === e.DNS_PRIMARY_HOSTNAME && cur.ipv4 === ipv4 && cur.ipv6 === ipv6) return false;
-  if (cur) await db.update(schema.dnsNameservers).set({ hostname: e.DNS_PRIMARY_HOSTNAME, ipv4, ipv6, updatedAt: new Date() }).where(eq(schema.dnsNameservers.id, cur.id));
-  else await db.insert(schema.dnsNameservers).values({ hostname: e.DNS_PRIMARY_HOSTNAME, ipv4, ipv6, role: "primary", health: "ok" });
+  const [local] = await db.select({ id: schema.nodes.id }).from(schema.nodes).where(eq(schema.nodes.isLocal, true));
+  await upsertNameserver({ nodeId: cur?.nodeId ?? local?.id ?? null, role: "primary", hostname: e.DNS_PRIMARY_HOSTNAME, ipv4, ipv6 });
   return true;
 }
 
-/**
- * TSIG-sleutel van een secundaire: bestaat hij al (tabel én PowerDNS), dan die; anders een nieuwe (hmac-sha256, 32
- * bytes) in PowerDNS en versleuteld in de tabel. Ook herstelt het een sleutel die in PowerDNS ontbreekt (bv. na het
- * opnieuw aanmaken van de database) met het bewaarde geheim.
- */
-export async function ensureTsigKey(nameserverId: number): Promise<{ name: string; algorithm: string; secret: string }> {
-  const db = getDb();
-  const [row] = await db.select().from(schema.dnsNameservers).where(eq(schema.dnsNameservers.id, nameserverId));
-  if (!row) throw new Error(`dns_nameservers ${nameserverId} not found`);
-  if (row.role !== "secondary") throw new Error("only secondaries have a TSIG key");
-  const name = tsigKeyName(row.id);
-  const algorithm = row.tsigAlgorithm || "hmac-sha256";
+/** De TSIG-sleutels van de secundaires in PowerDNS zetten; oude (geroteerde) `panel-ns-*`-sleutels weghalen. */
+export async function syncTsigKeys(list: Nameserver[]): Promise<string[]> {
   const api = pdns();
-  let secret = row.tsigKeyEnc ? decrypt(row.tsigKeyEnc) : null;
-  const inPdns = await api.getTsigKey(name);
-  if (secret && inPdns && inPdns.key === secret) return { name, algorithm, secret };
-  if (!secret) secret = randomBytes(32).toString("base64");
-  if (inPdns) await api.deleteTsigKey(name);
-  await api.createTsigKey(name, algorithm, secret);
-  await db.update(schema.dnsNameservers).set({ tsigKeyName: name, tsigAlgorithm: algorithm, tsigKeyEnc: encrypt(secret), updatedAt: new Date() }).where(eq(schema.dnsNameservers.id, row.id));
-  return { name, algorithm, secret };
+  const want = new Map<string, { algorithm: string; secret: string }>();
+  for (const n of list) if (n.role === "secondary" && n.tsigKeyName && n.tsigSecret) want.set(keyName(n.tsigKeyName), { algorithm: n.tsigAlgorithm, secret: n.tsigSecret });
+  for (const [name, k] of want) {
+    const cur = await api.getTsigKey(name);
+    if (cur && cur.key === k.secret && cur.algorithm.replace(/\.$/, "") === k.algorithm) continue;
+    if (cur) await api.deleteTsigKey(name);
+    await api.createTsigKey(name, k.algorithm, k.secret);
+  }
+  for (const k of await api.listTsigKeys()) {
+    const n = keyName(k.name);
+    if (n.startsWith("panel-ns-") && !want.has(n)) await api.deleteTsigKey(n).catch(() => {});
+  }
+  return [...want.keys()];
 }
 
-/** ACL voor transfers van één zone uit de secundaires die aan staan. */
-async function aclFor(): Promise<{ keys: string[]; ips: string[] }> {
-  const rows = (await listNameservers({ enabledOnly: true })).filter((r) => r.role === "secondary");
+type Acl = { keys: string[]; ips: string[] };
+
+function aclOf(list: Nameserver[]): Acl {
   const keys: string[] = [];
   const ips: string[] = [];
-  for (const r of rows) {
-    if (r.tsigKeyEnc) keys.push(r.tsigKeyName ?? tsigKeyName(r.id));
-    if (r.ipv4) ips.push(r.ipv4);
-    if (r.ipv6) ips.push(r.ipv6);
+  for (const n of list.filter((x) => x.role === "secondary" && x.enabled)) {
+    if (n.tsigKeyName && n.tsigSecret) keys.push(keyName(n.tsigKeyName));
+    if (n.ipv4) ips.push(n.ipv4);
+    if (n.ipv6) ips.push(n.ipv6);
   }
   return { keys, ips };
 }
 
-/** TSIG-ALLOW-AXFR, ALLOW-AXFR-FROM en ALSO-NOTIFY voor één zone (met punt). */
-export async function applyZoneAcl(zone: string, acl?: { keys: string[]; ips: string[] }): Promise<void> {
-  const a = acl ?? (await aclFor());
+/**
+ * TSIG-ALLOW-AXFR en ALSO-NOTIFY voor één zone (met punt). ALLOW-AXFR-FROM blijft leeg: een IP daarin mag bij PowerDNS
+ * ook zonder TSIG overdragen, en transfers gaan alleen met TSIG.
+ */
+export async function applyZoneAcl(zone: string, acl?: Acl): Promise<void> {
+  const a = acl ?? aclOf(await listNameservers({ enabledOnly: true, withSecrets: true }));
   const api = pdns();
   await api.setMetadata(zone, "TSIG-ALLOW-AXFR", a.keys);
-  await api.setMetadata(zone, "ALLOW-AXFR-FROM", a.ips);
+  await api.setMetadata(zone, "ALLOW-AXFR-FROM", []);
   await api.setMetadata(zone, "ALSO-NOTIFY", a.ips.map((ip) => (ip.includes(":") ? `[${ip}]:53` : `${ip}:53`)));
 }
 
 /** De catalog zone (producer) aanmaken als hij er niet is. */
 export async function ensureCatalogZone(): Promise<void> {
   const api = pdns();
-  const name = catalogZone();
+  const name = await catalogZone();
   if (await api.getZone(name, false)) return;
   try {
     await api.createZone({ name, kind: "Producer", nameservers: ["invalid."] });
@@ -107,53 +106,58 @@ export async function ensureCatalogZone(): Promise<void> {
   }
 }
 
-/** Alleen het ACL-deel van nameserversChanged: alle zones in het panel plus de catalog zone. */
-export async function applyTransferAcl(): Promise<{ zones: number; errors: number }> {
-  const acl = await aclFor();
-  const zones = await getDb().select({ name: schema.dnsZones.name }).from(schema.dnsZones).where(sql`${schema.dnsZones.verifiedAt} is not null`);
+/** TSIG-sleutels en de ACL op alle zones en de catalog zone. */
+export async function applyTransferAcl(list?: Nameserver[]): Promise<{ zones: number; errors: number }> {
+  const l = list ?? (await listNameservers({ enabledOnly: true, withSecrets: true }));
+  await syncTsigKeys(l);
+  const acl = aclOf(l);
+  const zones = await getDb().select({ name: schema.dnsZones.name }).from(schema.dnsZones).where(isNotNull(schema.dnsZones.verifiedAt));
   let errors = 0;
   await ensureCatalogZone();
-  for (const z of [{ name: catalogZone() }, ...zones.map((x) => ({ name: `${x.name}.` }))]) {
+  for (const z of [await catalogZone(), ...zones.map((x) => `${x.name}.`)]) {
     try {
-      await applyZoneAcl(z.name, acl);
+      await applyZoneAcl(z, acl);
     } catch (e) {
       errors++;
-      console.warn(`[dns] acl ${z.name}: ${(e as Error).message}`);
+      console.warn(`[dns] acl ${z}: ${(e as Error).message}`);
     }
   }
   return { zones: zones.length, errors };
 }
 
-/**
- * Na elke wijziging in dns_nameservers: NS-records (en glue) van alle zones, de transfer-ACL van alle zones en de catalog
- * zone, en een NOTIFY. Doet niets als eigen DNS uit staat. Geeft { zones, errors }.
- */
-export async function nameserversChanged(): Promise<{ zones: number; errors: number }> {
-  if (!(await isDnsEnabled())) return { zones: 0, errors: 0 };
-  const acl = await applyTransferAcl();
+/** De listener voor `onNameserversChanged`: alles in PowerDNS bijwerken. Doet niets als eigen DNS uit staat. */
+export async function onListChanged(list: Nameserver[]): Promise<void> {
+  if (!(await isDnsEnabled())) return;
+  const acl = await applyTransferAcl(list);
   const { syncAllZones } = await import("./zones");
   const r = await syncAllZones();
-  try {
-    await pdns().notify(catalogZone());
-  } catch {
-    /* geen secundaires: niets te melden */
-  }
-  return { zones: r.zones, errors: r.errors + acl.errors };
+  await pdns().notify(await catalogZone()).catch(() => {});
+  if (acl.errors || r.errors) throw new Error(`dns: ${acl.errors + r.errors} zone(s) not updated`);
 }
 
-/** SOA-serial per zone op de primaire (zonder punt): { "example.test": 2026112901 }. */
-export async function primarySerials(): Promise<Record<string, number>> {
+/** SOA-serial per zone op de primaire (namen met punt). */
+export async function primarySerials(names?: string[]): Promise<Map<string, number>> {
   const zones = await pdns().listZones();
-  const out: Record<string, number> = {};
-  const cat = catalogZone();
-  for (const z of zones) if (z.name !== cat) out[z.name.replace(/\.$/, "")] = z.serial;
-  return out;
+  const want = names ? new Set(names.map((n) => `${normZone(n)}.`)) : null;
+  return new Map(zones.filter((z) => !want || want.has(z.name)).map((z) => [z.name, z.serial]));
 }
 
-/** Voor dns-secondary en de check: een secundaire meldt serials/gezondheid (helper; schrijven mag ook direct). */
-export async function recordNameserverHealth(id: number, h: { serials?: Record<string, number>; health?: "unknown" | "ok" | "lagging" | "down"; detail?: string | null }): Promise<void> {
-  await getDb()
-    .update(schema.dnsNameservers)
-    .set({ ...(h.serials ? { lastSerials: h.serials } : {}), ...(h.health ? { health: h.health } : {}), ...(h.detail !== undefined ? { healthDetail: h.detail } : {}), lastSeenAt: new Date(), updatedAt: new Date() })
-    .where(and(eq(schema.dnsNameservers.id, id)));
+let registered = false;
+/** Listener en adapter bij dns-nameservers.ts aanmelden (idempotent; bij de start en bij het laden van deze module). */
+export function registerWithNameservers(): void {
+  if (registered) return;
+  registered = true;
+  onNameserversChanged(onListChanged);
+  registerDnsPrimary({
+    zoneSerials: async (names) => ((await isDnsEnabled()) ? primarySerials(names) : new Map()),
+    hasZone: async (name) => {
+      if (!(await isDnsEnabled())) return false;
+      const [z] = await getDb()
+        .select({ id: schema.dnsZones.id })
+        .from(schema.dnsZones)
+        .where(and(eq(schema.dnsZones.name, normZone(name)), isNotNull(schema.dnsZones.verifiedAt)));
+      return !!z;
+    },
+  });
 }
+registerWithNameservers();

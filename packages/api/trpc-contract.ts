@@ -1465,9 +1465,9 @@ export const contract = {
     dnsServer: {
       status: query("admin", none, s.DnsServerStatus),
       /**
-       * Aan: database `pdns` klaarzetten, de daemon start het profiel (deploy/dns.sh enable), catalog zone en de primaire
+       * Aan: database `pdns` klaarzetten, de daemon start het profiel (deploy/dns-primary.sh enable), catalog zone en de primaire
        * in dns_nameservers. Uit: de containers stoppen (zones blijven in de database). PRECONDITION_FAILED
-       * `DNS_NOT_CONFIGURED` zonder PDNS_API_KEY/PDNS_DB_PASSWORD/DNS_PRIMARY_HOSTNAME.
+       * `DNS_NOT_CONFIGURED` zonder PDNS_API_KEY/PDNS_DB_PASSWORD.
        */
       setEnabled: mutation("admin", z.object({ enabled: z.boolean() }), s.DnsServerStatus),
       /** Alle zones opnieuw synchroniseren (panelrecords, NS-set, AXFR-rechten). */

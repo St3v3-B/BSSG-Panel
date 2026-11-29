@@ -1,5 +1,5 @@
 // Package pdns zet de eigen DNS-server van het panel (compose-profiel dns: PowerDNS + dnsdist, docs/dns.md) aan of uit
-// via deploy/dns.sh in de panel-checkout. Alleen op de lokale node (die heeft de checkout en de compose-stack). De
+// via deploy/dns-primary.sh in de panel-checkout. Alleen op de lokale node (die heeft de checkout en de compose-stack). De
 // daemon raakt de containers verder niet aan; het panel praat zelf met de PowerDNS-API.
 package pdns
 
@@ -17,12 +17,12 @@ import (
 )
 
 var (
-	// ErrNotConfigured: DNS_PRIMARY_HOSTNAME, PDNS_API_KEY of PDNS_DB_PASSWORD ontbreekt (exitcode 3).
+	// ErrNotConfigured: PDNS_API_KEY of PDNS_DB_PASSWORD ontbreekt (exitcode 3).
 	ErrNotConfigured = errors.New("dns_not_configured")
 	// ErrPortInUse: iets anders luistert al op poort 53 (exitcode 4).
 	ErrPortInUse = errors.New("port_53_in_use")
-	// ErrNoScript: geen panel-checkout of deploy/dns.sh ontbreekt.
-	ErrNoScript = errors.New("dns.sh not available")
+	// ErrNoScript: geen panel-checkout of deploy/dns-primary.sh ontbreekt.
+	ErrNoScript = errors.New("dns-primary.sh not available")
 )
 
 // Runner voert een programma uit met extra omgeving (tests vervangen hem).
@@ -45,7 +45,7 @@ func Exec(ctx context.Context, env []string, name string, args ...string) (strin
 	return out.String(), errb.String(), 0, nil
 }
 
-// Service draait deploy/dns.sh.
+// Service draait deploy/dns-primary.sh.
 type Service struct {
 	RepoDir string
 	EnvFile string
@@ -57,7 +57,7 @@ func (s *Service) script() (string, error) {
 	if s.RepoDir == "" {
 		return "", ErrNoScript
 	}
-	p := filepath.Join(s.RepoDir, "deploy", "dns.sh")
+	p := filepath.Join(s.RepoDir, "deploy", "dns-primary.sh")
 	if st, err := os.Stat(p); err != nil || st.IsDir() {
 		return "", fmt.Errorf("%w: %s missing", ErrNoScript, p)
 	}
@@ -93,19 +93,19 @@ func (s *Service) run(ctx context.Context, action string, timeout time.Duration)
 	_, stderr, code, err := run(ctx, env, p, action)
 	switch {
 	case err != nil:
-		return fmt.Errorf("dns.sh %s: %w", action, err)
+		return fmt.Errorf("dns-primary.sh %s: %w", action, err)
 	case code == 3:
 		return fmt.Errorf("%w: %s", ErrNotConfigured, tail(stderr))
 	case code == 4:
 		return fmt.Errorf("%w: %s", ErrPortInUse, tail(stderr))
 	case code != 0:
-		return fmt.Errorf("dns.sh %s exited with %d: %s", action, code, tail(stderr))
+		return fmt.Errorf("dns-primary.sh %s exited with %d: %s", action, code, tail(stderr))
 	}
 	return nil
 }
 
-// Enable: `deploy/dns.sh enable` (profiel dns aan, pdns + dnsdist starten; kan minuten duren bij een pull).
+// Enable: `deploy/dns-primary.sh enable` (profiel dns aan, pdns + dnsdist starten; kan minuten duren bij een pull).
 func (s *Service) Enable(ctx context.Context) error { return s.run(ctx, "enable", 10*time.Minute) }
 
-// Disable: `deploy/dns.sh disable` (containers stoppen; de zones blijven in de database).
+// Disable: `deploy/dns-primary.sh disable` (containers stoppen; de zones blijven in de database).
 func (s *Service) Disable(ctx context.Context) error { return s.run(ctx, "disable", 3*time.Minute) }

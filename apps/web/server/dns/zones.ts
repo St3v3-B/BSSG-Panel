@@ -10,10 +10,10 @@ import { getDb, schema } from "../db";
 import { domainVerifyValue } from "../domain-verify";
 import { httpIp, nodeIp } from "../relay";
 import { canEditRecord, permissionsOf, type ZoneRow } from "./access";
-import { applyZoneAcl, ensureCatalogZone, listNameservers, toNameserver } from "./nameservers";
+import { applyZoneAcl, catalogZone, ensureCatalogZone, listNameservers, toApiNameserver } from "./nameservers";
 import { pdns, PdnsError, PdnsUnreachableError, type PdnsRrset, type RrsetChange } from "./pdns";
 import { planManaged, type CurrentRrset, type Desired, type ManagedRow } from "./plan";
-import { catalogZone, isDnsEnabled, soaRname } from "./state";
+import { isDnsEnabled, soaRname } from "./state";
 
 const dotted = (z: string) => `${normZone(z)}.`;
 const under = (host: string, zone: string) => host === zone || host.endsWith(`.${zone}`);
@@ -160,14 +160,14 @@ export async function activateZone(z: ZoneRow): Promise<void> {
   if (!existing) {
     await api.createZone({
       name,
-      kind: "Master",
+      kind: "Primary",
       soa_edit_api: "DEFAULT",
-      catalog: catalogZone(),
+      catalog: await catalogZone(),
       dnssec: z.dnssec,
       rrsets: [{ name, type: "SOA", ttl: 3600, records: [{ content: `${mname} ${soaRname()} 0 10800 3600 604800 ${DNS_NEGATIVE_TTL}`, disabled: false }] }],
     });
   } else {
-    await api.updateZone(name, { kind: "Master", soa_edit_api: "DEFAULT", catalog: catalogZone() });
+    await api.updateZone(name, { kind: "Primary", soa_edit_api: "DEFAULT", catalog: await catalogZone() });
     if (existing.dnssec !== z.dnssec) await api.updateZone(name, { dnssec: z.dnssec });
   }
   await applyZoneAcl(name);
@@ -314,7 +314,7 @@ export async function dsRecords(zone: string): Promise<{ ds: DnsDsRecord[]; dnsk
 export async function zoneDetail(z: ZoneRow, role: DnsZoneRole): Promise<DnsZoneDetail> {
   const db = getDb();
   const [owner] = await db.select({ name: schema.users.name }).from(schema.users).where(eq(schema.users.id, z.ownerUserId));
-  const nameservers = (await listNameservers({ enabledOnly: true })).map(toNameserver);
+  const nameservers = (await listNameservers({ enabledOnly: true })).map(toApiNameserver);
   const base = toZone(z, role, owner?.name ?? null);
   const zone = normZone(z.name);
   const glue = nameservers.filter((n) => under(n.hostname, zone)).map((n) => ({ hostname: n.hostname, ipv4: n.ipv4, ipv6: n.ipv6 }));

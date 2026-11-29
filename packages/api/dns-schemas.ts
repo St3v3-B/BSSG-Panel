@@ -67,7 +67,8 @@ export const DnsConflict = z.object({
 export type DnsConflict = z.infer<typeof DnsConflict>;
 
 export const DnsNameserverRole = z.enum(["primary", "secondary"]);
-export const DnsNameserverHealth = z.enum(["unknown", "ok", "lagging", "down"]);
+/** Zoals dns_nameservers.health (dns-secondary): disabled = uitgezet. */
+export const DnsNameserverHealth = z.enum(["unknown", "ok", "lagging", "unreachable", "disabled"]);
 /** Uit de tabel dns_nameservers (contract met dns-secondary, docs/dns.md). */
 export const DnsNameserver = z.object({
   hostname: z.string(),
@@ -230,7 +231,7 @@ export const DnsServiceStatus = z.object({
 /** Beheer › Instellingen › DNS-server. */
 export const DnsServerStatus = z.object({
   enabled: z.boolean(),
-  /** PDNS_API_KEY en DNS_PRIMARY_HOSTNAME staan in panel.env. */
+  /** PDNS_API_KEY en PDNS_DB_PASSWORD staan in panel.env. */
   configured: z.boolean(),
   reachable: z.boolean(),
   version: z.string().nullable(),

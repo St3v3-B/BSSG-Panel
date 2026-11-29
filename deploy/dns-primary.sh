@@ -2,15 +2,17 @@
 # Turns the own DNS server (compose profile "dns": PowerDNS + dnsdist) on or off on the panel machine. Used by the
 # daemon (POST /api/pdns/enable|disable, from Admin > Settings > DNS server) and by hand:
 #
-#   sudo deploy/dns.sh enable    # COMPOSE_PROFILES += dns in panel.env, pull + start pdns and dnsdist (port 53 UDP+TCP)
-#   sudo deploy/dns.sh disable   # COMPOSE_PROFILES -= dns, stop both (zones stay in the database pdns)
-#   sudo deploy/dns.sh status    # docker compose ps of the DNS services
+#   sudo deploy/dns-primary.sh enable    # COMPOSE_PROFILES += dns in panel.env, pull + start pdns and dnsdist (port 53 UDP+TCP)
+#   sudo deploy/dns-primary.sh disable   # COMPOSE_PROFILES -= dns, stop both (zones stay in the database pdns)
+#   sudo deploy/dns-primary.sh status    # docker compose ps of the DNS services
 #
 # The panel creates the database pdns and its user before it asks the daemon to enable (ensurePdnsDatabase); by hand,
 # enable first in the panel or restart the panel once after setting the variables. The images are upstream images pinned
 # by digest in docker-compose.yml (nothing is built). Infra containers are never recreated here (--no-deps).
 #
-# Exit codes: 0 ok, 2 usage, 3 not configured (DNS_PRIMARY_HOSTNAME, PDNS_API_KEY or PDNS_DB_PASSWORD empty),
+# Not deploy/dns.sh: that one is the secondary nameserver of a node (Knot DNS, docker-compose.node.yml).
+#
+# Exit codes: 0 ok, 2 usage, 3 not configured (PDNS_API_KEY or PDNS_DB_PASSWORD empty),
 # 4 port 53 is in use by something else, 1 other errors.
 # Environment: PANEL_ENV_FILE (default /etc/panel/panel.env), DNS_DRY_RUN=1 (print the commands only).
 set -euo pipefail
@@ -19,7 +21,7 @@ DEPLOY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${PANEL_ENV_FILE:-/etc/panel/panel.env}"
 DNS_SERVICES=(pdns dnsdist)
 
-die() { echo "dns.sh: $*" >&2; exit 1; }
+die() { echo "dns-primary.sh: $*" >&2; exit 1; }
 [ -r "$ENV_FILE" ] || die "cannot read $ENV_FILE"
 
 envval() { # last value of KEY in the env file, without surrounding quotes
@@ -80,17 +82,17 @@ port53_taken() {
 
 case "${1:-}" in
   enable)
-    if [ -z "$(envval DNS_PRIMARY_HOSTNAME)" ] || [ -z "$(envval PDNS_API_KEY)" ] || [ -z "$(envval PDNS_DB_PASSWORD)" ]; then
-      echo "dns.sh: dns_not_configured: DNS_PRIMARY_HOSTNAME, PDNS_API_KEY and PDNS_DB_PASSWORD must be set in $ENV_FILE" >&2
+    if [ -z "$(envval PDNS_API_KEY)" ] || [ -z "$(envval PDNS_DB_PASSWORD)" ]; then
+      echo "dns-primary.sh: dns_not_configured: PDNS_API_KEY and PDNS_DB_PASSWORD must be set in $ENV_FILE" >&2
       exit 3
     fi
     if port53_taken "$(envval DNS_BIND_ADDR)"; then
-      echo "dns.sh: port_53_in_use: another service listens on port 53 (often systemd-resolved on 127.0.0.53); set DNS_BIND_ADDR to the public IP in $ENV_FILE" >&2
+      echo "dns-primary.sh: port_53_in_use: another service listens on port 53 (often systemd-resolved on 127.0.0.53); set DNS_BIND_ADDR to the public IP in $ENV_FILE" >&2
       exit 4
     fi
     PROFILES="$(profiles_without_dns)"; PROFILES="${PROFILES:+$PROFILES,}dns"
     write_profiles "$PROFILES"
-    compose pull --quiet "${DNS_SERVICES[@]}" || echo "dns.sh: pull failed; using the local images if present" >&2
+    compose pull --quiet "${DNS_SERVICES[@]}" || echo "dns-primary.sh: pull failed; using the local images if present" >&2
     compose up -d --no-build --no-deps "${DNS_SERVICES[@]}"
     ;;
   disable)
@@ -103,5 +105,5 @@ case "${1:-}" in
     compose ps -a "${DNS_SERVICES[@]}"
     ;;
   *)
-    echo "usage: dns.sh enable|disable|status" >&2; exit 2 ;;
+    echo "usage: dns-primary.sh enable|disable|status" >&2; exit 2 ;;
 esac

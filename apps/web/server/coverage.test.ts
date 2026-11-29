@@ -196,10 +196,17 @@ export const OBSERVABILITY = [
   "uptime.list", "uptime.targets", "uptime.create", "uptime.update", "uptime.delete", "uptime.history", "uptime.checkNow",
 ];
 
+/** Eigen DNS (primaire): zones, records en de DNS-server (dns/router.ts). */
+export const OWN_DNS = [
+  "dns.status", "dns.zones.list", "dns.zones.create", "dns.zones.get", "dns.zones.verify", "dns.zones.delete", "dns.zones.update", "dns.zones.sync",
+  "dns.zones.check", "dns.zones.lastCheck", "dns.zones.export", "dns.zones.import", "dns.zones.activity", "dns.records.set", "dns.records.delete",
+  "admin.dnsServer.status", "admin.dnsServer.setEnabled", "admin.dnsServer.syncAll",
+];
+
 describe("dekking fase 1 + 2 + 3", () => {
   it("elke fase-1-procedure is geïmplementeerd en bestaat in het contract", () => {
     const contract = new Set(procedurePaths().map((p) => p.path));
-    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...ONBOARDING, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY, ...OBSERVABILITY];
+    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...ONBOARDING, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY, ...OBSERVABILITY, ...OWN_DNS];
     for (const p of all) expect(contract.has(p), p).toBe(true);
     expect(implementedPaths().sort()).toEqual(all.sort());
   });

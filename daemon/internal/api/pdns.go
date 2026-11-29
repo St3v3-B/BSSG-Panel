@@ -8,7 +8,7 @@ import (
 	"panel/daemon/internal/pdns"
 )
 
-// PDNS zet de eigen DNS-server van het panel aan/uit (internal/pdns, deploy/dns.sh). Alleen op de lokale node.
+// PDNS zet de eigen DNS-server van het panel aan/uit (internal/pdns, deploy/dns-primary.sh). Alleen op de lokale node.
 type PDNS interface {
 	Enable(ctx context.Context) error
 	Disable(ctx context.Context) error

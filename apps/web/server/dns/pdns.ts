@@ -108,7 +108,7 @@ export class PdnsClient {
     }
   }
 
-  createZone(z: { name: string; kind: "Native" | "Master" | "Producer"; nameservers?: string[]; rrsets?: PdnsRrset[]; catalog?: string; soa_edit_api?: string; dnssec?: boolean }): Promise<PdnsZone> {
+  createZone(z: { name: string; kind: "Native" | "Master" | "Primary" | "Producer"; nameservers?: string[]; rrsets?: PdnsRrset[]; catalog?: string; soa_edit_api?: string; dnssec?: boolean }): Promise<PdnsZone> {
     return this.request("POST", "/zones?rrsets=false", { ...z, name: dotted(z.name), nameservers: z.nameservers ?? [] });
   }
 
@@ -166,6 +166,10 @@ export class PdnsClient {
       if (e instanceof PdnsError && (e.status === 404 || e.status === 422)) return null;
       throw e;
     }
+  }
+
+  listTsigKeys(): Promise<Array<{ name: string; algorithm: string }>> {
+    return this.request("GET", "/tsigkeys");
   }
 
   createTsigKey(name: string, algorithm: string, key?: string): Promise<{ name: string; algorithm: string; key: string }> {

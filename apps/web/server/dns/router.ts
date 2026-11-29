@@ -16,10 +16,10 @@ import { canEditRecord, requireZone, zoneRole, type ZoneRow } from "./access";
 import { ensurePdnsDatabase } from "./bootstrap";
 import { checkZone, storedCheck } from "./check";
 import { importZone } from "./import";
-import { applyTransferAcl, ensureCatalogZone, ensurePrimaryRow, listNameservers, toNameserver } from "./nameservers";
+import { applyTransferAcl, catalogZone, ensureCatalogZone, ensurePrimaryRow, listNameservers, registerWithNameservers, toApiNameserver } from "./nameservers";
 import { pdns } from "./pdns";
 import { userWriteConflict } from "./plan";
-import { assertDnsEnabled, catalogZone, dnsConfigured, isDnsEnabled, setDnsEnabled } from "./state";
+import { assertDnsEnabled, dnsConfigured, isDnsEnabled, setDnsEnabled } from "./state";
 import { activateZone, deactivateZone, managedAtName, syncAllZones, syncZone, toZone, userContents, withPdns, zoneDetail } from "./zones";
 
 const ok = { ok: true as const };
@@ -45,7 +45,7 @@ async function activateAndSync(z: ZoneRow): Promise<void> {
 async function reservedName(name: string): Promise<boolean> {
   const e = getEnv();
   const nodes = (await getDb().select({ fqdn: schema.nodes.fqdn }).from(schema.nodes)).map((n) => n.fqdn.toLowerCase());
-  const reserved = [e.PANEL_DOMAIN, e.NODE_DOMAIN, ...nodes, e.DNS_CATALOG_ZONE, ...(e.MAIL_HOSTNAME ? [e.MAIL_HOSTNAME] : [])].filter(Boolean);
+  const reserved = [e.PANEL_DOMAIN, e.NODE_DOMAIN, ...nodes, (await catalogZone()).replace(/\.$/, ""), ...(e.MAIL_HOSTNAME ? [e.MAIL_HOSTNAME] : [])].filter(Boolean);
   return reserved.some((r) => under(r, name) || under(name, r));
 }
 
@@ -62,7 +62,7 @@ const recordError = (code: string) => new TRPCError({ code: "BAD_REQUEST", messa
 export const dnsRouter: Implementation["dns"] = {
   status: async () => ({
     enabled: await isDnsEnabled(),
-    nameservers: (await isDnsEnabled()) ? (await listNameservers({ enabledOnly: true })).map(toNameserver) : [],
+    nameservers: (await isDnsEnabled()) ? (await listNameservers({ enabledOnly: true })).map(toApiNameserver) : [],
   }),
 
   zones: {
@@ -299,7 +299,7 @@ export async function dnsServerStatus(): Promise<DnsServerStatus> {
       error = (e as Error).message;
     }
   }
-  const rows = await listNameservers();
+  const rows = await getDb().select().from(schema.dnsNameservers).orderBy(asc(schema.dnsNameservers.role), asc(schema.dnsNameservers.hostname));
   const [{ n } = { n: 0 }] = (await getDb().execute(sql`select count(*)::int as n from dns_zones`)) as unknown as Array<{ n: number }>;
   return {
     enabled,
@@ -307,9 +307,14 @@ export async function dnsServerStatus(): Promise<DnsServerStatus> {
     reachable,
     version,
     zones: Number(n),
-    catalogZone: catalogZone().replace(/\.$/, ""),
-    primaryHostname: getEnv().DNS_PRIMARY_HOSTNAME ?? null,
-    nameservers: rows.map((r) => ({ ...toNameserver(r), enabled: r.enabled, nodeId: r.nodeId, lastSeenAt: r.lastSeenAt })),
+    catalogZone: (await catalogZone()).replace(/\.$/, ""),
+    primaryHostname: rows.find((r) => r.role === "primary")?.hostname ?? getEnv().DNS_PRIMARY_HOSTNAME ?? null,
+    nameservers: rows.map((r) => ({
+      ...toApiNameserver({ hostname: r.hostname, ipv4: r.ipv4, ipv6: r.ipv6, role: r.role as "primary" | "secondary", health: r.health } as Parameters<typeof toApiNameserver>[0]),
+      enabled: r.enabled,
+      nodeId: r.role === "primary" ? null : r.nodeId,
+      lastSeenAt: r.status?.reportedAt ? new Date(r.status.reportedAt) : null,
+    })),
     error,
   };
 }
@@ -330,6 +335,7 @@ async function waitForPdns(ms: number): Promise<void> {
 
 /** Bij de start van het panel (boot) als eigen DNS aan staat: database, primaire, catalog zone. Best effort. */
 export async function bootDns(): Promise<void> {
+  registerWithNameservers();
   if (!(await isDnsEnabled()) || !dnsConfigured()) return;
   const env = getEnv();
   await ensurePdnsDatabase(env.DATABASE_URL, env.PDNS_DB_PASSWORD!);
@@ -337,7 +343,7 @@ export async function bootDns(): Promise<void> {
   try {
     await ensureCatalogZone();
     if (changed) {
-      const { nameserversChanged } = await import("./nameservers");
+      const { nameserversChanged } = await import("../dns-nameservers");
       await nameserversChanged();
     }
   } catch (e) {

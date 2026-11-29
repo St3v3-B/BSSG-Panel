@@ -1891,21 +1891,21 @@ paths:
       operationId: enablePdns
       summary: Eigen DNS-server starten (compose-profiel dns, docs/dns.md)
       description: |
-        `$PANEL_REPO_DIR/deploy/dns.sh enable` met `PANEL_ENV_FILE` in de omgeving: zet `dns` in `COMPOSE_PROFILES` in
+        `$PANEL_REPO_DIR/deploy/dns-primary.sh enable` met `PANEL_ENV_FILE` in de omgeving: zet `dns` in `COMPOSE_PROFILES` in
         panel.env en start panel-pdns en panel-dnsdist met `--no-deps` (de rest van de stack wordt niet aangeraakt).
         Synchroon (los van de aanvraag, hoogstens 10 min). Het panel maakt vooraf de database pdns aan. Exitcode 3 van het
-        script = 409 `dns_not_configured`, exitcode 4 = 409 `port_53_in_use`.
+        script = 409 `dns_not_configured`, exitcode 4 = 409 `port_53_in_use`. (Niet `/api/dns`: dat is de secundaire op een node.)
       responses:
         "204": { description: Gestart }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/MailNotLocal" }
         "409":
-          description: "`dns_not_configured` (DNS_PRIMARY_HOSTNAME, PDNS_API_KEY of PDNS_DB_PASSWORD leeg) of `port_53_in_use`"
+          description: "`dns_not_configured` (PDNS_API_KEY of PDNS_DB_PASSWORD leeg) of `port_53_in_use`"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "500":
-          description: dns.sh faalde (`message` bevat het einde van stderr)
+          description: dns-primary.sh faalde (`message` bevat het einde van stderr)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1914,13 +1914,13 @@ paths:
     post:
       tags: [mail]
       operationId: disablePdns
-      summary: Eigen DNS-server stoppen (`deploy/dns.sh disable`; de zones blijven in de database pdns)
+      summary: Eigen DNS-server stoppen (`deploy/dns-primary.sh disable`; de zones blijven in de database pdns)
       responses:
         "204": { description: Gestopt }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/MailNotLocal" }
         "500":
-          description: dns.sh faalde
+          description: dns-primary.sh faalde
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

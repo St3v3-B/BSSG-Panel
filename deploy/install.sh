@@ -476,7 +476,7 @@ caddy_profile() {
 # Profiles for compose: the explicit environment wins (tests); otherwise COMPOSE_PROFILES from panel.env (the
 # panel machine: "mail" when the mail module is on, see deploy/mail.sh) plus the Caddy profile of a node.
 # "mail" and "mail-dav" (Radicale) only with a MAIL_HOSTNAME, so a stale value never starts a mail stack that cannot work;
-# "dns" (own DNS, deploy/dns.sh) only with a DNS_PRIMARY_HOSTNAME.
+# "dns" (own DNS server, deploy/dns-primary.sh) only with a PDNS_API_KEY.
 compose_profiles() { # caddy-profile
   if [ -n "${COMPOSE_PROFILES:-}" ]; then printf '%s' "$COMPOSE_PROFILES"; return; fi
   local p out=() saved="${VAL[COMPOSE_PROFILES]:-${OLD[COMPOSE_PROFILES]:-}}" host="${VAL[MAIL_HOSTNAME]:-${OLD[MAIL_HOSTNAME]:-}}"
@@ -485,7 +485,7 @@ compose_profiles() { # caddy-profile
     for p in ${saved//,/ }; do
       [ "$p" = mail ] && [ -z "$host" ] && { warn "COMPOSE_PROFILES contains mail but MAIL_HOSTNAME is empty: mail stack not started"; continue; }
       [ "$p" = mail-dav ] && [ -z "$host" ] && { warn "COMPOSE_PROFILES contains mail-dav but MAIL_HOSTNAME is empty: calendars/contacts not started"; continue; }
-      [ "$p" = dns ] && [ -z "${VAL[DNS_PRIMARY_HOSTNAME]:-${OLD[DNS_PRIMARY_HOSTNAME]:-}}" ] && { warn "COMPOSE_PROFILES contains dns but DNS_PRIMARY_HOSTNAME is empty: own DNS not started"; continue; }
+      [ "$p" = dns ] && [ -z "${VAL[PDNS_API_KEY]:-${OLD[PDNS_API_KEY]:-}}" ] && { warn "COMPOSE_PROFILES contains dns but PDNS_API_KEY is empty: own DNS not started"; continue; }
       out+=("$p")
     done
   fi
