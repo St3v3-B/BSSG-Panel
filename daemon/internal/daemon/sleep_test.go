@@ -40,6 +40,7 @@ func mcLogin(t *testing.T, addr string) string {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(3 * time.Second))
 	_ = mcproto.WritePacket(c, 0, mcproto.AppendHandshake(nil, mcproto.Handshake{Protocol: 767, Address: "x", Port: 1, NextState: 2}))
+	_ = mcproto.WritePacket(c, 0, mcproto.AppendLoginStart(nil, "Speler_1", [16]byte{}))
 	id, p, err := mcproto.ReadPacket(bufio.NewReader(c), 1<<16)
 	if err != nil || id != 0 {
 		t.Fatal("disconnect", err, id)
