@@ -8,6 +8,7 @@ pg="panel-$IT_KIND-pg-$$"
 redis="panel-$IT_KIND-redis-$$"
 mariadb="panel-$IT_KIND-mariadb-$$"
 panel_pid=""
+sock_dir=""
 
 free_port() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'; }
 
@@ -21,6 +22,7 @@ cleanup() {
   [ -n "$ids" ] && docker rm -f $ids >/dev/null
   nets=$(docker network ls -q --filter label=panel.test=true --filter "label=panel.instance=$instance")
   [ -n "$nets" ] && docker network rm $nets >/dev/null
+  [ -n "${sock_dir:-}" ] && rm -rf "$sock_dir"
   echo "logs: $work"
 }
 
@@ -57,6 +59,11 @@ export REDIS_URL="redis://127.0.0.1:${redis_port}"
 export PANEL_URL="http://127.0.0.1:${PANEL_PORT}"
 export DAEMON_URL="http://127.0.0.1:${DAEMON_PORT}"
 export DAEMON_SOCKET="$work/daemon.sock"
+# Unix-socketpaden zijn max. 107 tekens (lang in een git-worktree): dan een korte tijdelijke map.
+if [ ${#DAEMON_SOCKET} -gt 100 ]; then
+  sock_dir=$(mktemp -d /tmp/panel-it-XXXXXX)
+  export DAEMON_SOCKET="$sock_dir/daemon.sock"
+fi
 export DATA_DIR="$work/data"
 export CADDY_ADMIN_URL=""
 mkdir -p "$work/templates"
