@@ -1,30 +1,37 @@
 # Changelog
 
 All notable changes to this project are documented in this file. The format is based on
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims to follow
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it has releases.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html); the version lives in [`VERSION.md`](VERSION.md).
 
 ## [Unreleased]
 
-## 0.3.0 (2026-11-29)
+## [0.3.0] - 2026-11-29
 
-- **Backup locations SFTP, FTP(S) and SMB** next to S3 (see 0.1.0 below for the details).
+### Added
+
+- **Backup locations SFTP, FTP(S) and SMB** next to S3: full backups go to a remote server or a NAS share (SFTP with a recorded host key), with tests, downloads and deletions through the daemon. Incremental backups stay on S3.
+
+### Changed
+
 - **Releases**: the update target and the GitHub tag are the commit on `main` itself that raised `VERSION.md` (for a merged branch: the
   merge), so a release contains everything merged before it.
 
-## 0.2.0 (2026-11-29)
+## [0.2.0] - 2026-11-29
 
-- Versions from `VERSION.md`; one-command install; owner Discord ID in the installation wizard.
+### Added
 
-### 0.1.0 (first public version, not yet tagged)
-
-#### Added
-
-- **Core**: Next.js 16 and tRPC panel, Go node daemon, Caddy for automatic HTTPS, PostgreSQL, Redis and MariaDB, installed with one script (`deploy/install.sh`).
-- **Backup locations SFTP, FTP(S) and SMB** next to S3: full backups go to a remote server or a NAS share (SFTP with a recorded host key), with tests, downloads and deletions through the daemon. Incremental backups stay on S3.
-- **Versions**: the version lives in `VERSION.md` (now 0.2.0). Panels only offer an update when that number goes up, and install exactly the release commit; plain pushes are no longer updates. Every new version is tagged and released on GitHub.
+- **Versions**: the version lives in `VERSION.md`. Panels only offer an update when that number goes up, and install exactly the release commit; plain pushes are no longer updates. Every new version is tagged and released on GitHub.
 - **One-command install**: `curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash` installs Docker when needed, clones the repo and runs the installer (or upgrades an existing install).
 - **Owner in the installation wizard**: the wizard asks for the owner's Discord ID; that account is always an admin, cannot be blocked or removed and opens with Discord sign-in too.
+
+## [0.1.0]
+
+First public version (not tagged).
+
+### Added
+
+- **Core**: Next.js 16 and tRPC panel, Go node daemon, Caddy for automatic HTTPS, PostgreSQL, Redis and MariaDB, installed with one script (`deploy/install.sh`).
 - **Contracts first**: tRPC contract (zod), daemon OpenAPI, panel remote API, template schema and a Caddy router interface, with an in-memory mock for UI work.
 - **Login and access**: Discord OAuth2, TOTP two-factor authentication with recovery codes, passkeys (WebAuthn), an optional backup login with
   username and password, access levels (`public`, `pending`, `user`, `admin`) enforced centrally, API keys, subusers with per-server permissions,
@@ -54,3 +61,7 @@ All notable changes to this project are documented in this file. The format is b
   an internal security review.
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
+
+[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/St3v3-B/BSSG-Panel/releases/tag/v0.2.0
