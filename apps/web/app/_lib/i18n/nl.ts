@@ -7,6 +7,7 @@ import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
 import { mailFeaturesNl } from "./mail-features-nl";
 import { realtimeNl } from "./realtime-nl";
+import { backupSecurityNl } from "./backup-security-nl";
 import { mailSecurityNl } from "./mail-security-nl";
 
 import { webmailNl } from "./webmail-nl";
@@ -3444,6 +3445,7 @@ export const nl: Dict = {
   webmail: webmailNl,
   setup: setupNl,
   rt: realtimeNl,
+  bsec: backupSecurityNl,
   domainVerify: domainVerifyNl,
   mcx: mcExtrasNl,
   dmarc: dmarcNl,

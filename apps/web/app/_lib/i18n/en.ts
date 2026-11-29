@@ -10,6 +10,7 @@ import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
 import { mailFeaturesEn } from "./mail-features-en";
 import { realtimeEn } from "./realtime-en";
+import { backupSecurityEn } from "./backup-security-en";
 import { mailSecurityEn } from "./mail-security-en";
 
 export const en = {
@@ -3445,6 +3446,7 @@ export const en = {
   webmail: webmailEn,
   setup: setupEn,
   rt: realtimeEn,
+  bsec: backupSecurityEn,
   domainVerify: domainVerifyEn,
   mcx: mcExtrasEn,
   dmarc: dmarcEn,
