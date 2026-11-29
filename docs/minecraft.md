@@ -31,7 +31,61 @@ Stopping a server by hand means off: it does not wake up on its own. Sleep mode 
 
 The **Plugins** tab (Paper, Folia, Velocity) or **Mods** tab (Fabric) searches Modrinth and, for plugins, Hangar. It filters by your
 server's Minecraft version and loader, installs into the right folder, shows which items have updates and lets you update or
-uninstall them. On Fabric you can also import a modpack from Modrinth.
+uninstall them. On Fabric you can also import a modpack from Modrinth or CurseForge.
+
+Every download is checked against the hash the source publishes (sha512, sha256 or, for CurseForge, sha1), comes only from the
+source's own CDN and is never executed by the panel.
+
+### CurseForge
+
+CurseForge is an extra source for Fabric mods and modpacks and for Bukkit plugins on Paper (not on Folia: CurseForge has no Folia
+marker). It needs an API key from [console.curseforge.com](https://console.curseforge.com): an administrator sets it under
+**Admin > Settings > CurseForge**. The panel checks the key with CurseForge before saving it, stores it encrypted, never shows it
+again and only sends it to `api.curseforge.com` (never to the download CDN). Without a key the source is off and the tab says so.
+
+- **Mods and plugins** install like Modrinth ones, with required dependencies, and appear in the update check.
+- **Modpacks** (Fabric only): if the author published a *server pack*, the panel uses it. It extracts everything except launchers,
+  start scripts, `libraries/`, `versions/` and `.fabric/`, so the template's own start command stays in charge. Without a server
+  pack it reads `manifest.json`, downloads the mods (skipping resource packs, shaders and mods marked client-only), applies
+  `overrides/`, sets `MINECRAFT_VERSION` and `LOADER_VERSION`, and records the mods so the update check sees them.
+- Some authors don't allow downloads through the API. Such a mod is **never skipped silently**: installing it on its own gives an
+  error with a link to its page, and a modpack import lists every one of them with its CurseForge page and the folder to put it in.
+
+## BlueMap (live 3D map)
+
+The **Map** tab on Paper, Folia and Fabric servers installs [BlueMap](https://bluemap.bluecolored.de/) in one go:
+
+1. It installs BlueMap from Modrinth through the normal plugin/mod route (on Fabric also Fabric API), so it shows up in the
+   Plugins/Mods list and gets updates there.
+2. It writes `webserver.conf` (port 8100 inside the container) and `core.conf` with `accept-download: true`, which BlueMap needs to
+   render; you have to tick that you agree to the download of the Minecraft client resources (Mojang's EULA). An existing
+   `core.conf` is kept; only that key is changed. Rendering uses one thread by default (`render-thread-count`).
+3. It attaches the domain you enter as a normal HTTP domain of the server, pointing at port 8100. The port is never published on
+   the host: Caddy reaches it over the server's own Docker network. The domain is **read-only**: Caddy answers 405 to every method
+   other than GET and HEAD, so nothing on the map can be changed from the internet.
+
+The usual rules for domains apply: an administrator has to allow domains for the server, the domain needs the TXT ownership record
+(unless an admin adds it, or a verified parent domain of the same owner covers it), and the certificate is requested once it is
+verified. The tab links to the map as soon as it is live. Removing BlueMap deletes the jar, the domain and its route; optionally
+also the rendered map (`bluemap/`) and the configuration.
+
+Embedding the map inside the panel page is not done: the panel's content security policy only allows frames from its own origin.
+
+## Restart with countdown
+
+On Minecraft servers (Paper, Folia, Fabric, generic Java, Velocity) the console page has a **Restart with countdown** button, and a
+restart schedule can **warn players first**:
+
+- Warnings are seconds before the restart, for example `600, 300, 60, 10` (up to ten, at most an hour).
+- The text is the Dutch or English default (`De server herstart over 5 minuten.` / `The server restarts in 5 minutes.`) or your own,
+  with `{time}` for the remaining time. It is sent with `tellraw @a`; on a Velocity proxy, which has no broadcast command of its own,
+  it goes to the running backends of its network.
+- With **only when players are online** (default) the server restarts right away if nobody is on, and skips messages while
+  the server is empty. A server that is not running restarts (starts) right away.
+- A banner on the console page shows when the restart happens; anyone with the power permission can cancel it, and players get a
+  message that the restart is off.
+- A schedule starts the countdown early, so the restart itself happens at the scheduled time. Warnings that were missed (for
+  example while the panel restarted) are not sent late; the next one that is due is.
 
 ## Velocity network
 

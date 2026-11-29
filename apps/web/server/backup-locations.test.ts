@@ -1,7 +1,7 @@
 /**
  * Backuplocaties SFTP, FTP en SMB: beheer (verplichte velden per soort, geheimen nooit terug), test via de lokale
- * daemon met het vastleggen van de SFTP-host-sleutel, backups met de juiste gegevens naar de daemon, geen
- * incrementele backups, en verwijderen en downloaden via de daemon.
+ * daemon met het vastleggen van de SFTP-host-sleutel, backups (volledig en incrementeel) met de juiste gegevens
+ * naar de daemon, en verwijderen en downloaden via de daemon.
  */
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -40,7 +40,7 @@ beforeEach(() => {
       return { status: 200, body: { ok: true, ...(s3.kind === "sftp" ? { host_key: HOST_KEY, host_key_fingerprint: "SHA256:fp" } : {}) } };
     }
     if (r.path === "/api/backup-locations/remove") return { status: 204 };
-    if (r.method === "POST" && /^\/api\/servers\/[^/]+\/backups$/.test(r.path)) return { status: 202 };
+    if (r.method === "POST" && /^\/api\/servers\/[^/]+\/(restic\/)?backups$/.test(r.path)) return { status: 202 };
     if (r.path === "/api/backup-locations/download") return { status: 200, raw: Buffer.from("tar.zst-bytes"), headers: { "content-type": "application/zstd", "content-length": "13" } };
     return undefined;
   };
@@ -56,7 +56,7 @@ describe("admin.s3Targets met SFTP, FTP en SMB", () => {
     await expect(admin.api.admin.s3Targets.create({ kind: "ftp", name: "x", host: "ftp.panel.test", username: "u", password: "p", path: "/a/../b", region: "us-east-1", pathStyle: true, ftpTls: false })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     const t = await admin.api.admin.s3Targets.create({ kind: "sftp", name: "Offsite", host: "sftp.panel.test", port: 2222, username: "bk", password: "geheim", path: "/backups/panel/", region: "us-east-1", pathStyle: true, ftpTls: false });
     sftpId = t.id;
-    expect(t).toMatchObject({ kind: "sftp", host: "sftp.panel.test", port: 2222, username: "bk", path: "/backups/panel", hostKeyFingerprint: null, supportsIncremental: false, endpoint: "", accessKeyPreview: "" });
+    expect(t).toMatchObject({ kind: "sftp", host: "sftp.panel.test", port: 2222, username: "bk", path: "/backups/panel", hostKeyFingerprint: null, supportsIncremental: true, endpoint: "", accessKeyPreview: "" });
     expect(JSON.stringify(t)).not.toContain("geheim");
     const [row] = await getDb().select().from(schema.s3Targets).where(eq(schema.s3Targets.id, t.id));
     expect(row!.passwordEnc).not.toContain("geheim");
@@ -91,14 +91,22 @@ describe("admin.s3Targets met SFTP, FTP en SMB", () => {
     await expect(admin.api.admin.s3Targets.update({ id: sftpId, kind: "smb" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("share") });
   });
 
-  it("backups: volledige backup met de locatie naar de daemon; incrementeel geweigerd; verwijderen en downloaden via de daemon", async () => {
+  it("backups: volledige backup met de locatie naar de daemon; incrementeel ook (restic via sftp); verwijderen en downloaden via de daemon", async () => {
     const n = (await admin.api.admin.nodes.list()).find((x) => x.isLocal)!;
     await admin.api.admin.nodes.update({ id: n.id, name: n.name, fqdn: n.fqdn, daemonPort: n.daemonPort, sftpPort: n.sftpPort, maxRamMb: n.maxRamMb, maxDiskMb: n.maxDiskMb, s3TargetId: sftpId });
-    await expect(owner.api.backups.create({ uuid, name: "inc", includeDatabases: false, kind: "incremental" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "INCREMENTAL_NEEDS_S3" });
-    // Standaard incrementeel: valt terug op volledig.
+    // Incrementeel naar SFTP: de repository krijgt deze locatie, de daemon krijgt de sftp-gegevens met host-sleutel.
     await owner.api.backups.updateSettings({ uuid, defaultKind: "incremental", retention: { keepLast: 5, keepDaily: 0, keepWeekly: 0 } });
     h.daemon.requests.length = 0;
-    const b = await owner.api.backups.create({ uuid, name: "vol", includeDatabases: false });
+    const inc = await owner.api.backups.create({ uuid, name: "inc", includeDatabases: false });
+    expect(inc.kind).toBe("incremental");
+    const rs = h.daemon.last("POST", `/api/servers/${uuid}/restic/backups`)!.body as { s3: Record<string, unknown>; password: string };
+    expect(rs.s3).toMatchObject({ kind: "sftp", host: "sftp2.panel.test", username: "bk", password: "geheim", host_key: HOST_KEY });
+    expect(rs.password.length).toBeGreaterThanOrEqual(16);
+    const [st] = await getDb().select().from(schema.serverBackupSettings).where(eq(schema.serverBackupSettings.serverId, (await getDb().select().from(schema.servers).where(eq(schema.servers.uuid, uuid)))[0]!.id));
+    expect(st!.resticS3TargetId).toBe(sftpId);
+    await getDb().delete(schema.backups).where(eq(schema.backups.id, inc.id));
+    h.daemon.requests.length = 0;
+    const b = await owner.api.backups.create({ uuid, name: "vol", includeDatabases: false, kind: "full" });
     expect(b.kind).toBe("full");
     const sent = h.daemon.last("POST", `/api/servers/${uuid}/backups`)!.body as { s3: Record<string, unknown>; key: string };
     expect(sent.s3).toMatchObject({ kind: "sftp", host: "sftp2.panel.test", username: "bk", password: "geheim", host_key: HOST_KEY });

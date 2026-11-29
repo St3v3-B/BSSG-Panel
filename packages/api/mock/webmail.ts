@@ -14,6 +14,8 @@ import { folderView, groupThreads, parseAuthResults, parseListUnsubscribe, sende
 
 export const MOCK_WEBMAIL_ADDRESS = "sanne@panel.test";
 export const MOCK_WEBMAIL_PASSWORD = "webmail-demo-123";
+/** Geldige TOTP-code in de mock (2FA van de webmail). */
+export const MOCK_TOTP_CODE = "123456";
 const MAIL_HOSTNAME = "mail.panel.test";
 
 export function mockWebmailSession(role: string | undefined = process.env.MOCK_WEBMAIL_ROLE): WebmailSessionCtx | null {
@@ -454,11 +456,25 @@ export function createWebmailMock(): WebmailImplementation {
     return msg;
   };
 
+  const sec = {
+    webmailOnly: false,
+    totpEnabled: false,
+    pendingTotp: false,
+    nextId: 3,
+    appPasswords: [
+      { id: 1, name: "Thunderbird (laptop)", createdAt: new Date(Date.now() - 40 * 86_400_000), lastUsedAt: new Date(Date.now() - 600_000), lastUsedIp: "198.51.100.23" },
+      { id: 2, name: "Telefoon", createdAt: new Date(Date.now() - 5 * 86_400_000), lastUsedAt: null, lastUsedIp: null },
+    ] as Array<{ id: number; name: string; createdAt: Date; lastUsedAt: Date | null; lastUsedIp: string | null }>,
+  };
+  const securityOut = () => ({ webmailOnly: sec.webmailOnly, totpEnabled: sec.totpEnabled, appPasswords: sec.appPasswords.map((a) => ({ ...a })) });
+
   const impl: WebmailImplementation = {
     auth: {
       me: ({ ctx }) => (ctx.session ? meOut() : null),
       login: ({ input }) => {
         if (!identities().some((i) => i.primary && i.address === input.address) || input.password !== MOCK_WEBMAIL_PASSWORD) err("UNAUTHORIZED", "INVALID_CREDENTIALS");
+        if (sec.totpEnabled && !input.totp) err("UNAUTHORIZED", "TOTP_REQUIRED");
+        if (sec.totpEnabled && input.totp !== MOCK_TOTP_CODE) err("UNAUTHORIZED", "INVALID_TOTP");
         return { ok: true as const, me: meOut() };
       },
       logout: () => ok,
@@ -467,6 +483,43 @@ export function createWebmailMock(): WebmailImplementation {
       changePassword: ({ input }) => {
         if (input.currentPassword !== MOCK_WEBMAIL_PASSWORD) err("FORBIDDEN", "INVALID_PASSWORD");
         return { ok: true as const, otherSessionsRevoked: 2 };
+      },
+      security: () => securityOut(),
+      totpSetup: ({ input }) => {
+        if (input.currentPassword !== MOCK_WEBMAIL_PASSWORD) err("FORBIDDEN", "INVALID_PASSWORD");
+        sec.pendingTotp = true;
+        return { secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Webmail:sanne%40panel.test?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Webmail" };
+      },
+      totpEnable: ({ input }) => {
+        if (!sec.pendingTotp) err("PRECONDITION_FAILED", "TOTP_NOT_SET_UP");
+        if (input.code !== MOCK_TOTP_CODE) err("UNAUTHORIZED", "INVALID_TOTP");
+        sec.totpEnabled = true;
+        sec.pendingTotp = false;
+        return securityOut();
+      },
+      totpDisable: ({ input }) => {
+        if (input.currentPassword !== MOCK_WEBMAIL_PASSWORD) err("FORBIDDEN", "INVALID_PASSWORD");
+        if (input.code !== MOCK_TOTP_CODE) err("UNAUTHORIZED", "INVALID_TOTP");
+        sec.totpEnabled = false;
+        return securityOut();
+      },
+      setWebmailOnly: ({ input }) => {
+        if (input.currentPassword !== MOCK_WEBMAIL_PASSWORD) err("FORBIDDEN", "INVALID_PASSWORD");
+        sec.webmailOnly = input.enabled;
+        return securityOut();
+      },
+      createAppPassword: ({ input }) => {
+        if (input.currentPassword !== MOCK_WEBMAIL_PASSWORD) err("FORBIDDEN", "INVALID_PASSWORD");
+        if (sec.appPasswords.length >= 20) err("PRECONDITION_FAILED", "MAIL_APP_PASSWORD_LIMIT");
+        const appPassword = { id: sec.nextId++, name: input.name, createdAt: new Date(), lastUsedAt: null, lastUsedIp: null };
+        sec.appPasswords.push(appPassword);
+        return { appPassword, password: "abcd-efgh-jkmn-pqrs" };
+      },
+      revokeAppPassword: ({ input }) => {
+        const i = sec.appPasswords.findIndex((a) => a.id === input.id);
+        if (i < 0) err("NOT_FOUND", "MAIL_APP_PASSWORD_NOT_FOUND");
+        sec.appPasswords.splice(i, 1);
+        return ok;
       },
     },
     identities: {
@@ -567,6 +620,30 @@ export function createWebmailMock(): WebmailImplementation {
       },
     },
     liveToken: () => ({ token: "mock.webmail.token", socketUrl: "wss://node1.test/api/webmail/ws", expiresAt: new Date(Date.now() + 600_000) }),
+    dav: {
+      info: () => ({ enabled: true, serverUrl: "https://mail.panel.test/dav/", principalUrl: `https://mail.panel.test/dav/${MOCK_WEBMAIL_ADDRESS}/`, username: MOCK_WEBMAIL_ADDRESS }),
+      events: ({ input }) => {
+        const day = 86400_000;
+        const base = new Date();
+        base.setHours(0, 0, 0, 0);
+        const all = [
+          { uid: "ev-1", calendar: "Werk", summary: "Teamoverleg", location: "Kantoor", start: new Date(base.getTime() + day + 9.5 * 3600_000), end: new Date(base.getTime() + day + 10.5 * 3600_000), allDay: false },
+          { uid: "ev-2", calendar: "Werk", summary: "Klantgesprek bakkerij", location: null, start: new Date(base.getTime() + 3 * day + 14 * 3600_000), end: new Date(base.getTime() + 3 * day + 15 * 3600_000), allDay: false },
+          { uid: "ev-3", calendar: "Privé", summary: "Verjaardag Anna", location: null, start: new Date(base.getTime() + 9 * day), end: null, allDay: true },
+          { uid: "ev-4", calendar: "Privé", summary: "Tandarts", location: "Centrum", start: new Date(base.getTime() + 40 * day + 8 * 3600_000), end: null, allDay: false },
+        ];
+        return all.filter((e) => e.start.getTime() < Date.now() + input.days * day);
+      },
+      contacts: ({ input }) => {
+        const all = [
+          { uid: "c-1", addressBook: "Contacten", name: "Anna Jansen", emails: ["anna@studio-noord.example"], phones: ["+31 20 123 4567"], organization: "Studio Noord" },
+          { uid: "c-2", addressBook: "Contacten", name: "Bram Visser", emails: ["bram.visser@example.org"], phones: [], organization: null },
+          { uid: "c-3", addressBook: "Contacten", name: "Carla Bakker", emails: ["carla@bakkerij-bakker.example"], phones: ["+31 6 1234 5678"], organization: "Bakkerij Bakker" },
+        ];
+        const q = input.search?.toLowerCase();
+        return q ? all.filter((c) => c.name.toLowerCase().includes(q) || c.emails.some((e) => e.includes(q))) : all;
+      },
+    },
   };
   Object.defineProperty(impl, "__state", { value: st, enumerable: false });
   return impl;

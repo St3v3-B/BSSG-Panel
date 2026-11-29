@@ -3,6 +3,7 @@
  * Authenticatie: Bearer <node-token>; de node wordt gevonden via sha256(token).
  */
 import { limitPerIp, REMOTE_BAD_TOKEN_PER_IP } from "./http-limits";
+import { publish } from "./realtime/bus";
 import { crashTarget } from "./alarms";
 import { randomBytes } from "node:crypto";
 import { hash as argonHash, verify as argonVerify } from "@node-rs/argon2";
@@ -275,6 +276,7 @@ export const reportBackup = remoteHandler<{ backup_id: string }>(async (req, nod
     serverId: r.s.id,
     metadata: b.successful ? { id: r.b.id, sizeBytes: b.size_bytes ?? null } : { id: r.b.id, error: b.error?.slice(0, 2000) ?? null },
   });
+  publish({ type: "backup.changed", uuid: r.s.uuid }, { kind: "server", uuid: r.s.uuid, need: "backup" });
   const bundle = await fetchServerByUuid(r.s.uuid);
   if (bundle) await thawWorld(bundle);
   if (b.successful) {
@@ -296,6 +298,7 @@ export const reportRestore = remoteHandler<{ backup_id: string }>(async (req, no
     serverId: r.s.id,
     metadata: b.successful ? { id: r.b.id } : { id: r.b.id, error: b.error?.slice(0, 2000) ?? null },
   });
+  publish({ type: "backup.changed", uuid: r.s.uuid }, { kind: "server", uuid: r.s.uuid, need: "backup" });
   return noContent();
 });
 

@@ -82,3 +82,26 @@ non_smtpd_milters = $smtpd_milters
 milter_protocol = 6
 milter_default_action = accept
 milter_mail_macros = i {mail_addr} {client_addr} {client_name} {auth_authen}
+
+# --- postscreen on port 25 (master.cf): keeps botnets away before smtpd. Only tests that never delay legitimate
+# mail: pregreet (talking before the banner) and DNSBL weighting; no "deep protocol" tests (they force a reconnect).
+# Allow list: loopback, the gateway of the Docker network (the entrypoint; IPv6 and docker-proxy connections arrive
+# from there) and the addresses from the panel (Admin > Mail > Security, written by the daemon). Spamhaus only
+# answers from non-public resolvers: postscreen uses the container resolver (Docker → the host). With a public
+# resolver Spamhaus returns 127.255.255.x, which matches none of the codes below, so nothing is blocked by mistake
+# (Rspamd still checks the lists via panel-unbound).
+postscreen_access_list = permit_mynetworks, cidr:/etc/postfix/postscreen_gateway.cidr, cidr:/var/spool/postfix/panel/postscreen_access.cidr
+postscreen_denylist_action = drop
+postscreen_greet_action = enforce
+postscreen_dnsbl_action = enforce
+postscreen_dnsbl_threshold = 3
+postscreen_dnsbl_allowlist_threshold = -2
+postscreen_dnsbl_sites =
+  zen.spamhaus.org=127.0.0.[2..11]*3
+  b.barracudacentral.org=127.0.0.2*2
+  bl.spamcop.net=127.0.0.2*2
+  psbl.surriel.com=127.0.0.2*1
+  bl.mailspike.net=127.0.0.[10;11;12]*1
+  list.dnswl.org=127.0.[0..255].[1..3]*-2
+  wl.mailspike.net=127.0.0.[18..20]*-1
+postscreen_cache_map = btree:$data_directory/postscreen_cache

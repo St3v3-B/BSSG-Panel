@@ -1101,7 +1101,11 @@ export interface paths {
          * Incrementele backup (restic-snapshot) naar de repository van de server
          * @description restic draait in een kortlevende container (`panel.role=install`, naam `panel-<uuid>-restic-<hex>`, uid 1000,
          *     geen capabilities, read-only rootfs, serverdata read-only op `/home/container`, netwerk `panel-site-<uuid>`).
-         *     Repository `s3:<endpoint>/<bucket>/restic/<uuid>` (bij de eerste backup aangemaakt). Dumps komen in de snapshot onder
+         *     Repository `s3:<endpoint>/<bucket>/restic/<uuid>`, voor SFTP `<path>/restic/<uuid>` via restics eigen sftp-backend
+         *     (ssh met de vastgelegde `host_key`, StrictHostKeyChecking, wachtwoord via askpass uit de omgeving) en voor FTP/SMB
+         *     `<path>/restic/<uuid>` (smb: `<share>/<path>/…`) via een kortlevende rclone-container (`panel-<uuid>-restic-<hex>-rclone`,
+         *     `rclone serve restic` op 127.0.0.1 in een netwerk-namespace die alleen de restic-container deelt; config alleen in
+         *     de omgeving). Bij de eerste backup aangemaakt. Dumps komen in de snapshot onder
          *     `/_databases/{name}.sql`. Na de backup `restic forget` volgens `retention` (met `--prune` als `prune`).
          *     Voortgang via `backup_progress` (preparing → dumping → archiving → finishing); resultaat via
          *     `POST /api/remote/backups/{backup_id}` met `snapshot_id`. Eén backup/herstel tegelijk per server (ook met tar.zst);
@@ -1738,6 +1742,209 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mail/tlsrpt/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ontvangen SMTP-TLS-rapporten ophalen (RFC 8460), geparst
+         * @description Zoals de DMARC-rapporten: Postfix levert `tls-reports@<MAIL_HOSTNAME>` af via de pipe-dienst `tlsrpt` aan
+         *     `dmarc-store tlsrpt`, dat elk bericht in `/var/spool/postfix/tls-reports/new` zet. Dit endpoint leest de oudste
+         *     `limit` berichten en parst de bijlage (`application/tlsrpt+gzip` of `+json`, ook `.json`/`.json.gz`) met
+         *     strikte limieten (bericht max. 8 MiB, uitgepakt max. 4 MiB, max. 100 policies en 1000 foutregels per rapport).
+         *     Het panel bevestigt alle ids met `POST /api/mail/tlsrpt/reports/ack`.
+         */
+        get: operations["getMailTlsReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/tlsrpt/reports/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verwerkte TLS-RPT-berichten verwijderen */
+        post: operations["ackMailTlsReports"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Distributielijsten met "alleen leden" vervangen (map `<MAIL_DKIM_DIR>/lists.map` in panel-rspamd)
+         * @description Alleen lijsten met `members_only` zijn nodig (de aflevering zelf loopt via `mail.v_aliases`). De map heeft per
+         *     lijst een regel `<lijst>` en per lid `<lijst>:<lid>`; Rspamd (`panel-lists.lua`) weigert mail van buiten
+         *     de leden (envelope-afzender en From) aan zo'n lijst met 550. Rspamd leest de map zelf opnieuw in.
+         */
+        put: operations["putMailLists"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/mailboxes/{address}/acl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Leden van een gedeelde mailbox (Dovecot-ACL op alle mappen, `doveadm acl set/delete`)
+         * @description Vervangt de ACL-regels `user=<lid>` op elke map van de mailbox (en zo op nieuwe submappen, die de ACL van hun
+         *     ouder erven). `read` = `lookup read write-seen`, `write` = `lookup read write write-seen write-deleted insert
+         *     post expunge create delete`. Leden zien de mailbox onder `Shared/<adres>/`. Leden die er niet meer in staan
+         *     verliezen hun rechten.
+         */
+        put: operations["putMailboxAcl"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/mailboxes/{address}/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mappen van een mailbox (`doveadm mailbox status -u <adres> messages '*'`) */
+        get: operations["getMailboxFolders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/imports/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Voortgang en log (laatste regels) van een import */
+        get: operations["getMailImport"];
+        /**
+         * Mailimport starten (imapsync in een tijdelijke container)
+         * @description Start op de achtergrond een container `panel-mailimport-<id>-<hex>` (image `MAIL_IMPORT_IMAGE`, standaard
+         *     `gilleslamiral/imapsync:2.326`; labels `panel.managed`, `panel.instance`, `panel.role=mail-import`,
+         *     `panel.import_id`) op een eigen netwerk `panel-mailimport-<id>-<hex>` (subnet uit `DOCKER_NETWORK_POOL`), waaraan
+         *     de daemon `panel-dovecot` tijdelijk koppelt. Met het egress-filter aan mag de container alleen naar de opgegeven
+         *     host:poort (en Dovecot op het eigen netwerk; geen DNS: de host wordt vooraf door de daemon opgezocht en via
+         *     `--add-host` meegegeven). Privé-, loopback- en hostadressen als bron: 400. De container logt bij Dovecot in als
+         *     de mailbox met `dest_password` (tijdelijk token, zie `mail.v_import_logins`). Wachtwoorden gaan via een
+         *     bestand (0400, tmpfs-map, na afloop weg), nooit via argv of env. Opnieuw uitvoeren is veilig: imapsync slaat
+         *     berichten over die er al zijn. Loopt dezelfde id al: 409 `busy`.
+         */
+        put: operations["startMailImport"];
+        post?: never;
+        /** Import annuleren (container stoppen) en/of vergeten (afgelopen) */
+        delete: operations["cancelMailImport"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/backups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Voortgang en resultaat per mailbox */
+        get: operations["getMailBackup"];
+        /**
+         * Mailboxen naar een backuplocatie (één tar.zst-object per mailbox, SHA-256 tijdens het streamen)
+         * @description Per mailbox: `docker exec panel-dovecot tar -C <MAIL_VMAIL_DIR>/<domein>/<local> -cf - .` → zstd → SHA-256 →
+         *     backuplocatie (S3, of SFTP/FTP/SMB met `.part` en hernoemen, zoals serverbackups). Eén mailbox die mislukt laat
+         *     de rest doorgaan (`items[].error`). Loopt dezelfde id al: 409 `busy`.
+         */
+        put: operations["startMailBackup"];
+        post?: never;
+        /** Backup annuleren (half geüploade objecten worden verwijderd) en/of vergeten */
+        delete: operations["cancelMailBackup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/restores/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Voortgang en resultaat van een herstel */
+        get: operations["getMailRestore"];
+        /**
+         * Mailbox of één map herstellen uit een backupobject
+         * @description 1. Object downloaden naar een tijdelijk bestand op de node, met SHA-256 en lengte; klopt een van beide niet,
+         *        dan stopt het herstel en blijft de mailbox ongewijzigd.
+         *     2. Uitpakken in `<MAIL_VMAIL_DIR>/.panel-restore/<id>` in panel-dovecot (`tar -x`, alleen gewone bestanden en
+         *        mappen; bij een map alleen die map).
+         *     3. `doveadm kick`, dan de oude mailbox (of map) opzij en de herstelde op zijn plek (`mv`), eigenaar vmail, de
+         *        oude weg; `doveadm force-resync` en `doveadm quota recalc`.
+         *     Loopt dezelfde id al: 409 `busy`.
+         */
+        put: operations["startMailRestore"];
+        post?: never;
+        /** Afgelopen herstel vergeten (een lopend herstel annuleren kan alleen vóór het omwisselen) */
+        delete: operations["forgetMailRestore"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/dav": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Staat de DAV-dienst (Radicale, compose-profiel `mail-dav`) aan en draait hij? */
+        get: operations["getMailDav"];
+        put?: never;
+        /** DAV-dienst aan of uit (`deploy/mail.sh dav-enable|dav-disable`) */
+        post: operations["setMailDav"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mail/quarantine": {
         parameters: {
             query?: never;
@@ -1861,7 +2068,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Gebeurtenissen uit de logs van panel-postfix en panel-rspamd (Docker-logs), voor de message trace
+         * Gebeurtenissen uit de logs van panel-postfix, panel-rspamd en panel-dovecot (Docker-logs), voor de message trace en de beveiliging
          * @description Geparseerde regels met een Docker-tijdstempel strikt na `since`, op tijd gesorteerd, max `limit`.
          *     `cursor` = tijdstempel van de laatste gelezen regel (ook als die niets opleverde); `more` = er is meer, vraag
          *     opnieuw met `since=cursor`. Zonder `since`: de laatste 24 uur. Een container die niet bestaat wordt
@@ -1870,6 +2077,93 @@ export interface paths {
         get: operations["getMailEvents"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/ratelimits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Uitgaande limieten vervangen (map `<MAIL_DKIM_DIR>/ratelimit.map` in panel-rspamd)
+         * @description Regels `__default__ <uur>:<dag>` en `<adres> <uur>:<dag>` (0 = geen limiet). Rspamd (prefilter
+         *     `PANEL_RATELIMIT`) telt per ingelogde gebruiker de ontvangers per klokuur en per dag (UTC) in mail-redis en weigert
+         *     een bericht dat erover zou gaan tijdelijk (4xx); elke weigering geeft een gebeurtenis `ratelimit`. Alleen schrijven
+         *     als er iets verandert; Rspamd leest de map zelf opnieuw in.
+         */
+        put: operations["putMailRateLimits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/postscreen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Allow/deny-lijst van postscreen (poort 25) vervangen
+         * @description Schrijft `/var/spool/postfix/panel/postscreen_access.cidr` in panel-postfix (eerst `reject`-regels, dan `permit`) en
+         *     doet `postfix reload` als hij veranderde. IP's of CIDR's (IPv4/IPv6).
+         */
+        put: operations["putMailPostscreen"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/relay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Relay-host (smarthost) voor alle uitgaande mail zetten of weghalen
+         * @description Aan: `default_transport = panelrelay:[host]:poort` (STARTTLS) of `panelrelays:[host]:poort` (TLS vanaf het begin);
+         *     TLS is verplicht met certificaatcontrole op de hostnaam (`smtp_tls_security_level = secure`). Gebruiker en
+         *     wachtwoord in `/var/spool/postfix/panel/relay_passwd` (root, 0600). Uit: `postconf -X default_transport`.
+         *     Daarna `postfix reload` (alleen als er iets veranderde). Lokale aflevering verandert niet.
+         */
+        put: operations["putMailRelay"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/relay/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Proefverbinding met een relay-host vanaf deze machine (TLS, EHLO, AUTH; er wordt niets verstuurd)
+         * @description `enabled` wordt genegeerd. Een mislukte verbinding is geen fout: `ok: false` met `stage` en `error`.
+         */
+        post: operations["testMailRelay"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2386,6 +2680,11 @@ export interface components {
         MailAutoconfig: {
             /** @description Maildomeinen (lowercase, zonder punt aan het eind) */
             domains: string[];
+            /**
+             * @description Maildomeinen met een MTA-STS-policy (eigen set, los van `domains`): de daemon zet daarvoor een route
+             *     `mta-sts.<domein>` naar het panel. Weglaten = geen.
+             */
+            mta_sts?: string[];
         };
         MailQuotaRequest: {
             addresses: string[];
@@ -2457,6 +2756,144 @@ export interface components {
             /** @description Aantal berichten dat nog wacht */
             remaining: number;
         };
+        MailTlsFailure: {
+            /** @description RFC 8460 §4.3, bv. starttls-not-supported, certificate-expired */
+            result_type: string;
+            sending_mta_ip?: string;
+            receiving_mx_hostname?: string;
+            receiving_ip?: string;
+            /** Format: int64 */
+            count: number;
+            /** @description failure-reason-code / additional-information (ingekort) */
+            reason?: string;
+        };
+        MailTlsPolicy: {
+            /** @description sts, tlsa of no-policy-found */
+            type: string;
+            domain: string;
+            mx: string[];
+            /** Format: int64 */
+            success: number;
+            /** Format: int64 */
+            failure: number;
+            failures: components["schemas"]["MailTlsFailure"][];
+        };
+        MailTlsReport: {
+            org_name: string;
+            contact_info?: string;
+            report_id: string;
+            /** Format: date-time */
+            begin: string;
+            /** Format: date-time */
+            end: string;
+            /** @description policy-domain van de eerste policy (lowercase) */
+            domain: string;
+            policies: components["schemas"]["MailTlsPolicy"][];
+        };
+        MailTlsMessage: {
+            id: string;
+            reports: components["schemas"]["MailTlsReport"][];
+            error?: string;
+        };
+        MailTlsBatch: {
+            messages: components["schemas"]["MailTlsMessage"][];
+            remaining: number;
+        };
+        MailList: {
+            address: string;
+            members: string[];
+        };
+        MailLists: {
+            lists: components["schemas"]["MailList"][];
+        };
+        MailboxAcl: {
+            members: {
+                address: string;
+                /** @enum {string} */
+                rights: "read" | "write";
+            }[];
+        };
+        MailFolders: {
+            folders: {
+                name: string;
+                messages?: number;
+            }[];
+        };
+        MailImportRequest: {
+            /** @description Doelmailbox */
+            address: string;
+            /** @description IMAP-server van de oude provider (hostnaam of IPv4) */
+            host: string;
+            port: number;
+            /** @enum {string} */
+            security: "ssl" | "starttls";
+            username: string;
+            password: string;
+            /** @description Tijdelijk token voor de eigen Dovecot */
+            dest_password: string;
+        };
+        MailBackupItemRequest: {
+            address: string;
+            /** @description Objectsleutel, bv. mail/<domein>/<id>/<adres>.tar.zst */
+            key: string;
+        };
+        MailBackupRequest: {
+            s3: components["schemas"]["S3Credentials"];
+            items: components["schemas"]["MailBackupItemRequest"][];
+        };
+        MailRestoreRequest: {
+            s3: components["schemas"]["S3Credentials"];
+            address: string;
+            key: string;
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+            /** @description IMAP-naam (scheidingsteken `/`); leeg/null = hele mailbox */
+            folder?: string | null;
+        };
+        MailJobItem: {
+            address: string;
+            /** @enum {string} */
+            status: "pending" | "running" | "completed" | "failed";
+            sha256?: string;
+            /** Format: int64 */
+            size?: number;
+            error?: string;
+        };
+        MailJobStatus: {
+            id: number;
+            /** @enum {string} */
+            kind: "import" | "backup" | "restore";
+            /** @enum {string} */
+            state: "running" | "completed" | "failed" | "cancelled";
+            error?: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+            /** @description backup: per mailbox */
+            items?: components["schemas"]["MailJobItem"][];
+            /** @description import: tellers uit de imapsync-uitvoer */
+            progress?: {
+                messages_total?: number;
+                messages_transferred?: number;
+                messages_skipped?: number;
+                /** Format: int64 */
+                bytes_transferred?: number;
+                folders_total?: number;
+                folders_done?: number;
+            };
+            /** @description import: laatste regels van de uitvoer (max. 64 KiB, wachtwoorden vervangen door ***) */
+            log?: string;
+            /** @description import: het egress-filter beperkte de container tot de bron */
+            egress_restricted?: boolean;
+        };
+        MailDavStatus: {
+            /** @description mail-dav staat in COMPOSE_PROFILES */
+            enabled: boolean;
+            /** @description panel-radicale draait */
+            running: boolean;
+        };
         MailQuarantineItem: {
             queue_id: string;
             /** Format: date-time */
@@ -2522,16 +2959,19 @@ export interface components {
             /** Format: date-time */
             time: string;
             /** @enum {string} */
-            source: "postfix" | "rspamd";
+            source: "postfix" | "rspamd" | "dovecot";
             /**
              * @description postfix: `connect` (client=…, met `authenticated`), `pickup`, `message_id`, `queued` (from=, size=, nrcpt=),
              *     `delivered` / `deferred` / `bounced` (per ontvanger: to=, relay=, dsn=, status-tekst in `detail`),
              *     `expired`, `rejected` (NOQUEUE of milter-reject), `held` (milter-hold), `discarded`, `released`
              *     (postsuper -H), `deleted` (postsuper -d), `removed`, `bounce_notice` (`new_queue_id` = queue-id van de
-             *     bounce). rspamd: `scanned` (action, score, symbols, subject, recipients, authenticated, virus).
+             *     bounce). rspamd: `scanned` (action, score, symbols, subject, recipients, authenticated, virus) en `ratelimit`
+             *     (uitgaande limiet overschreden: `sender` = mailbox, `nrcpt`, `window`, `limit`, `sent`, `refused`).
+             *     `auth_failed` (dovecot: imap/pop3/sieve-login met `attempts`; postfix: SASL op submission/submissions): `ip`,
+             *     `user` (alleen Dovecot), `service`.
              * @enum {string}
              */
-            kind: "connect" | "pickup" | "message_id" | "queued" | "delivered" | "deferred" | "bounced" | "expired" | "rejected" | "held" | "discarded" | "released" | "deleted" | "removed" | "bounce_notice" | "scanned";
+            kind: "connect" | "pickup" | "message_id" | "queued" | "delivered" | "deferred" | "bounced" | "expired" | "rejected" | "held" | "discarded" | "released" | "deleted" | "removed" | "bounce_notice" | "scanned" | "ratelimit" | "auth_failed";
             queue_id?: string;
             /** @description smtpd, submission, submissions, internal, pickup, … (syslog-naam zonder postfix/) */
             service?: string;
@@ -2557,6 +2997,60 @@ export interface components {
             subject?: string;
             recipients?: string[];
             virus?: string;
+            /** @description auth_failed: IP van de client */
+            ip?: string;
+            /** @description auth_failed: geprobeerde gebruikersnaam (Dovecot) */
+            user?: string;
+            /** @description auth_failed: aantal mislukte pogingen in deze verbinding */
+            attempts?: number;
+            /**
+             * @description ratelimit: welk venster
+             * @enum {string}
+             */
+            window?: "hour" | "day";
+            /** @description ratelimit: de limiet van dat venster */
+            limit?: number;
+            /** @description ratelimit: al verstuurd in het venster (zonder dit bericht) */
+            sent?: number;
+            /** @description ratelimit: geweigerde ontvangers in het venster, dit bericht inbegrepen */
+            refused?: number;
+        };
+        MailRateLimitPair: {
+            /** @description 0 = geen limiet */
+            hour: number;
+            /** @description 0 = geen limiet */
+            day: number;
+        };
+        MailRateLimits: {
+            /** @description Standaard voor elke ingelogde gebruiker zonder eigen regel (weglaten = geen standaard) */
+            default?: components["schemas"]["MailRateLimitPair"];
+            mailboxes: {
+                address: string;
+                hour: number;
+                day: number;
+            }[];
+        };
+        MailPostscreen: {
+            allow?: string[];
+            deny?: string[];
+        };
+        MailRelay: {
+            enabled: boolean;
+            /** @description Hostnaam (geen IP; het certificaat wordt erop gecontroleerd) */
+            host?: string;
+            port?: number;
+            /** @enum {string} */
+            security?: "starttls" | "tls";
+            /** @description Leeg = zonder inloggen; geen `:` */
+            username?: string;
+            password?: string;
+        };
+        MailRelayTestResult: {
+            ok: boolean;
+            /** @enum {string} */
+            stage: "connect" | "tls" | "auth" | "done";
+            banner?: string;
+            error?: string;
         };
         MailEvents: {
             events: components["schemas"]["MailEvent"][];
@@ -3064,7 +3558,7 @@ export interface components {
              */
             allow_special: boolean;
         };
-        /** @description Backuplocatie, alleen voor de duur van het verzoek; de daemon bewaart ze niet. `kind` s3 (standaard) gebruikt endpoint/bucket/sleutels; sftp, ftp en smb gebruiken host/port/username/password/path (smb ook share en domain, ftp ook ftp_tls) en laten de S3-velden leeg. SFTP vereist host_key (authorized_keys-formaat) voor backups. Incrementele (restic) backups gebruiken alleen S3. */
+        /** @description Backuplocatie, alleen voor de duur van het verzoek; de daemon bewaart ze niet. `kind` s3 (standaard) gebruikt endpoint/bucket/sleutels; sftp, ftp en smb gebruiken host/port/username/password/path (smb ook share en domain, ftp ook ftp_tls) en laten de S3-velden leeg. SFTP vereist host_key (authorized_keys-formaat) voor backups. Incrementele (restic) backups kunnen naar alle vier (SFTP ook dan alleen met host_key). */
         S3Credentials: {
             /** @enum {string} */
             kind?: "s3" | "sftp" | "ftp" | "smb";
@@ -3277,6 +3771,11 @@ export interface components {
              * @default false
              */
             wildcard: boolean;
+            /**
+             * @description Alleen GET en HEAD naar de upstream; andere methodes krijgen 405 van Caddy (bv. een live-kaart zoals BlueMap)
+             * @default false
+             */
+            read_only: boolean;
             /** @description Nodig voor wildcard-certificaten */
             dns_challenge?: {
                 /** @enum {string} */
@@ -5950,6 +6449,452 @@ export interface operations {
             409: components["responses"]["MailNotRunning"];
         };
     };
+    getMailTlsReports: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Berichten met hun rapporten */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailTlsBatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+        };
+    };
+    ackMailTlsReports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Verwijderd (of bestond al niet) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+        };
+    };
+    putMailLists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailLists"];
+            };
+        };
+        responses: {
+            /** @description Opgeslagen */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    putMailboxAcl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                address: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailboxAcl"];
+            };
+        };
+        responses: {
+            /** @description Gezet */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    getMailboxFolders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                address: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Mappen (IMAP-namen, scheidingsteken `/`) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailFolders"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+        };
+    };
+    getMailImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailJobStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Onbekend (nooit gestart of al vergeten, bv. na een herstart van de daemon) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    startMailImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Gestart */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+        };
+    };
+    cancelMailImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Geannuleerd of vergeten */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Onbekend */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getMailBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailJobStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Onbekend */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    startMailBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailBackupRequest"];
+            };
+        };
+        responses: {
+            /** @description Gestart */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+        };
+    };
+    cancelMailBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Geannuleerd of vergeten */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Onbekend */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getMailRestore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailJobStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Onbekend */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    startMailRestore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailRestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Gestart */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+        };
+    };
+    forgetMailRestore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Vergeten */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Onbekend */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getMailDav: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailDavStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+        };
+    };
+    setMailDav: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Nieuwe status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailDavStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
     getMailQuarantine: {
         parameters: {
             query?: never;
@@ -6151,6 +7096,114 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MailEvents"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+        };
+    };
+    putMailRateLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailRateLimits"];
+            };
+        };
+        responses: {
+            /** @description Opgeslagen */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    putMailPostscreen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailPostscreen"];
+            };
+        };
+        responses: {
+            /** @description Opgeslagen */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    putMailRelay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailRelay"];
+            };
+        };
+        responses: {
+            /** @description Opgeslagen */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    testMailRelay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailRelay"];
+            };
+        };
+        responses: {
+            /** @description Uitkomst */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailRelayTestResult"];
                 };
             };
             400: components["responses"]["BadRequest"];

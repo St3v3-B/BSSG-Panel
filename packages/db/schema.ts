@@ -76,7 +76,7 @@ export const users = pgTable("users", {
   email: text("email"),
   emailVerifiedAt: ts("email_verified_at"),
   /** Kanalen per gebeurtenis: {server_crashed: {panel, discord, email}, ...}; ontbrekende sleutels = standaard */
-  notificationPrefs: jsonb("notification_prefs").$type<Record<string, { panel: boolean; discord: boolean; email: boolean }>>().notNull().default({}),
+  notificationPrefs: jsonb("notification_prefs").$type<Record<string, { panel: boolean; discord: boolean; email: boolean; push?: boolean }>>().notNull().default({}),
   /**
    * Admin uit de installatiewizard (/setup; met het Discord-ID van de eigenaar). Admin-schap = deze vlag óf discord_id in
    * admin_discord_ids (OWNER_DISCORD_ID blijft daar werken); voor het admin-niveau blijft TOTP verplicht.
@@ -167,7 +167,7 @@ export const apiKeys = pgTable("api_keys", {
   lastUsedAt: ts("last_used_at"),
   expiresAt: ts("expires_at"),
   createdAt: createdAt(),
-});
+}, (t) => [index("api_keys_user_idx").on(t.userId)]);
 
 // ---------- infrastructuur ----------
 
@@ -322,7 +322,7 @@ export const servers = pgTable("servers", {
   /** Discord-webhook voor meldingen over deze server (versleuteld) */
   discordWebhookEnc: text("discord_webhook_enc"),
   createdAt: createdAt(),
-}, (t) => [index("servers_owner_idx").on(t.ownerId), index("servers_node_idx").on(t.nodeId), index("servers_status_idx").on(t.status)]);
+}, (t) => [index("servers_owner_idx").on(t.ownerId), index("servers_node_idx").on(t.nodeId), index("servers_status_idx").on(t.status), index("servers_template_idx").on(t.templateId)]);
 
 export const allocations = pgTable("allocations", {
   id: pk(),
@@ -360,7 +360,7 @@ export const sftpCredentials = pgTable("sftp_credentials", {
   /** Argon2id */
   passwordHash: text("password_hash").notNull(),
   createdAt: createdAt(),
-}, (t) => [primaryKey({ columns: [t.userId, t.serverId] })]);
+}, (t) => [primaryKey({ columns: [t.userId, t.serverId] }), index("sftp_credentials_server_idx").on(t.serverId)]);
 
 // ---------- web ----------
 
@@ -395,7 +395,16 @@ export const domains = pgTable("domains", {
   verifiedAt: ts("verified_at"),
   /** Laatste TXT-controle van `_bssg-verify.*`: { status, actual, checkedAt } */
   verifyCheck: jsonb("verify_check"),
+  /** Alleen-lezen route (Caddy: alleen GET/HEAD), bv. de BlueMap-kaart. */
+  readOnly: boolean("read_only").notNull().default(false),
 }, (t) => [index("domains_server_idx").on(t.serverId)]);
+
+/** BlueMap per server: welk domein bij de kaart hoort (de jar staat in server_content). */
+export const serverBluemap = pgTable("server_bluemap", {
+  serverId: integer("server_id").primaryKey().references(() => servers.id, { onDelete: "cascade" }),
+  domainId: integer("domain_id").references(() => domains.id, { onDelete: "set null" }),
+  enabledAt: createdAt(),
+});
 
 /** Backend-servers achter een proxy (Minecraft-netwerk). Een backend hoort bij hooguit één proxy; positie 0 = standaardserver. */
 export const networkMembers = pgTable("network_members", {
@@ -551,7 +560,7 @@ export const backups = pgTable("backups", {
   snapshotId: text("snapshot_id"),
   /** incremental: nieuw toegevoegd aan de repository (size_bytes = grootte van de snapshot). */
   addedBytes: bigint("added_bytes", { mode: "number" }),
-}, (t) => [index("backups_server_idx").on(t.serverId)]);
+}, (t) => [index("backups_server_idx").on(t.serverId), index("backups_s3_target_idx").on(t.s3TargetId)]);
 
 /**
  * Backup-instellingen per server (rij ontbreekt = standaardwaarden) en de restic-repository
@@ -583,6 +592,27 @@ export const schedules = pgTable("schedules", {
   nextRunAt: ts("next_run_at"),
   lastResult: text("last_result"),
   lastOutput: text("last_output"),
+  /** Alleen action=restart: RestartCountdownConfig (contract) of null. */
+  countdown: jsonb("countdown").$type<{ warnings: number[]; message: string | null; language: "nl" | "en"; onlyWithPlayers: boolean }>(),
+  createdAt: createdAt(),
+}, (t) => [index("schedules_server_idx").on(t.serverId)]);
+
+/**
+ * Lopende herstart met aftellen (één per server). `sent` = aantal verwerkte waarschuwingen (aflopend gesorteerd);
+ * elke stap wordt geclaimd met `WHERE sent = <oud>`, de herstart met een DELETE ... RETURNING, zodat twee
+ * panelprocessen nooit dubbel sturen. Weg na herstart of annuleren.
+ */
+export const restartCountdowns = pgTable("restart_countdowns", {
+  id: pk(),
+  serverId: integer("server_id").notNull().unique().references(() => servers.id, { onDelete: "cascade" }),
+  scheduleId: integer("schedule_id").references(() => schedules.id, { onDelete: "set null" }),
+  restartAt: ts("restart_at").notNull(),
+  warnings: jsonb("warnings").$type<number[]>().notNull(),
+  sent: integer("sent").notNull().default(0),
+  message: text("message"),
+  language: text("language").notNull().default("nl"),
+  onlyWithPlayers: boolean("only_with_players").notNull().default(true),
+  startedBy: integer("started_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 });
 
@@ -704,7 +734,35 @@ export const notifications = pgTable("notifications", {
   link: text("link"),
   readAt: ts("read_at"),
   createdAt: createdAt(),
-}, (t) => [index("notifications_user_idx").on(t.userId, t.createdAt)]);
+}, (t) => [index("notifications_user_idx").on(t.userId, t.createdAt), index("notifications_server_idx").on(t.serverId).where(sql`${t.serverId} is not null`)]);
+
+/**
+ * Web Push-abonnementen (PWA) per apparaat. Het eindpunt is een geheime capability-URL van de pushdienst: versleuteld
+ * (`endpoint_enc`), met de SHA-256 voor het opzoeken. `p256dh`/`auth` zijn de sleutels van de browser (base64url).
+ * Na 404/410 of herhaalde fouten ruimt het panel de rij op (zie apps/web/server/push.ts).
+ */
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  endpointEnc: text("endpoint_enc").notNull(),
+  endpointHash: text("endpoint_hash").notNull(),
+  /** Host van de pushdienst, voor de weergave. */
+  service: text("service").notNull(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  name: text("name").notNull(),
+  failures: integer("failures").notNull().default(0),
+  lastError: text("last_error"),
+  lastUsedAt: ts("last_used_at"),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("push_subscriptions_endpoint_idx").on(t.endpointHash), index("push_subscriptions_user_idx").on(t.userId)]);
+
+/** Dagelijkse momentopname van de backupopslag per gebruiker (eigen servers), voor de trend in het verbruiksoverzicht. 90 dagen bewaard. */
+export const usageDaily = pgTable("usage_daily", {
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  day: ts("day").notNull(),
+  backupBytes: bigint("backup_bytes", { mode: "number" }).notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.day] })]);
 
 /**
  * Wachtrij voor uitgaande meldingen (e-mail, Discord) met retries. `target_enc` is het adres of de
@@ -778,9 +836,21 @@ export const activityLog = pgTable("activity_log", {
   ip: text("ip"),
   at: ts("at").notNull().defaultNow(),
 }, (t) => [
-  index("activity_user_idx").on(t.userId, t.at),
-  index("activity_server_idx").on(t.serverId, t.at),
-  index("activity_action_idx").on(t.action),
+  /**
+   * (user_id, id) en (server_id, id): de lijsten (activityPage) sorteren op id desc met een limiet; zo levert de index
+   * die volgorde zelf (begrensde scan) in plaats van alle regels van een drukke server op te halen en te sorteren.
+   * De tijdvensters op server (crashes) gaan via activity_action_idx (action = 'server.crashed').
+   */
+  index("activity_user_idx").on(t.userId, t.id),
+  index("activity_server_idx").on(t.serverId, t.id),
+  /** text_pattern_ops: ook voor het voorvoegsel-filter `action like 'server.power.%'` (admin.activity.search). */
+  index("activity_action_idx").on(t.action.op("text_pattern_ops")),
+  /**
+   * admin.activity.search op server, tak `metadata->>'serverUuid' = uuid` (regels van verwijderde servers). Met id erbij:
+   * dan levert de index de volgorde van `order by id desc limit n` zelf en valt de planner niet terug op een scan van
+   * de hele tabel via de primary key.
+   */
+  index("activity_meta_server_uuid_idx").on(sql`(${t.metadata}->>'serverUuid')`, t.id).where(sql`(${t.metadata}->>'serverUuid') is not null`),
   /** Voor de bewaartermijn (verwijderen op `at`). */
   index("activity_at_idx").on(t.at),
 ]);
@@ -1049,6 +1119,12 @@ export const mailDomains = mail.table("domains", {
    */
   verifiedAt: ts("verified_at"),
   verifyToken: text("verify_token"),
+  /**
+   * MTA-STS (RFC 8461): none = geen policy; testing/enforce = het panel serveert
+   * `https://mta-sts.<domein>/.well-known/mta-sts.txt` (mx = MAIL_HOSTNAME). Het `id` in `_mta-sts.<domein>` is een hash
+   * van de policy-tekst, dus verandert vanzelf bij elke wijziging.
+   */
+  mtaStsMode: text("mta_sts_mode").notNull().default("testing"),
   createdAt: createdAt(),
 }, (t) => [index("mail_domains_owner_idx").on(t.ownerUserId)]);
 
@@ -1067,6 +1143,18 @@ export const mailUserQuotas = mail.table("user_quotas", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
+/**
+ * Uitgaande limiet per mailbox voor alle mailboxen in de domeinen van een klant (null = de standaard uit settings
+ * `mail.security`); een eigen limiet van de mailbox gaat voor. Los van user_quotas: daar betekent een rij "eigen
+ * instelling in plaats van de pakketten".
+ */
+export const mailCustomerLimits = mail.table("customer_limits", {
+  userId: integer("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  sendLimitHour: integer("send_limit_hour"),
+  sendLimitDay: integer("send_limit_day"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
 export const mailMailboxes = mail.table("mailboxes", {
   id: pk(),
   domainId: integer("domain_id").notNull().references(() => mailDomains.id, { onDelete: "cascade" }),
@@ -1079,8 +1167,72 @@ export const mailMailboxes = mail.table("mailboxes", {
   quotaMb: integer("quota_mb").notNull().default(1024),
   lastLogin: ts("last_login"),
   active: boolean("active").notNull().default(true),
+  /**
+   * Gedeelde mailbox: niemand logt er zelf op in (willekeurig wachtwoord); de leden (mail.mailbox_members) zien hem in
+   * hun eigen IMAP-account onder `Shared/<adres>/` (Dovecot ACL + shared namespace).
+   */
+  shared: boolean("shared").notNull().default(false),
   createdAt: createdAt(),
+  /** Uitgaande limiet (ontvangers) per uur/dag; null = die van de klant (user_quotas) of de standaard (settings `mail.security`); 0 = geen limiet. */
+  sendLimitHour: integer("send_limit_hour"),
+  sendLimitDay: integer("send_limit_day"),
+  /** Versturen geblokkeerd (automatisch na een veelvoud van de limiet, of door een admin): Postfix weigert submission (view v_send_blocked). */
+  sendBlockedAt: ts("send_blocked_at"),
+  sendBlockedReason: text("send_blocked_reason"),
+  /** Het hoofdwachtwoord geldt alleen voor de webmail; mailprogramma's (IMAP/SMTP) alleen met een app-wachtwoord. */
+  webmailOnly: boolean("webmail_only").notNull().default(false),
+  /** TOTP voor de webmail (versleuteld); `totp_enabled_at` null = (nog) niet aan. */
+  totpSecretEnc: text("totp_secret_enc"),
+  totpEnabledAt: ts("totp_enabled_at"),
 }, (t) => [uniqueIndex("mail_mailboxes_domain_local_unique").on(t.domainId, t.localPart)]);
+
+/** Leden van een gedeelde mailbox: rechten read (lezen, eigen gelezen-vlaggen) of write (ook verplaatsen/verwijderen/opslaan). */
+export const mailMailboxMembers = mail.table("mailbox_members", {
+  id: pk(),
+  mailboxId: integer("mailbox_id").notNull().references(() => mailMailboxes.id, { onDelete: "cascade" }),
+  memberId: integer("member_id").notNull().references(() => mailMailboxes.id, { onDelete: "cascade" }),
+  /** read | write */
+  rights: text("rights").notNull().default("write"),
+  /** Mag versturen als het adres van de gedeelde mailbox (mail.v_senders). */
+  sendAs: boolean("send_as").notNull().default(true),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("mail_mailbox_members_unique").on(t.mailboxId, t.memberId), index("mail_mailbox_members_member_idx").on(t.memberId)]);
+
+/**
+ * Distributielijsten: één adres naar alle leden (via mail.v_aliases). `members_only`: alleen leden (envelope-afzender of
+ * From) mogen naar de lijst sturen; Rspamd controleert dat met de map lists.map van de daemon.
+ */
+export const mailLists = mail.table("lists", {
+  id: pk(),
+  domainId: integer("domain_id").notNull().references(() => mailDomains.id, { onDelete: "cascade" }),
+  address: text("address").notNull().unique(),
+  name: text("name").notNull().default(""),
+  membersOnly: boolean("members_only").notNull().default(false),
+  active: boolean("active").notNull().default(true),
+  createdAt: createdAt(),
+}, (t) => [index("mail_lists_domain_idx").on(t.domainId)]);
+
+export const mailListMembers = mail.table("list_members", {
+  id: pk(),
+  listId: integer("list_id").notNull().references(() => mailLists.id, { onDelete: "cascade" }),
+  address: text("address").notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("mail_list_members_unique").on(t.listId, t.address)]);
+/**
+ * App-wachtwoorden per mailbox (voor mailprogramma's). `password_hash` in Dovecot-formaat (Argon2id, zoals
+ * mailboxes.password_hash); `lookup` = eerste 16 hex-tekens van sha256(wachtwoord), zodat Dovecot (functie
+ * mail.app_password_auth) zonder alle hashes te proberen de juiste rij vindt. Intrekken = verwijderen.
+ */
+export const mailAppPasswords = mail.table("app_passwords", {
+  id: pk(),
+  mailboxId: integer("mailbox_id").notNull().references(() => mailMailboxes.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  passwordHash: text("password_hash").notNull(),
+  lookup: text("lookup").notNull(),
+  createdAt: createdAt(),
+  lastUsedAt: ts("last_used_at"),
+  lastUsedIp: text("last_used_ip"),
+}, (t) => [uniqueIndex("mail_app_passwords_lookup_unique").on(t.mailboxId, t.lookup)]);
 
 export const mailAliases = mail.table("aliases", {
   id: pk(),
@@ -1117,8 +1269,20 @@ export const mailVMailboxes = mail
     passwordHash: text("password_hash").notNull(),
     quotaMb: integer("quota_mb").notNull(),
     maildir: text("maildir").notNull(),
+    /** Hoofdwachtwoord alleen voor de webmail (Dovecot: alleen nog app-wachtwoorden en de master-login). */
+    webmailOnly: boolean("webmail_only").notNull(),
   })
-  .as(sql`select m.address, d.domain, m.local_part, m.password_hash, m.quota_mb, d.domain || '/' || m.local_part || '/' as maildir from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null`);
+  .as(sql`select m.address, d.domain, m.local_part, m.password_hash, m.quota_mb, d.domain || '/' || m.local_part || '/' as maildir, m.webmail_only from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null`);
+
+/** Mailboxen die niet mogen versturen (Postfix check_sasl_access op submission → 550). */
+export const mailVSendBlocked = mail
+  .view("v_send_blocked", { address: text("address").notNull() })
+  .as(sql`select m.address from mail.mailboxes m where m.send_blocked_at is not null`);
+
+/** IP's met een lopende blokkade (Dovecot deny-passdb, Postfix check_client_access op submission). */
+export const mailVIpBlocks = mail
+  .view("v_ip_blocks", { ip: text("ip").notNull() })
+  .as(sql`select distinct b.ip from mail.ip_blocks b where b.lifted_at is null and b.expires_at > now()`);
 
 /**
  * Weergavenaam per actieve mailbox (mail.mailboxes.name, alleen als die gezet is). Postfix voegt hem bij ingelogde
@@ -1131,7 +1295,9 @@ export const mailVDisplayNames = mail
 /** Actieve aliassen van actieve domeinen (goto komma-gescheiden). */
 export const mailVAliases = mail
   .view("v_aliases", { address: text("address").notNull(), goto: text("goto").notNull() })
-  .as(sql`select a.address, a.goto from mail.aliases a join mail.domains d on d.id = a.domain_id where a.active and d.active and d.verified_at is not null`);
+  .as(
+    sql`select a.address, a.goto from mail.aliases a join mail.domains d on d.id = a.domain_id where a.active and d.active and d.verified_at is not null union all select l.address, string_agg(lm.address, ',' order by lm.address) as goto from mail.lists l join mail.domains d on d.id = l.domain_id join mail.list_members lm on lm.list_id = l.id where l.active and d.active and d.verified_at is not null group by l.address`,
+  );
 
 /**
  * smtpd_sender_login_maps: elke mailbox mag als zichzelf versturen; een aliasadres mag versturen door elke actieve
@@ -1140,8 +1306,70 @@ export const mailVAliases = mail
 export const mailVSenders = mail
   .view("v_senders", { sender: text("sender").notNull(), login: text("login").notNull() })
   .as(
-    sql`select m.address as sender, m.address as login from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null union select a.address as sender, mb.address as login from mail.aliases a join mail.domains d on d.id = a.domain_id cross join lateral unnest(string_to_array(a.goto, ',')) as g(target) join mail.mailboxes mb on mb.address = lower(trim(g.target)) and mb.active join mail.domains md on md.id = mb.domain_id and md.active and md.verified_at is not null where a.active and d.active and d.verified_at is not null and a.address not like '@%'`,
+    sql`select m.address as sender, m.address as login from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null union select a.address as sender, mb.address as login from mail.aliases a join mail.domains d on d.id = a.domain_id cross join lateral unnest(string_to_array(a.goto, ',')) as g(target) join mail.mailboxes mb on mb.address = lower(trim(g.target)) and mb.active join mail.domains md on md.id = mb.domain_id and md.active and md.verified_at is not null where a.active and d.active and d.verified_at is not null and a.address not like '@%' union select s.address as sender, mb.address as login from mail.mailbox_members mm join mail.mailboxes s on s.id = mm.mailbox_id and s.active join mail.domains sd on sd.id = s.domain_id and sd.active and sd.verified_at is not null join mail.mailboxes mb on mb.id = mm.member_id and mb.active join mail.domains md on md.id = mb.domain_id and md.active and md.verified_at is not null where mm.send_as`,
   );
+
+/**
+ * Tijdelijke logins voor een lopende mailimport (Dovecot-passdb, deploy/mail/dovecot/import-passdb.conf.ext): de
+ * importcontainer logt in als het mailboxadres met een willekeurig token (`{SHA256.HEX}` van het token), alleen zolang
+ * de import loopt en het token niet verlopen is.
+ */
+export const mailVImportLogins = mail
+  .view("v_import_logins", { address: text("address").notNull(), password: text("password").notNull() })
+  .as(
+    sql`select m.address, '{SHA256.HEX}' || i.dest_token_hash as password from mail.imports i join mail.mailboxes m on m.id = i.mailbox_id and m.active join mail.domains d on d.id = m.domain_id and d.active and d.verified_at is not null where i.status = 'running' and i.dest_token_hash is not null and i.dest_token_expires_at > now()`,
+  );
+
+// ---------- beveiliging (schema `mail`) ----------
+
+/**
+ * Blokkades per IP (brute force op IMAP/ManageSieve/SMTP-submission/webmail, of met de hand). Actief = niet opgeheven
+ * en `expires_at` in de toekomst. `level` = hoeveelste blokkade binnen 30 dagen (de duur loopt op).
+ */
+export const mailIpBlocks = mail.table("ip_blocks", {
+  id: pk(),
+  ip: text("ip").notNull(),
+  /** bruteforce | manual */
+  reason: text("reason").notNull(),
+  level: integer("level").notNull().default(1),
+  failures: integer("failures").notNull().default(0),
+  services: text("services").array().notNull().default(sql`'{}'::text[]`),
+  /** Laatst geprobeerde gebruikersnamen (max. 10). */
+  usernames: text("usernames").array().notNull().default(sql`'{}'::text[]`),
+  note: text("note"),
+  createdAt: createdAt(),
+  expiresAt: ts("expires_at").notNull(),
+  liftedAt: ts("lifted_at"),
+  liftedBy: integer("lifted_by").references(() => users.id, { onDelete: "set null" }),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+}, (t) => [index("mail_ip_blocks_ip_idx").on(t.ip, t.createdAt), index("mail_ip_blocks_expires_idx").on(t.expiresAt)]);
+
+/** Mislukte logins per IP (uit de logs van Dovecot/Postfix via de daemon, en van de webmail). 2 dagen bewaard. */
+export const mailAuthFailures = mail.table("auth_failures", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  ip: text("ip").notNull(),
+  at: ts("at").notNull(),
+  /** imap | pop3 | sieve | submission | submissions | webmail */
+  service: text("service").notNull(),
+  username: text("username"),
+  attempts: integer("attempts").notNull().default(1),
+}, (t) => [index("mail_auth_failures_ip_at_idx").on(t.ip, t.at), index("mail_auth_failures_at_idx").on(t.at)]);
+
+/** Overschrijdingen van de uitgaande limiet (PANEL_RATELIMIT-regels van Rspamd via de daemon). 30 dagen bewaard. */
+export const mailSendLimitHits = mail.table("send_limit_hits", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  mailboxId: integer("mailbox_id").references(() => mailMailboxes.id, { onDelete: "cascade" }),
+  address: text("address").notNull(),
+  at: ts("at").notNull(),
+  /** hour | day */
+  window: text("window").notNull(),
+  /** Al verstuurd in het venster (zonder dit bericht). */
+  sent: integer("sent").notNull(),
+  limit: integer("limit").notNull(),
+  /** Geweigerde ontvangers in het venster, dit bericht inbegrepen. */
+  refused: integer("refused").notNull(),
+  queueId: text("queue_id"),
+}, (t) => [index("mail_send_limit_hits_at_idx").on(t.at), index("mail_send_limit_hits_mailbox_idx").on(t.mailboxId, t.at)]);
 
 // ---------- DMARC-rapporten (schema `mail`) ----------
 
@@ -1193,6 +1421,134 @@ export const mailDmarcRecords = mail.table("dmarc_records", {
   spfResult: text("spf_result"),
   reasons: jsonb("reasons").$type<string[]>().notNull().default([]),
 }, (t) => [index("mail_dmarc_records_report_idx").on(t.dmarcReportId)]);
+// ---------- TLS-RPT-rapporten (schema `mail`) ----------
+
+/** Samenvatting van één policy uit een TLS-RPT-rapport (RFC 8460 §4.4), met hoogstens 50 foutregels. */
+export type MailTlsPolicySummary = {
+  type: string;
+  domain: string;
+  mx: string[];
+  success: number;
+  failure: number;
+  failures: Array<{ resultType: string; sendingMtaIp: string | null; receivingMxHostname: string | null; count: number; reason: string | null }>;
+};
+
+/**
+ * Ontvangen SMTP-TLS-rapporten (RFC 8460, `rua=mailto:tls-reports@MAIL_HOSTNAME`), zoals de DMARC-rapporten: alleen voor
+ * bekende, geverifieerde domeinen, uniek per rapporteur + report-id, 180 dagen bewaard (op `end_at`).
+ */
+export const mailTlsReports = mail.table("tls_reports", {
+  id: pk(),
+  domainId: integer("domain_id").notNull().references(() => mailDomains.id, { onDelete: "cascade" }),
+  domain: text("domain").notNull(),
+  orgName: text("org_name").notNull(),
+  contactInfo: text("contact_info"),
+  reportId: text("report_id").notNull(),
+  beginAt: ts("begin_at").notNull(),
+  endAt: ts("end_at").notNull(),
+  successCount: bigint("success_count", { mode: "number" }).notNull().default(0),
+  failureCount: bigint("failure_count", { mode: "number" }).notNull().default(0),
+  policies: jsonb("policies").$type<MailTlsPolicySummary[]>().notNull().default([]),
+  receivedAt: ts("received_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("mail_tls_reports_org_report_unique").on(t.orgName, t.reportId), index("mail_tls_reports_domain_begin_idx").on(t.domainId, t.beginAt), index("mail_tls_reports_end_idx").on(t.endAt)]);
+
+// ---------- mail importeren (schema `mail`) ----------
+
+/**
+ * Import van een oude provider (IMAP) naar een mailbox: imapsync in een tijdelijke container van de daemon. Opnieuw
+ * uitvoeren is veilig (imapsync slaat berichten over die er al zijn). Het wachtwoord van de bron staat versleuteld in
+ * `password_enc` tot de import klaar is (geslaagd, mislukt of geannuleerd) en wordt dan gewist. `dest_token_hash`:
+ * SHA-256 (hex) van het tijdelijke token waarmee de container op de eigen Dovecot inlogt (mail.v_import_logins).
+ */
+export const mailImports = mail.table("imports", {
+  id: pk(),
+  mailboxId: integer("mailbox_id").notNull().references(() => mailMailboxes.id, { onDelete: "cascade" }),
+  host: text("host").notNull(),
+  port: integer("port").notNull().default(993),
+  /** ssl (IMAPS) | starttls */
+  security: text("security").notNull().default("ssl"),
+  username: text("username").notNull(),
+  passwordEnc: text("password_enc"),
+  /** pending | running | completed | failed | cancelled */
+  status: text("status").notNull().default("pending"),
+  messagesTotal: integer("messages_total"),
+  messagesTransferred: integer("messages_transferred").notNull().default(0),
+  messagesSkipped: integer("messages_skipped").notNull().default(0),
+  bytesTransferred: bigint("bytes_transferred", { mode: "number" }).notNull().default(0),
+  foldersTotal: integer("folders_total"),
+  foldersDone: integer("folders_done").notNull().default(0),
+  /** Laatste regels van de imapsync-log (zonder wachtwoorden), max. 64 KB. */
+  log: text("log").notNull().default(""),
+  error: text("error"),
+  runs: integer("runs").notNull().default(0),
+  destTokenHash: text("dest_token_hash"),
+  destTokenExpiresAt: ts("dest_token_expires_at"),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  startedAt: ts("started_at"),
+  finishedAt: ts("finished_at"),
+}, (t) => [index("mail_imports_mailbox_idx").on(t.mailboxId), uniqueIndex("mail_imports_one_running").on(t.mailboxId).where(sql`status in ('pending', 'running')`)]);
+
+// ---------- mailboxen in de backups (schema `mail`) ----------
+
+/**
+ * Backupschema voor mailboxen: alle mailboxen van één maildomein (`domain_id`) of van alle domeinen van één klant
+ * (`owner_user_id`), naar een backuplocatie (s3_targets: S3/SFTP/FTP/SMB) volgens `cron` (Europe/Amsterdam). Per run één
+ * object per mailbox (tar.zst met SHA-256); `keep` = aantal voltooide backups dat bewaard blijft.
+ */
+export const mailBackupPolicies = mail.table("backup_policies", {
+  id: pk(),
+  name: text("name").notNull(),
+  domainId: integer("domain_id").references(() => mailDomains.id, { onDelete: "cascade" }),
+  ownerUserId: integer("owner_user_id").references(() => users.id, { onDelete: "cascade" }),
+  s3TargetId: integer("s3_target_id").references(() => s3Targets.id, { onDelete: "set null" }),
+  cron: text("cron").notNull(),
+  keep: integer("keep").notNull().default(7),
+  active: boolean("active").notNull().default(true),
+  lastRunAt: ts("last_run_at"),
+  nextRunAt: ts("next_run_at"),
+  lastResult: text("last_result"),
+  createdAt: createdAt(),
+}, (t) => [check("mail_backup_policies_scope", sql`(domain_id is null) <> (owner_user_id is null)`)]);
+
+/** Eén backuprun (handmatig of via een schema). `domain`/`owner_user_id` blijven staan als label na het verwijderen van het domein. */
+export const mailBackups = mail.table("backups", {
+  id: pk(),
+  policyId: integer("policy_id").references(() => mailBackupPolicies.id, { onDelete: "set null" }),
+  domainId: integer("domain_id").references(() => mailDomains.id, { onDelete: "set null" }),
+  /** Domein (bij een domeinbackup), anders null. */
+  domain: text("domain"),
+  ownerUserId: integer("owner_user_id").references(() => users.id, { onDelete: "set null" }),
+  s3TargetId: integer("s3_target_id").references(() => s3Targets.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  /** pending | running | completed | partial | failed */
+  status: text("status").notNull().default("pending"),
+  sizeBytes: bigint("size_bytes", { mode: "number" }),
+  error: text("error"),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  completedAt: ts("completed_at"),
+}, (t) => [index("mail_backups_domain_idx").on(t.domainId), index("mail_backups_owner_idx").on(t.ownerUserId), index("mail_backups_policy_idx").on(t.policyId)]);
+
+/** Eén mailbox in een backup: object `key` met SHA-256 en grootte; herstelstatus van de laatste herstelactie. */
+export const mailBackupItems = mail.table("backup_items", {
+  id: pk(),
+  backupId: integer("backup_id").notNull().references(() => mailBackups.id, { onDelete: "cascade" }),
+  mailboxId: integer("mailbox_id").references(() => mailMailboxes.id, { onDelete: "set null" }),
+  address: text("address").notNull(),
+  key: text("key").notNull(),
+  sha256: text("sha256"),
+  sizeBytes: bigint("size_bytes", { mode: "number" }),
+  /** pending | completed | failed */
+  status: text("status").notNull().default("pending"),
+  error: text("error"),
+  /** null | running | completed | failed */
+  restoreStatus: text("restore_status"),
+  restoreFolder: text("restore_folder"),
+  restoreError: text("restore_error"),
+  restoredAt: ts("restored_at"),
+}, (t) => [index("mail_backup_items_backup_idx").on(t.backupId), index("mail_backup_items_address_idx").on(t.address)]);
+
 // ---------- quarantaine, message trace en statistieken (schema `mail`) ----------
 // Bron: de daemon (hold-queue van Postfix en de logs van Postfix/Rspamd); het panel spiegelt en bewaart (bewaartermijn
 // in settings `mail.quarantine`, standaard 14 dagen). Domeinen in kleine letters.

@@ -5,7 +5,12 @@
 export const USER_AGENT = "bssg-panel/1.0";
 
 export class ExternalError extends Error {
-  constructor(readonly code: "EXTERNAL_FETCH_FAILED" | "EXTERNAL_TOO_LARGE" | "EXTERNAL_HOST_NOT_ALLOWED" | "HASH_MISMATCH" | "EXTERNAL_BAD_RESPONSE", message: string) {
+  constructor(
+    readonly code: "EXTERNAL_FETCH_FAILED" | "EXTERNAL_TOO_LARGE" | "EXTERNAL_HOST_NOT_ALLOWED" | "HASH_MISMATCH" | "EXTERNAL_BAD_RESPONSE",
+    message: string,
+    /** HTTP-status van het antwoord, als die er was. */
+    readonly status?: number,
+  ) {
     super(`${code}: ${message}`);
   }
 }
@@ -15,6 +20,13 @@ export interface FetchOptions {
   hosts: readonly string[];
   maxBytes: number;
   timeoutMs?: number;
+  /**
+   * Extra headers (bv. een API-sleutel). Alleen meegestuurd naar de oorspronkelijke host; na een redirect naar
+   * een andere host (CDN) niet, zodat een sleutel nooit bij een derde terechtkomt.
+   */
+  headers?: Record<string, string>;
+  /** POST met JSON-body (CurseForge-bulk-endpoints); redirects worden dan niet gevolgd. */
+  jsonBody?: unknown;
 }
 
 function checkUrl(raw: string, hosts: readonly string[]): URL {
@@ -50,16 +62,22 @@ async function readLimited(res: Response, maxBytes: number): Promise<Buffer> {
 
 /** GET met handmatige redirects (max 3), elk doel opnieuw tegen de allowlist gecontroleerd. */
 export async function fetchBytes(url: string, o: FetchOptions): Promise<Buffer> {
-  let target = checkUrl(url, o.hosts).toString();
+  const first = checkUrl(url, o.hosts);
+  let target = first.toString();
   const signal = AbortSignal.timeout(o.timeoutMs ?? 20_000);
   for (let hop = 0; hop < 4; hop++) {
     let res: Response;
+    const sameHost = new URL(target).hostname === first.hostname;
+    const headers: Record<string, string> = { "user-agent": USER_AGENT, accept: "*/*", ...(sameHost ? (o.headers ?? {}) : {}) };
+    const post = o.jsonBody !== undefined && hop === 0;
+    if (post) headers["content-type"] = "application/json";
     try {
-      res = await fetch(target, { headers: { "user-agent": USER_AGENT, accept: "*/*" }, redirect: "manual", signal, cache: "no-store" });
+      res = await fetch(target, { method: post ? "POST" : "GET", headers, body: post ? JSON.stringify(o.jsonBody) : undefined, redirect: "manual", signal, cache: "no-store" });
     } catch (e) {
       throw new ExternalError("EXTERNAL_FETCH_FAILED", (e as Error).message);
     }
     if (res.status >= 300 && res.status < 400) {
+      if (post) throw new ExternalError("EXTERNAL_BAD_RESPONSE", "redirect on POST");
       const loc = res.headers.get("location");
       if (!loc) throw new ExternalError("EXTERNAL_BAD_RESPONSE", "redirect without location");
       target = checkUrl(new URL(loc, target).toString(), o.hosts).toString();
@@ -67,7 +85,7 @@ export async function fetchBytes(url: string, o: FetchOptions): Promise<Buffer> 
     }
     if (!res.ok) {
       await res.body?.cancel().catch(() => {});
-      throw new ExternalError("EXTERNAL_FETCH_FAILED", `${new URL(target).hostname} answered ${res.status}`);
+      throw new ExternalError("EXTERNAL_FETCH_FAILED", `${new URL(target).hostname} answered ${res.status}`, res.status);
     }
     try {
       return await readLimited(res, o.maxBytes);

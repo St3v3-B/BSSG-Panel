@@ -10,7 +10,7 @@ its databases, Caddy and the node daemon. You can add more machines later, see
 |---|---|
 | OS | Linux with systemd. Developed and tested on Ubuntu 24.04. |
 | Docker | Docker Engine with the Compose plugin. `get.sh` installs it when it is missing. |
-| Go | Not required: without Go the daemon is built in a `golang` container. A prebuilt binary works too (`--daemon-bin`). |
+| Go | Not required: on a release the daemon binary is downloaded; otherwise it is built in a `golang` container when Go is missing. A binary of your own works too (`--daemon-bin`). |
 | Free ports | `80`, `443` (TCP and UDP) and `2022` (SFTP). Game servers use extra ports of your choice. |
 | DNS | Two A records pointing to the machine, for example `panel.example.com` and `node1.example.com`. |
 | Discord | Optional: a Discord application (OAuth2) for Discord sign-in. You can add it in the installation wizard or later. |
@@ -43,7 +43,8 @@ curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | su
 
 `get.sh` checks for root, Linux and systemd, installs missing git, curl and openssl, installs Docker through
 `https://get.docker.com` when it is missing (`INSTALL_DOCKER=0` to refuse), clones the repository to `/opt/bssg-panel`
-(`PANEL_DIR` to change it, `PANEL_REF` for another branch) and starts `deploy/install.sh`. The installer's questions come from
+(`PANEL_DIR` to change it), checks out the latest release (`PANEL_REF=main` for the newest commit instead, or another
+branch) and starts `deploy/install.sh`. The installer's questions come from
 your terminal, also through the pipe. Options after `bash -s --` are passed to `install.sh`, for example
 `curl -fsSL …/get.sh | sudo bash -s -- --non-interactive`. On a machine where the panel is already installed and without options,
 it runs `deploy/upgrade.sh` in the existing checkout instead.
@@ -59,8 +60,9 @@ sudo deploy/install.sh
 The installer asks for the panel domain, the node domain and an e-mail address for Let's Encrypt, then:
 
 1. writes `/etc/panel/panel.env` (mode `600`) and generates every key and password,
-2. builds the daemon to `/usr/local/bin/panel-daemon` and installs the `panel-daemon` systemd unit,
-3. builds and starts the Docker Compose stack: panel, PostgreSQL, Redis, MariaDB, phpMyAdmin and Caddy,
+2. installs the daemon to `/usr/local/bin/panel-daemon` (downloaded for a release, see [Prebuilt images](#prebuilt-images), else
+   built) and installs the `panel-daemon` systemd unit,
+3. pulls (release) or builds and starts the Docker Compose stack: panel, PostgreSQL, Redis, MariaDB, phpMyAdmin and Caddy,
 4. prints the address of the installation wizard and a one-time **setup code**.
 
 Admin account, Discord and features are not asked; the installation wizard sets them up. `OWNER_DISCORD_ID`,
@@ -87,6 +89,37 @@ restarting the daemon leaves running game servers alone.
 
 Every variable in [`deploy/panel.env.example`](../deploy/panel.env.example) can be passed in the
 environment. A variable set in the environment wins over the value in an existing `panel.env`.
+
+### Prebuilt images
+
+Building everything on the machine takes 3 to 10 minutes. For every release (a new number in `VERSION.md`, tag `v<version>`)
+GitHub Actions publishes ready-made images and daemon binaries:
+
+- `ghcr.io/st3v3-b/bssg-panel-<name>:<version>` (and `:latest`) for `web`, `phpmyadmin`, `caddy`, `postfix`, `dovecot`,
+  `rspamd`, `unbound` and `radicale` (calendars/contacts, profile `mail-dav`), for `linux/amd64` and `linux/arm64`;
+- `panel-daemon-linux-amd64`, `panel-daemon-linux-arm64` and `SHA256SUMS` as assets of the GitHub release.
+
+`install.sh` (also through `get.sh`, `upgrade.sh`, **Update panel** and `--node-only`) uses them when the checkout is **exactly
+a release**: the tag `v<version from VERSION.md>` points to `HEAD` (looked up on `origin` when the tag was not fetched) and no
+tracked file has local changes. It then writes `PANEL_IMAGE_PREFIX`/`PANEL_IMAGE_TAG` to `panel.env`, runs `docker compose pull`
+for the images it would otherwise build and starts with `up -d --no-build`, and downloads the daemon binary for this
+architecture, checked against `SHA256SUMS`. Each part falls back on its own and says so: a failed pull (images not published
+yet, package private, no network) builds the images locally as before (and clears the two variables again); a failed download
+or a checksum mismatch builds the daemon. On any other checkout (a development commit, local changes) everything is built
+locally exactly as before. `--dry-run` prints the chosen route (`route: prebuilt release ...` or `route: build locally (...)`).
+
+A remote node that joins through the panel (`join`) gets the daemon from the panel as before; when the panel itself runs a
+release image, the node pulls the prebuilt Caddy image of that release too.
+
+Right after a release the images take a few minutes to build; an update in that window simply builds locally.
+
+| Variable | Meaning |
+|---|---|
+| `PANEL_PREBUILT` | Empty (default) or `auto`/`1`: use prebuilt images and daemon on a release checkout. `0`: always build locally |
+| `PANEL_IMAGE_REGISTRY` | Registry and namespace of the images, default `ghcr.io/st3v3-b` (images `<registry>/bssg-panel-<name>:<version>`) |
+| `PANEL_IMAGE_PREFIX`, `PANEL_IMAGE_TAG` | Written by `install.sh`, do not edit: empty means locally built `panel-<name>:local` |
+
+`PANEL_RELEASE_BASE_URL` (environment only, for tests) replaces `https://github.com/St3v3-B/BSSG-Panel/releases/download`.
 
 ### Non-interactive install
 
@@ -145,6 +178,7 @@ daemon's systemd unit. The commented reference is
 | `MAIL_HOSTNAME` and the other `MAIL_*` | Optional mail server; empty means off, see [mail.md](mail.md) |
 | `SESSION_IDLE_DAYS`, `SESSION_MAX_DAYS` | Session lifetime without use and in total (defaults `30` and `90`) |
 | `IMAGE_CHECK_INTERVAL` | How often the daemon checks for new images (default `24h`, `0` is off) |
+| `PANEL_PREBUILT`, `PANEL_IMAGE_REGISTRY` | Prebuilt images and daemon on a release, see [Prebuilt images](#prebuilt-images) |
 | `NODE_POLL_INTERVAL_MS` and friends | Background node monitor tuning |
 
 ## Where things live

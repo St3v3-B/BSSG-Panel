@@ -1,5 +1,5 @@
 "use client";
-import {  ArrowLeft, AtSign, BarChart3, ChartColumn, CheckCircle2, Fingerprint, Globe, KeyRound, MonitorSmartphone, RotateCw, ShieldAlert, SlidersHorizontal, Trash2, UserRound, Users  } from "lucide-react";
+import {  Archive, ArrowLeft, AtSign, Download, ListTree, Lock, BarChart3, ChartColumn, CheckCircle2, Fingerprint, Globe, KeyRound, MonitorSmartphone, RotateCw, ShieldAlert, SlidersHorizontal, Trash2, UserRound, Users  } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -29,9 +29,10 @@ import { OwnerDialog } from "./owner";
 import { CopyPill, CopyValue, QuotaBar, RelativeTime, Switch, TabPanel, Tabs } from "./primitives";
 import { useMailScope } from "./scope";
 import { MailStatsCard } from "@/app/_components/mail-quarantine/mail-stats";
+import { BackupsPanel, ImportsPanel, ListsPanel, MtaStsCard, TlsRptPanel } from "./features";
 
-type TabKey = "mailboxes" | "aliases" | "dns" | "dkim" | "dmarc" | "apps" | "traffic";
-const TAB_KEYS: TabKey[] = ["mailboxes", "aliases", "dns", "dkim", "dmarc", "apps", "traffic"];
+type TabKey = "mailboxes" | "aliases" | "lists" | "imports" | "backups" | "dns" | "dkim" | "dmarc" | "tlsrpt" | "apps" | "traffic";
+const TAB_KEYS: TabKey[] = ["mailboxes", "aliases", "lists", "imports", "backups", "dns", "dkim", "dmarc", "tlsrpt", "apps", "traffic"];
 
 /** Ongeverifieerd domein: mailboxen en aliassen pas na de verificatie (DNS-tab). */
 function VerifyFirst({ onShowDns }: { onShowDns: () => void }) {
@@ -317,6 +318,7 @@ export function UnverifiedBadge() {
 export function MailDomainDetailView({ id }: { id: number }) {
   const t = useT().mail;
   const tq = useT().mailq;
+  const tx = useT().mailx;
   const { api, listHref, isAdmin } = useMailScope();
   const q = api.domains.get.useQuery({ id }, { retry: false });
   const [tab, setTab] = useState<TabKey>("mailboxes");
@@ -359,9 +361,11 @@ export function MailDomainDetailView({ id }: { id: number }) {
   const tabs = [
     { key: "mailboxes" as const, label: t.detail.tabs.mailboxes, icon: Users, count: d.mailboxCount },
     { key: "aliases" as const, label: t.detail.tabs.aliases, icon: AtSign, count: d.aliasCount },
+    ...(unverified ? [] : [{ key: "lists" as const, label: tx.tabs.lists, icon: ListTree }, { key: "imports" as const, label: tx.tabs.imports, icon: Download }, { key: "backups" as const, label: tx.tabs.backups, icon: Archive }]),
     { key: "dns" as const, label: t.detail.tabs.dns, icon: Globe },
     { key: "dkim" as const, label: t.detail.tabs.dkim, icon: Fingerprint },
     { key: "dmarc" as const, label: t.detail.tabs.dmarc, icon: BarChart3 },
+    ...(unverified ? [] : [{ key: "tlsrpt" as const, label: tx.tabs.tlsrpt, icon: Lock }]),
     { key: "apps" as const, label: t.detail.tabs.apps, icon: MonitorSmartphone },
     ...(unverified ? [] : [{ key: "traffic" as const, label: tq.domainTab, icon: ChartColumn }]),
   ];
@@ -374,7 +378,16 @@ export function MailDomainDetailView({ id }: { id: number }) {
         <div key={tab} className="animate-fade">
           {tab === "mailboxes" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <MailboxesPanel domain={d} />)}
           {tab === "aliases" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <AliasesPanel domain={d} />)}
-          {tab === "dns" && <DnsRecords domainId={d.id} />}
+          {tab === "lists" && <ListsPanel domain={d} />}
+          {tab === "imports" && <ImportsPanel domain={d} />}
+          {tab === "backups" && <BackupsPanel domain={d} />}
+          {tab === "tlsrpt" && <TlsRptPanel domainId={d.id} />}
+          {tab === "dns" && (
+            <div className="space-y-4">
+              {!unverified && <MtaStsCard domain={d} />}
+              <DnsRecords domainId={d.id} />
+            </div>
+          )}
           {tab === "dkim" && <DkimPanel domain={d} onShowDns={() => change("dns")} />}
           {tab === "dmarc" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <DmarcDashboard domainId={d.id} />)}
           {tab === "apps" && <ConnectionInfo example={`info@${d.domain}`} />}

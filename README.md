@@ -490,7 +490,7 @@ In any S3-compatible bucket (AWS S3, MinIO, Backblaze B2, Cloudflare R2 and othe
 <details>
 <summary><b>Is it production ready?</b></summary>
 
-It is under active development and has no tagged release yet. It is tested on a single machine and in a two-machine setup. Keep your own backups and read the [changelog](CHANGELOG.md).
+It is under active development; releases are tagged on GitHub and the panel updates itself to them. It is tested on a single machine and in a two-machine setup. Keep your own backups and read the [changelog](CHANGELOG.md).
 </details>
 
 ## Contributing

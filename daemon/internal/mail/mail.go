@@ -92,6 +92,15 @@ type Config struct {
 	DNSBLResolver string // MAIL_DNSBL_RESOLVER: "" = panel-unbound (anders systeem), "system", of host:poort
 	NTPServer     string // MAIL_NTP_SERVER
 	DiskPath      string // MAIL_DISK_PATH: map op de host voor de schijfcheck
+
+	// TmpDir: map op de host voor tijdelijke bestanden (herstel: het gedownloade object; import: wachtwoordbestanden).
+	TmpDir string
+	// ImportImage (MAIL_IMPORT_IMAGE): image met imapsync voor mailimports.
+	ImportImage string
+	// ImportUser: uid:gid waaronder imapsync draait (de image draait als nobody).
+	ImportUser string
+	// ImportAllowPrivate: alleen voor tests (deploy/test/mail-stack.sh): een bron op een privé-adres toestaan.
+	ImportAllowPrivate bool
 }
 
 func (c *Config) defaults() {
@@ -111,6 +120,9 @@ func (c *Config) defaults() {
 	def(&c.CaddyTLSAddr, "127.0.0.1:443")
 	def(&c.NTPServer, "pool.ntp.org")
 	def(&c.DiskPath, "/var/lib/docker")
+	def(&c.TmpDir, os.TempDir())
+	def(&c.ImportImage, DefaultImportImage)
+	def(&c.ImportUser, "65534:65534")
 }
 
 // Service is de mailbeheerder van de lokale node.
@@ -125,9 +137,16 @@ type Service struct {
 
 	dkimMu sync.Mutex
 	opMu   sync.Mutex // enable/disable niet tegelijk
+	secMu  sync.Mutex // postscreen- en relaybestanden in panel-postfix
+	// RelayTest: injecteerbare dial/CA's voor TestRelay (tests).
+	RelayTest RelayTester
 
 	qMu    sync.Mutex
 	qCache map[string]qHeaders // quarantaine: kopregels per queue-id
+
+	jobs jobs // import, backup, herstel (jobs.go)
+	// Engine: containers en netwerken voor mailimports (nil = geen import mogelijk).
+	Engine ImportEngine
 }
 
 // New maakt de service.

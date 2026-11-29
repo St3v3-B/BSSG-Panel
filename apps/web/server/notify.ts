@@ -5,7 +5,7 @@
  * - de webhook van de server (Target.hooks) — een kanaal van de server zelf, zonder voorkeuren;
  * - gebruikers (Target.users, meestal de eigenaar): per gebeurtenis kiezen ze zelf de kanalen
  *   (`users.notification_prefs`, standaard DEFAULT_NOTIFICATION_PREFS): inbox, eigen webhook, e-mail
- *   (alleen een geverifieerd adres en als SMTP is ingesteld);
+ *   (alleen een geverifieerd adres en als SMTP is ingesteld) en Web Push (hun aangemelde apparaten, ./push);
  * - de admin-brede webhook (settings `admin_webhook_enc`) bij Target.admin;
  * - admins als gebruikers, alleen voor admin-gebeurtenissen (node offline, image-update).
  * Dezelfde webhook-URL of hetzelfde adres krijgt een bericht één keer.
@@ -24,6 +24,8 @@ import { getEnv } from "./env";
 import { decrypt, encrypt } from "./lib/crypto";
 import { getSmtpConfig } from "./mailer";
 import { deliverDue, enqueue, type OutboxItem } from "./outbox";
+import { pushToUsers } from "./push";
+import { publish } from "./realtime/bus";
 import { getSettings } from "./settings";
 
 export { hookStatus, isWebhookUrl, sendWebhook, transport, type Embed, type SendResult };
@@ -76,8 +78,8 @@ export function resolvePrefs(stored: Record<string, Partial<ChannelPrefs>> | nul
   const out = structuredClone(DEFAULT_NOTIFICATION_PREFS);
   for (const k of Object.keys(out) as NotificationEvent[]) {
     const v = stored?.[k];
-    if (v && typeof v === "object") out[k] = { panel: v.panel ?? out[k].panel, discord: v.discord ?? out[k].discord, email: v.email ?? out[k].email };
-    if (!isAdmin && ADMIN_NOTIFICATION_EVENTS.includes(k)) out[k] = { panel: false, discord: false, email: false };
+    if (v && typeof v === "object") out[k] = { panel: v.panel ?? out[k].panel, discord: v.discord ?? out[k].discord, email: v.email ?? out[k].email, push: v.push ?? out[k].push };
+    if (!isAdmin && ADMIN_NOTIFICATION_EVENTS.includes(k)) out[k] = { panel: false, discord: false, email: false, push: false };
   }
   return out;
 }
@@ -102,7 +104,10 @@ export type NotifyEvent =
   | { kind: "server_moved"; fromNode: string; toNode: string; newAddress: string | null; dnsChanged: string[] }
   | { kind: "server_move_failed"; nodeName: string; error: string }
   | { kind: "deploy_failed"; branch: string; commit: string | null; error: string; logTail: string[] }
-  | { kind: "deploy_succeeded"; branch: string; commit: string | null };
+  | { kind: "deploy_succeeded"; branch: string; commit: string | null }
+  | { kind: "panel_update"; version: string | null; behind: number }
+  | { kind: "mail_send_limit"; address: string; window: "hour" | "day"; limit: number; sent: number; refused: number; blocked: boolean }
+  | { kind: "mail_ip_blocked"; ip: string; failures: number; minutes: number; level: number; services: string[]; usernames: string[] };
 
 export interface Target {
   /** Voor de titel en de link; null bij node- en accountgebeurtenissen. */
@@ -128,6 +133,9 @@ export function prefKeyOf(e: NotifyEvent): NotificationEvent {
     case "server_moved":
     case "server_move_failed":
       return "maintenance";
+    case "mail_send_limit":
+    case "mail_ip_blocked":
+      return "mail_security";
     default:
       return e.kind;
   }
@@ -137,6 +145,8 @@ export function prefKeyOf(e: NotifyEvent): NotificationEvent {
 export function adminPrefKeyOf(e: NotifyEvent): NotificationEvent | null {
   if (e.kind === "node_offline" || e.kind === "node_online") return "node_offline";
   if (e.kind === "image_update") return "image_update";
+  if (e.kind === "panel_update") return "panel_update";
+  if (e.kind === "mail_send_limit" || e.kind === "mail_ip_blocked") return "mail_security";
   return null;
 }
 
@@ -166,6 +176,10 @@ export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
   server_move_failed: 0,
   deploy_failed: 60_000,
   deploy_succeeded: 10_000,
+  panel_update: 24 * 3_600_000,
+  // Per mailbox / per IP (dedupKey): één bericht per uur, herhalingen als samenvatting.
+  mail_send_limit: 3_600_000,
+  mail_ip_blocked: 3_600_000,
 };
 
 // ---------- opmaak (kanaalonafhankelijk) ----------
@@ -336,12 +350,36 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
       if (e.logTail.length) f.push({ name: "Last log lines", value: e.logTail.join("\n"), code: true, limit: 1000 });
       if (server) link = `/servers/${server.uuid}/deploy`;
       break;
+    case "mail_send_limit":
+      title = e.blocked ? "Mailbox blocked for sending" : "Outgoing mail limit reached";
+      level = e.blocked ? "error" : "warning";
+      describe = (b, c) =>
+        e.blocked
+          ? `${c(clip(e.address, 254))} tried to send far more than its limit of ${e.limit} per ${e.window} and may no longer send. Check the mailbox (compromised password?) and unblock it in the panel.`
+          : `${c(clip(e.address, 254))} reached its limit of ${e.limit} messages per ${e.window}; further mail is refused temporarily.`;
+      f.push({ name: "Sent this " + e.window, value: String(e.sent), inline: true }, { name: "Refused", value: String(e.refused), inline: true });
+      link = "/admin/mail/security";
+      break;
+    case "mail_ip_blocked":
+      title = "IP blocked after failed logins";
+      level = "warning";
+      describe = (b, c) => `${c(clip(e.ip, 60))} was blocked for ${e.minutes >= 60 ? `${Math.round(e.minutes / 60)} h` : `${e.minutes} min`} after ${e.failures} failed logins${e.level > 1 ? ` (block #${e.level} in 30 days)` : ""}.`;
+      if (e.services.length) f.push({ name: "Services", value: e.services.join(", "), inline: true });
+      if (e.usernames.length) f.push({ name: "Tried", value: e.usernames.slice(0, 5).join(", "), limit: 300 });
+      link = "/admin/mail/security";
+      break;
     case "deploy_succeeded":
       title = "Deploy succeeded";
       level = "success";
       describe = (b, c) => `${b(sname)} was deployed from branch ${c(clip(e.branch, 100))}.`;
       if (e.commit) f.push({ name: "Commit", value: e.commit, inline: true });
       if (server) link = `/servers/${server.uuid}/deploy`;
+      break;
+    case "panel_update":
+      title = "Panel update available";
+      level = "info";
+      describe = (b) => (e.version ? `Version ${b(clip(e.version, 40))} of the panel is available.` : `${e.behind} new panel ${e.behind === 1 ? "commit is" : "commits are"} available.`);
+      link = "/admin/settings/updates";
       break;
   }
   if (opts.repeats && opts.repeats > 0) f.push({ name: "Repeats", value: `${opts.repeats} more since the previous message (merged)`, inline: true });
@@ -407,7 +445,7 @@ interface UserRow {
   email: string | null;
   emailVerifiedAt: Date | null;
   discordWebhookEnc: string | null;
-  notificationPrefs: Record<string, ChannelPrefs>;
+  notificationPrefs: Record<string, Partial<ChannelPrefs>>;
 }
 
 /** Gebruikers met de kanalen die ze voor deze gebeurtenis willen. */
@@ -434,16 +472,17 @@ export async function recipients(e: NotifyEvent, t: Target): Promise<Map<number,
     if (r.blocked) continue;
     const isAdmin = adminIds.has(r.id);
     const p = resolvePrefs(r.notificationPrefs, isAdmin);
-    const ch: ChannelPrefs = { panel: false, discord: false, email: false };
+    const ch: ChannelPrefs = { panel: false, discord: false, email: false, push: false };
     const add = (c: ChannelPrefs) => {
       ch.panel ||= c.panel;
       ch.discord ||= c.discord;
       ch.email ||= c.email;
+      ch.push ||= c.push;
     };
     if (t.users?.includes(r.id)) add(p[userKey]);
     if (adminKey && isAdmin) add(p[adminKey]);
     const key = t.users?.includes(r.id) || !adminKey ? userKey : adminKey;
-    if (ch.panel || ch.discord || ch.email) out.set(r.id, { row: r, ch, key });
+    if (ch.panel || ch.discord || ch.email || ch.push) out.set(r.id, { row: r, ch, key });
   }
   return out;
 }
@@ -470,6 +509,7 @@ async function deliver(e: NotifyEvent, t: Target, repeats: number): Promise<void
     }
   }
   const emails = new Set<string>();
+  const pushUsers: number[] = [];
   const inbox: (typeof schema.notifications.$inferInsert)[] = [];
   const m = buildMessage(e, t.server, { repeats });
   const serverId = t.server ? ((await db.select({ id: schema.servers.id }).from(schema.servers).where(eq(schema.servers.uuid, t.server.uuid)))[0]?.id ?? null) : null;
@@ -484,8 +524,17 @@ async function deliver(e: NotifyEvent, t: Target, repeats: number): Promise<void
       if (h) urls.add(h);
     }
     if (ch.email && smtp && row.email && row.emailVerifiedAt) emails.add(row.email.toLowerCase());
+    if (ch.push) pushUsers.push(row.id);
   }
-  if (inbox.length) await db.insert(schema.notifications).values(inbox);
+  if (inbox.length) {
+    const ids = await db.insert(schema.notifications).values(inbox).returning({ id: schema.notifications.id, userId: schema.notifications.userId });
+    // Live naar de bel van precies die ontvanger (realtime-kanaal).
+    for (const r of ids) publish({ type: "notification", id: r.id, level: m.level, title: m.title, link: m.link }, { kind: "user", userId: r.userId });
+  }
+  if (pushUsers.length) {
+    const body = clip(plain(m) + (repeats ? ` (${repeats} more since the previous message)` : ""), 500);
+    void track(pushToUsers(pushUsers, { title: t.server ? `${m.title}: ${clip(t.server.name, 60)}` : m.title, body, link: m.link, tag: dedupKey(e, t), level: m.level }));
+  }
   const items: OutboxItem[] = [];
   if (urls.size || emails.size) {
     const b = await branding();
@@ -537,7 +586,11 @@ function dedupKey(e: NotifyEvent, t: Target): string {
             ? `${t.server?.uuid ?? "-"}:${e.metric}:${e.state}`
             : e.kind === "server_cloned"
               ? `${t.server?.uuid ?? "-"}:${e.targetName}:${e.result}`
-              : (t.server?.uuid ?? "-");
+              : e.kind === "mail_send_limit"
+                ? `${e.address}:${e.blocked}`
+                : e.kind === "mail_ip_blocked"
+                  ? e.ip
+                  : (t.server?.uuid ?? "-");
   return `${e.kind}:${id}`;
 }
 

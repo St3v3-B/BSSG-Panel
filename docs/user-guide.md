@@ -14,6 +14,10 @@ panel has its own domains.
 - [Domains](#domains)
 - [Databases and phpMyAdmin](#databases-and-phpmyadmin)
 - [Statistics (usage graphs)](#statistics-usage-graphs)
+- [Usage overview](#usage-overview)
+- [Command palette (Ctrl/Cmd+K)](#command-palette-ctrlcmdk)
+- [Live updates](#live-updates)
+- [Installing the panel as an app and push notifications](#installing-the-panel-as-an-app-and-push-notifications)
 - [Subusers and permissions](#subusers-and-permissions)
 - [Duplicating a server](#duplicating-a-server)
 - [Usage alarms](#usage-alarms)
@@ -201,6 +205,47 @@ average, peak and the server's limit. The panel measures every minute while the 
 24 hours, 15-minute values for 7 days and hourly values for 30 days. Gaps mean the server was off or its node was unreachable.
 **Show as table** gives the same numbers as a table. You need `console.read`.
 
+## Usage overview
+
+**Usage** in the side bar shows CPU, memory, disk and backup storage of all servers you **own**, for 24 hours, 7 days or 30 days:
+the sum over your servers per step (in the style of the statistics graphs, with your total limits), the backup storage per day, and a
+table per server with average and peak CPU, average memory, the latest disk measurement and the storage of its backups (for
+incremental backups only what each snapshot actually added). Servers you only use as a subuser count for their owner. The numbers come
+from the same measurements as the Statistics tab; the backup trend is a daily snapshot kept for 90 days.
+
+## Command palette (Ctrl/Cmd+K)
+
+Press **Ctrl+K** (or **⌘K** on a Mac), or tap the magnifying glass in the top bar (also on phones), to search and jump. Type part of a
+name, a domain, a database or mailbox name, or the first characters of a server ID; the search runs on the panel, so it also works with
+hundreds of servers. Without a search term you get the pages of the panel.
+
+- **↑/↓** move, **Enter** opens, **Esc** closes.
+- **→** (or the arrow button on a row) on a server or website shows its actions: open, console, start, restart, stop, create a backup,
+  files and statistics. You only see actions your permissions allow (for example no start/stop without `power`).
+- On a server page the palette starts with the actions for that server.
+- In the console and the file editor Ctrl+K keeps its usual meaning there; use the button instead.
+
+## Live updates
+
+The panel keeps one live connection per browser tab (Server-Sent Events). Server status, the CPU/memory shown on the overview,
+backup and restore progress, new notifications and (for admins) the update badge change as soon as something happens, without
+reloading. You only receive events about servers you have access to. If the connection drops (network change, the panel restarts), the
+panel reconnects by itself and refreshes the screen; meanwhile it falls back to refreshing every few seconds as before. The small dot
+next to the search button shows the state (hover for a description).
+
+## Installing the panel as an app and push notifications
+
+The panel can be installed as an app (Chrome, Edge and Android: **Install** in the address bar or under **Account → Push
+notifications**; iPhone/iPad: **Share → Add to Home Screen**). The app opens without browser bars and has shortcuts to your servers,
+usage and account.
+
+Under **Account → Push notifications** click **Enable on this device** and allow notifications. Each device you enable is listed
+(remove one with the bin icon); **Send test notification** checks them. In the notification table below it, the **Push** column chooses
+per event what you get on your devices; by default a crash, an unreachable server, a full disk, a failed backup and (admins) an
+offline node, an image update and a new panel version. Clicking a notification opens the right page in the panel. On iPhone and iPad
+push only works in the app added to the home screen (iOS 16.4 or newer). Push messages are encrypted end-to-end for your browser; the
+panel sends them directly to the push service of your browser (Google, Mozilla, Apple or Microsoft), without other services.
+
 ## Subusers and permissions
 
 As the owner of a server you invite people by Discord ID on the **Users** tab and pick what they may do.
@@ -287,7 +332,8 @@ curl -H "Authorization: Bearer $KEY" -X POST -H 'content-type: application/json'
 
 ## Notifications and the Discord bot
 
-Notifications arrive in the panel (the bell in the top bar), and optionally on Discord and by e-mail. Under **Account** you choose per
+Notifications arrive in the panel (the bell in the top bar), and optionally on Discord, by e-mail and as push notifications on your
+devices (see [Installing the panel as an app and push notifications](#installing-the-panel-as-an-app-and-push-notifications)). Under **Account** you choose per
 event (for example a crash, a full disk, a failed backup, install or certificate, a node that goes offline or comes back) which channels
 you want.
 

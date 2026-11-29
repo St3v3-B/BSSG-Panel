@@ -8,6 +8,8 @@ import { eq } from "drizzle-orm";
 import { logActivity } from "./activity";
 import { DaemonHttpError, call, daemonFor, toTrpcError } from "./daemon";
 import { getDb, schema } from "./db";
+import { notify } from "./notify";
+import { publish } from "./realtime/bus";
 
 /** Alleen tests: vervangt de GitHub-aanroepen. */
 export const githubTransport = { fetch: (...a: Parameters<typeof fetch>) => fetch(...a) };
@@ -39,7 +41,43 @@ export function githubRepo(origin: string | null | undefined): string | null {
 const ciCache = new Map<string, { status: CiStatus; at: number }>();
 const CI_FINAL_TTL = 60 * 60_000;
 const CI_SOFT_TTL = 60_000;
-export const resetCiCache = () => ciCache.clear();
+export const resetCiCache = () => (ciCache.clear(), releaseCache.clear());
+
+// ---------- release klaar? ----------
+
+/**
+ * Een nieuwe versie wordt pas aangeboden als de GitHub-release `v<versie>` zijn bestanden heeft (SHA256SUMS van de
+ * daemon-binaries): dan zijn ook de kant-en-klare images gebouwd en hoeft een update niets lokaal te bouwen.
+ * Gecachet: klaar 1 uur, niet klaar of onbekend 2 minuten. Zonder repo (geen GitHub-origin) altijd klaar.
+ */
+const releaseCache = new Map<string, { ready: boolean; at: number }>();
+export async function releaseReady(repo: string | null, version: string): Promise<boolean> {
+  if (!repo || process.env.PANEL_UPDATES_SKIP_RELEASE_CHECK === "1") return true;
+  const key = `${repo}@${version}`;
+  const hit = releaseCache.get(key);
+  const now = Date.now();
+  if (hit && now - hit.at < (hit.ready ? 60 * 60_000 : 2 * 60_000)) return hit.ready;
+  let ready = false;
+  try {
+    const res = await githubTransport.fetch(`https://api.github.com/repos/${repo}/releases/tags/v${encodeURIComponent(version)}`, {
+      headers: { accept: "application/vnd.github+json", "user-agent": "panel-updates", "x-github-api-version": "2022-11-28" },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (res.ok) ready = (((await res.json()) as { assets?: Array<{ name?: string }> }).assets ?? []).some((a) => a.name === "SHA256SUMS");
+  } catch {
+    /* niet bereikbaar: nog niet aanbieden */
+  }
+  releaseCache.set(key, { ready, at: now });
+  return ready;
+}
+
+/** Houdt een nieuwe versie achter zolang de release nog niet klaar is (zie releaseReady). */
+async function gateRelease(v: VersionInfo, st: { latest_version?: string | null } | null, repo: string | null): Promise<VersionInfo> {
+  // Alleen versies uit VERSION.md (niet het oude commit-getal zonder releases).
+  if (v.upToDate !== false || !v.latestVersion || v.latestVersion !== st?.latest_version) return v;
+  if (await releaseReady(repo, v.latestVersion)) return v;
+  return { ...v, latestVersion: v.currentVersion, behind: 0, upToDate: true };
+}
 
 interface CheckRun { status: string; conclusion: string | null }
 
@@ -215,7 +253,7 @@ export async function updatesStatus(refresh: boolean): Promise<UpdatesStatus> {
     canUpgrade: true,
     error: st.fetch_error ?? null,
     githubRepo: repo,
-    ...versionInfo(st, lastFetchAt),
+    ...(await gateRelease(versionInfo(st, lastFetchAt), st, repo)),
   };
 }
 
@@ -281,7 +319,7 @@ async function panelUpdates(now: number): Promise<PanelPart> {
       const st = await call(() => daemonFor(node).getPanelUpgradeStatus(fetch));
       if (fetch) lastFetchAt = now;
       const c = st.commits?.[0];
-      const v = versionInfo(st, lastFetchAt);
+      const v = await gateRelease(versionInfo(st, lastFetchAt), st, githubRepo(st.origin));
       // Met versies telt één nieuwe versie als één update (niet het aantal commits).
       const releases = v.latestVersion !== null && /^\d+\.\d+\.\d+$/.test(v.latestVersion);
       value = { panelUpdates: releases ? (v.upToDate === false ? 1 : 0) : (v.behind ?? st.commits?.length ?? 0), latest: c ? { sha: c.sha, date: c.date ?? null, message: c.message } : null, currentVersion: v.currentVersion, latestVersion: v.latestVersion, checkedAt: v.checkedAt };
@@ -289,9 +327,38 @@ async function panelUpdates(now: number): Promise<PanelPart> {
       /* geen checkout (NOT_LOCAL) of daemon onbereikbaar: onbekend */
     }
   }
+  const prev = panelCache?.value;
   panelCache = { at: now, value };
+  // Update-badge live bijwerken bij admins die het panel open hebben.
+  if (prev && (prev.panelUpdates !== value.panelUpdates || prev.latestVersion !== value.latestVersion)) publish({ type: "updates.changed" }, { kind: "admins" });
   return value;
 }
+
+const NOTIFIED_KEY = "panel_update_notified";
+let lastUpdatesTick = 0;
+
+/**
+ * Vanuit de scheduler (hooguit elk half uur; origin zelf hooguit elke 6 uur): is er een nieuwe panelversie, dan één
+ * melding `panel_update` naar de admins (per versie, ook na een herstart niet opnieuw).
+ */
+export async function updatesTick(now = Date.now()): Promise<boolean> {
+  if (now - lastUpdatesTick < 30 * 60_000) return false;
+  lastUpdatesTick = now;
+  if (!(await updatesEnabled())) return false;
+  const p = await panelUpdates(now);
+  if (!p.panelUpdates) return false;
+  const key = p.latestVersion ?? p.latest?.sha ?? null;
+  if (!key) return false;
+  const db = getDb();
+  const [row] = await db.select().from(schema.settings).where(eq(schema.settings.key, NOTIFIED_KEY));
+  if (row?.value === key) return false;
+  await db.insert(schema.settings).values({ key: NOTIFIED_KEY, value: key }).onConflictDoUpdate({ target: schema.settings.key, set: { value: key } });
+  await notify({ kind: "panel_update", version: p.latestVersion, behind: p.panelUpdates }, { server: null, hooks: [], admin: true });
+  return true;
+}
+
+/** Alleen tests. */
+export const resetUpdatesTick = () => void (lastUpdatesTick = 0);
 
 export async function updatesSummary(outdatedNodes: UpdatesSummary["outdatedNodes"], now = Date.now()): Promise<UpdatesSummary> {
   const p = await panelUpdates(now);

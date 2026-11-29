@@ -145,8 +145,8 @@ export const servers: (Omit<s.ServerDetail, "terminal"> & { ownerId: number })[]
 ];
 
 export const domains: s.Domain[] = [
-  { id: 1, serverUuid: "c0ffee00-1234-4abc-8def-0123456789ab", hostname: "blokgenoten.test", protocol: "http", targetPort: null, redirectTo: null, wildcard: false, dnsProviderId: null, sslStatus: "pending", dnsStatus: "missing", lastCheckedAt: d("2026-11-25T10:00:00Z") },
-  { id: 2, serverUuid: "c0ffee00-1234-4abc-8def-0123456789ab", hostname: "www.blokgenoten.test", protocol: "http", targetPort: null, redirectTo: "blokgenoten.test", wildcard: false, dnsProviderId: null, sslStatus: "pending", dnsStatus: "missing", lastCheckedAt: null },
+  { id: 1, serverUuid: "c0ffee00-1234-4abc-8def-0123456789ab", hostname: "blokgenoten.test", protocol: "http", targetPort: null, redirectTo: null, wildcard: false, dnsProviderId: null, sslStatus: "pending", dnsStatus: "missing", lastCheckedAt: d("2026-11-25T10:00:00Z"), readOnly: false },
+  { id: 2, serverUuid: "c0ffee00-1234-4abc-8def-0123456789ab", hostname: "www.blokgenoten.test", protocol: "http", targetPort: null, redirectTo: "blokgenoten.test", wildcard: false, dnsProviderId: null, sslStatus: "pending", dnsStatus: "missing", lastCheckedAt: null, readOnly: false },
 ];
 
 export const files: s.FileEntry[] = [
@@ -165,7 +165,7 @@ export const backups: s.Backup[] = [
 ];
 
 export const schedules: s.Schedule[] = [
-  { id: 1, serverUuid: "8f6c1a2e-1b2c-4d3e-9f40-a1b2c3d4e5f6", name: "Daily restart", cron: "0 5 * * *", action: "restart", payload: null, active: true, lastRunAt: d("2026-11-26T04:00:00Z"), nextRunAt: d("2026-11-27T04:00:00Z"), lastResult: "ok", lastOutput: null },
+  { id: 1, serverUuid: "8f6c1a2e-1b2c-4d3e-9f40-a1b2c3d4e5f6", name: "Daily restart", cron: "0 5 * * *", action: "restart", payload: null, active: true, lastRunAt: d("2026-11-26T04:00:00Z"), nextRunAt: d("2026-11-27T04:00:00Z"), lastResult: "ok", lastOutput: null, countdown: { warnings: [600, 300, 60, 10], message: null, language: "nl", onlyWithPlayers: true } },
 ];
 
 export const activity: s.ActivityEntry[] = [

@@ -74,6 +74,8 @@ type Service struct {
 	ProgressEvery time.Duration
 	// ResticImage is de restic-image voor incrementele backups (standaard DefaultResticImage).
 	ResticImage string
+	// RcloneImage is de rclone-image voor incrementele backups naar FTP en SMB (standaard DefaultRcloneImage).
+	RcloneImage string
 	// ResticLocalRepo (alleen tests): hostmap met per server een lokale repository in plaats van S3.
 	ResticLocalRepo string
 

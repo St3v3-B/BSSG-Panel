@@ -129,6 +129,13 @@ export const MAIL = [
   "myMail.domains.list", "myMail.domains.get", "myMail.domains.create", "myMail.domains.delete", "myMail.domains.dnsRecords", "myMail.domains.checkDns", "myMail.domains.verify",
   "myMail.mailboxes.list", "myMail.mailboxes.create", "myMail.mailboxes.update", "myMail.mailboxes.setPassword", "myMail.mailboxes.delete",
   "myMail.aliases.list", "myMail.aliases.create", "myMail.aliases.update", "myMail.aliases.delete",
+  // beveiliging (mail/security.ts)
+  "mail.security.settings", "mail.security.updateSettings", "mail.security.sendHits", "mail.security.blockedSenders", "mail.security.authFailures",
+  "mail.security.ipBlocks.list", "mail.security.ipBlocks.add", "mail.security.ipBlocks.lift", "mail.security.customerLimits", "mail.security.setCustomerLimits",
+  "mail.mailboxSecurity.get", "mail.mailboxSecurity.update", "mail.mailboxSecurity.unblockSending", "mail.mailboxSecurity.blockSending", "mail.mailboxSecurity.resetTotp",
+  "mail.mailboxSecurity.createAppPassword", "mail.mailboxSecurity.revokeAppPassword",
+  "mail.relay.get", "mail.relay.update", "mail.relay.test",
+  "myMail.mailboxSecurity.get", "myMail.mailboxSecurity.update", "myMail.mailboxSecurity.resetTotp", "myMail.mailboxSecurity.createAppPassword", "myMail.mailboxSecurity.revokeAppPassword",
 ];
 
 /** DMARC-rapporten (mail.dmarc, myMail.dmarc). */
@@ -137,16 +144,40 @@ export const DMARC = [
   "myMail.dmarc.overview", "myMail.dmarc.reports", "myMail.dmarc.report",
 ];
 
+/** Uitbreidingen van de mailmodule: MTA-STS/TLS-RPT, lijsten, gedeelde mailboxen, import, backups, DAV. */
+export const MAIL_FEATURES = [
+  "mail.domains.setMtaSts", "myMail.domains.setMtaSts",
+  "mail.mailboxes.createShared", "mail.mailboxes.members", "mail.mailboxes.setMembers",
+  "myMail.mailboxes.createShared", "myMail.mailboxes.members", "myMail.mailboxes.setMembers",
+  "mail.lists.list", "mail.lists.create", "mail.lists.update", "mail.lists.delete",
+  "myMail.lists.list", "myMail.lists.create", "myMail.lists.update", "myMail.lists.delete",
+  "mail.imports.list", "mail.imports.get", "mail.imports.create", "mail.imports.rerun", "mail.imports.cancel", "mail.imports.delete",
+  "myMail.imports.list", "myMail.imports.get", "myMail.imports.create", "myMail.imports.rerun", "myMail.imports.cancel", "myMail.imports.delete",
+  "mail.backups.policies", "mail.backups.createPolicy", "mail.backups.updatePolicy", "mail.backups.deletePolicy",
+  "mail.backups.list", "mail.backups.get", "mail.backups.create", "mail.backups.delete", "mail.backups.restore", "mail.backups.folders",
+  "myMail.backups.list", "myMail.backups.get", "myMail.backups.restore", "myMail.backups.folders",
+  "mail.tlsrpt.overview", "mail.tlsrpt.reports", "mail.tlsrpt.fetchNow", "myMail.tlsrpt.overview", "myMail.tlsrpt.reports",
+  "mail.dav.status", "mail.dav.enable", "mail.dav.disable",
+];
+
 /** Installatiewizard en de gedeelde instellingen (Discord, functies, panel.env). */
 export const SETUP = [
   "setup.status", "setup.verifyCode", "setup.adminTotp", "setup.createAdmin", "setup.complete",
   "admin.settings.discord", "admin.settings.setDiscord", "admin.settings.testDiscord", "admin.settings.features", "admin.settings.setFeatures", "admin.settings.panelEnv", "admin.settings.setPanelEnv",
 ];
 
+/** Realtime, commandopalet, PWA-push en verbruiksoverzicht. */
+export const REALTIME_UI = [
+  "account.push.config", "account.push.subscribe", "account.push.unsubscribe", "account.push.test",
+  "search.global", "usage.mine", "admin.usage.users", "admin.usage.user",
+];
+/** Minecraft-extra's: BlueMap, herstart met aftellen, CurseForge-sleutel. */
+export const MC_EXTRAS = ["bluemap.status", "bluemap.enable", "bluemap.disable", "restarts.status", "restarts.start", "restarts.cancel", "admin.settings.curseforge", "admin.settings.setCurseforge"];
+
 describe("dekking fase 1 + 2 + 3", () => {
   it("elke fase-1-procedure is geïmplementeerd en bestaat in het contract", () => {
     const contract = new Set(procedurePaths().map((p) => p.path));
-    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...PUBLISH, ...MAIL, ...DMARC, ...SETUP];
+    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS];
     for (const p of all) expect(contract.has(p), p).toBe(true);
     expect(implementedPaths().sort()).toEqual(all.sort());
   });

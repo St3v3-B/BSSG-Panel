@@ -172,7 +172,8 @@ local function panel_quarantine(task)
   end
   local symbols = top_symbols(task, 12)
   local final = action
-  if inbound and (virus or action == 'reject') then
+  -- A members-only list rejection (panel-lists.lua) is a real reject, not quarantine.
+  if inbound and (virus or action == 'reject') and not task:has_symbol('PANEL_LIST_MEMBERS_ONLY') then
     if not virus and allowed(task, rcpts) then
       final = 'add header'
       task:set_pre_result({ action = 'add header', message = 'allowed sender', module = 'panel_quarantine', priority = 10 })
@@ -214,3 +215,102 @@ rspamd_config:register_symbol({
   flags = 'empty,nostat,ignore_passthrough',
   callback = panel_quarantine,
 })
+
+--[[
+Outgoing limit per mailbox (panel, docs/mail.md "Uitgaande limieten").
+
+Prefilter for authenticated mail only (submission 465/587, also the webmail): counts the recipients of every
+message per SASL user in the own Redis (mail-redis), per clock hour and per day (UTC, fixed windows). When the
+message would go over the hourly or daily limit it is refused with a temporary error (soft reject: 4xx, the client
+may try again later) and not counted; the refused recipients are counted separately. One log line
+  PANEL_RATELIMIT {"user":…,"qid":…,"n":…,"window":"hour|day","limit":…,"hour":…,"day":…,"refused_hour":…,…}
+per refused message; the panel reads it via the daemon (message trace events), notifies the administrator and can
+block the mailbox for sending after a multiple of the limit (Postfix, view mail.v_send_blocked).
+
+Limits: map ratelimit.map in the DKIM volume (written by the daemon, PUT /api/mail/ratelimits), lines
+"<address> <hour>:<day>" plus "__default__ <hour>:<day>"; 0 = no limit. No entry and no default = no limit.
+When Redis or Rspamd is down, mail is not limited (milter_default_action = accept).
+]]
+
+local lua_redis = require "lua_redis"
+
+local rl_map = rspamd_config:add_map({
+  type = 'map',
+  url = '/var/lib/rspamd/dkim/ratelimit.map',
+  description = 'panel: outgoing limits per mailbox (<hour>:<day>)',
+})
+local rl_redis = lua_redis.parse_redis_server('panel_ratelimit')
+local RL_SCRIPT = [[
+local h = tonumber(redis.call('GET', KEYS[1]) or '0')
+local d = tonumber(redis.call('GET', KEYS[2]) or '0')
+local n, hl, dl = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+if (hl > 0 and h + n > hl) or (dl > 0 and d + n > dl) then
+  local oh = redis.call('INCRBY', KEYS[3], n)
+  redis.call('EXPIRE', KEYS[3], 7200)
+  local od = redis.call('INCRBY', KEYS[4], n)
+  redis.call('EXPIRE', KEYS[4], 172800)
+  return {1, h, d, oh, od}
+end
+redis.call('INCRBY', KEYS[1], n)
+redis.call('EXPIRE', KEYS[1], 7200)
+redis.call('INCRBY', KEYS[2], n)
+redis.call('EXPIRE', KEYS[2], 172800)
+return {0, h + n, d + n, 0, 0}
+]]
+local rl_script_id = rl_redis and lua_redis.add_redis_script(RL_SCRIPT, rl_redis) or nil
+
+local function rl_parse(v)
+  if not v then return nil end
+  local h, d = tostring(v):match('^%s*(%d+):(%d+)%s*$')
+  if not h then return nil end
+  return tonumber(h), tonumber(d)
+end
+
+local function panel_ratelimit(task)
+  local user = task:get_user()
+  if not user or user == '' or not rl_script_id or not rl_map then return end
+  user = user:lower()
+  local hl, dl = rl_parse(rl_map:get_key(user))
+  if not hl then hl, dl = rl_parse(rl_map:get_key('__default__')) end
+  if not hl or (hl == 0 and dl == 0) then return end
+  local n = #(task:get_recipients('smtp') or {})
+  if n < 1 then n = 1 end
+  local now = rspamd_util.get_time()
+  local hb, db = math.floor(now / 3600), math.floor(now / 86400)
+  local keys = {
+    'prl:h:' .. user .. ':' .. hb, 'prl:d:' .. user .. ':' .. db,
+    'prl:rh:' .. user .. ':' .. hb, 'prl:rd:' .. user .. ':' .. db,
+  }
+  local function cb(err, data)
+    if err then
+      rspamd_logger.errx(task, 'panel_ratelimit: redis error: %s', err)
+      return
+    end
+    if type(data) ~= 'table' or tonumber(data[1]) ~= 1 then return end
+    local h, d = tonumber(data[2]) or 0, tonumber(data[3]) or 0
+    local window = (hl > 0 and h + n > hl) and 'hour' or 'day'
+    local limit = window == 'hour' and hl or dl
+    task:set_pre_result({
+      action = 'soft reject',
+      message = string.format('Outgoing limit of %d recipients per %s reached for %s; try again later', limit, window, user),
+      module = 'panel_ratelimit',
+      priority = 10,
+    })
+    rspamd_logger.messagex(task, 'PANEL_RATELIMIT %s', ucl.to_format({
+      user = user, qid = task:get_queue_id() or '', n = n, window = window, limit = limit,
+      hour = h, day = d, hour_limit = hl, day_limit = dl,
+      refused_hour = tonumber(data[4]) or 0, refused_day = tonumber(data[5]) or 0,
+    }, 'json-compact'))
+  end
+  lua_redis.exec_redis_script(rl_script_id, { task = task, is_write = true }, cb, keys, { tostring(n), tostring(hl), tostring(dl) })
+end
+
+rspamd_config:register_symbol({
+  name = 'PANEL_RATELIMIT',
+  type = 'prefilter',
+  priority = lua_util.symbols_priorities.high,
+  flags = 'empty,nostat',
+  callback = panel_ratelimit,
+})
+-- Members-only distribution lists (separate file, see panel-lists.lua).
+dofile('/etc/rspamd/panel-lists.lua')

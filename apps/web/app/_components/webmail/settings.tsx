@@ -1,24 +1,27 @@
 "use client";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { Check, ImageIcon, KeyRound, Palmtree, PenLine, Settings2, Trash2, X, type LucideIcon } from "lucide-react";
+import { CalendarDays, Check, ImageIcon, KeyRound, Palmtree, PenLine, Settings2, Trash2, X, type LucideIcon } from "lucide-react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Switch } from "@/app/_components/mail/primitives";
 import { errorInfo } from "@/app/_lib/errors";
 import { useLocale, useT } from "@/app/_lib/i18n";
 import { cn } from "@/lib/utils";
+import { CalendarTab } from "./calendar";
 import { EditorArea, Toolbar, useMailEditor } from "./editor";
+import { AccountSecurity } from "./security";
 import { THEME_ICONS, useWebmailTheme, type WebmailThemeChoice } from "./theme";
 import { useToast } from "./toasts";
 import { wm } from "./trpc";
 import type { WebmailIdentity, WebmailMe } from "./types";
 
-export type SettingsTab = "general" | "signatures" | "vacation" | "security" | "images";
+export type SettingsTab = "general" | "signatures" | "vacation" | "security" | "images" | "calendar";
 const TABS: Array<[SettingsTab, LucideIcon]> = [
   ["general", Settings2],
   ["signatures", PenLine],
   ["vacation", Palmtree],
   ["security", KeyRound],
   ["images", ImageIcon],
+  ["calendar", CalendarDays],
 ];
 
 export function SettingsDialog({ open, onOpenChange, me, initialTab = "general" }: { open: boolean; onOpenChange: (v: boolean) => void; me: WebmailMe; initialTab?: SettingsTab }) {
@@ -69,8 +72,14 @@ export function SettingsDialog({ open, onOpenChange, me, initialTab = "general" 
             {tab === "general" && <GeneralTab me={me} />}
             {tab === "signatures" && <SignaturesTab />}
             {tab === "vacation" && <VacationTab />}
-            {tab === "security" && <SecurityTab />}
+            {tab === "security" && (
+              <>
+                <SecurityTab />
+                <AccountSecurity />
+              </>
+            )}
             {tab === "images" && <ImagesTab />}
+            {tab === "calendar" && <CalendarTab />}
           </div>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

@@ -1,0 +1,7 @@
+# Dovecot passdb for mail imports (panel: mail.imports, view mail.v_import_logins): the import container logs in
+# as the mailbox with a random token ({SHA256.HEX} in the view), only while that import runs and until the token
+# expires. Rendered by the entrypoint to /etc/dovecot/dovecot-import.conf.ext (0600 root).
+driver = pgsql
+connect = host=__MAIL_DB_HOST__ dbname=__MAIL_DB_NAME__ user=mail_reader password=__MAIL_DB_PASSWORD__
+
+password_query = SELECT address AS user, password FROM mail.v_import_logins WHERE address = '%Lu'

@@ -7,7 +7,7 @@ import { databaseCredentials, deleteBackup, localLocationDaemon, startBackup, to
 import { DaemonHttpError, call, daemonFor, toTrpcError } from "../daemon";
 import { getDb, schema } from "../db";
 import { decrypt, encrypt } from "../lib/crypto";
-import { isS3, presignGet, s3Credentials, testTarget } from "../lib/s3";
+import { isS3, presignGet, s3Credentials, testTarget, supportsIncremental } from "../lib/s3";
 import { backupLocationMissing } from "@panel/api";
 import { createHash } from "node:crypto";
 import { isFullAdmin, requireServer, type ServerAccess } from "../servers-data";
@@ -217,7 +217,7 @@ const out = (t: S3Row) => ({
   domain: t.domain ?? null,
   ftpTls: t.ftpTls,
   hostKeyFingerprint: hostKeyFingerprint(t.hostKey),
-  supportsIncremental: isS3(t),
+  supportsIncremental: supportsIncremental(t),
 });
 
 async function targetById(id: number): Promise<S3Row> {

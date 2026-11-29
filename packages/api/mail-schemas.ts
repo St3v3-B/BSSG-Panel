@@ -126,6 +126,8 @@ export const MailDomain = z.object({
   aliasCount: z.number().int(),
   /** Som van quota_mb van de mailboxen. */
   quotaAllocatedMb: z.number().int(),
+  /** MTA-STS-modus (RFC 8461): none = geen policy. */
+  mtaStsMode: z.enum(["none", "testing", "enforce"]),
 });
 export type MailDomain = z.infer<typeof MailDomain>;
 
@@ -178,6 +180,11 @@ export const MailDnsRecordId = z.enum([
   // Automatische instellingen voor mailprogramma's (section "autoconfig", altijd required: false):
   // CNAME autoconfig./autodiscover. → MAIL_HOSTNAME, SRV _autodiscover._tcp (Outlook) en RFC 6186 (_imaps/_submissions).
   "autoconfig", "autodiscover", "srv_autodiscover", "srv_imaps", "srv_submissions",
+  // Agenda en contacten (section "autoconfig", alleen als de DAV-dienst aan staat): RFC 6764 SRV + TXT path.
+  "srv_caldavs", "srv_carddavs",
+  // MTA-STS en TLS-RPT (section "mta_sts", nooit verplicht): TXT _mta-sts (id), CNAME mta-sts. → MAIL_HOSTNAME,
+  // TXT _smtp._tls (rua=mailto:tls-reports@MAIL_HOSTNAME).
+  "mta_sts", "mta_sts_host", "tlsrpt",
 ]);
 export const MailDnsRecordStatus = z.enum(["ok", "missing", "wrong", "unchecked"]);
 
@@ -200,7 +207,7 @@ export const MailDnsRecord = z.object({
    * Groep in het scherm. Ontbreekt = "mail" (bezorging/afzender). "autoconfig" = aanbevolen records waarmee
    * mailprogramma's de instellingen zelf vinden; tellen nooit mee voor dns_status of de verificatie.
    */
-  section: z.enum(["mail", "autoconfig"]).optional(),
+  section: z.enum(["mail", "autoconfig", "mta_sts"]).optional(),
 });
 export type MailDnsRecord = z.infer<typeof MailDnsRecord>;
 
@@ -242,6 +249,12 @@ export const MailMailbox = z.object({
   lastLogin: z.date().nullable(),
   active: z.boolean(),
   createdAt: z.date(),
+  /** Gedeelde mailbox (geen eigen login; leden zien hem onder `Shared/<adres>/`). */
+  shared: z.boolean(),
+  /** Aantal leden (alleen bij een gedeelde mailbox, anders 0). */
+  memberCount: z.number().int(),
+  /** Versturen geblokkeerd (zie mail.mailboxSecurity); null = mag versturen. */
+  sendBlockedAt: z.date().nullable(),
 });
 export type MailMailbox = z.infer<typeof MailMailbox>;
 

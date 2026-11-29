@@ -12,6 +12,7 @@ import { intlLocale, useT } from "@/app/_lib/i18n";
 import { cn } from "@/lib/utils";
 import { niceBytes, niceCeil, summarize } from "./chart-math";
 import { SeriesSwatch, UsageChart, type ChartSeries } from "./usage-chart";
+import { useLiveInterval } from "@/app/_lib/realtime/provider";
 
 export const RANGES: StatsRange[] = ["1h", "24h", "7d", "30d"];
 const RANGE_KEY = "panel_stats_range";
@@ -26,7 +27,7 @@ function readRange(): StatsRange {
   }
 }
 
-function dateFmt(opts: Intl.DateTimeFormatOptions) {
+export function dateFmt(opts: Intl.DateTimeFormatOptions) {
   const f = new Intl.DateTimeFormat(intlLocale(), { timeZone: TZ, ...opts });
   return (d: Date) => f.format(d);
 }
@@ -46,10 +47,9 @@ export function StatsView({ uuid }: { uuid: string }) {
       /* alleen een gemak */
     }
   };
-  const q = trpc.servers.statsHistory.useQuery(
-    { uuid, range },
-    { refetchInterval: range === "1h" || range === "24h" ? 60_000 : 300_000, placeholderData: (prev) => prev, retry: false },
-  );
+  // stats.tick (realtime, na elke meetminuut) ververst de grafiek; polling alleen zonder verbinding of als vangnet.
+  const every = useLiveInterval(range === "1h" || range === "24h" ? 60_000 : 300_000, 600_000);
+  const q = trpc.servers.statsHistory.useQuery({ uuid, range }, { refetchInterval: every, placeholderData: (prev) => prev, retry: false });
 
   return (
     <div className="space-y-4" data-testid="stats-view">
@@ -231,7 +231,7 @@ function Charts({ data, stale }: { data: StatsHistory; stale: boolean }) {
   );
 }
 
-function ChartCard({ title, value, summary, children }: { title: string; value: ReactNode; summary: string; children: ReactNode }) {
+export function ChartCard({ title, value, summary, children }: { title: string; value: ReactNode; summary: string; children: ReactNode }) {
   return (
     <Card className="min-w-0 space-y-3 p-4 sm:p-5" data-testid="chart-card">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">

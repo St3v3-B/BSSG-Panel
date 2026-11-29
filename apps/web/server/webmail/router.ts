@@ -2,6 +2,7 @@
  * Implementatie van webmail.* (packages/api/webmail-contract.ts). Elke procedure gebruikt uitsluitend het
  * mailboxadres uit de sessie (ctx.session.address); invoer bevat nooit een mailbox.
  */
+import { davContacts, davEvents, davInfo } from "../mail/dav";
 import {
   folderView,
   groupThreads,
@@ -32,7 +33,9 @@ import { getEnv } from "../env";
 import { signJwt } from "../lib/jwt";
 import { getLimiter } from "../lib/ratelimit";
 import { hashMailPassword, verifyMailPassword } from "../mail/core";
-import { randomToken } from "../lib/crypto";
+import { createAppPassword, isIpBlocked, listAppPasswords, recordWebmailFailure, revokeAppPassword } from "../mail/security";
+import { decrypt, encrypt, randomToken } from "../lib/crypto";
+import { generateTotpSecret, otpauthUrl, verifyTotp } from "../lib/totp";
 import { webmailDaemon, WebmailDaemonError, type DaemonWebmailAddress, type DaemonWebmailCompose, type DaemonWebmailSummary } from "./daemon";
 import { clearWebmailCookie, createWebmailSession, deleteMailboxSessions, deleteWebmailSession, webmailCookie } from "./session";
 import { deleteUpload, getUpload, removeUpload } from "./uploads";
@@ -293,20 +296,37 @@ export interface WebmailLoginCtx {
   userAgent: string | null;
 }
 
-/** Adres + wachtwoord → sessie. Elke poging wordt gelogd (nooit het wachtwoord). */
-export async function webmailLogin(c: WebmailLoginCtx, input: { address: string; password: string }): Promise<{ token: string; session: WebmailSessionCtx }> {
+/** TOTP-geheim van een mailbox ontsleutelen (null als er geen is of het niet te lezen is). */
+function totpSecretOf(enc: string | null): string | null {
+  if (!enc) return null;
+  try {
+    return decrypt(enc);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Adres + wachtwoord (+ 2FA-code) → sessie. Elke poging wordt gelogd (nooit het wachtwoord). Een IP met een blokkade
+ * van de mailserver (brute force) komt er niet in; elke mislukte poging telt mee voor die blokkade.
+ */
+export async function webmailLogin(c: WebmailLoginCtx, input: { address: string; password: string; totp?: string }): Promise<{ token: string; session: WebmailSessionCtx }> {
   if (!getEnv().MAIL_HOSTNAME) throw err("PRECONDITION_FAILED", "MAIL_NOT_CONFIGURED");
   const address = input.address.trim().toLowerCase();
   const l = getLimiter();
   const ipKey = `webmail:fail:ip:${c.ip ?? "unknown"}`;
   const addrKey = `webmail:fail:a:${address}`;
+  if (await isIpBlocked(c.ip)) {
+    await logActivity({ action: "webmail.login.blocked_ip", ip: c.ip, metadata: { address } });
+    throw err("TOO_MANY_REQUESTS", "TOO_MANY_ATTEMPTS");
+  }
   if ((await l.get(ipKey)) >= WEBMAIL_LOGIN_IP_MAX || (await l.get(addrKey)) >= WEBMAIL_LOGIN_ADDRESS_MAX) {
     await logActivity({ action: "webmail.login.limited", ip: c.ip, metadata: { address } });
     throw err("TOO_MANY_REQUESTS", "TOO_MANY_ATTEMPTS");
   }
   const db = getDb();
   const [m] = await db
-    .select({ id: schema.mailMailboxes.id, address: schema.mailMailboxes.address, passwordHash: schema.mailMailboxes.passwordHash, active: schema.mailMailboxes.active, domainId: schema.mailDomains.id, domainActive: schema.mailDomains.active, domainVerifiedAt: schema.mailDomains.verifiedAt })
+    .select({ id: schema.mailMailboxes.id, address: schema.mailMailboxes.address, passwordHash: schema.mailMailboxes.passwordHash, active: schema.mailMailboxes.active, totpSecretEnc: schema.mailMailboxes.totpSecretEnc, totpEnabledAt: schema.mailMailboxes.totpEnabledAt, domainId: schema.mailDomains.id, domainActive: schema.mailDomains.active, domainVerifiedAt: schema.mailDomains.verifiedAt })
     .from(schema.mailMailboxes)
     .innerJoin(schema.mailDomains, eq(schema.mailDomains.id, schema.mailMailboxes.domainId))
     .where(eq(schema.mailMailboxes.address, address));
@@ -316,6 +336,7 @@ export async function webmailLogin(c: WebmailLoginCtx, input: { address: string;
     await l.hit(ipKey, WEBMAIL_LOGIN_WINDOW_SECONDS);
     await l.hit(addrKey, WEBMAIL_LOGIN_WINDOW_SECONDS);
     await logActivity({ action: "webmail.login.failed", ip: c.ip, metadata: { address, userAgent: c.userAgent?.slice(0, 200) ?? null } });
+    await recordWebmailFailure(c.ip, address);
     throw err("UNAUTHORIZED", "INVALID_CREDENTIALS");
   }
   // Pas na een juist wachtwoord, zodat het geen adres-orakel is.
@@ -324,11 +345,53 @@ export async function webmailLogin(c: WebmailLoginCtx, input: { address: string;
     await logActivity({ action: "webmail.login.disabled", ip: c.ip, metadata: { address } });
     throw err("FORBIDDEN", "MAILBOX_DISABLED");
   }
+  // 2FA: pas na een juist wachtwoord vragen (zonder code telt het niet als mislukt; een foute code wel).
+  if (m.totpEnabledAt) {
+    const secret = totpSecretOf(m.totpSecretEnc);
+    if (!input.totp) throw err("UNAUTHORIZED", "TOTP_REQUIRED");
+    if (!secret || !verifyTotp(secret, input.totp)) {
+      await l.hit(ipKey, WEBMAIL_LOGIN_WINDOW_SECONDS);
+      await l.hit(addrKey, WEBMAIL_LOGIN_WINDOW_SECONDS);
+      await logActivity({ action: "webmail.login.totp_failed", ip: c.ip, metadata: { address } });
+      await recordWebmailFailure(c.ip, address);
+      throw err("UNAUTHORIZED", "INVALID_TOTP");
+    }
+  }
   await l.reset(addrKey);
   await db.update(schema.mailMailboxes).set({ lastLogin: new Date() }).where(eq(schema.mailMailboxes.id, m.id));
   const { token, sessionId, expiresAt } = await createWebmailSession(m.id, { ip: c.ip, userAgent: c.userAgent });
   await logActivity({ action: "webmail.login", ip: c.ip, metadata: { address } });
   return { token, session: { sessionId, mailboxId: m.id, address: m.address, domainId: m.domainId, expiresAt } };
+}
+
+// ---------- beveiliging van de eigen mailbox ----------
+
+async function mailboxSecRow(id: number) {
+  const [m] = await getDb()
+    .select({ passwordHash: schema.mailMailboxes.passwordHash, webmailOnly: schema.mailMailboxes.webmailOnly, totpSecretEnc: schema.mailMailboxes.totpSecretEnc, totpEnabledAt: schema.mailMailboxes.totpEnabledAt })
+    .from(schema.mailMailboxes)
+    .where(eq(schema.mailMailboxes.id, id));
+  if (!m) throw err("UNAUTHORIZED", "UNAUTHORIZED");
+  return m;
+}
+
+async function securityOf(mailboxId: number) {
+  const m = await mailboxSecRow(mailboxId);
+  return { webmailOnly: m.webmailOnly, totpEnabled: !!m.totpEnabledAt, appPasswords: await listAppPasswords(mailboxId) };
+}
+
+/** Huidig wachtwoord controleren (zelfde teller als changePassword); FORBIDDEN `INVALID_PASSWORD`. */
+async function requirePassword(s: WebmailSessionCtx, password: string) {
+  const l = getLimiter();
+  const key = `webmail:pwchange:${s.mailboxId}`;
+  if ((await l.get(key)) >= PW_CHANGE_MAX) throw err("TOO_MANY_REQUESTS", "TOO_MANY_ATTEMPTS");
+  const m = await mailboxSecRow(s.mailboxId);
+  if (!(await verifyMailPassword(m.passwordHash, password))) {
+    await l.hit(key, WEBMAIL_LOGIN_WINDOW_SECONDS);
+    throw err("FORBIDDEN", "INVALID_PASSWORD");
+  }
+  await l.reset(key);
+  return m;
 }
 
 // ---------- procedures ----------
@@ -368,6 +431,54 @@ export const webmailProcedures: WebmailImplementation = {
       const n = await deleteMailboxSessions(s.mailboxId, s.sessionId);
       await logActivity({ action: "webmail.password.change", ip: ctx.ip, metadata: { address: s.address, revokedSessions: n } });
       return { ok: true as const, otherSessionsRevoked: n };
+    },
+    security: async ({ ctx }) => securityOf(sess(ctx).mailboxId),
+    totpSetup: async ({ input, ctx }) => {
+      const s = sess(ctx);
+      const m = await requirePassword(s, input.currentPassword);
+      if (m.totpEnabledAt) throw err("PRECONDITION_FAILED", "TOTP_ALREADY_ENABLED");
+      const secret = generateTotpSecret();
+      await getDb().update(schema.mailMailboxes).set({ totpSecretEnc: encrypt(secret), totpEnabledAt: null }).where(eq(schema.mailMailboxes.id, s.mailboxId));
+      return { secret, otpauthUrl: otpauthUrl(secret, s.address, getEnv().MAIL_HOSTNAME ?? "Webmail") };
+    },
+    totpEnable: async ({ input, ctx }) => {
+      const s = sess(ctx);
+      const m = await mailboxSecRow(s.mailboxId);
+      const secret = totpSecretOf(m.totpSecretEnc);
+      if (!secret || m.totpEnabledAt) throw err("PRECONDITION_FAILED", "TOTP_NOT_SET_UP");
+      if (!verifyTotp(secret, input.code)) throw err("UNAUTHORIZED", "INVALID_TOTP");
+      await getDb().update(schema.mailMailboxes).set({ totpEnabledAt: new Date() }).where(eq(schema.mailMailboxes.id, s.mailboxId));
+      await logActivity({ action: "webmail.totp.enable", ip: ctx.ip, metadata: { address: s.address } });
+      return securityOf(s.mailboxId);
+    },
+    totpDisable: async ({ input, ctx }) => {
+      const s = sess(ctx);
+      const m = await requirePassword(s, input.currentPassword);
+      const secret = totpSecretOf(m.totpSecretEnc);
+      if (m.totpEnabledAt && (!secret || !verifyTotp(secret, input.code))) throw err("UNAUTHORIZED", "INVALID_TOTP");
+      await getDb().update(schema.mailMailboxes).set({ totpSecretEnc: null, totpEnabledAt: null }).where(eq(schema.mailMailboxes.id, s.mailboxId));
+      await logActivity({ action: "webmail.totp.disable", ip: ctx.ip, metadata: { address: s.address } });
+      return securityOf(s.mailboxId);
+    },
+    setWebmailOnly: async ({ input, ctx }) => {
+      const s = sess(ctx);
+      await requirePassword(s, input.currentPassword);
+      await getDb().update(schema.mailMailboxes).set({ webmailOnly: input.enabled }).where(eq(schema.mailMailboxes.id, s.mailboxId));
+      await logActivity({ action: "webmail.webmail_only", ip: ctx.ip, metadata: { address: s.address, enabled: input.enabled } });
+      return securityOf(s.mailboxId);
+    },
+    createAppPassword: async ({ input, ctx }) => {
+      const s = sess(ctx);
+      await requirePassword(s, input.currentPassword);
+      const r = await createAppPassword(s.mailboxId, input.name);
+      await logActivity({ action: "webmail.app_password.create", ip: ctx.ip, metadata: { address: s.address, appPasswordId: r.appPassword.id, name: input.name } });
+      return r;
+    },
+    revokeAppPassword: async ({ input, ctx }) => {
+      const s = sess(ctx);
+      const r = await revokeAppPassword(input.id, async (mid) => mid === s.mailboxId);
+      await logActivity({ action: "webmail.app_password.revoke", ip: ctx.ip, metadata: { address: s.address, appPasswordId: input.id, name: r.name } });
+      return ok;
     },
   },
 
@@ -560,6 +671,12 @@ export const webmailProcedures: WebmailImplementation = {
     const { token, claims } = await signJwt({ iss: env.PANEL_URL, aud: env.NODE_DOMAIN, sub: `mailbox:${s.mailboxId}`, purpose: "webmail", mailbox: s.address });
     const host = node ? nodeHost(node) : env.NODE_DOMAIN;
     return { token, socketUrl: `wss://${host}/api/webmail/ws`, expiresAt: new Date(claims.exp * 1000) };
+  },
+  // Agenda en contacten (alleen lezen, zie server/mail/dav.ts); het adres komt uit de sessie.
+  dav: {
+    info: async ({ ctx }) => davInfo(sess(ctx).address),
+    events: async ({ input, ctx }) => davEvents(sess(ctx).address, input.days),
+    contacts: async ({ input, ctx }) => davContacts(sess(ctx).address, input.search),
   },
 };
 

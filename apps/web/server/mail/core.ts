@@ -7,6 +7,8 @@ import { hash, verify } from "@node-rs/argon2";
 import type { MailDnsRecord, MailDnsStatus } from "@panel/api";
 import { dmarcRecordValue } from "@panel/api";
 import type { DnsLookup } from "../lib/dns";
+import type { MailMtaStsMode } from "@panel/api";
+import { mtaStsRecordValue, parseStsTxt, tlsRptPointsHere, tlsRptRecordValue } from "./mta-sts";
 
 // ---------- wachtwoorden ----------
 
@@ -61,6 +63,10 @@ export interface RecordContext {
   ipv4: string | null;
   ipv6: string | null;
   dkim: { selector: string; publicKey: string } | null;
+  /** MTA-STS-modus van het domein (ontbreekt = testing). */
+  mtaStsMode?: MailMtaStsMode;
+  /** De DAV-dienst (agenda/contacten) staat aan: dan ook de SRV-records _caldavs/_carddavs. */
+  davEnabled?: boolean;
 }
 
 export type RecordId = MailDnsRecord["id"];
@@ -78,6 +84,32 @@ export function buildRecords(c: RecordContext): Array<Omit<MailDnsRecord, "statu
   out.push({ id: "dmarc", type: "TXT", name: `_dmarc.${c.domain}`, value: dmarcRecordValue(c.domain, c.mailHostname), priority: null, required: true, where: "dns" });
   if (c.mailHostname && c.ipv4) out.push({ id: "ptr", type: "PTR", name: c.ipv4, value: host, priority: null, required: false, where: "hosting" });
   if (c.mailHostname) out.push(...autoconfigRecords(c.domain, c.mailHostname));
+  if (c.mailHostname && c.davEnabled) out.push(...davRecords(c.domain, c.mailHostname));
+  if (c.mailHostname) out.push(...mtaStsRecords(c.domain, c.mailHostname, c.mtaStsMode ?? "testing"));
+  return out;
+}
+
+/** Agenda en contacten (RFC 6764): SRV naar MAIL_HOSTNAME:443; het pad /dav/ vinden clients via /.well-known. */
+export function davRecords(domain: string, mailHostname: string): Array<Omit<MailDnsRecord, "status" | "actual">> {
+  const base = { required: false, where: "dns", section: "autoconfig" } as const;
+  return [
+    { ...base, id: "srv_caldavs", type: "SRV", name: `_caldavs._tcp.${domain}`, value: `1 443 ${mailHostname}`, priority: 0 },
+    { ...base, id: "srv_carddavs", type: "SRV", name: `_carddavs._tcp.${domain}`, value: `1 443 ${mailHostname}`, priority: 0 },
+  ];
+}
+
+/**
+ * MTA-STS en TLS-RPT (section "mta_sts", nooit verplicht): `_mta-sts` TXT met het id van de policy en `mta-sts.` als
+ * CNAME (of A) naar MAIL_HOSTNAME (alleen met een modus), en altijd `_smtp._tls` TXT met ons rapportadres.
+ */
+export function mtaStsRecords(domain: string, mailHostname: string, mode: MailMtaStsMode): Array<Omit<MailDnsRecord, "status" | "actual">> {
+  const base = { required: false, where: "dns", section: "mta_sts", priority: null } as const;
+  const out: Array<Omit<MailDnsRecord, "status" | "actual">> = [];
+  if (mode !== "none") {
+    out.push({ ...base, id: "mta_sts", type: "TXT", name: `_mta-sts.${domain}`, value: mtaStsRecordValue(mode, mailHostname) });
+    out.push({ ...base, id: "mta_sts_host", type: "CNAME", name: `mta-sts.${domain}`, value: mailHostname });
+  }
+  out.push({ ...base, id: "tlsrpt", type: "TXT", name: `_smtp._tls.${domain}`, value: tlsRptRecordValue(mailHostname) });
   return out;
 }
 
@@ -132,6 +164,18 @@ export function judge(r: Omit<MailDnsRecord, "status" | "actual">, actual: strin
       if (keys.length === 0) return { status: "missing", actual: keys };
       return { status: keys.some((x) => dkimP(x) === want) ? "ok" : "wrong", actual: keys };
     }
+    case "mta_sts": {
+      const sts = actual.filter((x) => parseStsTxt(x));
+      if (sts.length === 0) return { status: "missing", actual: sts };
+      const want = parseStsTxt(r.value)!.id;
+      return { status: sts.length === 1 && parseStsTxt(sts[0]!)!.id === want ? "ok" : "wrong", actual: sts };
+    }
+    case "tlsrpt": {
+      const rpt = actual.filter((x) => /^v=TLSRPTv1\s*(;|$)/i.test(x.trim()));
+      if (rpt.length === 0) return { status: "missing", actual: rpt };
+      return { status: rpt.length === 1 && !!c.mailHostname && tlsRptPointsHere(rpt[0]!, c.mailHostname) ? "ok" : "wrong", actual: rpt };
+    }
+    case "mta_sts_host":
     case "autoconfig":
     case "autodiscover": {
       // CNAME naar MAIL_HOSTNAME. Een A-record naar hetzelfde IP werkt ook (Caddy routeert op de naam): dan ok via ipv4.
@@ -141,7 +185,9 @@ export function judge(r: Omit<MailDnsRecord, "status" | "actual">, actual: strin
     }
     case "srv_autodiscover":
     case "srv_imaps":
-    case "srv_submissions": {
+    case "srv_submissions":
+    case "srv_caldavs":
+    case "srv_carddavs": {
       // "prio gewicht poort doel": poort en doel tellen, prioriteit en gewicht niet.
       if (actual.length === 0) return { status: "missing", actual };
       const [, port, target] = r.value.split(" ");

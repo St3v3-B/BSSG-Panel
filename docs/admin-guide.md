@@ -27,8 +27,10 @@ sudo deploy/install.sh
 ```
 
 The installer asks for the panel and node domains and an e-mail address for Let's Encrypt. It writes `/etc/panel/panel.env`
-(mode 600, all keys generated), builds and installs the daemon with its systemd unit `panel-daemon`, starts the Compose stack
-(panel, PostgreSQL, Redis, MariaDB, phpMyAdmin, Caddy) and prints a setup code. Running it again is safe: existing values and
+(mode 600, all keys generated), installs the daemon with its systemd unit `panel-daemon`, starts the Compose stack
+(panel, PostgreSQL, Redis, MariaDB, phpMyAdmin, Caddy) and prints a setup code. On a checkout that is exactly a release it pulls the
+prebuilt images and downloads the daemon of that release instead of building them (a minute instead of 3 to 10); anything that fails
+is built locally. `PANEL_PREBUILT=0` in `panel.env` always builds. Details: [installation.md](installation.md#prebuilt-images). Running it again is safe: existing values and
 generated secrets are kept.
 
 Then open `https://panel.example.com/setup`. The **installation wizard** asks for the setup code, creates the first admin (username,
@@ -82,12 +84,36 @@ Shows counts and alerts: emergency login used, node offline, failed installs, fa
   change it on their account page. Delete all **passkeys** of a user (for example after a lost device) or end all their sessions.
 - **Mail**: give a user mail hosting with their own limits (domains, mailboxes, aliases, storage), see [mail.md](mail.md#mailhosting-voor-klanten) (Dutch).
 
+### Usage per user
+
+**Admin → Usage** lists every user with servers, with the CPU, memory and disk of their own servers and the storage of their backups
+(sort by any column, search by name or Discord ID, period 24 hours, 7 or 30 days). Click a user for the same overview they see under
+**Usage**: totals over time, backup storage per day and a table per server. CPU/memory/disk come from the existing per-minute
+measurements (`server_stats`); the panel only adds one row per user per day for the backup trend (`usage_daily`, 90 days).
+
 ### Servers
 
 Create servers for any user and choose node, template, limits and ports. You can change limits live, change the
 owner, ports and variables, suspend a server with a reason, switch its template (optionally reinstalling),
 reinstall, delete, or **transfer** it to another node (see [multi-node.md](multi-node.md)). A toggle controls whether a game
 server may have domains attached.
+
+### Live updates, command palette and push
+
+- **Live updates** go over one Server-Sent Events stream per browser tab (`GET /api/events` on the panel domain; same origin, so the
+  CSP needs nothing extra). Caddy passes `text/event-stream` through unbuffered; if you put another proxy in front (Nginx Proxy Manager,
+  Cloudflare), make sure it does not buffer or time out long-lived responses (the panel sends a heartbeat every 25 seconds). Without the
+  stream the UI simply polls as before. Events are filtered per user with the same rules as the API (owner, subuser permissions, full
+  admin with 2FA). While at least one browser is connected the panel fetches live stats from each node every 10 seconds and the progress
+  of running backups every 2 seconds, instead of every browser polling the daemon. With several panel processes behind a load balancer a
+  browser only gets the events of its own process (the rest it picks up by polling).
+- The **command palette** (Ctrl/Cmd+K) searches servers, websites, databases, domains, mailboxes and, for admins, users on the server.
+- **Push notifications** need no external account: the panel generates its own VAPID key pair on first use (stored encrypted in
+  `settings`, key `vapid_keys_enc`) and sends encrypted messages straight to the browser's push service. The panel only accepts
+  subscriptions from the known push services (`fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.push.apple.com`,
+  `*.notify.windows.com`), so it can never be made to call other hosts. Outgoing HTTPS from the panel container to those hosts must be
+  allowed. Devices that report 404/410 or fail five times in a row are removed automatically. Admins additionally get a **Panel update
+  available** notification (once per version) when a newer panel version is found.
 
 ### Activity log
 
@@ -377,7 +403,9 @@ sudo deploy/upgrade.sh --ref <sha>  # a specific commit
 ```
 
 `upgrade.sh` refuses to run with local changes in the checkout, takes a lock, runs `install.sh --non-interactive` at the new commit and checks
-panel, daemon and Compose services. Logs and `status.json` are in `/var/lib/panel/upgrade`. The plain way, `git pull && sudo deploy/install.sh
+panel, daemon and Compose services. An update goes to a release commit, so it uses the prebuilt images and daemon of that release
+([installation.md](installation.md#prebuilt-images)); right after a release, before CI has published them, it builds locally. Logs and
+`status.json` are in `/var/lib/panel/upgrade`. The plain way, `git pull && sudo deploy/install.sh
 --non-interactive`, still works but has no rollback.
 
 Remote nodes are not updated by this. Use **Update daemon** on the node in **Admin, Nodes**, or run the join command again.

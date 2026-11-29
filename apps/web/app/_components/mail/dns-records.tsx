@@ -251,6 +251,7 @@ export function VerificationCard({ domainId, v, auto = true }: { domainId: numbe
 /** DNS-records van een maildomein met kopieerknoppen, live status en automatische hercontrole. */
 export function DnsRecords({ domainId, auto = true, compact = false }: { domainId: number; auto?: boolean; compact?: boolean }) {
   const t = useT().mail.dns;
+  const tx = useT().mailx.mtaSts;
   const { api, u, isAdmin } = useMailScope();
   const q = api.domains.dnsRecords.useQuery({ id: domainId });
   const onData = (d: MailDnsRecords) => {
@@ -265,10 +266,12 @@ export function DnsRecords({ domainId, auto = true, compact = false }: { domainI
   const unverified = !!data?.verification;
   // Klanten zien alleen de records van hun eigen domein; A/AAAA/PTR van de mailserver zijn zaak van de beheerder.
   // De aanbevolen records voor mailprogramma's (section "autoconfig") staan apart en tellen niet mee in de voortgang.
-  const visible = data?.records.filter((r) => isAdmin || r.required || r.section === "autoconfig") ?? [];
+  // MTA-STS/TLS-RPT (section "mta_sts") ook apart, ook niet in de voortgang.
+  const visible = data?.records.filter((r) => isAdmin || r.required || r.section === "autoconfig" || r.section === "mta_sts") ?? [];
   const autoRecs = visible.filter((r) => r.section === "autoconfig");
-  const dnsRecs = visible.filter((r) => r.where === "dns" && r.section !== "autoconfig");
-  const hostRecs = visible.filter((r) => r.where === "hosting" && r.section !== "autoconfig");
+  const stsRecs = visible.filter((r) => r.section === "mta_sts");
+  const dnsRecs = visible.filter((r) => r.where === "dns" && r.section !== "autoconfig" && r.section !== "mta_sts");
+  const hostRecs = visible.filter((r) => r.where === "hosting" && r.section !== "autoconfig" && r.section !== "mta_sts");
   const okCount = dnsRecs.filter((r) => r.status === "ok").length;
   const allOk = dnsRecs.length > 0 && okCount === dnsRecs.length;
 
@@ -392,6 +395,21 @@ export function DnsRecords({ domainId, auto = true, compact = false }: { domainI
           </div>
           <ul className="space-y-2.5">
             {autoRecs.map((r) => (
+              <RecordCard key={r.id} r={r} justOk={just.has(r.id)} />
+            ))}
+          </ul>
+        </section>
+      )}
+      {stsRecs.length > 0 && (
+        <section className="space-y-2.5" data-testid="dns-mta-sts">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+              <ShieldCheck className="size-4 text-muted-foreground" aria-hidden /> {tx.sectionTitle}
+            </h3>
+            <p className="text-xs text-muted-foreground">{tx.sectionText}</p>
+          </div>
+          <ul className="space-y-2.5">
+            {stsRecs.map((r) => (
               <RecordCard key={r.id} r={r} justOk={just.has(r.id)} />
             ))}
           </ul>

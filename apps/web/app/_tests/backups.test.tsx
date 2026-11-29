@@ -200,7 +200,7 @@ describe("ScheduleManager", () => {
     expect(bodies.some((b) => b.path === "schedules.create")).toBe(false);
     fireEvent.change(screen.getByLabelText("Tijdstip (cron)"), { target: { value: "*/5 * * * *" } });
     fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
-    await waitFor(() => expect(bodies.find((b) => b.path === "schedules.create")?.input).toEqual({ uuid: SMP, name: "Opslaan", cron: "*/5 * * * *", action: "command", payload: "save-all", active: true }));
+    await waitFor(() => expect(bodies.find((b) => b.path === "schedules.create")?.input).toEqual({ uuid: SMP, name: "Opslaan", cron: "*/5 * * * *", action: "command", payload: "save-all", active: true, countdown: null }));
     await waitFor(() => expect(screen.getAllByTestId("schedule-row")).toHaveLength(2));
   });
 
@@ -297,7 +297,7 @@ describe("S3TargetsAdmin", () => {
       session: sessionFor("admin"),
       patch: (m) => {
         const t = m.admin.s3Targets as Mutable<typeof m.admin.s3Targets>;
-        const blank = { endpoint: "", bucket: "", region: "us-east-1", pathStyle: true, accessKeyPreview: "", port: 2222, path: "/backups", share: null, domain: null, ftpTls: false, supportsIncremental: false };
+        const blank = { endpoint: "", bucket: "", region: "us-east-1", pathStyle: true, accessKeyPreview: "", port: 2222, path: "/backups", share: null, domain: null, ftpTls: false, supportsIncremental: true };
         t.list = () => [{ id: 7, name: "Offsite", kind: "sftp", host: "sftp.panel.test", username: "bk", hostKeyFingerprint: null, ...blank }];
         t.test = () => ({ ok: true, error: null, hostKeyFingerprint: "SHA256:abc" });
       },

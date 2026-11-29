@@ -15,10 +15,12 @@ import { Select } from "@/app/_components/ui/select";
 import { Skeleton } from "@/app/_components/ui/skeleton";
 import { Spinner } from "@/app/_components/ui/spinner";
 import { errorText } from "@/app/_lib/errors";
-import { useT } from "@/app/_lib/i18n";
+import { useT, type Dict } from "@/app/_lib/i18n";
 
 const compact = (n: number) => new Intl.NumberFormat("en", { notation: "compact" }).format(n);
 type Source = ContentHit["source"];
+/** Naam van een bron in de UI. */
+const sourceLabel = (t: Dict, s: Source) => (s === "modrinth" ? t.content.sourceModrinth : s === "hangar" ? t.content.sourceHangar : t.mcx.curseforge.source);
 
 /** Plugins/Mods tab of a Minecraft server: installed items, search and one-click install, modpack import. */
 export function ContentManager({ server }: { server: ServerDetail }) {
@@ -35,8 +37,8 @@ export function ContentManager({ server }: { server: ServerDetail }) {
     <div className="max-w-4xl space-y-6" data-testid="content-manager">
       <p className="text-sm text-muted-foreground">{c.intro(kindName, i.directory ?? "", i.gameVersion)}</p>
       <InstalledCard server={server} canWrite={canWrite} />
-      {canWrite && <SearchCard server={server} sources={i.sources} />}
-      {canWrite && i.modpacks && server.isOwner && <ModpackCard server={server} />}
+      {canWrite && <SearchCard server={server} sources={i.sources} curseforgeEnabled={i.curseforgeEnabled} />}
+      {canWrite && i.modpacks && server.isOwner && <ModpackCard server={server} sources={i.sources.filter((s) => s !== "hangar")} curseforgeEnabled={i.curseforgeEnabled} />}
     </div>
   );
 }
@@ -93,7 +95,7 @@ function InstalledCard({ server, canWrite }: { server: ServerDetail; canWrite: b
                     <div className="min-w-48 flex-1">
                       <div className="flex items-center gap-2 text-sm font-medium">
                         {it.name}
-                        <Badge variant="outline">{it.source === "modrinth" ? c.sourceModrinth : c.sourceHangar}</Badge>
+                        <Badge variant="outline">{sourceLabel(t, it.source)}</Badge>
                       </div>
                       <div className="text-xs text-muted-foreground">
                         {c.version} {it.versionNumber} · <code className="font-mono">{it.filename}</code>
@@ -134,7 +136,7 @@ function InstalledCard({ server, canWrite }: { server: ServerDetail; canWrite: b
   );
 }
 
-function SearchCard({ server, sources }: { server: ServerDetail; sources: Source[] }) {
+function SearchCard({ server, sources, curseforgeEnabled }: { server: ServerDetail; sources: Source[]; curseforgeEnabled: boolean }) {
   const t = useT();
   const c = t.content;
   const [source, setSource] = useState<Source>(sources[0] ?? "modrinth");
@@ -144,7 +146,8 @@ function SearchCard({ server, sources }: { server: ServerDetail; sources: Source
   const [earlier, setEarlier] = useState<ContentHit[]>([]);
   const [picked, setPicked] = useState<ContentHit | null>(null);
   const installed = trpc.content.list.useQuery({ uuid: server.uuid });
-  const res = trpc.content.search.useQuery({ uuid: server.uuid, source, query, offset }, { retry: false });
+  const cfOff = source === "curseforge" && !curseforgeEnabled;
+  const res = trpc.content.search.useQuery({ uuid: server.uuid, source, query, offset }, { retry: false, enabled: !cfOff });
   const reset = (s: Source, q: string) => (setSource(s), setQuery(q), setOffset(0), setEarlier([]));
   const hits = [...earlier, ...(res.data?.hits ?? [])];
   const has = (h: ContentHit) => installed.data?.some((x) => x.source === h.source && x.projectId === h.projectId);
@@ -169,7 +172,7 @@ function SearchCard({ server, sources }: { server: ServerDetail; sources: Source
               <Select id="content-source" className="w-36" value={source} onChange={(e) => reset(e.target.value as Source, query)}>
                 {sources.map((s) => (
                   <option key={s} value={s}>
-                    {s === "modrinth" ? c.sourceModrinth : c.sourceHangar}
+                    {sourceLabel(t, s)}
                   </option>
                 ))}
               </Select>
@@ -182,7 +185,11 @@ function SearchCard({ server, sources }: { server: ServerDetail; sources: Source
           <Button type="submit">{c.searchButton}</Button>
         </form>
 
-        {res.error ? (
+        {cfOff ? (
+          <Alert data-testid="curseforge-disabled">
+            <AlertDescription>{t.mcx.curseforge.disabled}</AlertDescription>
+          </Alert>
+        ) : res.error ? (
           <QueryError error={res.error} />
         ) : hits.length === 0 && res.isFetching ? (
           <Skeleton className="h-32 rounded-xl" />
@@ -301,17 +308,19 @@ function InstallDialog({ server, hit, onClose }: { server: ServerDetail; hit: Co
 }
 
 /** Modpack import (Fabric): by Modrinth search or a .mrpack that is already on the server. */
-function ModpackCard({ server }: { server: ServerDetail }) {
+function ModpackCard({ server, sources, curseforgeEnabled }: { server: ServerDetail; sources: Source[]; curseforgeEnabled: boolean }) {
   const t = useT();
   const c = t.content;
   const utils = trpc.useUtils();
+  const [source, setSource] = useState<"modrinth" | "curseforge">("modrinth");
+  const cfOff = source === "curseforge" && !curseforgeEnabled;
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
   const [path, setPath] = useState("");
   const [reinstall, setReinstall] = useState(true);
-  const [pending, setPending] = useState<{ label: string; source: { type: "modrinth"; projectId: string } | { type: "file"; path: string } } | null>(null);
+  const [pending, setPending] = useState<{ label: string; source: { type: "modrinth" | "curseforge"; projectId: string } | { type: "file"; path: string } } | null>(null);
   const [result, setResult] = useState<ModpackResult | null>(null);
-  const res = trpc.content.search.useQuery({ uuid: server.uuid, source: "modrinth", query, modpacks: true }, { retry: false });
+  const res = trpc.content.search.useQuery({ uuid: server.uuid, source, query, modpacks: true }, { retry: false, enabled: !cfOff });
   const imp = trpc.content.importModpack.useMutation({
     onSuccess: (r) => {
       setResult(r);
@@ -330,6 +339,15 @@ function ModpackCard({ server }: { server: ServerDetail }) {
       </CardHeader>
       <CardContent className="space-y-4">
         <form className="flex flex-wrap items-end gap-2" onSubmit={(e) => (e.preventDefault(), setQuery(text.trim()))}>
+          {sources.includes("curseforge") && (
+            <div className="space-y-1.5">
+              <Label htmlFor="modpack-source">{t.mcx.curseforge.modpackSource}</Label>
+              <Select id="modpack-source" className="w-36" value={source} onChange={(e) => setSource(e.target.value as "modrinth" | "curseforge")}>
+                <option value="modrinth">{c.sourceModrinth}</option>
+                <option value="curseforge">{t.mcx.curseforge.source}</option>
+              </Select>
+            </div>
+          )}
           <div className="min-w-48 flex-1 space-y-1.5">
             <Label htmlFor="modpack-query">{c.modpackSearch}</Label>
             <Input id="modpack-query" value={text} placeholder={c.searchPlaceholder} onChange={(e) => setText(e.target.value)} />
@@ -338,7 +356,11 @@ function ModpackCard({ server }: { server: ServerDetail }) {
             {c.searchButton}
           </Button>
         </form>
-        {res.error ? (
+        {cfOff ? (
+          <Alert data-testid="curseforge-disabled">
+            <AlertDescription>{t.mcx.curseforge.disabled}</AlertDescription>
+          </Alert>
+        ) : res.error ? (
           <QueryError error={res.error} />
         ) : (
           <ul className="divide-y divide-border rounded-lg border border-border">
@@ -348,7 +370,7 @@ function ModpackCard({ server }: { server: ServerDetail }) {
                   <span className="font-medium">{h.name}</span> <span className="text-xs text-muted-foreground">{c.by(h.author)} · {c.downloads(compact(h.downloads))}</span>
                   <p className="line-clamp-1 text-xs text-muted-foreground">{h.description}</p>
                 </div>
-                <Button size="sm" variant="outline" onClick={() => setPending({ label: h.name, source: { type: "modrinth", projectId: h.projectId } })} aria-label={c.modpackImportX(h.name)}>
+                <Button size="sm" variant="outline" onClick={() => setPending({ label: h.name, source: { type: h.source === "curseforge" ? "curseforge" : "modrinth", projectId: h.projectId } })} aria-label={c.modpackImportX(h.name)}>
                   {c.modpackImport}
                 </Button>
               </li>
@@ -391,8 +413,32 @@ function ModpackCard({ server }: { server: ServerDetail }) {
         )}
         {result && (
           <p className="text-sm text-success" role="status">
-            {c.modpackDone(result.name, result.minecraftVersion, result.filesInstalled, result.filesSkipped)} {result.reinstalled && c.modpackReinstalled}
+            {c.modpackDone(result.name, result.minecraftVersion, result.filesInstalled, result.filesSkipped)} {result.serverPack && t.mcx.curseforge.serverPackUsed} {result.reinstalled && c.modpackReinstalled}
           </p>
+        )}
+        {result && result.notDownloadable.length > 0 && (
+          <Alert variant="warning" data-testid="modpack-not-downloadable">
+            <div className="space-y-2">
+              <AlertTitle>{t.mcx.curseforge.notDownloadableTitle(result.notDownloadable.length)}</AlertTitle>
+              <AlertDescription>
+                <p>{t.mcx.curseforge.notDownloadableText}</p>
+                <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                  {result.notDownloadable.map((m) => (
+                    <li key={`${m.name}:${m.path}`}>
+                      {m.url ? (
+                        <a href={m.url} target="_blank" rel="noreferrer noopener" className="font-medium underline">
+                          {m.name}
+                        </a>
+                      ) : (
+                        <span className="font-medium">{m.name}</span>
+                      )}{" "}
+                      → <code className="font-mono text-xs">/{m.path}</code>
+                    </li>
+                  ))}
+                </ul>
+              </AlertDescription>
+            </div>
+          </Alert>
         )}
       </CardContent>
     </Card>

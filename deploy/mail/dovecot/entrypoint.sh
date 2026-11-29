@@ -9,9 +9,13 @@ mail_env_check
 SRC=/etc/panel-mail
 mkdir -p /etc/dovecot
 mail_render "$SRC/dovecot.conf" /etc/dovecot/dovecot.conf
-mail_render "$SRC/dovecot-sql.conf.ext" /etc/dovecot/dovecot-sql.conf.ext
-chown root:root /etc/dovecot/dovecot-sql.conf.ext
-chmod 0600 /etc/dovecot/dovecot-sql.conf.ext
+# Main passdb/userdb, the IP-block deny passdb, the app passwords and the mail-import logins (all with the
+# database password).
+for f in dovecot-sql.conf.ext dovecot-sql-deny.conf.ext dovecot-sql-app.conf.ext dovecot-import.conf.ext; do
+  mail_render "$SRC/$f" "/etc/dovecot/$f"
+  chown root:root "/etc/dovecot/$f"
+  chmod 0600 "/etc/dovecot/$f"
+done
 
 mail_tls_find
 printf 'ssl_cert = <%s\nssl_key = <%s\n' "$TLS_CERT" "$TLS_KEY" > /etc/dovecot/tls.conf
@@ -46,4 +50,7 @@ esac
 unset MAIL_MASTER_PASSWORD pw
 
 chown 5000:5000 /var/vmail
+# Shared-mailbox dictionary (acl_shared_dict): written by doveadm acl / imap as vmail.
+[ -e /var/vmail/shared-mailboxes.db ] || : > /var/vmail/shared-mailboxes.db
+chown 5000:5000 /var/vmail/shared-mailboxes.db
 exec "$@"

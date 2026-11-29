@@ -1,30 +1,75 @@
 # Changelog
 
 All notable changes to this project are documented in this file. The format is based on
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project aims to follow
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it has releases.
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html); the version lives in [`VERSION.md`](VERSION.md).
 
 ## [Unreleased]
 
-## 0.3.0 (2026-11-29)
+## [0.4.0] - 2026-11-29
 
-- **Backup locations SFTP, FTP(S) and SMB** next to S3 (see 0.1.0 below for the details).
+### Added
+
+- **Prebuilt images and daemon per release**: every release publishes the panel, phpMyAdmin, Caddy, mail and Radicale images to
+  GHCR (`ghcr.io/st3v3-b/bssg-panel-<name>:<version>`, amd64 + arm64) and the daemon binaries with `SHA256SUMS`. Installs, updates and
+  new nodes on a release pull those instead of building (minutes faster) and fall back to building locally when something is missing.
+  `PANEL_PREBUILT=0` always builds; `get.sh` installs the latest release (`PANEL_REF=main` for the newest commit).
+- **PHP sites in seconds**: the PHP 8.2/8.3/8.4 templates run on `ghcr.io/st3v3-b/bssg-php:<version>` with mysqli, gd, intl and exif
+  built in (rebuilt weekly); installing a site takes seconds instead of about ten minutes. Existing sites switch over without reinstalling.
+- **Live updates**: server status, usage, backup progress, notifications and the update badge arrive over one live connection
+  (Server-Sent Events) per tab, filtered by permissions, with polling as fallback.
+- **Command palette** (Ctrl/Cmd+K): search servers, websites, databases, domains, mailboxes and users, with actions per server.
+- **App and push notifications**: install the panel as an app (PWA) and get Web Push notifications per event, next to panel, e-mail
+  and Discord; no external service. Admins get a notification when a new panel version is available.
+- **Usage per user**: CPU, memory, disk and backup storage per user and server, with trends (Usage, Admin > Usage).
+- **Minecraft**: BlueMap with one click (read-only map on its own verified domain), restarts with countdown messages (button and
+  schedules), and CurseForge mods, Bukkit plugins and Fabric modpacks next to Modrinth and Hangar (API key set by the admin).
+- **Mail security**: outgoing limits per mailbox, customer or default with automatic sending blocks, postscreen on port 25, IP blocks
+  after repeated failed logins (IMAP, SMTP, webmail, DAV), app passwords, webmail-only main passwords, two-factor login for webmail, and a
+  relay host (smarthost) with mandatory TLS. New page Admin > Mail > Security.
+- **Mail features**: MTA-STS per domain and TLS reports (RFC 8460); distribution lists (optionally members only) and shared mailboxes
+  with "send as"; importing mail from an old provider (imapsync in an isolated container); mailboxes in the backups (all backup
+  locations, restore a whole mailbox or one folder); optional calendar and contacts (CalDAV/CardDAV with Radicale) shown in the webmail.
+- **Incremental backups to SFTP, FTP and SMB** (restic over sftp with the recorded host key, or through rclone).
+
+### Changed
+
+- **Faster**: new database indexes and query rewrites (activity lists up to 10× faster on large installs), Caddy compresses text with
+  zstd/gzip, and server statistics come from cgroup v2 instead of a Docker stats stream per server (about 5× less CPU with 20 servers).
+- **Updates** are only offered once the GitHub release has its files, so an update finds the prebuilt images.
+- CI: actions on Node 24; `get.sh` is tested in a bare Debian container.
+
+### After upgrading
+
+- Make the new GHCR packages public once (GitHub, Packages, each `bssg-panel-*` and `bssg-php`, Package settings, Public).
+- Rebuild the mail images (`sudo deploy/mail.sh enable`) and add the new DNS records per mail domain (`mta-sts`, `_mta-sts`, `_smtp._tls`).
+
+## [0.3.0] - 2026-11-29
+
+### Added
+
+- **Backup locations SFTP, FTP(S) and SMB** next to S3: full backups go to a remote server or a NAS share (SFTP with a recorded host key), with tests, downloads and deletions through the daemon. Incremental backups stay on S3.
+
+### Changed
+
 - **Releases**: the update target and the GitHub tag are the commit on `main` itself that raised `VERSION.md` (for a merged branch: the
   merge), so a release contains everything merged before it.
 
-## 0.2.0 (2026-11-29)
+## [0.2.0] - 2026-11-29
 
-- Versions from `VERSION.md`; one-command install; owner Discord ID in the installation wizard.
+### Added
 
-### 0.1.0 (first public version, not yet tagged)
-
-#### Added
-
-- **Core**: Next.js 16 and tRPC panel, Go node daemon, Caddy for automatic HTTPS, PostgreSQL, Redis and MariaDB, installed with one script (`deploy/install.sh`).
-- **Backup locations SFTP, FTP(S) and SMB** next to S3: full backups go to a remote server or a NAS share (SFTP with a recorded host key), with tests, downloads and deletions through the daemon. Incremental backups stay on S3.
-- **Versions**: the version lives in `VERSION.md` (now 0.2.0). Panels only offer an update when that number goes up, and install exactly the release commit; plain pushes are no longer updates. Every new version is tagged and released on GitHub.
+- **Versions**: the version lives in `VERSION.md`. Panels only offer an update when that number goes up, and install exactly the release commit; plain pushes are no longer updates. Every new version is tagged and released on GitHub.
 - **One-command install**: `curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash` installs Docker when needed, clones the repo and runs the installer (or upgrades an existing install).
 - **Owner in the installation wizard**: the wizard asks for the owner's Discord ID; that account is always an admin, cannot be blocked or removed and opens with Discord sign-in too.
+
+## [0.1.0]
+
+First public version (not tagged).
+
+### Added
+
+- **Core**: Next.js 16 and tRPC panel, Go node daemon, Caddy for automatic HTTPS, PostgreSQL, Redis and MariaDB, installed with one script (`deploy/install.sh`).
 - **Contracts first**: tRPC contract (zod), daemon OpenAPI, panel remote API, template schema and a Caddy router interface, with an in-memory mock for UI work.
 - **Login and access**: Discord OAuth2, TOTP two-factor authentication with recovery codes, passkeys (WebAuthn), an optional backup login with
   username and password, access levels (`public`, `pending`, `user`, `admin`) enforced centrally, API keys, subusers with per-server permissions,
@@ -54,3 +99,8 @@ All notable changes to this project are documented in this file. The format is b
   an internal security review.
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
+
+[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/St3v3-B/BSSG-Panel/releases/tag/v0.2.0

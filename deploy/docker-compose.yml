@@ -23,6 +23,11 @@ x-mail-labels: &mail-labels
   panel.instance: "${PANEL_INSTANCE:-main}"
   panel.role: "mail"
 
+# Images: without PANEL_IMAGE_PREFIX/PANEL_IMAGE_TAG (a development checkout, PANEL_PREBUILT=0, or a failed pull) compose
+# builds them locally as panel-<name>:local from the build: sections. On a release checkout install.sh sets both in
+# panel.env (e.g. ghcr.io/st3v3-b/bssg-panel- and 0.3.0), pulls the images CI built for that release
+# (.github/workflows/release.yml) and starts with --no-build; build: stays as the fallback. See docs/installation.md.
+
 x-logging: &logging
   driver: json-file
   options:
@@ -41,7 +46,7 @@ services:
         PANEL_COMMIT_MESSAGE: ${PANEL_COMMIT_MESSAGE:-}
         PANEL_COMMIT_NUMBER: ${PANEL_COMMIT_NUMBER:-}
         PANEL_VERSION: ${PANEL_VERSION:-}
-    image: panel/web:local
+    image: ${PANEL_IMAGE_PREFIX:-panel-}web:${PANEL_IMAGE_TAG:-local}
     container_name: panel-web
     restart: unless-stopped
     labels: *labels
@@ -163,7 +168,7 @@ services:
     build:
       context: ./phpmyadmin
       labels: *labels
-    image: panel-phpmyadmin:local
+    image: ${PANEL_IMAGE_PREFIX:-panel-}phpmyadmin:${PANEL_IMAGE_TAG:-local}
     container_name: panel-phpmyadmin
     restart: unless-stopped
     labels: *labels
@@ -207,7 +212,7 @@ services:
   # Alleen de drie domein/ACME-variabelen gaan mee, niet het hele panel.env (geheimen).
   caddy:
     build: ./caddy
-    image: panel-caddy:local
+    image: ${PANEL_IMAGE_PREFIX:-panel-}caddy:${PANEL_IMAGE_TAG:-local}
     container_name: panel-caddy
     restart: unless-stopped
     labels: *labels
@@ -255,7 +260,7 @@ services:
       context: ./mail
       dockerfile: postfix/Dockerfile
       labels: *mail-labels
-    image: panel-postfix:local
+    image: ${PANEL_IMAGE_PREFIX:-panel-}postfix:${PANEL_IMAGE_TAG:-local}
     container_name: panel-postfix
     hostname: ${MAIL_HOSTNAME:-mail.invalid}
     restart: unless-stopped
@@ -288,7 +293,7 @@ services:
       context: ./mail
       dockerfile: dovecot/Dockerfile
       labels: *mail-labels
-    image: panel-dovecot:local
+    image: ${PANEL_IMAGE_PREFIX:-panel-}dovecot:${PANEL_IMAGE_TAG:-local}
     container_name: panel-dovecot
     restart: unless-stopped
     labels: *mail-labels
@@ -317,7 +322,7 @@ services:
       context: ./mail
       dockerfile: rspamd/Dockerfile
       labels: *mail-labels
-    image: panel-rspamd:local
+    image: ${PANEL_IMAGE_PREFIX:-panel-}rspamd:${PANEL_IMAGE_TAG:-local}
     container_name: panel-rspamd
     restart: unless-stopped
     labels: *mail-labels
@@ -357,13 +362,41 @@ services:
       context: ./mail
       dockerfile: unbound/Dockerfile
       labels: *mail-labels
-    image: panel-unbound:local
+    image: ${PANEL_IMAGE_PREFIX:-panel-}unbound:${PANEL_IMAGE_TAG:-local}
     container_name: panel-unbound
     restart: unless-stopped
     labels: *mail-labels
     volumes:
       - ./mail/unbound/unbound.conf:/etc/unbound/unbound.conf:ro
     networks: [mail]
+    logging: *logging
+
+  # Agenda en contacten (CalDAV/CardDAV), optional: compose profile "mail-dav" (deploy/mail.sh dav-enable|dav-disable).
+  # No published port: Caddy (frontend) serves it on https://$MAIL_HOSTNAME/dav/ after forward_auth to the panel
+  # (mailbox address + password), Radicale itself only trusts X-Remote-User (caddy/mail/on-site.caddy). The panel
+  # reads it on the same network for the webmail (MAIL_DAV_URL, default http://radicale:5232).
+  radicale:
+    profiles: [mail-dav]
+    build:
+      context: ./mail
+      dockerfile: radicale/Dockerfile
+      labels: *mail-labels
+    image: ${PANEL_IMAGE_PREFIX:-panel-}radicale:${PANEL_IMAGE_TAG:-local}
+    container_name: panel-radicale
+    restart: unless-stopped
+    labels: *mail-labels
+    environment:
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./mail/radicale/config:/etc/radicale/config:ro
+      - mail_dav:/var/lib/radicale
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    networks: [frontend]
     logging: *logging
 
   # Own Redis for Rspamd (Bayes, greylisting, rate limits), not the Redis of the panel.
@@ -450,4 +483,8 @@ volumes:
     labels: *mail-labels
   mail_redis:
     name: panel-mail-redis
+    labels: *mail-labels
+  # Calendars and address books (Radicale, profile mail-dav).
+  mail_dav:
+    name: panel-mail-dav
     labels: *mail-labels

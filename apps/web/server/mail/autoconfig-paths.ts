@@ -26,6 +26,17 @@ export function autoconfigHostDomain(host: string | null, env: { PANEL_DOMAIN?: 
   return m ? normDomain(m[2]) : null;
 }
 
+/** Domein uit de hostnaam `mta-sts.<domein>` (MTA-STS-policy), of null; nooit het panel-, node- of maildomein. */
+export function mtaStsHostDomain(host: string | null, env: { PANEL_DOMAIN?: string; NODE_DOMAIN?: string; MAIL_HOSTNAME?: string; [k: string]: string | undefined } = process.env): string | null {
+  const h = hostOnly(host);
+  if (!h || [env.PANEL_DOMAIN, env.NODE_DOMAIN, env.MAIL_HOSTNAME].some((x) => x && x.trim().toLowerCase() === h)) return null;
+  const m = /^mta-sts\.(.+)$/.exec(h);
+  return m ? normDomain(m[1]) : null;
+}
+
+/** Interne route van de MTA-STS-policy (alleen het pad /.well-known/mta-sts.txt op mta-sts.<domein>). */
+export const MTA_STS_API = "/api/mail-autoconfig/mta-sts";
+
 export const AUTOCONFIG_API = {
   config: "/api/mail-autoconfig/config",
   autodiscover: "/api/mail-autoconfig/autodiscover",

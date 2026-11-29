@@ -15,7 +15,9 @@ import { Spinner } from "@/app/_components/ui/spinner";
 import { errorText } from "@/app/_lib/errors";
 import { formatDate } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
+import { PushCard } from "@/app/_components/account/push-card";
 import { cn } from "@/lib/utils";
+import { useLiveInterval } from "@/app/_lib/realtime/provider";
 
 const LEVEL_ICON = { error: XCircle, warning: AlertTriangle, success: CheckCircle2, info: Info } as const;
 const LEVEL_COLOR = { error: "text-destructive", warning: "text-warning", success: "text-success", info: "text-primary" } as const;
@@ -25,7 +27,8 @@ export function NotificationBell() {
   const t = useT().notif2;
   const utils = trpc.useUtils();
   const [open, setOpen] = useState(false);
-  const count = trpc.inbox.unreadCount.useQuery(undefined, { refetchInterval: 60_000, refetchOnWindowFocus: true });
+  // Nieuwe meldingen komen live binnen (realtime-kanaal); polling alleen als vangnet.
+  const count = trpc.inbox.unreadCount.useQuery(undefined, { refetchInterval: useLiveInterval(60_000, 5 * 60_000), refetchOnWindowFocus: true });
   const list = trpc.inbox.list.useInfiniteQuery({ limit: 15 }, { enabled: open, getNextPageParam: (p) => p.nextCursor ?? undefined });
   const markRead = trpc.inbox.markRead.useMutation({
     onSuccess: () => {
@@ -112,7 +115,7 @@ function InboxRow({ item, onOpen }: { item: InboxItem; onOpen: () => void }) {
 
 // ---------- accountpagina ----------
 
-const CHANNELS: NotificationChannel[] = ["panel", "discord", "email"];
+const CHANNELS: NotificationChannel[] = ["panel", "discord", "email", "push"];
 
 /** E-mailadres en de tabel met kanalen per gebeurtenis. */
 export function NotificationSettingsCards({ isAdmin }: { isAdmin: boolean }) {
@@ -121,6 +124,7 @@ export function NotificationSettingsCards({ isAdmin }: { isAdmin: boolean }) {
   return (
     <>
       <EmailCard settings={q.data} />
+      <PushCard />
       <PrefsCard settings={q.data} isAdmin={isAdmin} />
     </>
   );
@@ -206,7 +210,9 @@ function EmailCard({ settings }: { settings: NotificationSettings }) {
 
 function PrefsCard({ settings, isAdmin }: { settings: NotificationSettings; isAdmin: boolean }) {
   const t = useT().notif2;
+  const tp = useT().rt.push;
   const utils = trpc.useUtils();
+  const push = trpc.account.push.config.useQuery(undefined, { retry: false, staleTime: 60_000 });
   // Optimistisch in lokale state: het vinkje verandert meteen in de klik. Via de query-cache alleen zou de
   // gecontroleerde checkbox eerst terugspringen (react-query meldt wijzigingen pas een tik later).
   const [local, setLocal] = useState<NotificationSettings["prefs"] | null>(null);
@@ -220,6 +226,7 @@ function PrefsCard({ settings, isAdmin }: { settings: NotificationSettings; isAd
     panel: null,
     discord: settings.discordSet ? null : t.discordMissing,
     email: settings.email.address && settings.emailAvailable ? null : t.emailMissing,
+    push: push.data && push.data.devices.length === 0 ? tp.pushMissing : null,
   };
   const toggle = (e: (typeof events)[number], c: NotificationChannel, v: boolean) => {
     const next: ChannelPrefs = { ...prefs[e], [c]: v };
@@ -270,8 +277,8 @@ function PrefsCard({ settings, isAdmin }: { settings: NotificationSettings; isAd
             ))}
           </tbody>
         </table>
-        {(unavailable.discord || unavailable.email) && (
-          <p className="mt-3 text-xs text-muted-foreground">{[unavailable.discord, unavailable.email].filter(Boolean).join(" · ")}</p>
+        {(unavailable.discord || unavailable.email || unavailable.push) && (
+          <p className="mt-3 text-xs text-muted-foreground">{[unavailable.discord, unavailable.email, unavailable.push].filter(Boolean).join(" · ")}</p>
         )}
         {save.error && <p className="mt-2 text-sm text-destructive">{errorText(save.error)}</p>}
       </CardContent>

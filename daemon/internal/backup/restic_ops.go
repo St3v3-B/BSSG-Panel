@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path"
 	"path/filepath"
@@ -94,11 +95,23 @@ func (s *Service) unlock(ctx context.Context, sv *server.Server, repo ResticRepo
 	return s.runRestic(ctx, sp, nil)
 }
 
-// allowS3 laat de restic-container het S3-doel bereiken als dat op het LAN staat (het
-// egress-filter weigert privé-adressen; zie server.Manager.AllowEgress).
+// allowS3 laat de restic-container (of de rclone-container) het doel bereiken als dat op het LAN staat
+// (het egress-filter weigert privé-adressen; zie server.Manager.AllowEgress). FTP: alle poorten van die
+// host, want passieve dataverbindingen gebruiken wisselende poorten.
 func (s *Service) allowS3(ctx context.Context, sv *server.Server, repo ResticRepo) func() {
 	if s.ResticLocalRepo != "" {
 		return func() {}
+	}
+	if c := repo.S3; !c.IsS3() {
+		host := strings.Trim(c.Host, "[]")
+		switch c.Kind {
+		case "ftp":
+			return s.Mgr.AllowEgress(ctx, sv.UUID(), net.JoinHostPort(host, "0"), 0)
+		case "smb":
+			return s.Mgr.AllowEgress(ctx, sv.UUID(), hostPort(c, 445), 445)
+		default:
+			return s.Mgr.AllowEgress(ctx, sv.UUID(), hostPort(c, 22), 22)
+		}
 	}
 	ep := strings.TrimSpace(repo.S3.Endpoint)
 	def := 443

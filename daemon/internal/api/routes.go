@@ -37,6 +37,7 @@ type Route struct {
 	Port         *int          `json:"port"`
 	RedirectTo   *string       `json:"redirect_to"`
 	Wildcard     bool          `json:"wildcard"`
+	ReadOnly     bool          `json:"read_only,omitempty"`
 	DNSChallenge *DNSChallenge `json:"dns_challenge"`
 }
 
@@ -64,6 +65,8 @@ type Routes struct {
 	relayed func() bool
 	// mail: maildomeinen met autoconfig-/autodiscover-routes (mail_autoconfig.go, mail-autoconfig.json).
 	mail map[string]bool
+	// mtaSts: maildomeinen die ook een route mta-sts.<domein> krijgen (MTA-STS-policy van het panel).
+	mtaSts map[string]bool
 	// mailOn: autoconfig-routes zetten (SetMailAutoconfig; alleen lokale node met HTTP_MODE=direct).
 	mailOn bool
 
@@ -178,7 +181,7 @@ func (r *Routes) saveLocked() error {
 
 // toProxy zet een API-route om naar een proxy.Route.
 func (r *Routes) toProxy(rt Route) (proxy.Route, bool) {
-	pr := proxy.Route{Host: rt.Host, ServerUUID: rt.ServerUUID, Wildcard: rt.Wildcard}
+	pr := proxy.Route{Host: rt.Host, ServerUUID: rt.ServerUUID, Wildcard: rt.Wildcard, ReadOnly: rt.ReadOnly}
 	if rt.RedirectTo != nil && *rt.RedirectTo != "" {
 		pr.RedirectTo = *rt.RedirectTo
 	}

@@ -36,7 +36,7 @@ export const isUnauthorized = (err: unknown) => errorInfo(err).code === "UNAUTHO
 export function errorText(err: unknown, t: Dict = getT()): string {
   const { code, message } = errorInfo(err);
   const key = message.split(/[\s(:]/)[0] ?? "";
-  const messages = { ...(t.errors.messages as Record<string, string>), ...(t.setup.errors as Record<string, string>), ...(t.mailq.errors as Record<string, string>) };
+  const messages = { ...(t.errors.messages as Record<string, string>), ...(t.setup.errors as Record<string, string>), ...(t.mailq.errors as Record<string, string>), ...(t.mailsec.errors as Record<string, string>) };
   const codes = t.errors.codes as Record<string, string>;
   if (messages[key]) {
     if (key === "MISSING_PERMISSION") {

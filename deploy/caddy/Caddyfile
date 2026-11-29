@@ -36,6 +36,8 @@
 {$PANEL_DOMAIN} {
 	# Security headers (defaults only), see global.d/headers/.
 	import /etc/caddy/global.d/headers/panel*.caddyfile
+	# Compression (zstd, gzip) of text responses only, see global.d/encode/.
+	import /etc/caddy/global.d/encode/*.caddyfile
 	# phpMyAdmin (container panel-phpmyadmin op het netwerk panel-pma); het panel regelt de single sign-on.
 	# PMA_ABSOLUTE_URI=https://$PANEL_DOMAIN/phpmyadmin/ zorgt dat phpMyAdmin zijn eigen links goed maakt.
 	redir /phpmyadmin /phpmyadmin/ 308

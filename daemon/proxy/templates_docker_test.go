@@ -66,6 +66,20 @@ func loadWebTemplate(t *testing.T, file string) webTemplate {
 	return w
 }
 
+// ensureBssgPhpImage: de PHP-templates gebruiken ghcr.io/st3v3-b/bssg-php:<versie>
+// (deploy/images/php). Zolang die niet (of niet bereikbaar) op GHCR staat, bouwt
+// deploy/images/php/ensure-local.sh hem lokaal onder dezelfde naam.
+func ensureBssgPhpImage(t *testing.T, image string) {
+	t.Helper()
+	v, ok := strings.CutPrefix(image, "ghcr.io/st3v3-b/bssg-php:")
+	if !ok {
+		return
+	}
+	if out, err := exec.Command("bash", "../../deploy/images/php/ensure-local.sh", v).CombinedOutput(); err != nil {
+		t.Fatalf("image %s: %v\n%s", image, err, out)
+	}
+}
+
 // site is één draaiende webtemplate.
 type site struct {
 	name, network, vol string
@@ -90,6 +104,8 @@ func (e *caddyEnv) runSite(t *testing.T, w webTemplate, files map[string]string)
 		env = append(env, "-e", k+"="+v)
 	}
 	mount := []string{"-v", s.vol + ":/home/container", "-w", "/home/container"}
+	ensureBssgPhpImage(t, w.Image)
+	ensureBssgPhpImage(t, w.Install.Image)
 
 	// Install: als root, met netwerk (standaard bridge), zelfde mount.
 	args := append(append(append(append([]string{"run", "--rm", "--name", s.name + "-install", "--user", "0:0",

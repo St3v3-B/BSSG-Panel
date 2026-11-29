@@ -135,14 +135,25 @@ func (r ResticRepo) Validate() error {
 	if len(r.Password) < 16 || len(r.Password) > 1024 || strings.ContainsAny(r.Password, "\x00\r\n") {
 		return errors.New("invalid repository password")
 	}
+	if !r.S3.IsS3() {
+		return validRemote(r.S3)
+	}
 	if r.S3.Endpoint == "" || !reBucket.MatchString(r.S3.Bucket) {
 		return errors.New("invalid S3 target")
 	}
 	return nil
 }
 
-// RepoURL is de restic-repository van een server: s3:<endpoint>/<bucket>/restic/<uuid>.
+// RepoURL is de restic-repository van een server: s3:<endpoint>/<bucket>/restic/<uuid>; voor SFTP
+// sftp:panel-backup:<map>/restic/<uuid> (ssh-config in de container), voor FTP en SMB de REST-server van de
+// rclone-container ernaast (zie restic_remote.go).
 func RepoURL(c S3, uuid string) (string, error) {
+	if !c.IsS3() {
+		if !reUUID.MatchString(uuid) {
+			return "", errors.New("invalid repository")
+		}
+		return remoteRepoURL(c, uuid)
+	}
 	if !reUUID.MatchString(uuid) || !reBucket.MatchString(c.Bucket) {
 		return "", errors.New("invalid repository")
 	}
@@ -273,6 +284,8 @@ type resticSpec struct {
 	Network   string
 	UID, GID  int
 	Labels    map[string]string
+	// SSHDir (SFTP): hostmap met ssh-config, known_hosts, askpass en passwd (zie writeSSHDir).
+	SSHDir string
 }
 
 // resticContainer bouwt de containerconfig. Geheimen staan alleen in de omgeving.
@@ -286,6 +299,23 @@ func resticContainer(sp resticSpec) (engine.ContainerConfig, error) {
 	if sp.LocalRepo != "" {
 		env = append(env, "RESTIC_REPOSITORY="+resticRepoDir)
 		mounts = append(mounts, engine.Mount{Source: sp.LocalRepo, Target: resticRepoDir})
+	} else if !sp.Repo.S3.IsS3() {
+		repo, err := RepoURL(sp.Repo.S3, sp.UUID)
+		if err != nil {
+			return engine.ContainerConfig{}, err
+		}
+		env = append(env, "RESTIC_REPOSITORY="+repo)
+		if sp.Repo.S3.Kind == "sftp" {
+			if sp.SSHDir == "" {
+				return engine.ContainerConfig{}, errors.New("sftp: no ssh configuration")
+			}
+			// Wachtwoord alleen in de omgeving; ssh vraagt het aan het askpass-script (dat het uit de omgeving leest).
+			env = append(env, "PANEL_SSH_PASSWORD="+sp.Repo.S3.Password, "SSH_ASKPASS="+sshMount+"/askpass", "SSH_ASKPASS_REQUIRE=force")
+			global = append(global, "-o", "sftp.command=ssh -F "+sshMount+"/config "+sshAlias+" -s sftp")
+			mounts = append(mounts,
+				engine.Mount{Source: sp.SSHDir, Target: sshMount, ReadOnly: true},
+				engine.Mount{Source: sp.SSHDir + "/passwd", Target: "/etc/passwd", ReadOnly: true})
+		}
 	} else {
 		repo, err := RepoURL(sp.Repo.S3, sp.UUID)
 		if err != nil {
@@ -478,6 +508,13 @@ func (s *Service) runRestic(ctx context.Context, sp resticSpec, fn func(resticMs
 	eng := s.Mgr.Engine()
 	if err := eng.EnsureImage(ctx, sp.Image, nil); err != nil {
 		return fmt.Errorf("image %s: %w", sp.Image, err)
+	}
+	if sp.LocalRepo == "" && !sp.Repo.S3.IsS3() {
+		done, err := s.prepareRemote(ctx, &sp)
+		if err != nil {
+			return errors.New(scrubRepo(err.Error(), sp.Repo, nil))
+		}
+		defer done()
 	}
 	cfg, err := resticContainer(sp)
 	if err != nil {

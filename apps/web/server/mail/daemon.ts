@@ -18,12 +18,24 @@ export type {
   DaemonMailStatus,
 } from "@panel/api";
 import type {
+  DaemonMailBackupRequest,
   DaemonMailCheckReport,
   DaemonMailCheckRequest,
+  DaemonMailDavStatus,
+  DaemonMailFolders,
+  DaemonMailImportRequest,
+  DaemonMailJobStatus,
+  DaemonMailLists,
   DaemonMailQueueItem,
   DaemonMailQuotaItem,
+  DaemonMailRestoreRequest,
   DaemonMailStatus,
+  DaemonMailTlsBatch,
+  DaemonMailboxAcl,
 } from "@panel/api";
+
+/** Soort achtergrondtaak bij de daemon (pad `/api/mail/<soort>/<id>`). */
+export type MailJobKind = "imports" | "backups" | "restores";
 
 // ---------- client ----------
 
@@ -61,12 +73,48 @@ export class MailDaemonClient extends DaemonClient {
   mailboxQuota(addresses: string[], timeoutMs = 5000) {
     return this.request<{ items: DaemonMailQuotaItem[] }>("POST", "/api/mail/mailboxes/quota", { addresses }, timeoutMs);
   }
-  /** Set maildomeinen met autoconfig-/autodiscover-routes vervangen (zie mail/autoconfig.ts). */
-  putMailAutoconfig(body: { domains: string[] }) {
+  /** Set maildomeinen met autoconfig-/autodiscover-routes (en mta-sts.<domein> voor `mta_sts`) vervangen (zie mail/autoconfig.ts). */
+  putMailAutoconfig(body: { domains: string[]; mta_sts?: string[] }) {
     return this.request<void>("PUT", "/api/mail/autoconfig", body, 30_000);
   }
   getMailAutoconfig() {
-    return this.request<{ domains: string[] }>("GET", "/api/mail/autoconfig", undefined, 10_000);
+    return this.request<{ domains: string[]; mta_sts?: string[] }>("GET", "/api/mail/autoconfig", undefined, 10_000);
+  }
+  tlsReports(limit = 20) {
+    return this.request<DaemonMailTlsBatch>("GET", `/api/mail/tlsrpt/reports?limit=${limit}`, undefined, 60_000);
+  }
+  ackTlsReports(ids: string[]) {
+    return this.request<void>("POST", "/api/mail/tlsrpt/reports/ack", { ids }, 30_000);
+  }
+  putLists(body: DaemonMailLists) {
+    return this.request<void>("PUT", "/api/mail/lists", body, 30_000);
+  }
+  putMailboxAcl(address: string, body: DaemonMailboxAcl) {
+    return this.request<void>("PUT", `/api/mail/mailboxes/${encodeURIComponent(address)}/acl`, body, 120_000);
+  }
+  mailboxFolders(address: string) {
+    return this.request<DaemonMailFolders>("GET", `/api/mail/mailboxes/${encodeURIComponent(address)}/folders`, undefined, 15_000);
+  }
+  startImport(id: number, body: DaemonMailImportRequest) {
+    return this.request<void>("PUT", `/api/mail/imports/${id}`, body, 30_000);
+  }
+  startMailBackup(id: number, body: DaemonMailBackupRequest) {
+    return this.request<void>("PUT", `/api/mail/backups/${id}`, body, 30_000);
+  }
+  startMailRestore(id: number, body: DaemonMailRestoreRequest) {
+    return this.request<void>("PUT", `/api/mail/restores/${id}`, body, 30_000);
+  }
+  mailJob(kind: MailJobKind, id: number) {
+    return this.request<DaemonMailJobStatus>("GET", `/api/mail/${kind}/${id}`, undefined, 10_000);
+  }
+  cancelMailJob(kind: MailJobKind, id: number) {
+    return this.request<void>("DELETE", `/api/mail/${kind}/${id}`, undefined, 10_000);
+  }
+  davStatus() {
+    return this.request<DaemonMailDavStatus>("GET", "/api/mail/dav", undefined, 10_000);
+  }
+  setDav(enabled: boolean) {
+    return this.request<DaemonMailDavStatus>("POST", "/api/mail/dav", { enabled }, 600_000);
   }
   deleteMailboxData(address: string) {
     return this.request<void>("DELETE", `/api/mail/mailboxes/${encodeURIComponent(address)}/data`, undefined, 60_000);

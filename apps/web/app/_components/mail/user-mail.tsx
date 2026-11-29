@@ -25,7 +25,65 @@ export function UserMailSection({ userId }: { userId: number }) {
   const q = trpc.mail.quotas.get.useQuery({ userId });
   if (q.error) return null;
   if (!q.data) return <Skeleton className="h-48 rounded-xl" />;
-  return <UserMailForm key={userId} userId={userId} o={q.data} />;
+  return (
+    <>
+      <UserMailForm key={userId} userId={userId} o={q.data} />
+      {q.data.enabled && <CustomerSendLimits userId={userId} />}
+    </>
+  );
+}
+
+/** Uitgaande limiet per mailbox voor alle mailboxen van deze klant (mail.security.customerLimits). */
+function CustomerSendLimits({ userId }: { userId: number }) {
+  const q = trpc.mail.security.customerLimits.useQuery({ userId });
+  if (!q.data) return null;
+  return <CustomerSendLimitsForm key={userId} userId={userId} hour={q.data.sendLimitHour} day={q.data.sendLimitDay} />;
+}
+
+function CustomerSendLimitsForm({ userId, hour, day }: { userId: number; hour: number | null; day: number | null }) {
+  const t = useT().mailsec.customer;
+  const utils = trpc.useUtils();
+  const [h, setH] = useState(hour == null ? "" : String(hour));
+  const [d, setD] = useState(day == null ? "" : String(day));
+  const set = trpc.mail.security.setCustomerLimits.useMutation({ onSuccess: (v) => utils.mail.security.customerLimits.setData({ userId }, v) });
+  const parse = (v: string) => (v.trim() === "" ? null : /^\d+$/.test(v.trim()) ? Number(v.trim()) : undefined);
+  const hv = parse(h);
+  const dv = parse(d);
+  return (
+    <Card className="mt-4" data-testid="customer-send-limits">
+      <CardHeader>
+        <CardTitle className="text-base">{t.title}</CardTitle>
+        <CardDescription>{t.text}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (hv !== undefined && dv !== undefined) set.mutate({ userId, sendLimitHour: hv, sendLimitDay: dv });
+          }}
+        >
+          <div className="space-y-1.5">
+            <Label htmlFor="csl-h">{t.hour}</Label>
+            <Input id="csl-h" inputMode="numeric" value={h} onChange={(e) => setH(e.target.value)} className="w-28" aria-invalid={hv === undefined || undefined} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="csl-d">{t.day}</Label>
+            <Input id="csl-d" inputMode="numeric" value={d} onChange={(e) => setD(e.target.value)} className="w-28" aria-invalid={dv === undefined || undefined} />
+          </div>
+          <Button type="submit" variant="outline" disabled={set.isPending || hv === undefined || dv === undefined} data-testid="customer-send-limits-save">
+            {set.isPending && <Spinner />} {t.save}
+          </Button>
+          {set.isSuccess && (
+            <span className="text-sm text-success" role="status">
+              {t.saved}
+            </span>
+          )}
+          {set.error && <span className="text-sm text-destructive">{errorText(set.error)}</span>}
+        </form>
+      </CardContent>
+    </Card>
+  );
 }
 
 function UserMailForm({ userId, o }: { userId: number; o: MailQuotaOverview }) {

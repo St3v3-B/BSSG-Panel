@@ -104,6 +104,7 @@ type MailConfig struct {
 	IMAPAddr       string // MAIL_IMAP_ADDR (127.0.0.1:993)
 	SubmissionAddr string // MAIL_SUBMISSION_ADDR (127.0.0.1:587)
 	IMAPInsecure   bool   // MAIL_IMAP_INSECURE=1: certificaat van IMAP/submission niet controleren
+	ImportImage    string // MAIL_IMPORT_IMAGE (imapsync voor mailimports; leeg = de vaste standaard)
 }
 
 // Load leest de configuratie met getenv (os.Getenv in productie).
@@ -141,6 +142,7 @@ func Load(getenv func(string) string) (Config, error) {
 		DiskPath:       get("MAIL_DISK_PATH", "/var/lib/docker"),
 		MasterPassword: get("MAIL_MASTER_PASSWORD", ""), IMAPAddr: get("MAIL_IMAP_ADDR", "127.0.0.1:993"),
 		SubmissionAddr: get("MAIL_SUBMISSION_ADDR", "127.0.0.1:587"), IMAPInsecure: get("MAIL_IMAP_INSECURE", "") == "1",
+		ImportImage: get("MAIL_IMPORT_IMAGE", ""),
 	}
 	sockDir := "/run/panel"
 	if c.DaemonSocket != "" {

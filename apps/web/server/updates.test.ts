@@ -215,3 +215,54 @@ describe("helpers", () => {
     expect(summarizeRuns([{ status: "completed", conclusion: "skipped" }, { status: "completed", conclusion: "success" }])).toBe("success");
   });
 });
+
+describe("melding panel_update (scheduler)", () => {
+  it("één melding per versie naar de admins, niet naar gewone gebruikers", async () => {
+    const { updatesTick, resetUpdatesTick } = await import("./updates");
+    const { delivery, resetNotify } = await import("./notify");
+    const { getDb, schema } = await import("./db");
+    const { eq } = await import("drizzle-orm");
+    delivery.inline = true;
+    resetNotify();
+    resetUpdatesTick();
+    process.env.PANEL_COMMIT = sha("c");
+    expect(await updatesTick()).toBe(true);
+    const inbox = await getDb().select().from(schema.notifications).where(eq(schema.notifications.event, "panel_update"));
+    expect(inbox.map((n) => n.userId)).toEqual([admin.id]);
+    expect(inbox[0]!.link).toBe("/admin/settings/updates");
+    resetUpdatesTick();
+    resetSummaryCache();
+    expect(await updatesTick()).toBe(false); // zelfde versie: niet opnieuw
+    expect(await updatesTick()).toBe(false); // binnen het halfuur: niets
+  });
+});
+
+describe("nieuwe versie pas aanbieden als de release klaar is", () => {
+  it("zonder SHA256SUMS op de GitHub-release geen update; met wel", async () => {
+    const prev = h.daemon.override!;
+    h.daemon.override = (r) => {
+      const o = prev(r);
+      if (o && r.path.startsWith("/api/panel-upgrade/status")) return { ...o, body: { ...(o.body as object), current_version: "0.3.0", latest_version: "0.4.0", behind: 2 } };
+      return o;
+    };
+    process.env.PANEL_VERSION = "0.3.0";
+    let assets: Array<{ name: string }> = [{ name: "panel-daemon-linux-amd64" }];
+    const realGh = githubTransport.fetch;
+    githubTransport.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/releases/tags/v0.4.0")) return new Response(JSON.stringify({ tag_name: "v0.4.0", assets }), { status: 200 });
+      return realGh(url, init);
+    }) as typeof fetch;
+    try {
+      let st = await admin.api.admin.updates.status({ refresh: false });
+      expect(st).toMatchObject({ currentVersion: "0.3.0", latestVersion: "0.3.0", behind: 0, upToDate: true });
+      resetCiCache();
+      resetSummaryCache();
+      assets = [...assets, { name: "SHA256SUMS" }];
+      st = await admin.api.admin.updates.status({ refresh: false });
+      expect(st).toMatchObject({ currentVersion: "0.3.0", latestVersion: "0.4.0", behind: 2, upToDate: false });
+    } finally {
+      delete process.env.PANEL_VERSION;
+    }
+  });
+});

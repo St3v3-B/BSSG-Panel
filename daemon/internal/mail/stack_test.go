@@ -99,7 +99,8 @@ func TestRealStack(t *testing.T) {
 		kinds[e.Source+"/"+e.Kind]++
 	}
 	t.Logf("events: %v", kinds)
-	for _, k := range []string{"postfix/connect", "postfix/queued", "postfix/delivered", "postfix/removed", "rspamd/scanned"} {
+	// auth_failed: mail-stack.sh liet vóór deze test een IMAP- en een SMTP-login mislukken.
+	for _, k := range []string{"postfix/connect", "postfix/queued", "postfix/delivered", "postfix/removed", "rspamd/scanned", "dovecot/auth_failed", "postfix/auth_failed"} {
 		if kinds[k] == 0 {
 			t.Fatalf("no %s events: %v", k, kinds)
 		}
@@ -127,4 +128,5 @@ func TestRealStack(t *testing.T) {
 	if err != nil || len(q.Items) != 0 {
 		t.Fatalf("after release/delete: %+v %v", q, err)
 	}
+	realStackSecurity(t, s, ctx, ev)
 }

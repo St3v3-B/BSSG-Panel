@@ -1,0 +1,27 @@
+# Radicale of the mail module (panel-radicale, compose profile mail-dav). Mounted read-only on /etc/radicale/config.
+# Users are mailbox addresses; Caddy checks address + password with the panel (forward_auth /api/dav/auth) and passes
+# the address as X-Remote-User. Every user only sees his own collections (owner_only).
+
+[server]
+hosts = 0.0.0.0:5232
+max_connections = 50
+# 50 MB per request (a large address book import).
+max_content_length = 52428800
+timeout = 30
+
+[auth]
+type = http_x_remote_user
+
+[rights]
+type = owner_only
+
+[storage]
+filesystem_folder = /var/lib/radicale/collections
+
+[web]
+# No built-in web interface: the webmail shows calendars and contacts, clients use CalDAV/CardDAV.
+type = none
+
+[logging]
+level = info
+mask_passwords = True
