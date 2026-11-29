@@ -1,5 +1,7 @@
-# Postfix master.cf of the mail module. No chroot anywhere (column 5 = n): a container is already isolated
-# and the services can use the container's resolver for dovecot/rspamd/postgres.
+# Postfix master.cf of the mail module. No chroot (column 5 = n) except dnsblog: a container is already isolated
+# and the services can use the container's resolver for dovecot/rspamd/postgres. dnsblog (the DNSBL lookups of
+# postscreen) runs chrooted in /var/spool/postfix so that it reads its own etc/resolv.conf, which points at
+# panel-unbound (mail-dns, written by the entrypoint): Spamhaus does not answer public resolvers.
 # ==========================================================================
 # service type  private unpriv  chroot  wakeup  maxproc command + args
 # ==========================================================================
@@ -7,7 +9,7 @@
 # main.cf), then smtpd. No AUTH here (smtpd_sasl_auth_enable = no in main.cf). Only port 25 uses postscreen.
 smtp      inet  n       -       n       -       1       postscreen
 smtpd     pass  -       -       n       -       -       smtpd
-dnsblog   unix  -       -       n       -       0       dnsblog
+dnsblog   unix  -       -       y       -       0       dnsblog
 tlsproxy  unix  -       -       n       -       0       tlsproxy
 # 587: submission with STARTTLS (required) + SASL. check_sasl_access prepends the display name of the mailbox
 # (pgsql/display_names.cf) for Rspamd (rspamd.local.lua); no proxy: (proxymap only allows tables of main.cf).

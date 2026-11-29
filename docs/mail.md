@@ -765,9 +765,16 @@ uitzondering zou één bot al die afzenders laten blokkeren; de entrypoint schri
 de lijsten **Altijd toelaten** / **Altijd weigeren** in het panel (`/var/spool/postfix/panel/postscreen_access.cidr`,
 `PUT /api/mail/postscreen`, daarna `postfix reload`). Weigeren gaat voor toelaten.
 
-Postscreen vraagt de lijsten op via de resolver van de container (Docker, dus die van de host). Spamhaus antwoordt niet op
-publieke resolvers (Google, Cloudflare) en geeft dan `127.255.255.x`; dat telt in de weging niet mee, dus er wordt dan niets
-geweigerd (alleen minder tegengehouden). Rspamd controleert de lijsten daarnaast altijd via `panel-unbound`.
+Postscreen vraagt de lijsten op via **`panel-unbound`**, de recursieve resolver van de mailmodule (met DNSSEC), net als
+Rspamd. Spamhaus antwoordt niet op publieke resolvers (Google, Cloudflare); via Unbound vraagt de machine zelf, dus de
+lijsten werken ook als de host een publieke resolver gebruikt. Zo werkt het: de opzoekingen doet de dienst `dnsblog`
+(`master.cf`), als enige chrooted in `/var/spool/postfix`, en die leest `/var/spool/postfix/etc/resolv.conf`. Die schrijft
+`mail-dns` bij de start (en bij `mail-reload`) met het IP van de Unbound-container (`MAIL_DNS_HOST`, standaard `unbound`);
+een waakproces volgt een nieuw IP na een herstart van Unbound. De rest van Postfix houdt de resolver van de container,
+want die kent de namen van de andere containers (`rspamd`, `dovecot`, `postgres`). Gekozen boven een vast IP voor Unbound
+in compose: dat vraagt een vast subnet voor `panel-mail`, wat bij een bestaande installatie niet zonder het netwerk opnieuw
+te maken kan en met netwerken op de host kan botsen. Is Unbound er niet, dan valt `dnsblog` terug op de resolver van de
+container: Spamhaus geeft dan `127.255.255.x`, dat telt in de weging niet mee, dus er wordt niets ten onrechte geweigerd.
 
 ### Brute force (IMAP, ManageSieve, SMTP-submission, webmail)
 

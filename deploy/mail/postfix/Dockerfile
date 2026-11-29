@@ -13,8 +13,9 @@ COPY tls.sh /usr/local/lib/mail-tls.sh
 COPY postfix/entrypoint.sh /usr/local/bin/mail-entrypoint
 COPY postfix/mail-reload.sh /usr/local/bin/mail-reload
 COPY postfix/dmarc-store.sh /usr/local/bin/dmarc-store
+COPY postfix/dns-resolver.sh /usr/local/bin/mail-dns
 # dmarc: unprivileged user of the pipe transport for DMARC reports (master.cf, dmarc-store).
-RUN chmod 755 /usr/local/bin/mail-entrypoint /usr/local/bin/mail-reload /usr/local/bin/dmarc-store; \
+RUN chmod 755 /usr/local/bin/mail-entrypoint /usr/local/bin/mail-reload /usr/local/bin/dmarc-store /usr/local/bin/mail-dns; \
     useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin dmarc
 EXPOSE 25 465 587
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD postfix status >/dev/null 2>&1 || exit 1
