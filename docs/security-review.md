@@ -28,7 +28,7 @@ not reproduced.
 
 ## Status
 
-Updated on branch `agent/security-fixes`.
+Updated on branch `agent/security-fixes` (finding 7 completed on `agent/web-headers`).
 
 | # | Status |
 |---|---|
@@ -38,7 +38,7 @@ Updated on branch `agent/security-fixes`.
 | 4 | Not fixed (deliberately): needs a per-server game bridge (`panel-game-<uuid>`, role `game-net`) created in `containerConfig`/`ensureGameNetwork`, which interacts with the site network that game servers with an http route already get (`EnsureGameNetwork`), with existing containers (a `NetworkMode` change needs a recreate) and with the parallel `mc-network` work (Velocity backends must stay reachable through the published ip:port, which needs a hairpin test on real Docker). Plan: create the bridge with `enable_icc` default, publish ports as now, migrate on next start, then add DOCKER-USER rules dropping container traffic to the host and private ranges |
 | 5 | Fixed in 355d6c3: `servers.activity` returns `ip: null` and empty `metadata` for subusers; owner and full admin see everything. Console commands are still logged in full for the owner (not truncated) |
 | 6 | Fixed in 8717edf: `safeRedirect` allows only `^/(?![/\\])` paths without control characters or backslashes, also after (repeated) URL-decoding, and the URL must stay on the same origin |
-| 7 | Fixed in 4b42145: `headers()` in `next.config.ts` (CSP with `frame-ancestors 'none'`, jsdelivr for Monaco, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, HSTS). CSP uses `'unsafe-inline'` for scripts (no nonces). Caddy `header` block not added |
+| 7 | Fixed in 4b42145, b3e9327 and 2a76f8e. Panel: `apps/web/proxy.ts` sets a CSP with a fresh 128-bit nonce per request (`script-src 'self' 'nonce-…' 'strict-dynamic'`, no `'unsafe-inline'` for scripts; Next puts the nonce on its own scripts, the theme scripts in `app/layout.tsx`/`app/webmail/layout.tsx` read `x-nonce`), `frame-ancestors 'none'`, `frame-src 'self'` (phpMyAdmin, attachments), `connect-src 'self' https: wss:` (node FQDN for up/downloads and websockets), Monaco from `/monaco/vs`. Every page was already dynamically rendered (the root layout reads cookies), so nonces change nothing in caching; only `icon.svg`, `apple-icon.png` and the manifest are static. `next.config.ts`: nosniff, HSTS, `X-Frame-Options: DENY`, `Referrer-Policy`, and a source-less CSP for `/api/*`; the webmail attachment and image-proxy routes are excluded because `headers()` overrides headers a route handler sets (their `frame-ancestors 'self'` was lost before). Caddy: `deploy/caddy/global.d/headers/` (imported per fixed site): `-Server`, defaults (`?`) for nosniff, Referrer-Policy, X-Frame-Options, HSTS without includeSubDomains; phpMyAdmin `SAMEORIGIN` + extra `frame-ancestors 'self'`; customer sites untouched. Not done: `style-src` keeps `'unsafe-inline'` (React style attributes); `connect-src`/`img-src` allow any https origin; zod's `Function('')` probe shows a (harmless, caught) eval report in the console; customer sites still send `Server: Caddy` |
 | 8 | Not fixed |
 | 9 | Not fixed |
 | 10 | Partly fixed in 360a16e: the daemon no longer returns `dns_challenge.api_token` from `GET /api/routes[/{host}]` and the PUT response. Token at rest in Caddy config and `routes.json` unchanged |
