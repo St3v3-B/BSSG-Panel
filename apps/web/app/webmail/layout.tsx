@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import { WEBMAIL_THEME_SCRIPT } from "@/app/_components/webmail/theme";
 import { WebmailTRPCProvider } from "@/app/_components/webmail/trpc";
@@ -24,11 +25,13 @@ export const viewport: Viewport = {
   ],
 };
 
-export default function WebmailLayout({ children }: { children: ReactNode }) {
+export default async function WebmailLayout({ children }: { children: ReactNode }) {
+  // Nonce van dit request (proxy.ts, CSP zonder 'unsafe-inline' voor scripts).
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <>
       {/* Thema van de webmail (systeem/licht/donker) vóór de eerste paint; overschrijft dat van het panel. */}
-      <script dangerouslySetInnerHTML={{ __html: WEBMAIL_THEME_SCRIPT }} />
+      <script nonce={nonce} dangerouslySetInnerHTML={{ __html: WEBMAIL_THEME_SCRIPT }} />
       <WebmailTRPCProvider>{children}</WebmailTRPCProvider>
     </>
   );

@@ -34,6 +34,8 @@
 }
 
 {$PANEL_DOMAIN} {
+	# Security headers (defaults only), see global.d/headers/.
+	import /etc/caddy/global.d/headers/panel*.caddyfile
 	# phpMyAdmin (container panel-phpmyadmin op het netwerk panel-pma); het panel regelt de single sign-on.
 	# PMA_ABSOLUTE_URI=https://$PANEL_DOMAIN/phpmyadmin/ zorgt dat phpMyAdmin zijn eigen links goed maakt.
 	redir /phpmyadmin /phpmyadmin/ 308
@@ -50,6 +52,7 @@
 }
 
 {$NODE_DOMAIN} {
+	import /etc/caddy/global.d/headers/site*.caddyfile
 	# Daemon op de unix-socket (/run/panel wordt in de container gemount).
 	# Websockets werken vanzelf; flush_interval -1 voor de log-streams.
 	reverse_proxy unix//run/panel/daemon.sock {

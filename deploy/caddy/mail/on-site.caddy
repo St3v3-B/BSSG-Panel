@@ -9,6 +9,8 @@
 # MAIL_HOSTNAME is set. Otherwise the pattern is "-site*.caddy", which matches nothing (an empty glob is fine).
 # Later: MTA-STS (/.well-known/mta-sts.txt) and autoconfig.
 {$MAIL_HOSTNAME} {
+	# Security headers (defaults only), see ../global.d/headers/.
+	import /etc/caddy/global.d/headers/site*.caddyfile
 	reverse_proxy panel:3000 {
 		header_up X-Panel-Site webmail
 	}

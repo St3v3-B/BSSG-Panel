@@ -14,6 +14,8 @@
 }
 
 http://{$PANEL_DOMAIN} {
+	# Security headers (defaults only), see global.d/headers/.
+	import /etc/caddy/global.d/headers/panel*.caddyfile
 	redir /phpmyadmin /phpmyadmin/ 308
 	handle_path /phpmyadmin/* {
 		reverse_proxy phpmyadmin:80
@@ -27,6 +29,7 @@ http://{$PANEL_DOMAIN} {
 }
 
 http://{$NODE_DOMAIN} {
+	import /etc/caddy/global.d/headers/site*.caddyfile
 	reverse_proxy unix//run/panel/daemon.sock {
 		flush_interval -1
 		header_up -X-Panel-Site
