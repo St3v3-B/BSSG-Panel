@@ -1,4 +1,5 @@
 "use client";
+import { hostNodes } from "@/app/_lib/nodes";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { z } from "zod";
@@ -194,7 +195,7 @@ export function DatabaseHostsAdmin() {
   const d = t.admin2.dbHosts;
   const utils = trpc.useUtils();
   const hosts = trpc.admin.databaseHosts.list.useQuery();
-  const nodes = trpc.admin.nodes.list.useQuery();
+  const nodes = trpc.admin.nodes.list.useQuery(undefined, { select: hostNodes });
   const [editing, setEditing] = useState<null | "new" | number>(null);
   const [form, setForm] = useState(EMPTY_HOST);
   const [touched, setTouched] = useState(false);

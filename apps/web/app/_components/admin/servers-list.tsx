@@ -1,4 +1,5 @@
 "use client";
+import { hostNodes } from "@/app/_lib/nodes";
 import { Ban, CheckCircle2, LayoutGrid, List, Play, Plus, RotateCw, Search, Square, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -61,7 +62,7 @@ export function AdminServersList() {
   const q = useDebounced(search.trim());
   const [f, setF] = useState<{ ownerId?: number; nodeId?: number; type?: "game" | "web"; status?: ServerSummary["status"]; suspended?: boolean }>({});
   const users = trpc.admin.users.list.useQuery({ limit: 100 });
-  const nodes = trpc.admin.nodes.list.useQuery();
+  const nodes = trpc.admin.nodes.list.useQuery(undefined, { select: hostNodes });
   // Eerst de tabel (zo rendert de server ook), daarna de onthouden keuze.
   const [view, setView] = useState<ServersView>("table");
   useEffect(() => setView(readServersView()), []);

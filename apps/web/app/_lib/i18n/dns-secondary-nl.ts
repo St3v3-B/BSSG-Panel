@@ -52,4 +52,11 @@ export const dnsSecondaryNl: typeof dnsSecondaryEn = {
   lagNote: (min: number) => `Admins krijgen een melding als een nameserver onbereikbaar is of langer dan ${min} minuten achterloopt.`,
   joinHint: "Nog niet geïnstalleerd? Join de node met --dns-secondary, of zet hem hier aan na de join.",
   firewall: "Firewall: sta 53/udp en 53/tcp van overal toe op deze node. De node haalt de zones over TCP 53 op bij de panelmachine.",
+  dnsOnly: {
+    badge: "Alleen DNS",
+    create: "Alleen DNS (deze machine is alleen nameserver)",
+    createHint: "Geen servers, websites, databases of relay: alleen de daemon en Knot DNS. Join hem met het getoonde commando (het panel geeft --dns-only zelf door). De daemon antwoordt over https op de poort hieronder; het certificaat komt via DNS-01 (Cloudflare-zone van het node-domein).",
+    detail: "Deze node draait alleen DNS. Het panel plaatst hier nooit servers, websites, databases of relay-verkeer. Later een volledige node maken: curl -fsSL <panel>/join | sudo bash -s -- --full-node (join) of install.sh --node-only zonder --dns-only.",
+    card: "Secundaire nameserver; geen capaciteit voor servers",
+  },
 };

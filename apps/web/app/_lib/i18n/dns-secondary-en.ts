@@ -50,4 +50,11 @@ export const dnsSecondaryEn = {
   lagNote: (min: number) => `Admins are notified when a nameserver is unreachable or behind for longer than ${min} minutes.`,
   joinHint: "Not installed yet? Join the node with --dns-secondary, or switch it on here after the join.",
   firewall: "Firewall: allow 53/udp and 53/tcp from anywhere on this node. The node fetches the zones over TCP 53 from the panel machine.",
+  dnsOnly: {
+    badge: "Only DNS",
+    create: "Only DNS (this machine is only a nameserver)",
+    createHint: "No servers, websites, databases or relay: the daemon and Knot DNS only. Join it with the command shown (it contains --dns-only automatically via the panel). The daemon answers https on the port below; the certificate comes via DNS-01 (Cloudflare zone of the node domain).",
+    detail: "This node only runs DNS. The panel never places servers, websites, databases or relay traffic here. To use it as a full node later: curl -fsSL <panel>/join | sudo bash -s -- --full-node (join) or install.sh --node-only without --dns-only.",
+    card: "Secondary nameserver; no capacity for servers",
+  },
 };

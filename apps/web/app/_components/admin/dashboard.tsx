@@ -162,7 +162,7 @@ export function AdminDashboard() {
                       </span>
                     </CardHeader>
                     <CardContent className="space-y-2.5 text-sm text-muted-foreground">
-                      <div>{d.serverCount(h.serverCount)}</div>
+                      <div>{h.role === "dns" ? t.dnsSecondary.dnsOnly.card : d.serverCount(h.serverCount)}</div>
                       {h.online ? (
                         <>
                           <div className="space-y-1">

@@ -1,4 +1,5 @@
 "use client";
+import { hostNodes } from "@/app/_lib/nodes";
 import { Check, Star, Trash2, UserPlus } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { Limits as LimitsT, ServerDetail, UserPublic } from "@panel/api";
@@ -233,7 +234,7 @@ export function PortsCard({ server }: { server: ServerDetail }) {
 export function MoveNodeCard({ server, onMoved }: { server: ServerDetail; onMoved?: () => void }) {
   const t = useT();
   const utils = trpc.useUtils();
-  const nodes = trpc.admin.nodes.list.useQuery();
+  const nodes = trpc.admin.nodes.list.useQuery(undefined, { select: hostNodes });
   const [nodeId, setNodeId] = useState<number | null>(null);
   const [allocId, setAllocId] = useState<number | null>(null);
   const [confirm, setConfirm] = useState(false);
