@@ -7,6 +7,8 @@
 //        PLAYWRIGHT_BROWSERS_PATH=tests/e2e/.browsers LD_LIBRARY_PATH=tests/e2e/.libs/usr/lib/x86_64-linux-gnu \
 //          BASE_URL=http://localhost:3947 node docs/screenshots/capture.mjs [name ...]
 //   3. HERO=1 also records docs/screenshots/hero.webp (needs ffmpeg with libwebp); HERO_WEBM=<file> keeps the raw video.
+//   4. Shrink the PNGs before committing (about 50% smaller):
+//        pngquant --force --ext .png --skip-if-larger --quality 70-92 --speed 1 --strip docs/screenshots/*.png
 //
 // The mock only contains sample data (.test / .example domains, documentation IP ranges).
 import { createRequire } from "node:module";
