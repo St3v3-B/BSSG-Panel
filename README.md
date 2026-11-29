@@ -15,7 +15,7 @@
 ![Docker](https://img.shields.io/badge/Docker-required-2496ed?logo=docker&logoColor=white)
 
 **Run Minecraft servers and websites from one panel, on your own hardware.**<br>
-Templates, live console, files and SFTP, automatic HTTPS, S3 backups, multi-node. Discord login with 2FA.
+Templates, live console, files and SFTP, automatic HTTPS, S3 backups, multi-node, optional mail server. Discord login with 2FA.
 
 [Quick start](#quick-start) ·
 [Screenshots](#screenshots) ·
@@ -114,11 +114,21 @@ two logins, two update cycles and two sets of quirks. BSSG Panel replaces both:
 - Nodes without ports 80/443: route their HTTP(S) **through another node (relay)** or run them **behind Nginx Proxy Manager**.
 - **Import from Pterodactyl or Pelican**: users, eggs (as templates) and servers with their files.
 
+### Mail (optional)
+
+- **Own mail server** on the panel machine (Postfix, Dovecot, Rspamd, ClamAV), off by default and switched on from **Admin, Mail** after a system check.
+- **Mail domains, mailboxes and aliases** in the panel, with DKIM keys, the exact DNS records and a live check. Customers can get mail hosting with their own limits.
+- **Webmail** on the mail host name, and automatic setup for Thunderbird, Outlook and Apple Mail (autoconfig, autodiscover, configuration profile).
+- **DMARC reports** are received and shown as charts with advice per domain.
+
+Requirements (port 25, PTR record) and setup: [docs/mail.md](docs/mail.md) (Dutch).
+
 ### Security
 
-- Discord login, mandatory TOTP for admins, API keys, and per-server permissions for subusers.
-- Hardened containers: non-root, no capabilities, read-only root filesystem, resource limits, one network per site.
-- Short-lived Ed25519 browser tokens, `openat2` path confinement for files, AES-256-GCM for secrets at rest, rate limiting.
+- Discord login, passkeys and an optional backup login with username and password; mandatory TOTP for admins, API keys, and per-server permissions for subusers.
+- Hardened containers: non-root, no capabilities, read-only root filesystem, resource limits, one network per server, and an egress filter that keeps containers away from the host and private networks.
+- Domains only get a route and certificate after the owner proves them with a TXT record.
+- Short-lived Ed25519 browser tokens, `openat2` path confinement for files, AES-256-GCM for secrets at rest, rate limits on every API call, a nonce-based Content Security Policy.
 - An emergency account (password and authenticator code) for when Discord is down.
 
 More detail: [Security model](#security-model).
@@ -170,9 +180,9 @@ flowchart LR
 > [!IMPORTANT]
 > The installer targets a **dedicated Linux machine** (tested on Ubuntu 24.04) with Docker and systemd. Ports **80, 443 and 2022** must be free.
 
-**You need:** Docker with the Compose plugin, Go 1.26+ (or a prebuilt daemon via `--daemon-bin`), two DNS A records
-(for example `panel.example.com` and `node1.example.com`), and a Discord application with the redirect URI
-`https://panel.example.com/api/auth/discord/callback`.
+**You need:** Docker with the Compose plugin, Go 1.26+ (or a prebuilt daemon via `--daemon-bin`) and two DNS A records
+(for example `panel.example.com` and `node1.example.com`). A Discord application (redirect URI
+`https://panel.example.com/api/auth/discord/callback`) is optional and can be added later.
 
 ```bash
 git clone https://github.com/St3v3-B/BSSG-Panel.git
@@ -180,19 +190,20 @@ cd BSSG-Panel
 sudo deploy/install.sh
 ```
 
-The installer asks for your domains, your Discord user ID and the Discord client ID and secret, writes `/etc/panel/panel.env`, builds the daemon and starts the stack.
-Running it again is safe. Then open the panel, sign in with Discord, enable 2FA in **Account** and head to **Admin** to add ports and create your first server.
+The installer asks for your domains and an e-mail address for Let's Encrypt, writes `/etc/panel/panel.env`, builds the daemon, starts the stack and prints a
+**setup code**. Running it again is safe. Then open `https://panel.example.com/setup`: the installation wizard creates the first admin (username,
+password and an authenticator app), optionally connects Discord, lets you switch features off and sets up mail. Afterwards head to **Admin** to add
+ports and create your first server.
 
 Non-interactive and dry-run modes, prebuilt daemon binary and everything else: [docs/installation.md](docs/installation.md).
 
 ### Add another machine
 
-In **Admin, Nodes** create a node. The panel prints a one-time command like this, which you run as root on the new machine:
+In **Admin, Nodes** create a node. The panel prints a one-line command with a single-use join code (valid for one hour), which you run as root on
+the new machine:
 
 ```bash
-git clone --depth 1 https://github.com/St3v3-B/BSSG-Panel.git /opt/panel-node
-PANEL_URL='https://panel.example.com' NODE_DOMAIN='node2.example.com' NODE_TOKEN='<token>' \
-ACME_EMAIL='you@example.com' /opt/panel-node/deploy/install.sh --node-only --non-interactive
+curl -fsSL https://panel.example.com/join | sudo bash -s -- <join-code>
 ```
 
 See [docs/multi-node.md](docs/multi-node.md).
@@ -225,13 +236,14 @@ The commented reference is [`deploy/panel.env.example`](deploy/panel.env.example
 | Guide | For |
 |---|---|
 | [Installation](docs/installation.md) | Install, configure, update |
-| [User guide](docs/user-guide.md) | Servers, console, files, SFTP, backups, schedules, domains, databases, subusers, API keys, 2FA, graphs |
-| [Admin guide](docs/admin-guide.md) | Install, nodes (join), templates, settings, updates, backups and S3, network isolation, uninstall, troubleshooting |
+| [User guide](docs/user-guide.md) | Signing in, servers, console, files, SFTP, backups, schedules, domains, databases, subusers, API keys, 2FA, passkeys, graphs, mail |
+| [Admin guide](docs/admin-guide.md) | Install, setup wizard, nodes (join), templates, settings, updates, backups and S3, network isolation, emergency login, rate limits, uninstall, troubleshooting |
 | [Multi-node](docs/multi-node.md) | Join machines, transfer servers |
 | [Backups](docs/backups.md) | S3 targets, restores, schedules |
 | [Minecraft](docs/minecraft.md) | Sleep mode, Velocity, Bedrock, plugins and modpacks |
 | [Steam games and Terraria](docs/steam-games.md) | Valheim, Satisfactory, Palworld, Rust, CS2 and Terraria: ports (UDP), firewall, updates |
 | [Websites](docs/websites.md) | Domains and SSL, PHP, cron, apps, databases |
+| [Mail](docs/mail.md) (Dutch) | Mail server, DNS, webmail, mail clients, DMARC reports, customer mail hosting |
 | [Troubleshooting](docs/troubleshooting.md) | Logs and common problems |
 | [Building](docs/building.md) | Build from source on Ubuntu and Windows (WSL 2 or native) |
 | [Development](docs/development.md) | Monorepo, `make check`, contracts, tests |
@@ -243,7 +255,7 @@ A template is one YAML file, validated by a zod schema so a broken template fail
 
 | Type | Templates |
 |---|---|
-| Game | Paper, Folia, Fabric, Velocity, Generic Java (8, 11, 17, 21, 25), Generic Node.js |
+| Game | Paper, Folia, Fabric, Velocity, Generic Java (8, 11, 17, 21, 25), Generic Node.js, Valheim, Satisfactory, Palworld, Rust, Counter-Strike 2, Terraria |
 | Web | Static (nginx), PHP 8.2, PHP 8.3, PHP 8.4 (nginx and PHP-FPM), Node.js, Adminer |
 
 ```yaml
@@ -252,14 +264,18 @@ slug: java-generic
 name: Generic Java
 type: game
 version: 1
-image: eclipse-temurin:21-jre
+image: eclipse-temurin:25-jre
 startup: java -Xms128M -Xmx{{SERVER_MEMORY}}M -jar {{JAR_FILE}}
 stop: { type: command, value: stop }
+ready_pattern: "Done \\("
 variables:
   - key: JAR_FILE
     name: JAR file
     default: server.jar
     user_editable: true
+install:
+  image: alpine:3.22
+  script: echo "Upload $JAR_FILE via SFTP or the file manager." > /home/container/README.txt
 ```
 
 ## Security model
@@ -267,10 +283,12 @@ variables:
 Even with trusted users, a hacked WordPress or Minecraft plugin must not reach anything else.
 
 - **Containers** run as non-root with an init process, all capabilities dropped, `no-new-privileges`, PID, CPU, RAM and swap limits, and a read-only root filesystem.
-  Every website sits on its own bridge network; MariaDB is attached per site.
+  Every server (website or game server) sits on its own bridge network; MariaDB is attached per site. An egress filter blocks traffic from
+  those networks to the host and to private address ranges.
 - **Panel and node** use a per-node token and short-lived (10 minute) Ed25519 JWTs bound to one server, one user and explicit permissions. The daemon enforces permissions itself.
 - **Files** are resolved with `openat2(RESOLVE_BENEATH)`, so a server cannot escape its directory, not even through symlinks. Zip-slip is rejected. Soft disk limits warn at 90%.
-- **Secrets** (database passwords, DNS tokens, TOTP secrets, node tokens) are encrypted with AES-256-GCM. Sessions are stored as SHA-256 hashes; SFTP passwords use Argon2id; logins are rate-limited.
+- **Secrets** (database passwords, DNS tokens, TOTP secrets, node tokens) are encrypted with AES-256-GCM. Sessions are stored as SHA-256 hashes; SFTP passwords use Argon2id; logins and API calls are rate-limited.
+- **Domains** need a TXT record (`_bssg-verify.<domain>`) from their owner before the panel creates a route, requests a certificate or changes DNS.
 - **Admin access** requires membership in the admin list, TOTP enabled and verified in the current session, checked on the server for every call.
 
 An internal review is in [docs/security-review.md](docs/security-review.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
@@ -282,11 +300,11 @@ BSSG Panel overlaps with both of these projects but has a different focus. This 
 | | **BSSG Panel** | **Pelican** | **aaPanel** |
 |---|---|---|---|
 | Main focus | Game servers and websites in one panel | Game server hosting | Web hosting on a Linux server |
-| Game servers | Minecraft-focused templates plus generic Java and Node | Many games through eggs | Not a focus |
+| Game servers | Minecraft-focused templates, a few Steam games and Terraria, plus generic Java and Node | Many games through eggs | Not a focus |
 | Websites | Static, PHP, Node with domains, SSL and databases | Not a focus | Core feature |
 | Runs workloads in | Docker containers | Docker containers | Mostly directly on the host |
 | Multi-node | Yes, one-line join | Yes | Not a focus |
-| Account model | Trusted community, Discord login, no billing | Local accounts, multi-user | Local admin account |
+| Account model | Trusted community, Discord login (plus passkeys and backup password login), billing optional | Local accounts, multi-user | Local admin account |
 | Licence | AGPL-3.0-or-later | AGPL-3.0 | Free edition, proprietary |
 | Maturity and community | New and small | Large and established | Large and established |
 
@@ -332,7 +350,8 @@ wrote the contracts first and reviewed and merged the results. The rules they fo
 
 Done: contracts, Minecraft end to end, files and SFTP, subusers, websites with domains and SSL, databases, sleep mode, backups and schedules, quotas, multi-node,
 Velocity and Bedrock, plugins and modpacks, one-click apps, image updates, notifications and status pages, HTTP(S) relay and Nginx Proxy Manager mode,
-player management, Git deploy, web terminal and SSH, REST API, server duplication, usage alarms, node maintenance, Pterodactyl/Pelican import, optional billing.
+player management, Git deploy, web terminal and SSH, REST API, server duplication, usage alarms, node maintenance, Pterodactyl/Pelican import, optional billing,
+Steam games and Terraria, installation wizard, passkeys, domain verification, mail server with webmail, mail client autoconfiguration and DMARC reports.
 
 Ideas:
 
@@ -342,14 +361,16 @@ Ideas:
 - IPv6.
 - More one-click apps and game templates.
 
-Out of scope: e-mail hosting, public sign-up, running your own nameservers.
+Out of scope: public sign-up, running your own nameservers.
 
 ## FAQ
 
 <details>
 <summary><b>Can I use it without Discord?</b></summary>
 
-Login is Discord-based. For emergencies there is a built-in emergency account with a password and a mandatory authenticator code.
+Mostly. The first admin, created by the installation wizard, signs in with a username, password and authenticator code. Other accounts are
+created by their Discord ID, but every user can add passkeys or turn on a backup login with username and password. For emergencies there is a
+built-in emergency account with a password and a mandatory authenticator code.
 </details>
 
 <details>
