@@ -334,32 +334,55 @@ func upstreamHandler(r Route) (map[string]any, error) {
 		return nil, err
 	}
 	if r.Upstream.Dial != "" {
+		routes := []any{map[string]any{"handle": []any{map[string]any{
+			"handler":        "reverse_proxy",
+			"flush_interval": -1,
+			// Websockets door de relay overleven een config-wijziging (1 uur, in ns).
+			"stream_close_delay": int64(time.Hour),
+			"upstreams":          []map[string]string{{"dial": r.Upstream.Dial}},
+		}}}}
+		if r.ReadOnly {
+			routes = append([]any{readOnlyGuard()}, routes...)
+		}
 		return map[string]any{
 			"handler": "subroute",
-			"routes": []any{map[string]any{"handle": []any{map[string]any{
-				"handler":        "reverse_proxy",
-				"flush_interval": -1,
-				// Websockets door de relay overleven een config-wijziging (1 uur, in ns).
-				"stream_close_delay": int64(time.Hour),
-				"upstreams":          []map[string]string{{"dial": r.Upstream.Dial}},
-			}}}},
+			"routes":  routes,
 			"errors": map[string]any{"routes": []any{map[string]any{
 				"match":  []map[string]any{{"expression": "{http.error.status_code} in [502, 503, 504]"}},
 				"handle": []any{page},
 			}}},
 		}, nil
 	}
+	routes := []any{map[string]any{"handle": []any{map[string]any{
+		"handler":   "reverse_proxy",
+		"upstreams": []map[string]string{{"dial": net.JoinHostPort(r.Upstream.Container, strconv.Itoa(r.Upstream.Port))}},
+	}}}}
+	if r.ReadOnly {
+		routes = append([]any{readOnlyGuard()}, routes...)
+	}
 	return map[string]any{
 		"handler": "subroute",
-		"routes": []any{map[string]any{"handle": []any{map[string]any{
-			"handler":   "reverse_proxy",
-			"upstreams": []map[string]string{{"dial": net.JoinHostPort(r.Upstream.Container, strconv.Itoa(r.Upstream.Port))}},
-		}}}},
+		"routes":  routes,
 		"errors": map[string]any{"routes": []any{map[string]any{
 			"match":  []map[string]any{{"expression": "{http.error.status_code} in [502, 503, 504]"}},
 			"handle": []any{page},
 		}}},
 	}, nil
+}
+
+// readOnlyGuard: eerste route in de subroute van een ReadOnly-route; alles behalve GET en
+// HEAD krijgt 405 en komt nooit bij de upstream.
+func readOnlyGuard() map[string]any {
+	return map[string]any{
+		"match": []map[string]any{{"not": []map[string]any{{"method": []string{"GET", "HEAD"}}}}},
+		"handle": []any{map[string]any{
+			"handler":     "static_response",
+			"status_code": 405,
+			"headers":     map[string][]string{"Allow": {"GET, HEAD"}},
+			"body":        "method not allowed (read-only)",
+		}},
+		"terminal": true,
+	}
 }
 
 // split verdeelt de routes van de server in vaste (ongewijzigd, op volgorde) en

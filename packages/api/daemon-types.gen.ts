@@ -3277,6 +3277,11 @@ export interface components {
              * @default false
              */
             wildcard: boolean;
+            /**
+             * @description Alleen GET en HEAD naar de upstream; andere methodes krijgen 405 van Caddy (bv. een live-kaart zoals BlueMap)
+             * @default false
+             */
+            read_only: boolean;
             /** @description Nodig voor wildcard-certificaten */
             dns_challenge?: {
                 /** @enum {string} */

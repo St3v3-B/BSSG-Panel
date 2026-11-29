@@ -396,7 +396,7 @@ export const contract = {
    */
   content: {
     info: query("user", server, s.ContentInfo),
-    search: query("user", server.extend({ source: s.ContentSource, query: z.string().max(100).default(""), offset: z.number().int().min(0).max(10000).default(0), /** Zoek modpacks (Modrinth, alleen Fabric) in plaats van mods/plugins. */ modpacks: z.boolean().default(false) }), s.ContentSearchResult),
+    search: query("user", server.extend({ source: s.ContentSource, query: z.string().max(100).default(""), offset: z.number().int().min(0).max(10000).default(0), /** Zoek modpacks (Modrinth of CurseForge, alleen Fabric) in plaats van mods/plugins. */ modpacks: z.boolean().default(false) }), s.ContentSearchResult),
     /** Nieuwste compatibele versie van het project (of `versionId`) plus verplichte afhankelijkheden. */
     resolve: query("user", server.extend({ source: s.ContentSource, projectId: z.string().min(1).max(100), versionId: z.string().min(1).max(100).optional() }), s.ContentResolved),
     /** Installeert (optioneel met verplichte afhankelijkheden) en geeft alle nieuw geïnstalleerde items terug. */
@@ -412,7 +412,12 @@ export const contract = {
     update: mutation("user", server.extend({ id: s.Id }), s.InstalledContent),
     /** Verwijdert het bestand en het record. */
     uninstall: mutation("user", server.extend({ id: s.Id }), s.Ok),
-    /** Fabric: .mrpack importeren (zie ModpackSource). Zet MINECRAFT_VERSION/LOADER_VERSION; `reinstall` draait het install-script. */
+    /**
+     * Fabric: modpack importeren (.mrpack of CurseForge, zie ModpackSource). Zet MINECRAFT_VERSION/LOADER_VERSION; `reinstall`
+     * draait het install-script. CurseForge-mods die niet via de API te downloaden zijn staan in `notDownloadable`.
+     * Bron `curseforge` zonder API-sleutel: PRECONDITION_FAILED `CURSEFORGE_DISABLED`. Mod/plugin zonder API-download:
+     * BAD_REQUEST `EXTERNAL_DOWNLOAD_ONLY`.
+     */
     importModpack: mutation("user", server.extend({ source: s.ModpackSource, reinstall: z.boolean().default(true) }), s.ModpackResult),
     /** Versiekiezer; `minecraftVersion` bepaalt de builds (Paper/Folia/Velocity). Eigenaar of admin. */
     versionOptions: query("user", server.extend({ minecraftVersion: z.string().max(40).optional() }), s.VersionOptions),
@@ -553,6 +558,32 @@ export const contract = {
      * `original` overschrijft op de oorspronkelijke plek, `subdir` zet ze in /restore-<datum>/. Recht: backup.restore.
      */
     restoreFiles: mutation("user", byId.extend({ paths: z.array(s.SnapshotPath).min(1).max(100), destination: z.enum(["original", "subdir"]) }), z.object({ ok: z.literal(true), directory: z.string().nullable() })),
+  },
+
+  /**
+   * Herstart met aftellen (recht `power`; Minecraft-templates, anders BAD_REQUEST `COUNTDOWN_NOT_SUPPORTED`).
+   * Eén aftelling per server (CONFLICT `COUNTDOWN_RUNNING`). Staat de server niet aan, of is er met `onlyWithPlayers`
+   * niemand online, dan herstart hij meteen en geeft `start` null terug.
+   */
+  restarts: {
+    status: query("user", server, s.RestartCountdownStatus.nullable()),
+    start: mutation("user", server.extend({ countdown: s.RestartCountdownConfig }), s.RestartCountdownStatus.nullable()),
+    /** Annuleert de lopende aftelling (ook een die door een schema gestart is) en meldt dat aan de spelers. */
+    cancel: mutation("user", server, s.Ok),
+  },
+
+  /**
+   * BlueMap (3D-kaart) op Paper/Folia/Fabric. Status: elke toegang tot de server. Aan/uit: eigenaar of admin, en de
+   * admin moet domeinen voor de server toestaan (FORBIDDEN `DOMAINS_NOT_ALLOWED`). Aan: installeert BlueMap via Modrinth
+   * (Fabric: plus Fabric API), schrijft core.conf (`accept-download`, alleen met `acceptDownload: true`) en
+   * webserver.conf (poort BLUEMAP_PORT in de container, niet gepubliceerd), en koppelt `hostname` als alleen-lezen
+   * HTTP-domein (GET/HEAD) naar die poort. Domeinverificatie (TXT) en SSL zoals bij `domains.*`.
+   * Uit: verwijdert jar, domein/route en (met `removeData`) de kaartdata en config.
+   */
+  bluemap: {
+    status: query("user", server, s.BlueMapStatus),
+    enable: mutation("user", server.extend({ hostname: s.Hostname, acceptDownload: z.literal(true), restart: z.boolean().default(false) }), s.BlueMapStatus),
+    disable: mutation("user", server.extend({ removeData: z.boolean().default(false) }), s.BlueMapStatus),
   },
 
   schedules: {
@@ -1167,6 +1198,10 @@ export const contract = {
       setDiscord: mutation("admin", s.DiscordSettingsInput, s.DiscordSettings),
       /** Probeert client-id/secret (client_credentials) en het bot-token bij Discord; weggelaten = bewaarde waarde. */
       testDiscord: mutation("admin", s.DiscordTestInput, s.DiscordTestResult),
+      /** CurseForge-API-sleutel (versleuteld in settings, nooit terug naar de browser). */
+      curseforge: query("admin", none, s.CurseforgeSettings),
+      /** Opslaan controleert de sleutel bij CurseForge (BAD_REQUEST `CURSEFORGE_KEY_INVALID`, BAD_GATEWAY bij een storing). */
+      setCurseforge: mutation("admin", s.CurseforgeSettingsInput, s.CurseforgeSettings),
       /** Functies aan/uit; de server dwingt ze af (FORBIDDEN `FEATURE_DISABLED: <functie>`). */
       features: query("admin", none, s.FeatureFlags),
       setFeatures: mutation("admin", s.FeatureFlags.partial(), s.FeatureFlags),
