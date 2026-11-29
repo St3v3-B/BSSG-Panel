@@ -199,7 +199,7 @@ export function useNav(isAdmin: boolean) {
   const b = billing.data;
   // Mail: als de gebruiker mailhosting heeft (eigen pakket) of minstens één maildomein beheert (domeinbeheerder).
   const myMail = trpc.myMail.access.useQuery(undefined, { staleTime: 60_000, retry: false });
-  // Eigen DNS: alleen als de DNS-server aan staat (docs/dns.md).
+  // Eigen DNS: alleen als de DNS-server aan staat en de gebruiker toegang of al zones heeft (docs/dns.md).
   const ownDns = trpc.dns.status.useQuery(undefined, { staleTime: 60_000, retry: false });
   const upd = useUpdatesSummary(isAdmin).data;
   // Mailproblemen (stip op Mail): daemon onbereikbaar of de laatste systeemcheck faalde.
@@ -211,7 +211,8 @@ export function useNav(isAdmin: boolean) {
   if (features.statusPages) services.push({ id: "status-pages", href: "/status-pages", label: t.statusPage.navTitle, icon: Globe });
   if (pma.info?.visible && features.databases) services.push({ id: "databases", href: "/databases", label: t.phpmyadmin.nav, icon: Database });
   if (myMail.data?.enabled) services.push({ id: "mail", href: "/mail", label: t.mail.my.nav, icon: Mail });
-  if (ownDns.data?.enabled) services.push({ id: "dns", href: "/dns", label: t.ownDns.nav, icon: Radio });
+  const dnsAccess = ownDns.data?.access;
+  if (ownDns.data?.enabled && (!dnsAccess || dnsAccess.allowed || dnsAccess.hasZones)) services.push({ id: "dns", href: "/dns", label: t.ownDns.nav, icon: Radio });
   const usage: Spec[] = [{ id: "usage", href: "/usage", label: t.rt.usage.nav, icon: Gauge }];
   if (b?.plansEnabled) usage.push({ id: "plans", href: "/plans", label: t.billing.nav.plans, icon: Package });
   if (b && (b.billingEnabled || b.hasSubscriptions)) usage.push({ id: "billing", href: "/billing", label: t.billing.nav.billing, icon: Receipt });

@@ -109,7 +109,7 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
         type: r.type,
         ttl: r.ttl,
         values: r.values.map((v) => ({ value: contentToValue(r.type, v.content), managed: v.managed })),
-        editable: !(r.type === "NS" && r.fqdn === `${z.name}.`),
+        editable: !readOnlyOf(z) && !(r.type === "NS" && r.fqdn === `${z.name}.`),
       })),
     conflictList: [],
     nameservers: NS,

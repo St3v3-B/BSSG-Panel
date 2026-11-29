@@ -211,6 +211,9 @@ function DomainCard({ uuid, domain, all, isWeb }: { uuid: string; domain: Domain
   const remove = trpc.domains.remove.useMutation({ onSuccess: () => void utils.domains.list.invalidate({ uuid }) });
   const [confirm, setConfirm] = useState(false);
   const check = applied && (!live.data || applied.checkedAt >= live.data.checkedAt) ? applied : live.data;
+  // "Eigen DNS gebruiken" alleen aanbieden als eigen DNS aan staat en de gebruiker zones mag aanmaken.
+  const ownDns = trpc.dns.status.useQuery(undefined, { staleTime: 60_000, retry: false });
+  const offerOwnDns = !!ownDns.data?.enabled && !!ownDns.data.access?.allowed;
   const ssl = sslStatus(domain.sslStatus);
   const dns = dnsStatus(domain.dnsStatus);
   const help = providerHelp(check?.provider ?? "other");
@@ -278,6 +281,15 @@ function DomainCard({ uuid, domain, all, isWeb }: { uuid: string; domain: Domain
               </AlertDescription>
             </div>
           </Alert>
+        )}
+
+        {check && !check.ownDns && offerOwnDns && (
+          <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground" data-testid="domain-offer-own-dns">
+            <Radio className="size-4" aria-hidden /> {t.ownDns.access.domainOffer}{" "}
+            <Link href="/dns" className="font-medium text-foreground underline underline-offset-2">
+              {t.ownDns.access.domainOfferLink}
+            </Link>
+          </p>
         )}
 
         {!check ? (

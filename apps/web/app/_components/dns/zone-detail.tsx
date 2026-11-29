@@ -47,8 +47,9 @@ export function DnsZoneView({ id }: { id: number }) {
   const z = q.data;
   const tabs: TabDef<Tab>[] = [
     { key: "records", label: t.tabs.records, icon: ListTree, count: z.rrsets.length },
-    ...(z.permissions.records ? [{ key: "setup" as const, label: t.tabs.setup, icon: ShieldCheck }, { key: "transfer" as const, label: t.tabs.transfer, icon: FileUp }] : []),
-    ...(z.permissions.manage ? [{ key: "activity" as const, label: t.tabs.activity, icon: History }] : []),
+    // Alleen-lezen (eigenaar zonder toegang): de tabs blijven om te kijken, exporteren en (eigenaar) te verwijderen.
+    ...(z.permissions.records || (z.readOnly && z.role !== "mail") ? [{ key: "setup" as const, label: t.tabs.setup, icon: ShieldCheck }, { key: "transfer" as const, label: t.tabs.transfer, icon: FileUp }] : []),
+    ...(z.permissions.manage || (z.readOnly && z.permissions.delete) ? [{ key: "activity" as const, label: t.tabs.activity, icon: History }] : []),
   ];
   return (
     <>
@@ -70,6 +71,15 @@ export function DnsZoneView({ id }: { id: number }) {
           </span>
         }
       />
+      {z.readOnly && (
+        <Alert variant="warning" className="mb-4" data-testid="dns-zone-readonly">
+          <TriangleAlert aria-hidden />
+          <div>
+            <AlertTitle>{t.access.readOnlyTitle}</AlertTitle>
+            <AlertDescription className="text-foreground/80">{z.role === "owner" ? t.access.readOnlyOwner : t.access.readOnlyOther}</AlertDescription>
+          </div>
+        </Alert>
+      )}
       {z.syncError && (
         <Alert variant="warning" className="mb-4">
           <TriangleAlert aria-hidden />
@@ -195,7 +205,7 @@ function RecordsTab({ z, onChange }: { z: DnsZoneDetail; onChange: (z: DnsZoneDe
           {t.records.count(shown.length)}
         </span>
         <div className="ml-auto flex flex-wrap gap-2">
-          {z.permissions.records && (
+          {(z.permissions.records || (z.readOnly && z.role !== "mail")) && (
             <Button variant="outline" onClick={() => sync.mutate({ id: z.id })} disabled={sync.isPending}>
               {sync.isPending ? <Spinner /> : <RefreshCw aria-hidden />} {t.records.sync}
             </Button>
@@ -359,7 +369,7 @@ function SetupTab({ z, onChange }: { z: DnsZoneDetail; onChange: (z: DnsZoneDeta
         </CardContent>
       </Card>
       <CheckCard id={z.id} />
-      {z.permissions.manage && (
+      {(z.permissions.delete || z.permissions.manage) && (
         <Card className="border-destructive/40">
           <CardHeader>
             <CardTitle className="text-base">{t.setup.deleteZone}</CardTitle>
@@ -450,7 +460,7 @@ function TransferTab({ z }: { z: DnsZoneDetail }) {
   };
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-      <Card>
+      {!z.readOnly && (<Card>
         <CardHeader>
           <CardTitle className="text-base">{t.transfer.importTitle}</CardTitle>
           <CardDescription>{t.transfer.importText}</CardDescription>
@@ -511,7 +521,7 @@ function TransferTab({ z }: { z: DnsZoneDetail }) {
             </Button>
           </div>
         </CardContent>
-      </Card>
+      </Card>)}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">{t.transfer.exportTitle}</CardTitle>

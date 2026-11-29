@@ -359,7 +359,7 @@ export async function zoneDetail(z: ZoneRow, role: DnsZoneRole): Promise<DnsZone
             const row = m.get(`${r.name}|${r.type}|${x.content}`);
             return { value: contentToValue(r.type, x.content), managed: row ? { source: row.source as DnsManagedSource, ref: row.ref } : null };
           }),
-          editable: (DNS_RECORD_TYPES as readonly string[]).includes(r.type) && canEditRecord(role, zone, r.name, r.type),
+          editable: !readOnly && (DNS_RECORD_TYPES as readonly string[]).includes(r.type) && canEditRecord(role, zone, r.name, r.type),
         }))
         .sort((a, b) => (a.name === "@" ? -1 : b.name === "@" ? 1 : a.fqdn.split(".").reverse().join(".").localeCompare(b.fqdn.split(".").reverse().join("."))) || a.type.localeCompare(b.type));
       // Een RRset heeft in DNS geen volgorde (PowerDNS geeft hem in eigen volgorde terug): NS op de apex tonen in de

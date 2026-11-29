@@ -10,6 +10,7 @@ import { CopyButton } from "@/app/_components/copy-button";
 import { QuotaEditor } from "@/app/_components/quota/quota-editor";
 import { UserAccessSection } from "@/app/_components/admin/user-access";
 import { UserMailSection } from "@/app/_components/mail/user-mail";
+import { UserDnsSection } from "@/app/_components/admin/user-dns";
 import { QueryError } from "@/app/_components/query-error";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/app/_components/ui/alert";
@@ -162,6 +163,8 @@ export function UserDetail({ id }: { id: number }) {
           <QuotaEditor userId={id} />
 
           <UserMailSection userId={id} />
+
+          <UserDnsSection userId={id} />
 
           <Card>
             <CardHeader>

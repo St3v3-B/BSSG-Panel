@@ -1,6 +1,6 @@
 "use client";
 /** Eigen DNS: lijst van zones, nameservers en een zone toevoegen (pagina /dns). Zie docs/dns.md. */
-import { Globe, Plus, Server, TriangleAlert } from "lucide-react";
+import { Globe, Lock, Plus, Server, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -8,6 +8,7 @@ import type { DnsNameserver, DnsZone } from "@panel/api";
 import { isZoneName } from "@panel/api/dns-util";
 import { trpc } from "@/lib/trpc";
 import { PageHeader } from "@/app/_components/page-header";
+import { Alert, AlertDescription, AlertTitle } from "@/app/_components/ui/alert";
 import { Badge, type BadgeVariant } from "@/app/_components/ui/badge";
 import { Button } from "@/app/_components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/app/_components/ui/card";
@@ -46,13 +47,21 @@ export function DnsZonesView() {
   const t = useT().ownDns;
   useDocumentTitle(t.docTitle);
   const status = trpc.dns.status.useQuery();
-  const enabled = status.data?.enabled === true;
+  const access = status.data?.access ?? null;
+  // Zonder toegang en zonder zones: alleen de melding (geen lijst, geen formulier).
+  const noAccess = !!access && !access.allowed && !access.hasZones;
+  const enabled = status.data?.enabled === true && !noAccess;
   const zones = trpc.dns.zones.list.useQuery(undefined, { enabled });
   return (
     <>
       <PageHeader title={t.title} description={t.description} />
       {status.isLoading && <Skeleton className="h-40 rounded-xl" />}
-      {status.data && !enabled && (
+      {noAccess && (
+        <EmptyState icon={Lock} title={t.access.noAccessTitle} data-testid="dns-no-access">
+          {t.access.noAccessText}
+        </EmptyState>
+      )}
+      {status.data && !status.data.enabled && (
         <EmptyState icon={Globe} title={t.title} data-testid="dns-disabled">
           {t.disabled}
         </EmptyState>
@@ -63,6 +72,15 @@ export function DnsZonesView() {
             <h2 id="dns-zones-heading" className="sr-only">
               {t.title}
             </h2>
+            {access && !access.allowed && (
+              <Alert variant="warning" data-testid="dns-access-lost">
+                <TriangleAlert aria-hidden />
+                <div>
+                  <AlertTitle>{t.access.lostTitle}</AlertTitle>
+                  <AlertDescription className="text-foreground/80">{t.access.lostText}</AlertDescription>
+                </div>
+              </Alert>
+            )}
             {zones.isLoading && <Skeleton className="h-32 rounded-xl" />}
             {zones.error && <p className="text-sm text-destructive">{errorText(zones.error)}</p>}
             {zones.data && zones.data.length === 0 && (
@@ -83,6 +101,7 @@ export function DnsZonesView() {
                       <span className="min-w-0 flex-1 truncate font-medium">{z.name}</span>
                       <Badge variant={zoneStatusVariant(z.status)}>{t.status[z.status]}</Badge>
                       {z.lastCheckStatus && <Badge variant={checkVariant(z.lastCheckStatus)}>{t.checkStatus[z.lastCheckStatus]}</Badge>}
+                      {z.readOnly && <Badge variant="secondary">{t.access.readOnlyBadge}</Badge>}
                       {z.conflicts > 0 && (
                         <Badge variant="warning">
                           <TriangleAlert aria-hidden /> {t.list.conflicts(z.conflicts)}
@@ -96,7 +115,7 @@ export function DnsZonesView() {
             )}
           </section>
           <div className="min-w-0 space-y-6">
-            <CreateZoneCard />
+            {access?.allowed !== false && <CreateZoneCard limit={access?.limit ?? null} used={access?.zones ?? 0} />}
             {(status.data?.nameservers.length ?? 0) > 0 && (
               <Card>
                 <CardHeader>
@@ -114,7 +133,7 @@ export function DnsZonesView() {
   );
 }
 
-function CreateZoneCard() {
+function CreateZoneCard({ limit, used }: { limit: number | null; used: number }) {
   const t = useT().ownDns;
   const router = useRouter();
   const utils = trpc.useUtils();
@@ -136,6 +155,11 @@ function CreateZoneCard() {
           <Plus className="size-4 text-muted-foreground" aria-hidden /> {t.create.title}
         </CardTitle>
         <CardDescription>{t.create.hint}</CardDescription>
+        {limit !== null && (
+          <p className="text-xs text-muted-foreground" data-testid="dns-zone-limit">
+            {t.access.usage(used, limit)}
+          </p>
+        )}
       </CardHeader>
       <CardContent>
         <form
@@ -160,7 +184,7 @@ function CreateZoneCard() {
               {errorText(create.error)}
             </p>
           )}
-          <Button type="submit" disabled={!valid || create.isPending} data-testid="dns-new-submit">
+          <Button type="submit" disabled={!valid || create.isPending || (limit !== null && used >= limit && !ownerId)} data-testid="dns-new-submit">
             {create.isPending && <Spinner />} {t.create.submit}
           </Button>
         </form>

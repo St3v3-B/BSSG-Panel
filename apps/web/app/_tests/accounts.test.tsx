@@ -100,7 +100,7 @@ describe("gebruikerslijst", () => {
   it("toont rol, inlogmethodes, open uitnodiging en verplichte wijziging", async () => {
     const extra = (u: Partial<AdminUser>): AdminUser => ({
       id: 77, discordId: "000000000000000", name: "Zonder Discord", avatarUrl: null, blocked: false, isAdmin: true, totpEnabled: false, createdAt: new Date(), lastLoginAt: null, serverCount: 0,
-      passwordLogin: false, loginUsername: "zonder.discord", hasDiscord: false, passkeyCount: 0, isOwner: false, email: null, inviteExpiresAt: new Date(Date.now() + 3_600_000), passwordChangeRequired: false, ...u,
+      passwordLogin: false, loginUsername: "zonder.discord", hasDiscord: false, passkeyCount: 0, isOwner: false, email: null, inviteExpiresAt: new Date(Date.now() + 3_600_000), passwordChangeRequired: false, dns: null, ...u,
     });
     renderWithTrpc(<UsersAdmin />, {
       ...admin,

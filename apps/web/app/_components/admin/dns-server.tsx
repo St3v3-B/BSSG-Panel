@@ -1,6 +1,10 @@
 "use client";
 /** Beheer › Instellingen › DNS-server: eigen DNS (PowerDNS, compose-profiel dns) aan/uit, status en nameservers. */
+import { useState } from "react";
+import { DnsAccessMode, type DnsAccessSettings } from "@panel/api/schemas";
 import { trpc } from "@/lib/trpc";
+import { Input } from "@/app/_components/ui/input";
+import { Label } from "@/app/_components/ui/label";
 import { Badge } from "@/app/_components/ui/badge";
 import { Button } from "@/app/_components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/app/_components/ui/card";
@@ -84,7 +88,65 @@ export function DnsServerSettings() {
           )}
         </CardContent>
       </Card>
+      <DnsAccessCard current={s.access} />
       <DnsNameservers />
     </>
+  );
+}
+
+/** Wie mag zones aanmaken (setting dns_access, zie docs/dns.md). */
+function DnsAccessCard({ current }: { current: DnsAccessSettings }) {
+  const t = useT().ownDns.admin.access;
+  const c = useT().common;
+  const utils = trpc.useUtils();
+  const [v, setV] = useState<DnsAccessSettings>(current);
+  const save = trpc.admin.dnsServer.setAccess.useMutation({
+    onSuccess: (s) => {
+      utils.admin.dnsServer.status.setData(undefined, s);
+      void utils.dns.status.invalidate();
+      void utils.admin.users.list.invalidate();
+    },
+  });
+  const valid = Number.isInteger(v.defaultLimit) && v.defaultLimit >= 1 && v.defaultLimit <= 10_000;
+  return (
+    <Card data-testid="dns-access">
+      <CardHeader>
+        <CardTitle className="text-base">{t.title}</CardTitle>
+        <CardDescription>{t.text}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <fieldset className="space-y-2">
+          <legend className="sr-only">{t.title}</legend>
+          {DnsAccessMode.options.map((m) => (
+            <label key={m} className="flex min-h-11 items-start gap-3 rounded-xl border border-border p-3 text-sm">
+              <input type="radio" name="dns-access-mode" value={m} checked={v.mode === m} onChange={() => setV({ ...v, mode: m })} className="mt-0.5 size-4 accent-primary" data-testid={`dns-access-${m}`} />
+              <span>
+                <span className="font-medium">{t.mode[m]}</span>
+                <span className="block text-muted-foreground">{t.modeHint[m]}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+        {v.mode === "everyone" && (
+          <div className="space-y-1.5">
+            <Label htmlFor="dns-access-default">{t.defaultLimit}</Label>
+            <Input id="dns-access-default" type="number" min={1} max={10000} className="w-32" value={Number.isNaN(v.defaultLimit) ? "" : v.defaultLimit} onChange={(e) => setV({ ...v, defaultLimit: e.target.value === "" ? NaN : Number(e.target.value) })} />
+          </div>
+        )}
+        {save.error && (
+          <p className="text-sm text-destructive" role="alert">
+            {errorText(save.error)}
+          </p>
+        )}
+        {save.isSuccess && (
+          <p className="text-sm text-success" role="status">
+            {c.saved}
+          </p>
+        )}
+        <Button disabled={!valid || save.isPending} onClick={() => save.mutate(v)} data-testid="dns-access-save">
+          {save.isPending && <Spinner />} {t.save}
+        </Button>
+      </CardContent>
+    </Card>
   );
 }
