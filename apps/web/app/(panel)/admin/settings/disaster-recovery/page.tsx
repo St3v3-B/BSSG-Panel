@@ -1,10 +1,6 @@
-"use client";
-import { DisasterRecoveryAdmin } from "@/app/_components/disaster-recovery/disaster-recovery";
-import { useDocumentTitle } from "@/app/_hooks/use-document-title";
-import { useT } from "@/app/_lib/i18n";
+import { redirect } from "next/navigation";
 
-export default function DisasterRecoveryPage() {
-  const t = useT();
-  useDocumentTitle(t.dr.title);
-  return <DisasterRecoveryAdmin />;
+/** Oude URL: disaster recovery staat nu onder Beheer > Backups (redirect, zodat bestaande links blijven werken). */
+export default function DisasterRecoveryRedirect() {
+  redirect("/admin/backups/disaster-recovery");
 }
