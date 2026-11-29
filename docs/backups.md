@@ -39,7 +39,7 @@ How restic reaches the location:
 |---|---|---|
 | Format | One object per backup: `servers/<uuid>/<id>.tar.zst.age` (encrypted), older ones `servers/<uuid>/<id>.tar.zst` | A [restic](https://restic.net) snapshot in one repository per server (`s3:<endpoint>/<bucket>/restic/<uuid>`, or `<folder>/restic/<uuid>` on SFTP, FTP and SMB) |
 | Speed and size | Reads and uploads everything every time | Only changed data is uploaded (deduplicated, compressed) |
-| Checksum | SHA-256 of the object as stored (encrypted bytes), checked on restore | restic checks every blob it reads |
+| Checksum | SHA-256 and MD5 of the object as stored (encrypted bytes), checked on restore, download and restore test; see [Checksums](#checksums) | restic checks every blob it reads |
 | Encryption | age (panel key + recovery key), on by default; see [Encryption](#encryption) | restic's own (one password per server) |
 | Download | Yes, through a one-time link (decrypted by the panel) | No |
 | Restore | Whole server | Whole server, or selected files and folders |
@@ -57,8 +57,8 @@ On the **Backups** tab of a server:
 
 - **Create** a backup, optionally including the server's databases (they are dumped with `mariadb-dump`; in an incremental snapshot they
   are stored under `/_databases/<name>.sql`).
-- Every backup shows its kind, size and status; a full backup also its SHA-256 checksum, an incremental one its snapshot id and how much new
-  data it added to the repository. A failed backup shows its reason and triggers a notification.
+- Every backup shows its kind, size and status; a full backup also its SHA-256 and MD5 checksums (each with a copy button), an incremental
+  one its snapshot id and how much new data it added to the repository. A failed backup shows its reason and triggers a notification.
 - **Restore** needs the `backup.restore` permission. A full restore stops the server, unpacks into a temporary folder, swaps the data and then
   restores the databases. If anything fails before the swap, the current files stay untouched; if a database fails, the old files come back.
 - **Browse files** (incremental only): open folders of a snapshot, tick files and folders and restore them either to their **original
@@ -101,11 +101,35 @@ The **Schedules** tab runs tasks on a cron expression (five fields, timezone `Eu
 
 You can run any schedule immediately with **Run now**.
 
+## Checksums
+
+Every full backup, every mailbox in a mail backup and every panel backup gets two checksums, computed while streaming in the same
+pass and over exactly the same bytes: the object as it is stored on the location (for an encrypted backup the encrypted bytes).
+
+- **SHA-256 is the primary integrity check.** It is what the panel relies on.
+- **MD5 is an extra check** for compatibility with tools and storage that know MD5: `md5sum`, the ETag of S3 for single-part uploads,
+  NAS software and backup tools that compare MD5s. A collision-resistant check is still SHA-256.
+- Both are stored with the backup (`backups.md5`, `mail.backup_items.md5`, `panel_backups.md5`), reported by the node (`md5` next to
+  `sha256` in `POST /api/remote/backups/{id}` and in the mail backup job) and shown with the backup, each with a copy button.
+- **On S3** the MD5 is also stored as user metadata `x-amz-meta-md5`. A streamed upload is multipart (its ETag is not an MD5), and
+  the MD5 is only known at the end, so after the upload the node copies the object onto itself on the server side with that metadata
+  (no download; above 5 GiB as a multipart copy) and, in a versioned bucket, removes the version without metadata. On AWS the ETag
+  of that copy is then the MD5 as well. **Not on a locked bucket (object lock):** the first version is locked and a copy would take
+  the space twice; there the per-part `Content-MD5` that object lock requires is sent as before, and the MD5 is in the panel only.
+  SFTP, FTP and SMB have no metadata; panel backups get a `.md5` file next to the archive (format of `md5sum`).
+- **Restore, download and restore test check both.** A restore downloads, checks length, SHA-256 and MD5 and only then swaps the data;
+  a mismatch fails with `checksum mismatch: … (MD5 is …, expected …)` and changes nothing. A download through the panel (SFTP, FTP, SMB,
+  and every decrypted download) is checked by the node while streaming: when something does not match, the connection is aborted before
+  the last byte, so the file never arrives as complete. A presigned S3 link is served by S3 itself; compare the checksums shown in the
+  panel (`sha256sum`, `md5sum`).
+- **Old backups without an MD5 keep working**: only the SHA-256 is checked. Incremental (restic) backups have no object checksum; restic
+  verifies every blob it reads.
+
 ## Encryption
 
 New full backups and mail backups are encrypted while they are uploaded (the default; an admin can turn it off). Nothing is
-buffered in memory or written to disk first: the node streams `tar → zstd → age → upload` and computes the SHA-256 over the
-encrypted bytes, so the checksum still describes exactly the object on the location.
+buffered in memory or written to disk first: the node streams `tar → zstd → age → upload` and computes the SHA-256 and MD5 over the
+encrypted bytes, so the checksums still describe exactly the object on the location.
 
 **Format.** The [age](https://age-encryption.org/v1) file format (version 1) with X25519 recipients, via `filippo.io/age`.
 Chosen over a home-made construction because it is a small, reviewed, documented format with an existing command-line tool:
@@ -155,7 +179,7 @@ location. The bucket must have been created with object lock enabled (that canno
 fails with `OBJECT_LOCK_NOT_ENABLED` otherwise.
 
 - Every full backup and mail backup is uploaded with `x-amz-object-lock-mode` and `retain-until-date` = start + retention
-  (multipart with Content-MD5 per part, which object lock requires). The panel stores that date (`locked_until`) and shows
+  (multipart with Content-MD5 per part, which object lock requires; no `x-amz-meta-md5`, see [Checksums](#checksums)). The panel stores that date (`locked_until`) and shows
   **Locked until …** with the backup.
 - **Deleting** a locked backup is refused (`BACKUP_LOCKED`) and the backup stays listed. **Cleanup** (maximum number of
   backups, mail retention) skips locked backups and logs that once (`server.backup.prune_locked`); the next cleanup after the
@@ -173,7 +197,7 @@ A backup is only useful if it can be restored. The panel tests that regularly:
 - **When**: per location every *N* days (location setting, or the global setting under **Admin, Settings, Backup storage**;
   default 7 days, 0 = off). **Test a backup now** starts one immediately.
 - **What**: a random backup out of the ten most recent completed full backups on that location. The node of its server:
-  1. downloads the object to a temporary folder and checks length and SHA-256;
+  1. downloads the object to a temporary folder and checks length, SHA-256 and MD5 (only SHA-256 for old backups without MD5);
   2. starts a throwaway container (`panel-<uuid>-verify-<hex>`, temporary-container labels, **no network**, read-only root
      filesystem, uid 1000, no capabilities, 1 GiB memory) with the object mounted read-only. In it the daemon binary itself
      (also mounted read-only) decrypts the object (the key only in that container's environment), unpacks it **completely**
@@ -186,4 +210,35 @@ A backup is only useful if it can be restored. The panel tests that regularly:
 - **Result**: with the backup (**Last tested …**, passed or failed with the reason, number of files and unpacked size,
   loaded databases) and in the admin overview of recent tests. A failed test sends the notification **Backup restore test
   failed** (to the same recipients as a failed backup) and updates open backup pages live.
-- Mail backups and incremental backups are not part of these tests (restic checks its own data on every read).
+- **Incremental part per test**: the admin setting *Incremental backups: data read per test* (default 5 %).
+
+### Mail backups
+
+With the same settings (interval per location or global, *Test a mail backup now*) the panel tests mail backups too:
+
+1. per location a random run out of the ten most recent completed (or partial) mail backups, and from it a random mailbox;
+2. the node on the panel machine downloads that object to a temporary folder and checks length, SHA-256 and MD5;
+3. a throwaway container (`panel-mail-verify-<item>-<hex>`, labels of a mail import container so a restarted daemon removes leftovers,
+   **no network**, read-only root filesystem, user nobody, no capabilities, 512 MiB) gets the object read-only; the daemon binary in it
+   (`backup-tool verify-maildir`) decrypts it (the key only in that container's environment), unpacks it **completely** with the same
+   safe extraction as a restore and checks that it is a valid **Maildir**: a `Maildir` folder with `cur` and `new`, the same in every
+   subfolder (`Maildir/.<folder>`), and every message a regular, non-empty file that starts with a header line (or with the magic of a
+   compressed message). An empty archive (a mailbox that never received mail) is valid;
+4. the result (folders, messages, checked MD5) is shown with that mailbox in the mail backup and in the admin overview; a failure sends
+   **Backup restore test failed** to the admins. The mailbox itself and Dovecot are not touched.
+
+### Incremental backups (restic)
+
+Per repository (every server with incremental backups; the interval of its location or the global one) the node runs, in the normal
+restic container of that server (same network, cache and, for SFTP, FTP and SMB, the same sftp/rclone route as a backup):
+
+1. `restic check --read-data-subset=<n>%`: the structure of the repository plus *n* % of the data packs is read and checked against
+   their hashes (0 % = structure only). Over time, with a random subset every time, all data gets read;
+2. a **sample restore**: a random regular file of at most 1 MiB from the latest snapshot is restored with `restic restore --include` to
+   a temporary folder and its size compared (restic checks the hash of every blob it restores). The folder is removed afterwards; the
+   server's files are not touched.
+
+The result is stored with that snapshot (*Last tested …*, how much data was read, the sample file) and in the admin overview; a failure
+sends the notification. One repository test per node at a time. The test holds the server's slot so stale-lock removal stays safe, but
+it **gives way**: a backup, restore or forget of that server that starts meanwhile cancels it (the panel tries again later), so a
+scheduled backup is never refused because of a test. *Test an incremental backup now* starts one immediately.
