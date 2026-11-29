@@ -4,8 +4,11 @@
  *
  * - Schema (mail.backup_policies): alle mailboxen van één maildomein of van alle domeinen van één klant.
  * - Run (mail.backups + mail.backup_items): één tar.zst-object per mailbox, `mail/<domein|owner-<id>>/<run>/<adres>.tar.zst`,
- *   met SHA-256 en grootte van de daemon. Een mislukte mailbox laat de rest doorgaan (status partial).
- * - Herstel: hele mailbox of één map; de daemon controleert SHA-256 en lengte vóór hij iets verandert.
+ *   met SHA-256 en grootte van de daemon. Een mislukte mailbox laat de rest doorgaan (status partial). Met versleuteling
+ *   (standaard aan, zie ../backup-security.ts) is het object age-versleuteld en eindigt de sleutel op `.tar.zst.age`; op
+ *   een vergrendelde S3-bucket krijgt elk object retentie (backup_items.locked_until).
+ * - Herstel: hele mailbox of één map; de daemon controleert SHA-256, MD5 en lengte vóór hij iets verandert.
+ * - Hersteltests: ./backup-verify.ts.
  * - Bewaren: per schema de laatste `keep` voltooide runs; oudere gaan van de locatie en uit de database.
  *
  * De daemon rapporteert niet terug: het panel vraagt de status op (GET /api/mail/backups|restores/{id}) bij het openen
@@ -19,10 +22,14 @@ import { localLocationDaemon, targetForNode, type S3Row } from "../backups";
 import { DaemonHttpError } from "../daemon";
 import { getDb, schema } from "../db";
 import { getEnv } from "../env";
-import { removeObject, s3Credentials } from "../lib/s3";
+import { lockUntilFor, ObjectLockedError, removeObject, s3Credentials } from "../lib/s3";
+import { backupIdentity, backupRecipients } from "../backup-security";
 import { nextRuns } from "../lib/cron";
 import { mailDaemon } from "./daemon";
 import { ADMIN, customerScope, daemonCall, domainRow, log, mailboxRow, type Scope } from "./router";
+import { accessOf, domainsWith } from "./access";
+import { toMailVerification } from "../backup-verify-format";
+import { syncMailVerify } from "./backup-verify";
 
 type PolicyRow = typeof schema.mailBackupPolicies.$inferSelect;
 type BackupRow = typeof schema.mailBackups.$inferSelect;
@@ -49,7 +56,7 @@ const STALE_MS = 13 * 3_600_000;
 
 const stamp = (d = new Date()) => d.toISOString().slice(0, 16).replace("T", " ");
 /** Objectsleutel (zonder @: de sleutels van serverbackups staan alleen [A-Za-z0-9_./=+-] toe). */
-const objectKey = (scope: string, runId: number, address: string) => `mail/${scope}/${runId}/${address.replace("@", "_at_")}.tar.zst`;
+const objectKey = (scope: string, runId: number, address: string, encrypted: boolean) => `mail/${scope}/${runId}/${address.replace("@", "_at_")}.tar.zst${encrypted ? ".age" : ""}`;
 
 async function localNodeId(): Promise<number> {
   const [n] = await getDb().select({ id: schema.nodes.id }).from(schema.nodes).where(eq(schema.nodes.isLocal, true));
@@ -99,12 +106,14 @@ function itemOut(i: ItemRow): MailBackupItem {
     mailboxId: i.mailboxId,
     sizeBytes: i.sizeBytes,
     sha256: i.sha256,
+    md5: i.md5,
     status: i.status === "completed" || i.status === "failed" ? i.status : "pending",
     error: i.error,
     restoreStatus: i.restoreStatus === "running" || i.restoreStatus === "completed" || i.restoreStatus === "failed" ? i.restoreStatus : null,
     restoreFolder: i.restoreFolder,
     restoreError: i.restoreError,
     restoredAt: i.restoredAt,
+    verification: toMailVerification(i),
   };
 }
 
@@ -163,13 +172,15 @@ export async function startMailBackup(o: StartMailBackup): Promise<BackupRow> {
     .returning();
   if (!boxes.length) return run!;
   const scopeKey = domainName ?? `owner-${o.ownerUserId}`;
+  const recipients = await backupRecipients();
+  const lockedUntil = lockUntilFor(target);
   const items = await db
     .insert(I)
-    .values(boxes.map((m) => ({ backupId: run!.id, mailboxId: m.id, address: m.address, key: objectKey(scopeKey, run!.id, m.address) })))
+    .values(boxes.map((m) => ({ backupId: run!.id, mailboxId: m.id, address: m.address, key: objectKey(scopeKey, run!.id, m.address, !!recipients), encryption: recipients ? "age" : null, lockedUntil })))
     .returning();
   try {
     const d = await mailDaemon();
-    await daemonCall(() => d.startMailBackup(run!.id, { s3: s3Credentials(target), items: items.map((i) => ({ address: i.address, key: i.key })) }));
+    await daemonCall(() => d.startMailBackup(run!.id, { s3: s3Credentials(target, { lockUntil: lockedUntil }), items: items.map((i) => ({ address: i.address, key: i.key })), ...(recipients ? { recipients } : {}) }));
   } catch (e) {
     const msg = (e as Error).message.slice(0, 1000);
     await db.update(B).set({ status: "failed", error: msg, completedAt: new Date() }).where(eq(B.id, run!.id));
@@ -208,7 +219,7 @@ export async function syncBackup(b: BackupRow, now = new Date()): Promise<Backup
     if (row.status !== "pending") continue;
     await db
       .update(I)
-      .set(it.status === "completed" ? { status: "completed", sha256: it.sha256 ?? null, sizeBytes: it.size ?? 0, error: null } : { status: "failed", error: (it.error ?? "failed").slice(0, 1000) })
+      .set(it.status === "completed" ? { status: "completed", sha256: it.sha256 ?? null, md5: it.md5 ?? null, sizeBytes: it.size ?? 0, error: null } : { status: "failed", error: (it.error ?? "failed").slice(0, 1000) })
       .where(eq(I.id, row.id));
   }
   if (st.state === "running") return b;
@@ -256,11 +267,16 @@ export async function deleteMailBackup(b: BackupRow, force = false): Promise<voi
   const db = getDb();
   const items = await db.select().from(I).where(eq(I.backupId, b.id));
   const [t] = b.s3TargetId ? await db.select().from(schema.s3Targets).where(eq(schema.s3Targets.id, b.s3TargetId)) : [];
+  // Object lock: zolang een object vergrendeld is kan de run niet weg (netjes melden, niet half verwijderen).
+  const lockedUntil = lockedUntilOf(items);
+  if (lockedUntil && !force) err("PRECONDITION_FAILED", `BACKUP_LOCKED: ${lockedUntil.toISOString()}`);
   if (t) {
     for (const it of items.filter((x) => x.status === "completed")) {
+      if (it.lockedUntil && it.lockedUntil.getTime() > Date.now()) continue; // force: blijft tot de vervaldatum staan
       try {
         await removeObject(t, it.key, localLocationDaemon);
       } catch (e) {
+        if (!force && e instanceof ObjectLockedError) err("PRECONDITION_FAILED", `BACKUP_LOCKED: ${(e as Error).message.slice(0, 500)}`);
         if (!force) err("INTERNAL_SERVER_ERROR", `S3_ERROR: ${(e as Error).message.slice(0, 500)}`);
         console.error(`[mail] backup object ${it.key} not deleted:`, e);
       }
@@ -269,7 +285,14 @@ export async function deleteMailBackup(b: BackupRow, force = false): Promise<voi
   await db.delete(B).where(eq(B.id, b.id));
 }
 
-/** Houdt per schema de laatste `keep` voltooide (of gedeeltelijke) runs. */
+/** Laatste vergrendelingsdatum van de objecten van een run die nog niet verlopen is (null = niets vergrendeld). */
+function lockedUntilOf(items: ItemRow[], now = Date.now()): Date | null {
+  let max: Date | null = null;
+  for (const it of items) if (it.status === "completed" && it.lockedUntil && it.lockedUntil.getTime() > now && (!max || it.lockedUntil > max)) max = it.lockedUntil;
+  return max;
+}
+
+/** Houdt per schema de laatste `keep` voltooide (of gedeeltelijke) runs; vergrendelde runs wachten tot hun vervaldatum. */
 export async function pruneMailBackups(policyId: number): Promise<number> {
   const db = getDb();
   const [p] = await db.select().from(P).where(eq(P.id, policyId));
@@ -277,6 +300,7 @@ export async function pruneMailBackups(policyId: number): Promise<number> {
   const done = await db.select().from(B).where(and(eq(B.policyId, policyId), inArray(B.status, ["completed", "partial"]))).orderBy(desc(B.id));
   let n = 0;
   for (const old of done.slice(p.keep)) {
+    if (lockedUntilOf(await db.select().from(I).where(eq(I.backupId, old.id)))) continue;
     try {
       await deleteMailBackup(old);
       n++;
@@ -307,6 +331,7 @@ export async function mailBackupTick(now = new Date()): Promise<void> {
     }
     for (const b of await db.select().from(B).where(inArray(B.status, ["pending", "running"])).limit(50)) await syncBackup(b, now).catch((e) => console.warn(`[mail] backup ${b.id}: ${(e as Error).message}`));
     for (const i of await db.select().from(I).where(eq(I.restoreStatus, "running")).limit(50)) await syncRestore(i).catch((e) => console.warn(`[mail] restore ${i.id}: ${(e as Error).message}`));
+    for (const i of await db.select().from(I).where(eq(I.verifyStatus, "running")).limit(50)) await syncMailVerify(i, now).catch((e) => console.warn(`[mail] restore test ${i.id}: ${(e as Error).message}`));
   } finally {
     ticking = false;
   }
@@ -314,10 +339,10 @@ export async function mailBackupTick(now = new Date()): Promise<void> {
 
 // ---------- rechten ----------
 
-/** Domeinen van de klant (scope); null = admin (alles). */
+/** Domeinen van de klant (eigen en beheerd met het recht `backups`); null = admin (alles). */
 async function ownDomainIds(scope: Scope): Promise<number[] | null> {
   if (scope.userId === null) return null;
-  return (await getDb().select({ id: schema.mailDomains.id }).from(schema.mailDomains).where(eq(schema.mailDomains.ownerUserId, scope.userId))).map((r) => r.id);
+  return ((await domainsWith(scope, "backups")) ?? []).map((r) => r.id);
 }
 
 /** Run met de items die de scope mag zien (klant: alleen mailboxen in eigen domeinen; geen → NOT_FOUND). */
@@ -334,7 +359,10 @@ async function backupFor(id: number, scope: Scope): Promise<{ b: BackupRow; item
     items = items.filter((i) => boxes.has(i.address));
     if (!items.length) err("NOT_FOUND", "MAIL_BACKUP_NOT_FOUND");
   }
-  for (let k = 0; k < items.length; k++) if (items[k]!.restoreStatus === "running") items[k] = await syncRestore(items[k]!).catch(() => items[k]!);
+  for (let k = 0; k < items.length; k++) {
+    if (items[k]!.restoreStatus === "running") items[k] = await syncRestore(items[k]!).catch(() => items[k]!);
+    if (items[k]!.verifyStatus === "running") items[k] = await syncMailVerify(items[k]!).catch(() => items[k]!);
+  }
   return { b: cur, items };
 }
 
@@ -348,23 +376,26 @@ async function restore(scope: Scope, input: { itemId: number; folder: string | n
   // De mailbox moet (weer) bestaan: herstel gaat naar het huidige adres, in een domein dat de scope mag beheren.
   const [mb] = await getDb().select().from(schema.mailMailboxes).where(eq(schema.mailMailboxes.address, item.address));
   if (!mb) err("NOT_FOUND", "MAIL_MAILBOX_NOT_FOUND");
-  await mailboxRow(mb!.id, scope);
+  const mbDomain = await domainRow(mb!.domainId);
+  await mailboxRow(mb!.id, scope, "backups");
   const target = await targetOf(b.s3TargetId);
   const [running] = await getDb().update(I).set({ restoreStatus: "running", restoreFolder: input.folder, restoreError: null, restoredAt: null }).where(eq(I.id, item.id)).returning();
   try {
     const d = await mailDaemon();
     await d.cancelMailJob("restores", item.id).catch(() => undefined);
-    await daemonCall(() => d.startMailRestore(item.id, { s3: s3Credentials(target), address: item.address, key: item.key, sha256: item.sha256!, size: item.sizeBytes!, folder: input.folder }));
+    const enc = item.encryption === "age" ? { encrypted: true, identity: await backupIdentity() } : {};
+    await daemonCall(() => d.startMailRestore(item.id, { s3: s3Credentials(target), address: item.address, key: item.key, sha256: item.sha256!, ...(item.md5 ? { md5: item.md5 } : {}), size: item.sizeBytes!, folder: input.folder, ...enc }));
   } catch (e) {
     await getDb().update(I).set({ restoreStatus: "failed", restoreError: (e as Error).message.slice(0, 1000), restoredAt: new Date() }).where(eq(I.id, item.id));
     throw e;
   }
-  await logActivity({ action: `${scope.userId === null ? "admin.mail" : "mail"}.backup.restore`, userId, metadata: { backupId: b.id, itemId: item.id, address: item.address, folder: input.folder } });
+  const role = (await accessOf(scope, mbDomain))?.role ?? null;
+  await logActivity({ action: `${scope.userId === null ? "admin.mail" : "mail"}.backup.restore`, userId, mailDomainId: mbDomain.id, metadata: { backupId: b.id, itemId: item.id, address: item.address, folder: input.folder, ...(role ? { role } : {}) } });
   return itemOut(running!);
 }
 
 async function folders(scope: Scope, mailboxId: number) {
-  const m = await mailboxRow(mailboxId, scope);
+  const m = await mailboxRow(mailboxId, scope, "backups");
   const d = await mailDaemon();
   const r = await daemonCall(() => d.mailboxFolders(m.address));
   return { folders: (r.folders ?? []).map((f) => ({ name: f.name, messages: typeof f.messages === "number" ? f.messages : null })) };
@@ -453,7 +484,7 @@ export const mailBackups: Implementation["mail"]["backups"] = {
 export const myMailBackups: Implementation["myMail"]["backups"] = {
   list: async ({ input, ctx }) => {
     const scope = await customerScope(ctx);
-    const d = await domainRow(input.domainId, getDb(), false, scope);
+    const d = await domainRow(input.domainId, getDb(), false, scope, "backups");
     const boxes = (await getDb().select({ a: schema.mailMailboxes.address }).from(schema.mailMailboxes).where(eq(schema.mailMailboxes.domainId, d.id))).map((r) => r.a);
     if (!boxes.length) return [];
     const ids = [...new Set((await getDb().select({ id: I.backupId }).from(I).where(inArray(I.address, boxes))).map((r) => r.id))];

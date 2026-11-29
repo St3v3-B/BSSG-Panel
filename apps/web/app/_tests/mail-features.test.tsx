@@ -121,6 +121,11 @@ describe("maildomein: backups", () => {
     expect(rows.length).toBe(4);
     fireEvent.click(within(rows[0]!).getAllByRole("button")[0]!);
     const items = await screen.findByTestId("backup-items");
+    // Per mailbox: SHA-256 en MD5 met kopieerknop, en de uitslag van de laatste hersteltest.
+    const safety = within(items).getAllByTestId("backup-item-safety")[0]!;
+    expect(within(safety).getByTestId("checksum-md5").textContent).toContain("cd".repeat(16));
+    expect(within(safety).getByRole("button", { name: "MD5 kopiëren" })).toBeTruthy();
+    expect(within(safety).getByTestId("mail-verification").textContent).toMatch(/Hersteltest geslaagd.*geldige Maildir: 4 mappen, 120 berichten.*SHA-256 en MD5 gecontroleerd/);
     fireEvent.click(within(items).getAllByTestId("backup-restore")[0]!);
     fireEvent.click(await screen.findByLabelText("Eén map"));
     await waitFor(() => expect(screen.getByLabelText("Map").tagName).toBe("SELECT"));

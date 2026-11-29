@@ -198,6 +198,15 @@ export const s3Targets = pgTable("s3_targets", {
   ftpTls: boolean("ftp_tls").notNull().default(false),
   /** SFTP: vastgelegde host-sleutel (authorized_keys-formaat), bij de eerste geslaagde test (trust on first use). */
   hostKey: text("host_key"),
+  /** S3 Object Lock (WORM): null = uit, anders governance | compliance; nieuwe backups krijgen `object_lock_days` retentie. */
+  objectLockMode: text("object_lock_mode"),
+  objectLockDays: integer("object_lock_days").notNull().default(0),
+  /** Hersteltest van backups op deze locatie: elke N dagen (0 = nooit, null = de globale instelling `backup_verify_interval_days`). */
+  verifyIntervalDays: integer("verify_interval_days"),
+  /** Laatste hersteltest die op deze locatie gestart is. */
+  lastVerifyAt: ts("last_verify_at"),
+  /** Laatste hersteltest van een mailbackup op deze locatie (zelfde interval als verify_interval_days). */
+  lastMailVerifyAt: ts("last_mail_verify_at"),
   createdAt: createdAt(),
 });
 
@@ -549,6 +558,8 @@ export const backups = pgTable("backups", {
   sizeBytes: bigint("size_bytes", { mode: "number" }),
   s3Key: text("s3_key").notNull(),
   sha256: text("sha256"),
+  /** MD5 over dezelfde bytes als sha256 (extra controle voor md5sum/S3/NAS); null bij oude backups en restic. */
+  md5: text("md5"),
   status: backupStatus("status").notNull().default("pending"),
   includesDatabases: boolean("includes_databases").notNull().default(false),
   error: text("error"),
@@ -560,6 +571,18 @@ export const backups = pgTable("backups", {
   snapshotId: text("snapshot_id"),
   /** incremental: nieuw toegevoegd aan de repository (size_bytes = grootte van de snapshot). */
   addedBytes: bigint("added_bytes", { mode: "number" }),
+  /** full: null = onversleuteld (tar.zst, oude backups), `age` = age v1 voor de panelsleutel (+ herstelsleutel). */
+  encryption: text("encryption"),
+  /** S3 Object Lock: tot dan kan het object niet weg (verwijderen en opruimen wachten). */
+  lockedUntil: ts("locked_until"),
+  /**
+   * Laatste hersteltest: running | ok | failed, met tijdstip, fout en details (VerifyReport van de daemon). Bij een
+   * incrementele backup: de controle van de repository (restic check) met een proefherstel uit deze snapshot.
+   */
+  verifyStatus: text("verify_status"),
+  verifiedAt: ts("verified_at"),
+  verifyError: text("verify_error"),
+  verifyDetails: jsonb("verify_details").$type<Record<string, unknown>>(),
 }, (t) => [index("backups_server_idx").on(t.serverId), index("backups_s3_target_idx").on(t.s3TargetId)]);
 
 /**
@@ -577,6 +600,8 @@ export const serverBackupSettings = pgTable("server_backup_settings", {
   resticPasswordEnc: text("restic_password_enc"),
   resticS3TargetId: integer("restic_s3_target_id").references(() => s3Targets.id, { onDelete: "set null" }),
   lastPruneAt: ts("last_prune_at"),
+  /** Laatste hersteltest van de repository (restic check + proefherstel); het resultaat staat bij de snapshot. */
+  lastCheckAt: ts("last_check_at"),
   createdAt: createdAt(),
 });
 
@@ -827,10 +852,42 @@ export const settings = pgTable("settings", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
+/**
+ * Panelbackups (disaster recovery, docs/disaster-recovery.md): één versleuteld archief per rij op een backuplocatie
+ * (`key`, met `<key>.sha256` en `<key>.md5` ernaast). `key_fingerprint` = de herstelsleutel die nodig is. De herstelsleutel zelf staat
+ * nergens; de publieke sleutel staat in settings `panel_dr_key`, het schema in `panel_dr_settings`.
+ */
+export const panelBackups = pgTable("panel_backups", {
+  id: pk(),
+  name: text("name").notNull(),
+  /** pending | running | completed | failed | cancelled */
+  status: text("status").notNull().default("pending"),
+  /** manual | schedule */
+  trigger: text("trigger").notNull().default("manual"),
+  s3TargetId: integer("s3_target_id").references(() => s3Targets.id, { onDelete: "set null" }),
+  key: text("key").notNull(),
+  sizeBytes: bigint("size_bytes", { mode: "number" }),
+  sha256: text("sha256"),
+  /** MD5 van het versleutelde archief (ook in `<key>.md5`); null bij oudere panelbackups. */
+  md5: text("md5"),
+  keyFingerprint: text("key_fingerprint").notNull(),
+  /** manifest.json uit het archief (onderdelen met SHA-256, databases, volumes). */
+  manifest: jsonb("manifest"),
+  error: text("error"),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  completedAt: ts("completed_at"),
+}, (t) => [index("panel_backups_status_idx").on(t.status)]);
+
 export const activityLog = pgTable("activity_log", {
   id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
   userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
   serverId: integer("server_id").references(() => servers.id, { onDelete: "set null" }),
+  /**
+   * Maildomein waarop de actie betrekking had (activiteitenlog per domein voor eigenaar en volledige beheerders). Bewust
+   * zonder foreign key: ook de regel "domein verwijderd" (na het verwijderen geschreven) houdt zijn id; ids worden niet hergebruikt.
+   */
+  mailDomainId: integer("mail_domain_id"),
   action: text("action").notNull(),
   metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
   ip: text("ip"),
@@ -843,6 +900,7 @@ export const activityLog = pgTable("activity_log", {
    */
   index("activity_user_idx").on(t.userId, t.id),
   index("activity_server_idx").on(t.serverId, t.id),
+  index("activity_mail_domain_idx").on(t.mailDomainId, t.id).where(sql`${t.mailDomainId} is not null`),
   /** text_pattern_ops: ook voor het voorvoegsel-filter `action like 'server.power.%'` (admin.activity.search). */
   index("activity_action_idx").on(t.action.op("text_pattern_ops")),
   /**
@@ -1127,6 +1185,19 @@ export const mailDomains = mail.table("domains", {
   mtaStsMode: text("mta_sts_mode").notNull().default("testing"),
   createdAt: createdAt(),
 }, (t) => [index("mail_domains_owner_idx").on(t.ownerUserId)]);
+
+/**
+ * Domeinbeheerders: een gebruiker die een maildomein van een ander mag beheren met deze rechten (zie
+ * packages/api/mail-admins-schemas.ts: mailboxes, aliases, shared, security, backups, imports, dns, reports, quarantine,
+ * admins). Nooit de eigenaar zelf; verwijderen/overdragen van het domein blijft bij eigenaar en admin.
+ */
+export const mailDomainAdmins = mail.table("domain_admins", {
+  domainId: integer("domain_id").notNull().references(() => mailDomains.id, { onDelete: "cascade" }),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  permissions: text("permissions").array().notNull().default(sql`'{}'::text[]`),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.domainId, t.userId] }), index("mail_domain_admins_user_idx").on(t.userId)]);
 
 /**
  * Mailhosting per klant (override): staat er een rij, dan geldt die (ook `enabled = false`); anders de som van de
@@ -1538,15 +1609,26 @@ export const mailBackupItems = mail.table("backup_items", {
   address: text("address").notNull(),
   key: text("key").notNull(),
   sha256: text("sha256"),
+  /** MD5 over dezelfde bytes als sha256; null bij oude backups. */
+  md5: text("md5"),
   sizeBytes: bigint("size_bytes", { mode: "number" }),
   /** pending | completed | failed */
   status: text("status").notNull().default("pending"),
   error: text("error"),
+  /** null = onversleuteld, `age` = versleuteld (zoals backups.encryption). */
+  encryption: text("encryption"),
+  /** S3 Object Lock: tot dan kan het object niet weg. */
+  lockedUntil: ts("locked_until"),
   /** null | running | completed | failed */
   restoreStatus: text("restore_status"),
   restoreFolder: text("restore_folder"),
   restoreError: text("restore_error"),
   restoredAt: ts("restored_at"),
+  /** Laatste hersteltest (running | ok | failed) met tijdstip, fout en details (MailVerifyResult van de daemon). */
+  verifyStatus: text("verify_status"),
+  verifiedAt: ts("verified_at"),
+  verifyError: text("verify_error"),
+  verifyDetails: jsonb("verify_details").$type<Record<string, unknown>>(),
 }, (t) => [index("mail_backup_items_backup_idx").on(t.backupId), index("mail_backup_items_address_idx").on(t.address)]);
 
 // ---------- quarantaine, message trace en statistieken (schema `mail`) ----------

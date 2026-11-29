@@ -133,7 +133,8 @@ async function importRow(id: number, scope: Scope): Promise<{ r: ImportRow; m: M
   const [x] = await getDb().select({ r: schema.mailImports, m: schema.mailMailboxes }).from(schema.mailImports).innerJoin(schema.mailMailboxes, eq(schema.mailMailboxes.id, schema.mailImports.mailboxId)).where(eq(schema.mailImports.id, id));
   if (!x) err("NOT_FOUND", "MAIL_IMPORT_NOT_FOUND");
   // Eigendom via de mailbox (andermans id → NOT_FOUND).
-  await mailboxRow(x!.m.id, scope).catch(() => err("NOT_FOUND", "MAIL_IMPORT_NOT_FOUND"));
+  // Toegang via de mailbox (andermans id → NOT_FOUND; beheerder zonder het recht `imports` → FORBIDDEN).
+  await mailboxRow(x!.m.id, scope, "imports").catch((e) => (e instanceof TRPCError && e.code === "FORBIDDEN" ? Promise.reject(e) : err("NOT_FOUND", "MAIL_IMPORT_NOT_FOUND")));
   return x!;
 }
 
@@ -162,7 +163,7 @@ function procedures(scopeOf: ScopeOf): Implementation["mail"]["imports"] {
   return {
     list: async ({ input, ctx }) => {
       const scope = await scopeOf(ctx);
-      await domainRow(input.domainId, getDb(), false, scope);
+      await domainRow(input.domainId, getDb(), false, scope, "imports");
       const rows = await getDb()
         .select({ r: schema.mailImports, a: schema.mailMailboxes.address })
         .from(schema.mailImports)
@@ -184,8 +185,8 @@ function procedures(scopeOf: ScopeOf): Implementation["mail"]["imports"] {
     create: async ({ input, ctx }) => {
       const scope = await scopeOf(ctx);
       if (!getEnv().MAIL_HOSTNAME) err("PRECONDITION_FAILED", "MAIL_NOT_CONFIGURED");
-      const m = await mailboxRow(input.mailboxId, scope);
-      const d = await domainRow(m.domainId, getDb(), false, scope);
+      const m = await mailboxRow(input.mailboxId, scope, "imports");
+      const d = await domainRow(m.domainId, getDb(), false, scope, "imports");
       if (!d.verifiedAt) err("PRECONDITION_FAILED", "MAIL_DOMAIN_UNVERIFIED");
       if (importHostForbidden(input.host)) err("BAD_REQUEST", "MAIL_IMPORT_HOST_FORBIDDEN");
       let r: ImportRow;
@@ -200,7 +201,7 @@ function procedures(scopeOf: ScopeOf): Implementation["mail"]["imports"] {
         throw e;
       }
       const started = await start(r, m, input.password);
-      await log(ctx, "import.create", { id: r.id, mailbox: m.address, host: input.host, port: input.port, security: input.security }, scope);
+      await log(ctx, "import.create", { id: r.id, mailbox: m.address, host: input.host, port: input.port, security: input.security }, scope, m.domainId);
       return toImport(started, m.address);
     },
 
@@ -218,7 +219,7 @@ function procedures(scopeOf: ScopeOf): Implementation["mail"]["imports"] {
       if (busy.length) err("CONFLICT", "MAIL_IMPORT_RUNNING");
       await getDb().update(schema.mailImports).set({ passwordEnc: encrypt(password!) }).where(eq(schema.mailImports.id, cur.id));
       const started = await start(cur, m, password!);
-      await log(ctx, "import.rerun", { id: cur.id, mailbox: m.address, run: started.runs }, scope);
+      await log(ctx, "import.rerun", { id: cur.id, mailbox: m.address, run: started.runs }, scope, m.domainId);
       return toImport(started, m.address);
     },
 
@@ -233,7 +234,7 @@ function procedures(scopeOf: ScopeOf): Implementation["mail"]["imports"] {
         .set({ status: "cancelled", passwordEnc: null, destTokenHash: null, destTokenExpiresAt: null, finishedAt: new Date() })
         .where(eq(schema.mailImports.id, r.id))
         .returning();
-      await log(ctx, "import.cancel", { id: r.id, mailbox: m.address }, scope);
+      await log(ctx, "import.cancel", { id: r.id, mailbox: m.address }, scope, m.domainId);
       return toImport(u ?? r, m.address);
     },
 
@@ -243,7 +244,7 @@ function procedures(scopeOf: ScopeOf): Implementation["mail"]["imports"] {
       if (r.status === "running" || r.status === "pending") err("CONFLICT", "MAIL_IMPORT_RUNNING");
       await getDb().delete(schema.mailImports).where(eq(schema.mailImports.id, r.id));
       await (await mailDaemon()).cancelMailJob("imports", r.id).catch(() => undefined);
-      await log(ctx, "import.delete", { id: r.id, mailbox: m.address }, scope);
+      await log(ctx, "import.delete", { id: r.id, mailbox: m.address }, scope, m.domainId);
       return { ok: true as const };
     },
   };

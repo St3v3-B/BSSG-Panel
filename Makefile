@@ -3,9 +3,9 @@ SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
 GO ?= go
 
-.PHONY: check install openapi ts go db-migrate-test upgrade-test uninstall-test get-test prebuilt-test caddy-headers-test dev integration e2e fmt
+.PHONY: check install openapi ts go db-migrate-test upgrade-test uninstall-test get-test prebuilt-test caddy-headers-test panel-dr-test dev integration e2e fmt
 
-check: install openapi ts go db-migrate-test upgrade-test uninstall-test get-test prebuilt-test caddy-headers-test
+check: install openapi ts go db-migrate-test upgrade-test uninstall-test get-test prebuilt-test caddy-headers-test panel-dr-test
 	@echo "make check: alles groen"
 
 install:
@@ -59,3 +59,8 @@ prebuilt-test:
 # Security-headers van Caddy (security-review 7): echte caddy:2 op een vrije poort, eigen test-labels.
 caddy-headers-test:
 	bash deploy/caddy/test-headers.sh
+
+# Disaster recovery: panelbackup maken -> machine weg -> terugzetten, tegen een eigen teststack (labels panel.test=true +
+# eigen panel.instance, PANEL_ROOT in een tijdelijke map; geen systemctl, geen echte panel-*-containers). ~30 s.
+panel-dr-test:
+	bash deploy/test-panel-dr.sh

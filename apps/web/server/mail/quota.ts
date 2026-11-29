@@ -6,7 +6,7 @@
 import { randomBytes } from "node:crypto";
 import type { MailQuotaLimits, MailQuotaOverview, MailQuotaUsage, MailVerification } from "@panel/api";
 import { TRPCError } from "@trpc/server";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { getEnv } from "../env";
 
@@ -52,6 +52,23 @@ export async function effectiveQuota(db: Db | Tx, userId: number): Promise<Effec
     return { source: "override", limits: enabled ? limits : null, override, plan };
   }
   return { source: plan ? "plan" : "none", limits: plan, override: null, plan };
+}
+
+/**
+ * SQL: heeft deze eigenaar (kolom of expressie met een user-id) mail volgens dezelfde regel als effectiveQuota: een eigen
+ * instelling beslist met `enabled`, anders minstens één lopend abonnement met maildomeinen in het pakket. Geen
+ * eigenaar (null: domein van het panel) telt als wel. Gebruikt door ./access.ts: zonder mail van de eigenaar zijn de
+ * domeinbeheerders van zijn domeinen gepauzeerd.
+ */
+export function ownerHasMailSql(owner: AnyColumn | SQL): SQL {
+  const Q = schema.mailUserQuotas;
+  const S = schema.subscriptions;
+  const P = schema.plans;
+  const live = sql.join(LIVE_SUBSCRIPTIONS.map((s) => sql`${s}`), sql`, `);
+  return sql`(${owner} is null or coalesce(
+    (select ${Q.enabled} from ${Q} where ${Q.userId} = ${owner}),
+    (select coalesce(sum(${P.mailDomains}), 0) > 0 from ${S} join ${P} on ${P.id} = ${S.planId} where ${S.userId} = ${owner} and ${S.status}::text in (${live}))
+  ))`;
 }
 
 /** Verbruik van een eigenaar (alle eigen domeinen, ook ongeverifieerde). */

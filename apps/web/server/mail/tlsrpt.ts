@@ -15,7 +15,7 @@ import { getDb, schema } from "../db";
 import { getEnv } from "../env";
 import { mailDaemon } from "./daemon";
 import { tlsRptAddress, tlsRptRecordValue } from "./mta-sts";
-import { requireMyMail } from "./quota";
+import { ADMIN, customerScope, mailDomainAccess, type Scope } from "./access";
 
 const D = 86_400_000;
 export const TLSRPT_RETENTION_DAYS = 180;
@@ -147,20 +147,18 @@ export function resetTlsRptTick(): void {
 
 // ---------- lezen ----------
 
-async function domainOf(domainId: number | null, userId: number | null) {
+/** Admin (scope null): null = alle domeinen; klant: eigen domein of beheerd met het recht `reports` (access.ts). */
+async function domainOf(domainId: number | null, scope: Scope | null) {
   if (domainId === null) {
-    if (userId !== null) notFound("MAIL_DOMAIN_NOT_FOUND");
+    if (scope !== null) notFound("MAIL_DOMAIN_NOT_FOUND");
     return null;
   }
-  const [d] = await getDb()
-    .select({ id: schema.mailDomains.id, domain: schema.mailDomains.domain })
-    .from(schema.mailDomains)
-    .where(and(eq(schema.mailDomains.id, domainId), userId === null ? undefined : eq(schema.mailDomains.ownerUserId, userId)));
-  return d ?? notFound("MAIL_DOMAIN_NOT_FOUND");
+  const { domain: d } = await mailDomainAccess(scope ?? ADMIN, domainId, "reports");
+  return { id: d.id, domain: d.domain };
 }
 
-export async function tlsOverview(domainId: number | null, days: TlsRptOverview["days"], userId: number | null, now = new Date()): Promise<TlsRptOverview> {
-  const dom = await domainOf(domainId, userId);
+export async function tlsOverview(domainId: number | null, days: TlsRptOverview["days"], scope: Scope | null, now = new Date()): Promise<TlsRptOverview> {
+  const dom = await domainOf(domainId, scope);
   const keys = dmarcDayKeys(days, now);
   const since = new Date(`${keys[0]}T00:00:00Z`);
   const where: SQL[] = [gte(R.beginAt, since)];
@@ -206,8 +204,8 @@ export async function tlsOverview(domainId: number | null, days: TlsRptOverview[
   };
 }
 
-export async function tlsReports(domainId: number | null, page: number, pageSize: number, userId: number | null) {
-  const dom = await domainOf(domainId, userId);
+export async function tlsReports(domainId: number | null, page: number, pageSize: number, scope: Scope | null) {
+  const dom = await domainOf(domainId, scope);
   const where = dom ? eq(R.domainId, dom.id) : undefined;
   const [{ n } = { n: 0 }] = await getDb().select({ n: count() }).from(R).where(where);
   const rows = await getDb()
@@ -242,12 +240,10 @@ export const mailTlsRpt: Implementation["mail"]["tlsrpt"] = {
 
 export const myMailTlsRpt: Implementation["myMail"]["tlsrpt"] = {
   overview: async ({ input, ctx }) => {
-    await requireMyMail(ctx.session!.userId);
-    return tlsOverview(input.domainId, input.days, ctx.session!.userId);
+    return tlsOverview(input.domainId, input.days, await customerScope(ctx));
   },
   reports: async ({ input, ctx }) => {
-    await requireMyMail(ctx.session!.userId);
-    return tlsReports(input.domainId, input.page, input.pageSize, ctx.session!.userId);
+    return tlsReports(input.domainId, input.page, input.pageSize, await customerScope(ctx));
   },
 };
 

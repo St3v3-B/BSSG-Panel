@@ -1,11 +1,12 @@
 "use client";
-import { Ban, CheckCircle2, Play, Plus, RotateCw, Search, Square, XCircle } from "lucide-react";
+import { Ban, CheckCircle2, LayoutGrid, List, Play, Plus, RotateCw, Search, Square, XCircle } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { PowerAction, ServerSummary } from "@panel/api";
 import { trpc } from "@/lib/trpc";
 import { CopyButton } from "@/app/_components/copy-button";
 import { QueryError } from "@/app/_components/query-error";
+import { ServerCard } from "@/app/_components/server-card";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { Badge } from "@/app/_components/ui/badge";
 import { Button } from "@/app/_components/ui/button";
@@ -18,9 +19,31 @@ import { Spinner } from "@/app/_components/ui/spinner";
 import { displayName } from "@/app/_components/user-avatar";
 import { useDebounced } from "@/app/_hooks/use-debounced";
 import { errorText } from "@/app/_lib/errors";
-import { formatCpuLimit, formatMb } from "@/app/_lib/format";
+import { formatCpuLimit, formatMb, isRunning } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 import { Table } from "@/app/_components/ui/table";
+import { useLiveInterval } from "@/app/_lib/realtime/provider";
+import { cn } from "@/lib/utils";
+
+/** Weergave van Beheer > Servers; de keuze wordt per browser onthouden. */
+export type ServersView = "table" | "cards";
+export const VIEW_KEY = "panel_admin_servers_view";
+
+export function readServersView(): ServersView {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "cards" ? "cards" : "table";
+  } catch {
+    return "table";
+  }
+}
+
+function saveServersView(v: ServersView) {
+  try {
+    localStorage.setItem(VIEW_KEY, v);
+  } catch {
+    // Geen opslag (privévenster): dan alleen voor deze pagina.
+  }
+}
 
 export type BulkAction = PowerAction | "suspend" | "unsuspend";
 interface Result {
@@ -39,8 +62,22 @@ export function AdminServersList() {
   const [f, setF] = useState<{ ownerId?: number; nodeId?: number; type?: "game" | "web"; status?: ServerSummary["status"]; suspended?: boolean }>({});
   const users = trpc.admin.users.list.useQuery({ limit: 100 });
   const nodes = trpc.admin.nodes.list.useQuery();
-  const servers = trpc.admin.servers.list.useInfiniteQuery({ limit: 50, search: q || undefined, ...f }, { getNextPageParam: (last) => last.nextCursor ?? undefined });
+  // Eerst de tabel (zo rendert de server ook), daarna de onthouden keuze.
+  const [view, setView] = useState<ServersView>("table");
+  useEffect(() => setView(readServersView()), []);
+  const pickView = (v: ServersView) => (setView(v), saveServersView(v));
+  const cards = view === "cards";
+  // Kaarten tonen live verbruik: dan de lijst ook verversen (status komt via het realtime-kanaal, polling als vangnet).
+  const listEvery = useLiveInterval(30_000, 60_000);
+  const sparkEvery = useLiveInterval(60_000, false);
+  const servers = trpc.admin.servers.list.useInfiniteQuery(
+    { limit: 50, search: q || undefined, ...f },
+    { getNextPageParam: (last) => last.nextCursor ?? undefined, refetchInterval: cards ? listEvery : false },
+  );
   const items = servers.data?.pages.flatMap((p) => p.items) ?? [];
+  // Sparklines alleen in de kaartweergave en alleen voor draaiende servers (in één aanroep, max 200), zoals op het overzicht.
+  const runningUuids = cards ? items.filter((s) => isRunning(s.status)).map((s) => s.uuid).sort().slice(0, 200) : [];
+  const sparks = trpc.servers.statsSparklines.useQuery({ uuids: runningUuids }, { enabled: runningUuids.length > 0, refetchInterval: sparkEvery, placeholderData: (prev) => prev, retry: false });
   const filtered = !!q || Object.values(f).some((v) => v !== undefined);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -116,6 +153,24 @@ export function AdminServersList() {
           <option value="true">{l.onlySuspended}</option>
           <option value="false">{l.notSuspended}</option>
         </FilterSelect>
+        <div role="group" aria-label={l.viewLabel} className="inline-flex rounded-lg border border-input bg-card/40 p-0.5 sm:ml-auto" data-testid="admin-servers-view">
+          {(
+            [
+              ["table", l.viewTable, List],
+              ["cards", l.viewCards, LayoutGrid],
+            ] as const
+          ).map(([v, text, Icon]) => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={view === v}
+              onClick={() => pickView(v)}
+              className={cn("inline-flex h-10 items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-colors md:h-8", view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}
+            >
+              <Icon className="size-4" aria-hidden /> {text}
+            </button>
+          ))}
+        </div>
       </div>
 
       {selected.size > 0 && !pending && (
@@ -173,7 +228,28 @@ export function AdminServersList() {
       {servers.error ? (
         <QueryError error={servers.error} />
       ) : servers.isPending ? (
-        <Skeleton className="h-64 rounded-xl" />
+        cards ? (
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-64 rounded-2xl" />
+            ))}
+          </div>
+        ) : (
+          <Skeleton className="h-64 rounded-xl" />
+        )
+      ) : cards ? (
+        <div className="space-y-4">
+          {items.length === 0 ? (
+            <Card className="px-4 py-10 text-center text-muted-foreground">{filtered ? l.noMatch : l.empty}</Card>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" data-testid="admin-server-cards">
+              {items.map((s) => (
+                <ServerCard key={s.uuid} server={s} sparkline={sparks.data?.[s.uuid]} showOwner lazyStats />
+              ))}
+            </div>
+          )}
+          {servers.hasNextPage && <LoadMore onClick={() => void servers.fetchNextPage()} busy={servers.isFetchingNextPage} text={t.common.loadMore} />}
+        </div>
       ) : (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
@@ -265,14 +341,22 @@ export function AdminServersList() {
             </Table>
           </div>
           {servers.hasNextPage && (
-            <div className="border-t border-border p-3 text-center">
-              <Button variant="ghost" size="sm" onClick={() => void servers.fetchNextPage()} disabled={servers.isFetchingNextPage}>
-                {servers.isFetchingNextPage && <Spinner />} {t.common.loadMore}
-              </Button>
+            <div className="border-t border-border">
+              <LoadMore onClick={() => void servers.fetchNextPage()} busy={servers.isFetchingNextPage} text={t.common.loadMore} />
             </div>
           )}
         </Card>
       )}
+    </div>
+  );
+}
+
+function LoadMore({ onClick, busy, text }: { onClick: () => void; busy: boolean; text: string }) {
+  return (
+    <div className="p-3 text-center">
+      <Button variant="ghost" size="sm" onClick={onClick} disabled={busy}>
+        {busy && <Spinner />} {text}
+      </Button>
     </div>
   );
 }

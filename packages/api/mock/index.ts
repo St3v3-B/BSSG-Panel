@@ -25,6 +25,7 @@ import { createMailMock } from "./mail";
 import { createPublishMock } from "./publish";
 import { createSetupMock } from "./setup";
 import { createRealtimeUiMock } from "./realtime-ui";
+import { createDisasterRecoveryMock } from "./disaster-recovery";
 
 const MOCK_HITS: s.ContentHit[] = [
   { source: "modrinth", projectId: "fabric-api", name: "Fabric API", description: "Core API for Fabric mods", author: "modmuss50", downloads: 100000000, iconUrl: null, url: "https://modrinth.com/mod/fabric-api" },
@@ -82,6 +83,19 @@ const notFound = (what: string): never => {
 
 /** Maakt een verse mock met eigen state (handig in tests). */
 export function createMock(): Implementation {
+  const err = (code: "CONFLICT", message: string): never => {
+    throw new TRPCError({ code, message });
+  };
+  const backupSecurity: s.BackupSecurity = {
+    encryptionEnabled: true,
+    publicKey: "age1mockpanelkeymockpanelkeymockpanelkeymockpanelkeymockpane",
+    recoveryKey: null,
+    verifyIntervalDays: 7,
+    verifyLoadDatabases: true,
+    resticCheckPercent: 5,
+    recentVerifications: [],
+    recentMailVerifications: [],
+  };
   const mockBackupSettings = new Map<string, s.BackupSettings>();
   const backupSettings = (uuid: string): s.BackupSettings => {
     let v = mockBackupSettings.get(uuid);
@@ -324,7 +338,7 @@ export function createMock(): Implementation {
   return {
     deploy,
     setup: sm.setup,
-    ...createMailMock({ id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null }),
+    ...createMailMock({ id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null, users: () => db.users }),
     publish,
     auth: {
       me: ({ ctx }) => (ctx.session ? me(ctx.session) : null),
@@ -699,13 +713,13 @@ export function createMock(): Implementation {
     backups: {
       list: ({ input }) => db.backups.filter((b) => b.serverUuid === input.uuid),
       create: ({ input }) => {
-        const b: s.Backup = { id: id(), serverUuid: input.uuid, name: input.name ?? `backup ${new Date().toISOString().slice(0, 10)}`, sizeBytes: null, sha256: null, status: "running", includesDatabases: input.includeDatabases, error: null, createdAt: new Date(), completedAt: null, kind: input.kind ?? backupSettings(input.uuid).defaultKind, snapshotId: null, addedBytes: null };
+        const b: s.Backup = { id: id(), serverUuid: input.uuid, name: input.name ?? `backup ${new Date().toISOString().slice(0, 10)}`, sizeBytes: null, sha256: null, md5: null, status: "running", includesDatabases: input.includeDatabases, error: null, createdAt: new Date(), completedAt: null, kind: input.kind ?? backupSettings(input.uuid).defaultKind, snapshotId: null, addedBytes: null, encrypted: (input.kind ?? backupSettings(input.uuid).defaultKind) === "full" && backupSecurity.encryptionEnabled, lockedUntil: null, verification: null };
         db.backups.push(b);
         return b;
       },
       restore: () => ok,
       delete: ({ input }) => ((db.backups = db.backups.filter((b) => b.id !== input.id)), ok),
-      downloadUrl: ({ input }) => ({ url: `https://s3.test/backups/${input.id}.tar.zst`, expiresAt: new Date(Date.now() + 10 * 60_000) }),
+      downloadUrl: ({ input }) => ({ url: input.encrypted ? `https://s3.test/backups/${input.id}.tar.zst.age` : `/api/backups/${input.id}/download`, expiresAt: new Date(Date.now() + 10 * 60_000) }),
       // Nep-voortgang: een backup duurt 60 s over 512 MB en is daarna klaar.
       progress: ({ input }) => {
         const b = db.backups.find((x) => x.serverUuid === input.uuid && (x.status === "running" || x.status === "pending" || x.status === "restoring"));
@@ -1076,7 +1090,7 @@ export function createMock(): Implementation {
       },
       s3Targets: (() => {
         type Loc = ReturnType<Implementation["admin"]["s3Targets"]["list"]> extends infer R ? (R extends Array<infer X> ? X : never) : never;
-        const blank = { host: null, port: null, username: null, path: null, share: null, domain: null, ftpTls: false, hostKeyFingerprint: null };
+        const blank = { host: null, port: null, username: null, path: null, share: null, domain: null, ftpTls: false, hostKeyFingerprint: null, objectLockMode: null, objectLockDays: 0, verifyIntervalDays: null, lastVerifyAt: null };
         const locs: Loc[] = [
           { id: 1, name: "Unraid", kind: "s3", endpoint: "http://unraid.test:9000", bucket: "panel-backups", region: "us-east-1", pathStyle: true, accessKeyPreview: "AKIA", ...blank, supportsIncremental: true },
           { id: 2, name: "NAS (SMB)", kind: "smb", endpoint: "", bucket: "", region: "us-east-1", pathStyle: true, accessKeyPreview: "", ...blank, host: "nas.panel.test", username: "backup", share: "backups", path: "panel", supportsIncremental: true },
@@ -1098,7 +1112,11 @@ export function createMock(): Implementation {
             share: i.share ?? prev?.share ?? null,
             domain: i.domain ?? prev?.domain ?? null,
             ftpTls: i.ftpTls ?? prev?.ftpTls ?? false,
-            supportsIncremental: true,
+            objectLockMode: i.objectLockMode !== undefined ? i.objectLockMode : (prev?.objectLockMode ?? null),
+            objectLockDays: i.objectLockDays ?? prev?.objectLockDays ?? 0,
+            verifyIntervalDays: i.verifyIntervalDays !== undefined ? i.verifyIntervalDays : (prev?.verifyIntervalDays ?? null),
+            lastVerifyAt: prev?.lastVerifyAt ?? null,
+            supportsIncremental: !(i.objectLockMode ?? prev?.objectLockMode),
           };
         };
         return {
@@ -1118,10 +1136,33 @@ export function createMock(): Implementation {
           test: ({ input }) => {
             const l = locs.find((x) => x.id === input.id);
             if (l?.kind === "sftp" && !l.hostKeyFingerprint) l.hostKeyFingerprint = "SHA256:mockmockmockmockmockmockmockmockmockmockmo";
-            return { ok: true, error: null, hostKeyFingerprint: l?.hostKeyFingerprint ?? null };
+            return { ok: true, error: null, hostKeyFingerprint: l?.hostKeyFingerprint ?? null, objectLock: l?.objectLockMode ? true : null };
           },
         };
       })(),
+      backupSecurity: {
+        get: () => backupSecurity,
+        update: ({ input }) => Object.assign(backupSecurity, Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined))),
+        createRecoveryKey: ({ input }) => {
+          if (backupSecurity.recoveryKey && !input.replace) err("CONFLICT", "RECOVERY_KEY_EXISTS");
+          const secretKey = "AGE-SECRET-KEY-1MOCKMOCKMOCKMOCKMOCKMOCKMOCKMOCKMOCKMOCKMOCKMOCKMOCKMOCKMOCK";
+          const publicKey = "age1mockmockmockmockmockmockmockmockmockmockmockmockmockmockmo";
+          const createdAt = new Date();
+          backupSecurity.recoveryKey = { publicKey, createdAt };
+          return { secretKey, publicKey, createdAt, identityFile: `# Panel backup recovery key\n# created: ${createdAt.toISOString()}\n# public key: ${publicKey}\n${secretKey}\n` };
+        },
+        verifyNow: ({ input }) => {
+          const kind = input.kind === "incremental" ? "incremental" : "full";
+          if (input.kind === "mail") {
+            if (!input.backupId) err("CONFLICT", "NO_BACKUP_TO_VERIFY");
+            return { backupId: input.backupId!, kind: "mail" as const };
+          }
+          const b = (input.backupId ? db.backups.find((x) => x.id === input.backupId) : db.backups.find((x) => x.status === "completed" && x.kind === kind)) ?? err("CONFLICT", "NO_BACKUP_TO_VERIFY");
+          b.verification = { status: "running", at: new Date(), error: null, files: null, bytes: null, databases: [], durationMs: null, kind: b.kind === "incremental" ? "restic" : "full", md5Checked: null, readDataPercent: b.kind === "incremental" ? backupSecurity.resticCheckPercent : null, sampleFile: null };
+          return { backupId: b.id, kind: b.kind === "incremental" ? ("incremental" as const) : ("full" as const) };
+        },
+      },
+      panelBackups: createDisasterRecoveryMock({ targets: () => [{ id: 1, name: "Unraid" }, { id: 2, name: "NAS (SMB)" }] }),
       dnsProviders: {
         list: () => [{ id: 1, type: "cloudflare" as const, name: "Cloudflare", zones: [{ id: "z1", name: "blokgenoten.test" }] }],
         create: ({ input }) => ({ id: id(), type: input.type, name: input.name, zones: [] }),

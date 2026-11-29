@@ -48,23 +48,28 @@ test("velocity forced hosts: invalid domain is refused, valid one is saved into 
   await expect(page.getByTestId("forced-hosts").getByRole("textbox", { name: "Domain 1" })).toHaveValue("survival.panel.test");
 });
 
-test("admin overview: Mine / All servers toggle, remembered; normal users don't see it", async ({ page, context, browser }) => {
+test("admin: Panel shows only own servers (no Mine/All toggle); all servers are under Beheer > Servers", async ({ page, context, browser }) => {
   await asAdmin(context);
   await page.goto("/");
-  const scope = page.getByTestId("server-scope");
-  await expect(scope).toBeVisible();
-  await scope.getByRole("button", { name: "Mine" }).click();
   await expect(page.getByRole("heading", { name: "My servers" })).toBeVisible();
+  await expect(page.getByTestId("server-scope")).toHaveCount(0);
   await expect(page.getByTestId("server-card").filter({ hasText: "E2E sleeper" })).toHaveCount(0);
-  await scope.getByRole("button", { name: "All servers" }).click();
-  await expect(scope.getByRole("button", { name: "All servers" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("heading", { name: "All servers" })).toBeVisible();
+  await page.goto("/admin/servers");
+  await expect(page.getByText("E2E sleeper").first()).toBeVisible();
+  await expect(page.getByText("E2E paper").first()).toBeVisible();
+  // Beheer > Servers: Tabel / Kaarten; de kaarten zijn die van het overzicht, met eigenaar, en de keuze blijft na een reload.
+  const view = page.getByRole("group", { name: "View" });
+  await view.getByRole("button", { name: "Cards" }).click();
+  await expect(page.getByTestId("admin-server-table")).toHaveCount(0);
+  await expect(page.getByTestId("server-card").filter({ hasText: "E2E sleeper" })).toBeVisible();
+  await expect(page.getByTestId("server-card").filter({ hasText: "E2E paper" }).getByTestId("card-owner")).toBeVisible();
+  await page.reload();
+  await expect(view.getByRole("button", { name: "Cards" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("server-card").filter({ hasText: "E2E sleeper" })).toBeVisible();
   await expect(page.getByTestId("server-card").filter({ hasText: "E2E paper" })).toBeVisible();
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "All servers" })).toBeVisible();
-  await page.getByTestId("server-scope").getByRole("button", { name: "Mine" }).click();
-  await expect(page.getByRole("heading", { name: "My servers" })).toBeVisible();
+  // Terug naar de tabel, zodat andere tests de standaardweergave zien.
+  await view.getByRole("button", { name: "Table" }).click();
+  await expect(page.getByTestId("admin-server-table")).toBeVisible();
 
   const ctx = await browser.newContext();
   await asUser(ctx);

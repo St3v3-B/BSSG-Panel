@@ -483,6 +483,7 @@ paths:
               properties:
                 successful: { type: boolean }
                 sha256: { type: [string, "null"] }
+                md5: { type: [string, "null"], description: "MD5 over dezelfde bytes als de SHA-256 (extra controle; oudere daemons sturen hem niet)" }
                 size_bytes: { type: [integer, "null"], format: int64 }
                 error: { type: [string, "null"], description: "`cancelled` als het panel de backup afbrak (POST .../cancel)" }
                 # Alleen incrementele backups (restic): in plaats van sha256.
@@ -513,6 +514,60 @@ paths:
               properties:
                 successful: { type: boolean }
                 error: { type: [string, "null"], description: "`cancelled` als het panel het herstel afbrak (de data is dan ongewijzigd)" }
+      responses:
+        "204": { description: OK }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/remote/backups/{backup_id}/verify:
+    parameters:
+      - name: backup_id
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: reportBackupVerify
+      summary: Resultaat van een hersteltest (volledige backup of, met kind=restic, de repository van een incrementele)
+      description: |
+        Volledige backup: na `POST /api/servers/{uuid}/backups/{backup_id}/verify`. Incrementeel (`kind: restic`): na
+        `POST /api/servers/{uuid}/restic/backups/{backup_id}/check`; `cancelled: true` = afgebroken door een backup of
+        herstel van de server (geen fout; het panel probeert het later opnieuw).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [successful]
+              properties:
+                successful: { type: boolean }
+                error: { type: [string, "null"] }
+                kind: { type: string, enum: [full, restic], description: "weggelaten = full" }
+                encrypted: { type: boolean, description: "Het object was versleuteld (age)" }
+                object_bytes: { type: integer, format: int64 }
+                md5_checked: { type: boolean, description: "De MD5 is naast de SHA-256 gecontroleerd (false bij oude backups zonder MD5)" }
+                snapshot_id: { type: string, description: "restic: snapshot van het proefherstel" }
+                read_data_percent: { type: integer, description: "restic: percentage van de data dat restic check las" }
+                sample_file: { type: string, description: "restic: het teruggezette proefbestand (relatief aan de serverroot)" }
+                sample_bytes: { type: integer, format: int64 }
+                cancelled: { type: boolean, description: "restic: afgebroken door een backup of herstel" }
+                files: { type: integer }
+                dirs: { type: integer }
+                symlinks: { type: integer }
+                bytes: { type: integer, format: int64, description: "Uitgepakte bytes (bestanden en dumps)" }
+                databases:
+                  type: [array, "null"]
+                  items:
+                    type: object
+                    required: [name, ok]
+                    properties:
+                      name: { type: string }
+                      ok: { type: boolean }
+                      bytes: { type: integer, format: int64 }
+                      loaded: { type: boolean, description: "In een tijdelijke MariaDB geladen" }
+                      tables: { type: integer }
+                      error: { type: string }
+                duration_ms: { type: integer, format: int64 }
       responses:
         "204": { description: OK }
         "401": { $ref: "#/components/responses/Unauthorized" }

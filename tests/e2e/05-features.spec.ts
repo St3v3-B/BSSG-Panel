@@ -156,7 +156,7 @@ test("schedules: create a command schedule and run it now", async ({ page, conte
   await page.getByRole("button", { name: "Add schedule" }).click();
   await page.getByLabel("Name", { exact: true }).fill("Say hi");
   await page.getByLabel("Action").selectOption({ label: "Send command" });
-  await page.getByLabel("Command").fill("echo schedule-marker-7");
+  await page.getByRole("textbox", { name: "Command", exact: true }).fill("echo schedule-marker-7");
   await page.getByLabel("Pick an example…").selectOption({ label: "Every hour (0 * * * *)" });
   await expect(page.getByTestId("cron-preview").getByRole("listitem").first()).toBeVisible();
   await page.getByRole("button", { name: "Save", exact: true }).click();

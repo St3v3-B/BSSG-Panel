@@ -310,7 +310,7 @@ handtekening. `deploy/test/mail-stack.sh` controleert de DKIM-handtekening van e
 ## Mailhosting voor klanten
 
 Een gewone panelgebruiker kan zijn eigen maildomeinen, mailboxen en aliassen beheren op de pagina **Mail** (alleen
-zichtbaar als hij mailhosting heeft). De limieten komen uit:
+zichtbaar als hij mailhosting heeft of [domeinbeheerder](#domeinbeheerders) is). De limieten komen uit:
 
 1. een **eigen instelling** van de admin (Admin > Gebruikers > gebruiker > Mail: aan/uit, domeinen, mailboxen, aliassen,
    opslag in MB), en anders
@@ -330,7 +330,63 @@ hand als geverifieerd markeren. Het panel-, node- en maildomein (met subdomeinen
 domeinen die al bestaan kan een klant niet toevoegen.
 
 Admin > Mail > Domeinen toont de eigenaar per domein, filtert erop en kan hem wijzigen (het domein moet dan met inhoud
-in de quota van de nieuwe eigenaar passen).
+in de quota van de nieuwe eigenaar passen). Was de nieuwe eigenaar domeinbeheerder van dat domein, dan vervalt die rol.
+
+### Domeinbeheerders
+
+Een **domeinbeheerder** is een gewone panelgebruiker die één of meer maildomeinen van een ander mag beheren, zonder admin
+of eigenaar te worden (`mail.domain_admins`: domein, gebruiker, rechten, wie hem toevoegde). De eigenaar (tab
+**Beheerders** van het domein, `myMail.domainAdmins.*`) en admins (`mail.domainAdmins.*`, ook voor domeinen zonder
+eigenaar) nodigen uit op Discord-ID of gebruikersnaam, zoals bij subusers; een onbekend Discord-ID krijgt een leeg account.
+
+| Recht | Wat |
+|---|---|
+| `mailboxes` | Mailboxen aanmaken, wijzigen (naam, quota, actief), wachtwoord zetten, verwijderen |
+| `aliases` | Aliassen, catch-all en distributielijsten |
+| `shared` | Gedeelde mailboxen aanmaken, wijzigen, verwijderen en hun leden |
+| `security` | Beveiliging per mailbox: app-wachtwoorden, webmail-2FA resetten, alleen-webmail (limieten en de verzendblokkade blijven bij de admin) |
+| `backups` | Backups bekijken, een mailbox of map herstellen |
+| `imports` | Mail importeren |
+| `dns` | DNS-records, DKIM, verificatie, DNS-controle, MTA-STS-modus |
+| `reports` | DMARC- en TLS-rapporten |
+| `quarantine` | Quarantaine, toegestane afzenders, message trace en statistieken |
+| `admins` | Volledige beheerder: domeinbeheerders beheren en het activiteitenlog zien |
+
+Standaard krijgt een nieuwe beheerder alles behalve `admins`. Een domein **verwijderen of overdragen** is nooit een recht:
+dat blijft bij eigenaar en admin (FORBIDDEN `MAIL_OWNER_ONLY`). Het domein en zijn mailboxen, aliassen en lijsten zien mag
+elke beheerder; zonder recht voor een actie volgt FORBIDDEN `MAIL_DOMAIN_PERMISSION`, en een domein dat hij niet beheert
+geeft NOT_FOUND, net als een niet-bestaand id. Een beheerder kan zijn eigen rechten niet wijzigen (`MAIL_DOMAIN_ADMIN_SELF`),
+maar wel het domein verlaten.
+
+- **Limieten**: alles wat een beheerder aanmaakt telt voor de mailquota van de **eigenaar** (een domein zonder eigenaar:
+  alleen de limieten van het domein), nooit voor die van de beheerder. Een beheerder heeft geen eigen mailhosting nodig;
+  domeinen toevoegen kan hij alleen met een eigen quota.
+- **Beheer vervalt met de eigenaar**: heeft de eigenaar geen mail meer (geen eigen instelling met *aan* en geen lopend
+  abonnement met mail in het pakket, dus `myMail.quota` is null), dan zijn de beheerders van zijn domeinen
+  **gepauzeerd**: ze hebben geen toegang meer, met dezelfde fouten als een vreemde (NOT_FOUND, of FORBIDDEN
+  `MAIL_NOT_ENABLED` als ze verder niets meer beheren). Dat geldt in de centrale controle (`visibleDomains`,
+  `mailDomainAccess`, `assertNeed`), in `myMail.access` (`managedDomains` telt alleen niet-gepauzeerde domeinen), in de
+  lijsten en in de zoekfunctie. De rijen in `mail.domain_admins` blijven staan; krijgt de eigenaar zijn mail terug, dan
+  werken ze meteen weer met dezelfde rechten. `MailDomain.adminsPaused` is true als het domein een eigenaar zonder
+  mail heeft en er beheerders zijn; de admin ziet dan het label "beheerders gepauzeerd" op de kaart en in de kop, en een
+  uitleg in de tab **Beheerders** (een eigenaar zonder mail ziet zijn domeinen zelf niet meer). De SQL-regel staat in
+  `ownerHasMailSql` (`apps/web/server/mail/quota.ts`) en volgt `effectiveQuota`.
+- **Domeinen van het panel** (zonder eigenaar): alleen admins wijzen er beheerders toe (`mail.domainAdmins.*`; een klant
+  krijgt NOT_FOUND). Er gelden alleen de limieten van het domein zelf (`maxMailboxes`, `maxQuotaMb`), de beheerder heeft
+  geen eigen mail nodig en zo'n domein pauzeert nooit. In de admin-UI staat bij het domein het label "domein van het
+  panel", met uitleg in de tab **Beheerders**.
+- **Navigatie**: `myMail.access` geeft `{ enabled, ownMail, ownedDomains, managedDomains }`; de pagina Mail is er als
+  `enabled` (eigen quota of minstens één beheerd, niet-gepauzeerd domein). `myMail.domains.list` geeft eigen plus beheerde domeinen, met per
+  domein `access` (`role` owner/manager/admin, `permissions`, `canDelete`); de UI verbergt daarmee knoppen en tabbladen.
+- **Afdwingen**: alle `myMail.*`-procedures gaan via `apps/web/server/mail/access.ts` (`visibleDomains`,
+  `mailDomainAccess(scope, domainId, recht)`, `assertNeed`), ook quarantaine, trace, DMARC, TLS-RPT, import, backups en
+  beveiliging per mailbox.
+- **Activiteitenlog**: elke mutatie in een domein krijgt `activity_log.mail_domain_id` en de rol in de metadata
+  (`owner`, `manager` of `admin`); acties blijven `mail.<actie>` (klantkant) en `admin.mail.<actie>`. De eigenaar en
+  volledige beheerders zien het log van het domein in de tab **Activiteit** (`myMail.domains.activity`), admins via
+  `mail.domains.activity`. Beheer zelf: `mail.domain_admin.<invite|update|remove>`.
+- **Meldingen**: de beheerder krijgt een melding (`mail_access`: in het panel en per e-mail, instelbaar) bij toevoegen,
+  bij gewijzigde rechten en bij verwijderen door een ander.
 
 ## DMARC-rapporten
 

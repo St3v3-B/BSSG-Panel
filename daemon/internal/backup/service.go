@@ -4,7 +4,6 @@ import (
 	"archive/tar"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"panel/daemon/internal/engine"
@@ -45,19 +45,31 @@ type BackupRequest struct {
 	Key       string     `json:"key"`
 	Ignore    []string   `json:"ignore"`
 	Databases []Database `json:"databases"`
+	// Recipients: publieke age-sleutels (`age1…`); leeg = onversleuteld (zoals oude panels).
+	Recipients []string `json:"recipients,omitempty"`
 }
 
 // RestoreRequest is RestoreRequest uit openapi.yaml.
 type RestoreRequest struct {
-	S3        S3         `json:"s3"`
-	Key       string     `json:"key"`
-	SHA256    string     `json:"sha256"`
+	S3     S3     `json:"s3"`
+	Key    string `json:"key"`
+	SHA256 string `json:"sha256"`
+	// MD5: extra controle naast de SHA-256 (leeg bij oude backups: dan alleen de SHA-256).
+	MD5       string     `json:"md5,omitempty"`
 	Databases []Database `json:"databases"`
+	// Encrypted: het panel weet dat de backup versleuteld is (een onversleuteld object wordt dan geweigerd).
+	Encrypted bool `json:"encrypted,omitempty"`
+	// Identity: de privésleutel (`AGE-SECRET-KEY-1…`), alleen voor de duur van het verzoek; nooit in logs.
+	Identity string `json:"identity,omitempty"`
 }
+
+// String houdt de sleutel en credentials uit logs.
+func (RestoreRequest) String() string { return "RestoreRequest{…}" }
 
 // Reporter meldt het resultaat aan het panel.
 type Reporter interface {
-	ReportBackup(id int, ok bool, sha256 string, size int64, errMsg string)
+	// ReportBackup: sums alleen bij ok (grootte, SHA-256 en MD5 van het object op de locatie).
+	ReportBackup(id int, ok bool, sums Sums, errMsg string)
 	ReportRestore(id int, ok bool, errMsg string)
 }
 
@@ -78,10 +90,15 @@ type Service struct {
 	RcloneImage string
 	// ResticLocalRepo (alleen tests): hostmap met per server een lokale repository in plaats van S3.
 	ResticLocalRepo string
+	// ToolBinary is het programma dat in de testcontainer van een hersteltest draait (`backup-tool verify-archive`);
+	// standaard de daemon zelf (os.Executable, statisch gebouwd).
+	ToolBinary string
 
-	mu   sync.Mutex
-	jobs map[string]*job
-	wg   sync.WaitGroup
+	verifying atomic.Bool
+	checking  atomic.Bool // hersteltest van een restic-repository (restic_check.go)
+	mu        sync.Mutex
+	jobs      map[string]*job
+	wg        sync.WaitGroup
 }
 
 // Wait wacht op lopende taken (tests).
@@ -131,7 +148,7 @@ func (s *Service) StartBackup(sv *server.Server, req BackupRequest) error {
 		defer s.end(sv.UUID())
 		defer cancel()
 		stop := s.ticker(sv, j)
-		sha, size, err := s.runBackup(ctx, sv, j, req)
+		sums, err := s.runBackup(ctx, sv, j, req)
 		stop()
 		s.finish(sv, j, err)
 		if err != nil {
@@ -140,10 +157,10 @@ func (s *Service) StartBackup(sv *server.Server, req BackupRequest) error {
 				msg = CancelledMsg
 			}
 			s.Log.Warn("backup failed", "uuid", sv.UUID(), "backup", req.BackupID, "err", msg)
-			s.Rep.ReportBackup(req.BackupID, false, "", 0, msg)
+			s.Rep.ReportBackup(req.BackupID, false, Sums{}, msg)
 			return
 		}
-		s.Rep.ReportBackup(req.BackupID, true, sha, size, "")
+		s.Rep.ReportBackup(req.BackupID, true, sums, "")
 	}()
 	return nil
 }
@@ -166,7 +183,7 @@ func (s *Service) StartRestore(sv *server.Server, backupID int, req RestoreReque
 		stop()
 		s.finish(sv, j, err)
 		if err != nil {
-			msg := scrub(err.Error(), req.S3, req.Databases)
+			msg := scrubKey(scrub(err.Error(), req.S3, req.Databases), req.Identity)
 			if j.isCancelled() {
 				s.Log.Info("restore cancelled", "uuid", sv.UUID(), "backup", backupID)
 				sv.DaemonMessage("info", "restore cancelled; the server data was not changed")
@@ -196,6 +213,14 @@ func scrub(msg string, s3 S3, dbs []Database) string {
 	return msg
 }
 
+// scrubKey haalt een privésleutel uit een foutmelding (age noemt hem nooit, maar voor de zekerheid).
+func scrubKey(msg, identity string) string {
+	if len(identity) >= 16 {
+		msg = strings.ReplaceAll(msg, identity, "***")
+	}
+	return msg
+}
+
 func passwords(dbs []Database) []string {
 	var out []string
 	for _, d := range dbs {
@@ -214,45 +239,48 @@ func (s *Service) tmpDir(pattern string) (string, error) {
 
 // ---------- backup ----------
 
-func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req BackupRequest) (string, int64, error) {
+func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req BackupRequest) (Sums, error) {
 	if !reSafe2.MatchString(req.Key) || strings.Contains(req.Key, "..") {
-		return "", 0, errors.New("invalid S3 key")
+		return Sums{}, errors.New("invalid S3 key")
 	}
 	if err := ValidateDatabases(req.Databases); err != nil {
-		return "", 0, err
+		return Sums{}, err
+	}
+	if !ValidRecipients(req.Recipients) {
+		return Sums{}, fmt.Errorf("%w: recipients", ErrInvalid)
 	}
 	store, err := newStore(req.S3)
 	if err != nil {
-		return "", 0, err
+		return Sums{}, err
 	}
 	defer store.Close()
 	var dumpDir string
 	if len(req.Databases) > 0 {
 		if err := j.enter(PhaseDumping, 0); err != nil {
-			return "", 0, err
+			return Sums{}, err
 		}
 		dumpDir, err = s.tmpDir("backup-" + sv.UUID() + "-")
 		if err != nil {
-			return "", 0, err
+			return Sums{}, err
 		}
 		defer os.RemoveAll(dumpDir)
 		uid, gid := s.Mgr.Owner()
 		if err := os.Chown(dumpDir, uid, gid); err != nil {
-			return "", 0, err
+			return Sums{}, err
 		}
 		for _, db := range req.Databases {
 			if err := s.dump(ctx, sv, db, dumpDir); err != nil {
-				return "", 0, fmt.Errorf("dump of database %s: %w", db.Name, err)
+				return Sums{}, fmt.Errorf("dump of database %s: %w", db.Name, err)
 			}
 		}
 		if err := j.enter(PhasePreparing, 0); err != nil {
-			return "", 0, err
+			return Sums{}, err
 		}
 	}
 	vol := s.Mgr.Volume(sv.UUID())
 	root, err := os.OpenRoot(vol)
 	if err != nil {
-		return "", 0, fmt.Errorf("opening server data: %w", err)
+		return Sums{}, fmt.Errorf("opening server data: %w", err)
 	}
 	defer root.Close()
 	ig := NewIgnore(req.Ignore)
@@ -267,18 +295,25 @@ func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req 
 		}
 	}
 	if err := j.enter(PhaseArchiving, total); err != nil {
-		return "", 0, err
+		return Sums{}, err
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	hasher := sha256.New()
+	sums := NewChecksums()
 	pr, pw := io.Pipe()
 	encDone := make(chan error, 1)
 	go func() {
-		err := compressTar(io.MultiWriter(hasher, pw), func(tw *tar.Writer) error {
-			return writeTar(ctx, tw, root, ig, dumpDir, &j.bytes)
-		})
+		// tar → zstd → age (als er recipients zijn) → SHA-256 + MD5 (één pass) + upload.
+		enc, err := EncryptWriter(io.MultiWriter(sums, pw), req.Recipients)
+		if err == nil {
+			err = compressTar(enc, func(tw *tar.Writer) error {
+				return writeTar(ctx, tw, root, ig, dumpDir, &j.bytes)
+			})
+			if cerr := enc.Close(); err == nil {
+				err = cerr // laatste age-stuk
+			}
+		}
 		pw.CloseWithError(err) // nil = EOF
 		encDone <- err
 	}()
@@ -294,14 +329,16 @@ func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req 
 	if putErr != nil || encErr != nil {
 		_ = store.remove(context.Background(), req.Key)
 		if j.isCancelled() {
-			return "", 0, errCancelled
+			return Sums{}, errCancelled
 		}
 		if encErr != nil && !errors.Is(encErr, io.ErrClosedPipe) {
-			return "", 0, fmt.Errorf("archiving: %w", encErr)
+			return Sums{}, fmt.Errorf("archiving: %w", encErr)
 		}
-		return "", 0, fmt.Errorf("upload: %w", putErr)
+		return Sums{}, fmt.Errorf("upload: %w", putErr)
 	}
-	return hex.EncodeToString(hasher.Sum(nil)), size, nil
+	out := Sums{Size: size, SHA256: sums.SHA256(), MD5: sums.MD5()}
+	annotateMD5(ctx, store, req.Key, out.MD5)
+	return out, nil
 }
 
 var reSafe2 = regexp.MustCompile(`^[A-Za-z0-9_./=+-]{1,512}$`)
@@ -392,7 +429,7 @@ func (s *Service) load(ctx context.Context, sv *server.Server, db Database, dir 
 // ---------- herstel ----------
 
 func (s *Service) runRestore(ctx context.Context, sv *server.Server, j *job, req RestoreRequest) (err error) {
-	if !reSafe2.MatchString(req.Key) || strings.Contains(req.Key, "..") || !reSHA.MatchString(req.SHA256) {
+	if !reSafe2.MatchString(req.Key) || strings.Contains(req.Key, "..") || !reSHA.MatchString(req.SHA256) || !ValidMD5(req.MD5) || !ValidIdentity(req.Identity) {
 		return errors.New("invalid restore request")
 	}
 	if err := ValidateDatabases(req.Databases); err != nil {
@@ -508,9 +545,9 @@ func (s *Service) download(ctx context.Context, j *job, store store, req Restore
 	}
 	defer body.Close()
 	j.setTotal(size)
-	hasher := sha256.New()
+	sums := NewChecksums()
 	got := &j.bytes
-	tee := io.TeeReader(&countReader{r: body, n: got}, hasher)
+	tee := io.TeeReader(&countReader{r: body, n: got}, sums)
 	dst, err := os.OpenRoot(tmp)
 	if err != nil {
 		return err
@@ -522,7 +559,11 @@ func (s *Service) download(ctx context.Context, j *job, store store, req Restore
 	}
 	defer dumps.Close()
 
-	if err := extract(ctx, tee, dst, dumps, uid, gid); err != nil {
+	plain, err := Plain(tee, req.Identity, req.Encrypted)
+	if err != nil {
+		return err
+	}
+	if err := extract(ctx, plain, dst, dumps, uid, gid, nil); err != nil {
 		return fmt.Errorf("download/extract: %w", err)
 	}
 	if _, err := io.Copy(io.Discard, tee); err != nil {
@@ -531,8 +572,5 @@ func (s *Service) download(ctx context.Context, j *job, store store, req Restore
 	if got.Load() != size {
 		return fmt.Errorf("download incomplete: %d of %d bytes", got.Load(), size)
 	}
-	if hex.EncodeToString(hasher.Sum(nil)) != req.SHA256 {
-		return errors.New("checksum mismatch: the backup is corrupt or was changed")
-	}
-	return nil
+	return sums.Verify(req.SHA256, req.MD5)
 }

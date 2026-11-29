@@ -1,5 +1,6 @@
 "use client";
 import { Archive, Database as DbIcon, Download, FolderOpen, Layers, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import { BackupSafetyLine, Checksums, isLocked } from "@/app/_components/backups/backup-safety";
 import { useEffect, useState } from "react";
 import type { Backup, BackupKind, BackupProgress, Permission } from "@panel/api";
 import { trpc } from "@/lib/trpc";
@@ -143,6 +144,9 @@ function BackupRow({ uuid, backup: b, progress: p, canCreate, canRestore }: { uu
     },
   });
   const done = b.status === "completed";
+  const locked = isLocked(b);
+  // De versleutelde bytes (age) alleen voor admins; gewone downloads komen ontsleuteld via het panel.
+  const me = trpc.auth.me.useQuery(undefined, { staleTime: 30_000, enabled: b.encrypted });
   const err = restore.error ?? del.error ?? download.error ?? cancel.error;
   return (
     <Card data-testid="backup-row" className="p-4">
@@ -167,11 +171,8 @@ function BackupRow({ uuid, backup: b, progress: p, canCreate, canRestore }: { uu
               {t.backupsInc.snapshot}: {b.snapshotId.slice(0, 12)}
             </div>
           )}
-          {b.sha256 && (
-            <div className="truncate font-mono text-[11px] text-muted-foreground" title={b.sha256}>
-              {t.backups.checksum}: {b.sha256}
-            </div>
-          )}
+          <Checksums sha256={b.sha256} md5={b.md5} />
+          <BackupSafetyLine backup={b} />
           {b.status === "failed" && b.error === "cancelled" ? (
             <div className="text-xs text-muted-foreground" data-testid="backup-error">
               {t.backups.cancelled}
@@ -196,13 +197,26 @@ function BackupRow({ uuid, backup: b, progress: p, canCreate, canRestore }: { uu
             {download.isPending ? <Spinner /> : <Download />} {t.backups.download}
           </Button>
         )}
+        {done && canRestore && !incremental && b.encrypted && me.data?.isAdmin && (
+          <Button size="sm" variant="ghost" title={t.bsec.row.downloadEncryptedTitle} disabled={download.isPending} onClick={() => download.mutate({ id: b.id, encrypted: true })}>
+            <Download /> {t.bsec.row.downloadEncrypted}
+          </Button>
+        )}
         {done && canRestore && confirm !== "restore" && (
           <Button size="sm" variant="outline" onClick={() => setConfirm("restore")}>
             <RotateCcw /> {t.backups.restore}
           </Button>
         )}
         {!active && canCreate && confirm !== "delete" && (
-          <Button size="sm" variant="outline" className="text-destructive" aria-label={`${t.backups.delete} ${b.name}`} onClick={() => setConfirm("delete")}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="text-destructive"
+            aria-label={`${t.backups.delete} ${b.name}`}
+            disabled={locked}
+            title={locked ? t.bsec.row.deleteLocked(formatDate(b.lockedUntil!)) : undefined}
+            onClick={() => setConfirm("delete")}
+          >
             <Trash2 />
           </Button>
         )}

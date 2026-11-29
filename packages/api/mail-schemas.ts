@@ -17,6 +17,7 @@
  * Andermans domein/mailbox/alias → NOT_FOUND (zelfde als niet bestaand).
  */
 import { z } from "zod";
+import { MailDomainAccess } from "./mail-admins-schemas";
 
 const Id = z.number().int().positive();
 
@@ -128,6 +129,14 @@ export const MailDomain = z.object({
   quotaAllocatedMb: z.number().int(),
   /** MTA-STS-modus (RFC 8461): none = geen policy. */
   mtaStsMode: z.enum(["none", "testing", "enforce"]),
+  /** Rol en rechten van de aanroeper op dit domein (admin, eigenaar of domeinbeheerder); zie ./mail-admins-schemas.ts. */
+  access: MailDomainAccess,
+  /**
+   * Beheer vervalt met de eigenaar: true als het domein een eigenaar heeft die geen mail meer heeft (geen pakket/quota of
+   * mail uit) en er domeinbeheerders zijn. Die zijn dan gepauzeerd (geen toegang) tot de eigenaar zijn mail terugkrijgt.
+   * Altijd false voor een domein zonder eigenaar (van het panel).
+   */
+  adminsPaused: z.boolean(),
 });
 export type MailDomain = z.infer<typeof MailDomain>;
 

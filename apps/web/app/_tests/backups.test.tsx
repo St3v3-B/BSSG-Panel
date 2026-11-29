@@ -31,13 +31,18 @@ describe("BackupManager", () => {
     expect(within(row).getByText("daily 2026-11-26")).toBeTruthy();
     expect(within(row).getByText("Klaar")).toBeTruthy();
     expect(row.textContent).toContain("a".repeat(64));
+    // SHA-256 en MD5, elk met een kopieerknop.
+    expect(within(row).getByTestId("checksum-sha256").textContent).toContain("SHA-256");
+    expect(within(row).getByTestId("checksum-md5").textContent).toContain("b".repeat(32));
+    expect(within(row).getByRole("button", { name: "MD5 kopiëren" })).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "SHA-256 kopiëren" })).toBeTruthy();
   });
 
   it("toont de reden van een mislukte backup", async () => {
     renderWithTrpc(<BackupManager uuid={SMP} permissions={[...ALL]} />, {
       session: sessionFor("admin"),
       patch: (m) => {
-        (m.backups as Mutable<typeof m.backups>).list = async () => [{ id: 9, serverUuid: SMP, name: "kapot", sizeBytes: null, sha256: null, status: "failed", includesDatabases: false, error: "S3 upload failed: access denied", createdAt: new Date(), completedAt: new Date(), kind: "full" as const, snapshotId: null, addedBytes: null }];
+        (m.backups as Mutable<typeof m.backups>).list = async () => [{ id: 9, serverUuid: SMP, name: "kapot", sizeBytes: null, sha256: null, status: "failed", includesDatabases: false, error: "S3 upload failed: access denied", createdAt: new Date(), completedAt: new Date(), kind: "full" as const, snapshotId: null, addedBytes: null, encrypted: false, lockedUntil: null, verification: null }];
       },
     });
     expect((await screen.findByTestId("backup-error")).textContent).toContain("S3 upload failed: access denied");
@@ -61,7 +66,7 @@ describe("BackupManager", () => {
     const { bodies } = renderWithTrpc(<BackupManager uuid={SMP} permissions={[...ALL]} />, {
       session: sessionFor("admin"),
       patch: (m) => {
-        (m.backups as Mutable<typeof m.backups>).list = async () => [{ id: 5, serverUuid: SMP, name: "nachtelijk", sizeBytes: null, sha256: null, status: "running", includesDatabases: false, error: null, createdAt: started, completedAt: null, kind: "full" as const, snapshotId: null, addedBytes: null }];
+        (m.backups as Mutable<typeof m.backups>).list = async () => [{ id: 5, serverUuid: SMP, name: "nachtelijk", sizeBytes: null, sha256: null, status: "running", includesDatabases: false, error: null, createdAt: started, completedAt: null, kind: "full" as const, snapshotId: null, addedBytes: null, encrypted: false, lockedUntil: null, verification: null }];
         (m.backups as Mutable<typeof m.backups>).progress = async () => ({ backupId: 5, operation: "backup", phase: "archiving", bytes: 420 * 1024 * 1024, totalBytes: 800 * 1024 * 1024, percent: 42, etaSeconds: 125, startedAt: started, cancellable: true });
       },
     });
@@ -77,7 +82,7 @@ describe("BackupManager", () => {
 
   it("geen annuleerknop als het niet meer kan of zonder recht; zonder live gegevens een bezig-balk", async () => {
     const started = new Date();
-    const row = { id: 6, serverUuid: SMP, name: "herstel", sizeBytes: 10, sha256: "b".repeat(64), status: "restoring" as const, includesDatabases: false, error: null, createdAt: started, completedAt: null, kind: "full" as const, snapshotId: null, addedBytes: null };
+    const row = { id: 6, serverUuid: SMP, name: "herstel", sizeBytes: 10, sha256: "b".repeat(64), status: "restoring" as const, includesDatabases: false, error: null, createdAt: started, completedAt: null, kind: "full" as const, snapshotId: null, addedBytes: null, encrypted: false, lockedUntil: null, verification: null };
     renderWithTrpc(<BackupManager uuid={SMP} permissions={["backup.restore"]} />, {
       session: sessionFor("admin"),
       patch: (m) => {
@@ -103,7 +108,7 @@ describe("BackupManager", () => {
     renderWithTrpc(<BackupManager uuid={SMP} permissions={[...ALL]} />, {
       session: sessionFor("admin"),
       patch: (m) => {
-        (m.backups as Mutable<typeof m.backups>).list = async () => [{ id: 7, serverUuid: SMP, name: "weg", sizeBytes: null, sha256: null, status: "failed", includesDatabases: false, error: "cancelled", createdAt: new Date(), completedAt: new Date(), kind: "full" as const, snapshotId: null, addedBytes: null }];
+        (m.backups as Mutable<typeof m.backups>).list = async () => [{ id: 7, serverUuid: SMP, name: "weg", sizeBytes: null, sha256: null, status: "failed", includesDatabases: false, error: "cancelled", createdAt: new Date(), completedAt: new Date(), kind: "full" as const, snapshotId: null, addedBytes: null, encrypted: false, lockedUntil: null, verification: null }];
       },
     });
     expect((await screen.findByTestId("backup-error")).textContent).toBe("Geannuleerd");
@@ -196,10 +201,10 @@ describe("ScheduleManager", () => {
     expect(within(screen.getByTestId("cron-preview")).getAllByRole("listitem")).toHaveLength(5);
     fireEvent.change(screen.getByLabelText("Tijdstip (cron)"), { target: { value: "bla" } });
     expect(within(screen.getByTestId("cron-preview")).getByText("Geen geldige cron-expressie")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Opslaan" })[0]!);
     expect(bodies.some((b) => b.path === "schedules.create")).toBe(false);
     fireEvent.change(screen.getByLabelText("Tijdstip (cron)"), { target: { value: "*/5 * * * *" } });
-    fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Opslaan" })[0]!);
     await waitFor(() => expect(bodies.find((b) => b.path === "schedules.create")?.input).toEqual({ uuid: SMP, name: "Opslaan", cron: "*/5 * * * *", action: "command", payload: "save-all", active: true, countdown: null }));
     await waitFor(() => expect(screen.getAllByTestId("schedule-row")).toHaveLength(2));
   });
@@ -243,7 +248,7 @@ describe("S3TargetsAdmin", () => {
     const { bodies } = renderWithTrpc(<S3TargetsAdmin />, { session: sessionFor("admin") });
     await screen.findAllByTestId("s3-target");
     fireEvent.click(screen.getByRole("button", { name: /Opslag toevoegen/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Opslaan" }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Opslaan" }))[0]!);
     expect((await screen.findByRole("alert")).textContent).toBeTruthy();
     expect(bodies.some((b) => b.path === "admin.s3Targets.create")).toBe(false);
     fireEvent.change(screen.getByLabelText("Naam"), { target: { value: "Nieuw" } });
@@ -251,7 +256,7 @@ describe("S3TargetsAdmin", () => {
     fireEvent.change(screen.getByLabelText("Bucket"), { target: { value: "bk" } });
     fireEvent.change(screen.getByLabelText("Access key"), { target: { value: "AKTEST" } });
     fireEvent.change(screen.getByLabelText("Secret key"), { target: { value: "geheim" } });
-    fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Opslaan" })[0]!);
     await waitFor(() =>
       expect(bodies.find((b) => b.path === "admin.s3Targets.create")?.input).toEqual({ kind: "s3", name: "Nieuw", endpoint: "http://nas.test:9000", bucket: "bk", region: "us-east-1", pathStyle: true, accessKey: "AKTEST", secretKey: "geheim", ftpTls: false }),
     );
@@ -268,12 +273,12 @@ describe("S3TargetsAdmin", () => {
     fireEvent.change(screen.getByLabelText("Server"), { target: { value: "nas.panel.test" } });
     fireEvent.change(screen.getByLabelText("Gebruikersnaam"), { target: { value: "backup" } });
     fireEvent.change(screen.getByLabelText("Wachtwoord"), { target: { value: "geheim" } });
-    fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Opslaan" })[0]!);
     expect((await screen.findByRole("alert")).textContent).toBeTruthy();
     expect(bodies.some((b) => b.path === "admin.s3Targets.create")).toBe(false);
     fireEvent.change(screen.getByLabelText("Share"), { target: { value: "backups" } });
     fireEvent.change(screen.getByLabelText("Map"), { target: { value: "panel" } });
-    fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Opslaan" })[0]!);
     await waitFor(() =>
       expect(bodies.find((b) => b.path === "admin.s3Targets.create")?.input).toEqual({
         kind: "smb",

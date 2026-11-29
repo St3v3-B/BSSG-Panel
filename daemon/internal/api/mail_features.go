@@ -20,6 +20,7 @@ type MailFeatures interface {
 	StartImport(id int, req mail.ImportRequest) error
 	StartBackup(id int, req mail.BackupRequest) error
 	StartRestore(id int, req mail.RestoreRequest) error
+	StartVerify(id int, req mail.VerifyRequest) error
 	Job(kind string, id int) (mail.JobStatus, bool)
 	CancelJob(kind string, id int) bool
 	DAV(ctx context.Context) (mail.DAVStatus, error)
@@ -32,7 +33,7 @@ func (a *API) mailFeatureRoutes(mux *http.ServeMux, p func(http.HandlerFunc) htt
 	mux.Handle("PUT /api/mail/lists", p(a.mailPutLists))
 	mux.Handle("PUT /api/mail/mailboxes/{address}/acl", p(a.mailPutACL))
 	mux.Handle("GET /api/mail/mailboxes/{address}/folders", p(a.mailFolders))
-	for _, k := range []struct{ path, kind string }{{"imports", mail.JobImport}, {"backups", mail.JobBackup}, {"restores", mail.JobRestore}} {
+	for _, k := range []struct{ path, kind string }{{"imports", mail.JobImport}, {"backups", mail.JobBackup}, {"restores", mail.JobRestore}, {"verifies", mail.JobVerify}} {
 		kind := k.kind
 		mux.Handle("PUT /api/mail/"+k.path+"/{id}", p(func(w http.ResponseWriter, r *http.Request) { a.mailStartJob(w, r, kind) }))
 		mux.Handle("GET /api/mail/"+k.path+"/{id}", p(func(w http.ResponseWriter, r *http.Request) { a.mailGetJob(w, r, kind) }))
@@ -173,6 +174,12 @@ func (a *API) mailStartJob(w http.ResponseWriter, r *http.Request, kind string) 
 			return
 		}
 		err = f.StartRestore(id, req)
+	case mail.JobVerify:
+		var req mail.VerifyRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		err = f.StartVerify(id, req)
 	}
 	switch {
 	case errors.Is(err, mail.ErrBusy):

@@ -568,7 +568,12 @@ export const contract = {
     create: mutation("user", server.extend({ name: z.string().max(100).nullable().default(null), includeDatabases: z.boolean().default(true), kind: s.BackupKind.nullable().default(null) }), s.Backup),
     restore: mutation("user", byId, s.Ok), // backup.restore
     delete: mutation("user", byId, s.Ok), // backup.create
-    downloadUrl: mutation("user", byId, s.SignedUrl),
+    /**
+     * Recht backup.restore. Een versleutelde backup komt standaard ontsleuteld (tar.zst) via het panel
+     * (`/api/backups/<id>/download`, gestreamd door de daemon); `encrypted: true` geeft de bytes zoals ze op de locatie
+     * staan (age; S3 als presigned URL) en mag alleen een admin (FORBIDDEN NOT_ADMIN).
+     */
+    downloadUrl: mutation("user", byId.extend({ encrypted: z.boolean().default(false) }), s.SignedUrl),
     /** Lopende backup of herstel van de server (null = niets of node onbereikbaar). Recht: backup.create of backup.restore. */
     progress: query("user", server, s.BackupProgress.nullable()),
     /** Lopende backup (backup.create) of herstel (backup.restore) afbreken. CONFLICT BACKUP_NOT_RUNNING / BACKUP_NOT_CANCELLABLE. */
@@ -770,6 +775,18 @@ export const contract = {
        * MAIL_HOSTNAME) serveert het panel alleen voor actieve, geverifieerde domeinen; het id in `_mta-sts` verandert mee.
        */
       setMtaSts: mutation("admin", s.MailMtaStsInput, s.MailDnsRecords),
+      /** Activiteitenlog van het domein (eigenaar, domeinbeheerders en admins), nieuwste eerst; `cursor` = laatste id. */
+      activity: query("admin", s.MailDomainActivityInput, s.MailDomainActivityPage),
+    },
+    /**
+     * Domeinbeheerders van een domein met een eigenaar (zie packages/api/mail-admins-schemas.ts). Een admin mag ze altijd
+     * beheren. Activiteitenlog `admin.mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`).
+     */
+    domainAdmins: {
+      list: query("admin", z.object({ domainId: s.Id }), z.array(s.MailDomainAdmin)),
+      invite: mutation("admin", s.MailDomainAdminInvite, s.MailDomainAdmin),
+      update: mutation("admin", s.MailDomainAdminUpdate, s.MailDomainAdmin),
+      remove: mutation("admin", s.MailDomainAdminRef, s.Ok),
     },
     mailboxes: {
       /** Met quotaverbruik van de daemon (best effort: onbereikbaar → usedBytes null). */
@@ -950,16 +967,26 @@ export const contract = {
   },
 
   /**
-   * Mailhosting voor klanten: eigen maildomeinen, mailboxen en aliassen binnen de mailquota (zie `mail.quotas`).
-   * Alles behalve `quota` geeft FORBIDDEN `MAIL_NOT_ENABLED` als MAIL_HOSTNAME leeg is of de gebruiker geen mailquota met
-   * enabled heeft. Elk domein-/mailbox-/alias-id wordt gecontroleerd op eigendom (andermans id → NOT_FOUND). Een nieuw domein
+   * Mailhosting voor klanten: eigen maildomeinen, mailboxen en aliassen binnen de mailquota (zie `mail.quotas`), en
+   * domeinen waarvan de gebruiker domeinbeheerder is (zie `domainAdmins`). Alles behalve `quota` en `access` geeft
+   * FORBIDDEN `MAIL_NOT_ENABLED` als MAIL_HOSTNAME leeg is of de gebruiker geen mailquota met enabled heeft en ook geen
+   * domein beheert (`domains.create` vraagt altijd een eigen quota). Elk domein-/mailbox-/alias-id wordt gecontroleerd
+   * op eigendom of beheer (andermans id → NOT_FOUND); een beheerder zonder het nodige recht → FORBIDDEN
+   * `MAIL_DOMAIN_PERMISSION`, verwijderen als beheerder → FORBIDDEN `MAIL_OWNER_ONLY`. Wat een beheerder aanmaakt telt
+   * voor de quota van de eigenaar. Een nieuw domein
    * is pas actief (in de views, dus bij Postfix/Dovecot) na `domains.verify` met het TXT-record `_bssg-verify.<domein>`.
    * Fouten: zie packages/api/mail-schemas.ts. Activiteitenlog: `mail.<onderdeel>.<actie>`.
    */
   myMail: {
-    /** null = geen mail voor deze gebruiker (navigatie verbergt de pagina). Gooit niet. */
+    /**
+     * Eigen mailquota; null = geen eigen mailhosting (dan kan de gebruiker nog wel domeinbeheerder zijn, zie `access`).
+     * Gooit niet.
+     */
     quota: query("user", none, s.MailQuotaOverview.nullable()),
+    /** Of de pagina Mail er is (eigen mailquota of domeinbeheerder) en hoeveel eigen/beheerde domeinen. Gooit niet. */
+    access: query("user", none, s.MyMailAccess),
     domains: {
+      /** Eigen domeinen plus beheerde domeinen; `access` per domein geeft de rol en rechten van deze gebruiker. */
       list: query("user", none, z.array(s.MailDomain)),
       get: query("user", byId, s.MailDomainDetail),
       /** Maakt het domein ongeverifieerd, met een verificatietoken en een DKIM-sleutel (pas na de verificatie naar de daemon). */
@@ -971,6 +998,19 @@ export const contract = {
       /** TXT-record controleren; klopt het, dan is het domein vanaf nu actief (anders blijft `verification.status` missing/wrong). */
       verify: mutation("user", byId, s.MailDnsRecords),
       setMtaSts: mutation("user", s.MailMtaStsInput, s.MailDnsRecords),
+      /** Activiteitenlog van het domein (eigenaar of volledige beheerder, recht `admins`). */
+      activity: query("user", s.MailDomainActivityInput, s.MailDomainActivityPage),
+    },
+    /**
+     * Domeinbeheerders van een eigen domein: alleen de eigenaar en volledige beheerders (recht `admins`); een beheerder
+     * wordt nooit eigenaar en kan het domein niet verwijderen. Uitnodigen op Discord-ID of gebruikersnaam (zoals subusers).
+     * Activiteitenlog `mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`).
+     */
+    domainAdmins: {
+      list: query("user", z.object({ domainId: s.Id }), z.array(s.MailDomainAdmin)),
+      invite: mutation("user", s.MailDomainAdminInvite, s.MailDomainAdmin),
+      update: mutation("user", s.MailDomainAdminUpdate, s.MailDomainAdmin),
+      remove: mutation("user", s.MailDomainAdminRef, s.Ok),
     },
     mailboxes: {
       list: query("user", z.object({ domainId: s.Id, search: z.string().trim().max(100).optional() }), z.array(s.MailMailbox)),
@@ -1274,8 +1314,55 @@ export const contract = {
       /** Weggelaten velden blijven; geheimen (sleutels, wachtwoord) alleen meesturen om ze te wijzigen. Een andere host/poort wist de SFTP-host-sleutel. */
       update: mutation("admin", byId.extend(s.S3TargetFields.extend({ kind: s.BackupLocationKind, region: z.string(), pathStyle: z.boolean(), ftpTls: z.boolean() }).partial().shape), s.S3Target),
       delete: mutation("admin", byId, s.Ok),
-      /** Schrijft, leest en verwijdert een testobject (niet-S3 via de lokale daemon). SFTP: legt bij de eerste geslaagde test de host-sleutel vast. */
-      test: mutation("admin", byId, z.object({ ok: z.boolean(), error: z.string().nullable(), hostKeyFingerprint: z.string().nullable().optional() })),
+      /**
+       * Schrijft, leest en verwijdert een testobject (niet-S3 via de lokale daemon). SFTP: legt bij de eerste geslaagde test de host-sleutel vast.
+       * Met object lock: faalt (OBJECT_LOCK_NOT_ENABLED) als object lock niet op de bucket aan staat; `objectLock` true als het wel zo is.
+       */
+      test: mutation("admin", byId, z.object({ ok: z.boolean(), error: z.string().nullable(), hostKeyFingerprint: z.string().nullable().optional(), objectLock: z.boolean().nullable().optional() })),
+    },
+
+    /**
+     * Versleuteling en hersteltests van backups. `createRecoveryKey` geeft de privésleutel één keer (het panel bewaart
+     * alleen de publieke helft); CONFLICT RECOVERY_KEY_EXISTS als er al een is, tenzij `replace` (oude backups blijven
+     * met de oude herstelsleutel te openen). `verifyNow`: hersteltest van één backup of een willekeurige recente op de
+     * locatie; `kind` kiest volledige backups (standaard), mailbackups (`backupId` = backup-item) of incrementele
+     * (restic check + proefherstel); CONFLICT NO_BACKUP_TO_VERIFY / VERIFY_BUSY.
+     */
+    backupSecurity: {
+      get: query("admin", none, s.BackupSecurity),
+      update: mutation("admin", s.BackupSecurityUpdate, s.BackupSecurity),
+      createRecoveryKey: mutation("admin", z.object({ replace: z.boolean().default(false) }), s.RecoveryKeyCreated),
+      verifyNow: mutation(
+        "admin",
+        z.object({ backupId: s.Id.optional(), s3TargetId: s.Id.optional(), kind: z.enum(["full", "mail", "incremental"]).default("full") }),
+        z.object({ backupId: s.Id, kind: z.enum(["full", "mail", "incremental"]).default("full") }),
+      ),
+    },
+
+    /**
+     * Disaster recovery: panelbackups (docs/disaster-recovery.md). Eén versleuteld archief met database, panel.env,
+     * daemon-state, MariaDB, certificaten en mail (geen serverbestanden), gemaakt door de daemon op de panelmachine
+     * naar een backuplocatie. Fouten: PRECONDITION_FAILED `NO_RECOVERY_KEY` (eerst generateKey), `NO_S3_TARGET`,
+     * `PANEL_BACKUP_NOT_LOCAL` (daemon zonder panel-checkout), CONFLICT `PANEL_BACKUP_RUNNING`, `BACKUP_NOT_COMPLETED`.
+     */
+    panelBackups: {
+      overview: query("admin", none, s.PanelBackupOverview),
+      /** Nieuwste eerst; lopende backups worden bij de daemon bijgewerkt. */
+      list: query("admin", none, z.array(s.PanelBackup)),
+      create: mutation("admin", z.object({ s3TargetId: s.Id.nullable().optional(), name: z.string().trim().max(100).optional() }), s.PanelBackup),
+      cancel: mutation("admin", byId, s.Ok),
+      /** Verwijdert het archief en de .sha256 van de locatie; `force` ook als dat mislukt. */
+      delete: mutation("admin", byId.extend({ force: z.boolean().default(false) }), s.Ok),
+      /** S3: presigned URL (10 min); SFTP/FTP/SMB: /api/panel-backups/<id>/download (sessie). */
+      downloadUrl: mutation("admin", byId, z.object({ url: z.string(), expiresAt: z.date(), filename: z.string(), sha256: z.string().nullable(), md5: z.string().nullable().default(null) })),
+      updateSettings: mutation("admin", s.PanelBackupSettings, s.PanelBackupSettings),
+      /**
+       * Nieuwe herstelsleutel: alleen in dit antwoord, nergens opgeslagen (het panel bewaart de publieke sleutel). Bestaat
+       * er al een, dan `replace: true` (anders CONFLICT `RECOVERY_KEY_EXISTS`); oude backups hebben de oude sleutel nodig.
+       */
+      generateKey: mutation("admin", z.object({ replace: z.boolean().default(false) }), s.RecoveryKey),
+      /** Controleert of een ingevoerde herstelsleutel bij de huidige publieke sleutel hoort (de sleutel wordt niet bewaard). */
+      checkKey: mutation("admin", z.object({ key: z.string().trim().min(10).max(200) }), z.object({ matches: z.boolean(), fingerprint: z.string().nullable() })),
     },
 
     dnsProviders: {

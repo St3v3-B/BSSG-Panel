@@ -7,6 +7,8 @@
 import type { Ctx, Implementation, SearchHit } from "@panel/api";
 import { and, asc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { getDb, schema } from "../db";
+import { visibleDomains } from "../mail/access";
+import { effectiveQuota } from "../mail/quota";
 import { accessFor, fetchServers, isFullAdmin, liveViews, type ServerBundle } from "../servers-data";
 import { keyAllowsServer } from "../apikey";
 import { getFeatures } from "../setup/features";
@@ -111,16 +113,19 @@ export const search: Implementation["search"] = {
     if (features.mail) {
       const admin = isFullAdmin(ctx);
       const uid = ctx.session!.userId;
+      // Zonder eigen mailpakket ziet een eigenaar zijn domeinen niet (zelfde regel als myMail, zie mail/access.ts).
+      const ownMail = admin ? true : !!(await effectiveQuota(db, uid)).limits;
       const rows = await db
         .select({ id: schema.mailMailboxes.id, address: schema.mailMailboxes.address, name: schema.mailMailboxes.name, domainId: schema.mailMailboxes.domainId, ownerId: schema.mailDomains.ownerUserId })
         .from(schema.mailMailboxes)
         .innerJoin(schema.mailDomains, eq(schema.mailDomains.id, schema.mailMailboxes.domainId))
-        .where(and(admin ? undefined : eq(schema.mailDomains.ownerUserId, uid), or(ilike(schema.mailMailboxes.address, like), ilike(schema.mailMailboxes.name, like))))
+        // Eigen domeinen en domeinen waarvan de gebruiker domeinbeheerder is (zie mail/access.ts).
+        .where(and(admin ? undefined : visibleDomains({ userId: uid, ownMail }, "view"), or(ilike(schema.mailMailboxes.address, like), ilike(schema.mailMailboxes.name, like))))
         .orderBy(asc(schema.mailMailboxes.address))
         .limit(input.limit)
         .catch(() => []);
       for (const r of rows)
-        hits.push({ kind: "mailbox", id: String(r.id), title: r.address, subtitle: r.name || null, href: r.ownerId === uid ? `/mail/domains/${r.domainId}` : `/admin/mail/domains/${r.domainId}`, serverUuid: null, status: null, permissions: [] });
+        hits.push({ kind: "mailbox", id: String(r.id), title: r.address, subtitle: r.name || null, href: admin && r.ownerId !== uid ? `/admin/mail/domains/${r.domainId}` : `/mail/domains/${r.domainId}`, serverUuid: null, status: null, permissions: [] });
     }
 
     // Gebruikers: alleen volledige admins.

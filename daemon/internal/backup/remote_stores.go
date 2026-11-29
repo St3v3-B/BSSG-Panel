@@ -334,6 +334,8 @@ type TestResult struct {
 	// HostKey: de host-sleutel van een SFTP-server (authorized_keys-formaat) en zijn vingerafdruk.
 	HostKey            string `json:"host_key,omitempty"`
 	HostKeyFingerprint string `json:"host_key_fingerprint,omitempty"`
+	// ObjectLock: object lock staat op de bucket aan (alleen gezet als de locatie het vraagt).
+	ObjectLock bool `json:"object_lock,omitempty"`
 }
 
 // TestLocation schrijft een klein object, leest het terug en verwijdert het. Voor SFTP zonder vastgelegde
@@ -363,6 +365,22 @@ func TestLocation(ctx context.Context, c S3) TestResult {
 		return res
 	}
 	defer st.Close()
+	if o, ok := st.(*objectStore); ok && c.ObjectLock != nil {
+		if err := o.checkObjectLock(ctx); err != nil {
+			res.Error = scrub(err.Error(), c, nil)
+			return res
+		}
+		res.ObjectLock = true
+		// Testobject zonder eigen retentie, en daarna die ene versie weg (een gewone delete laat in een
+		// bucket met versiebeheer de versie staan). Een standaardretentie op de bucket kan dat weigeren: dan
+		// blijft het kleine testobject staan tot die verloopt.
+		if err := o.testVersioned(ctx); err != nil {
+			res.Error = scrub(err.Error(), c, nil)
+			return res
+		}
+		res.OK = true
+		return res
+	}
 	key := ".panel-test/" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	body := "panel backup location test"
 	if _, err := st.put(ctx, key, strings.NewReader(body)); err != nil {
@@ -417,6 +435,67 @@ func OpenObject(ctx context.Context, c S3, key string) (io.ReadCloser, int64, er
 		io.Reader
 		io.Closer
 	}{rc, closeBoth{rc, st}}, n, nil
+}
+
+// OpenPlainObject opent een backup en geeft de onversleutelde tar.zst-stroom (zie Plain). De authenticatie van age
+// wordt bij het lezen gecontroleerd: een gewijzigd of afgekapt object geeft een leesfout, nooit stil foute data.
+func OpenPlainObject(ctx context.Context, c S3, key, identity string, wantEncrypted bool) (io.ReadCloser, error) {
+	rc, _, err := OpenObject(ctx, c, key)
+	if err != nil {
+		return nil, err
+	}
+	plain, err := Plain(rc, identity, wantEncrypted)
+	if err != nil {
+		rc.Close()
+		return nil, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{plain, rc}, nil
+}
+
+// CheckedObject is een geopend backupobject waarvan lengte, SHA-256 en MD5 tijdens het lezen worden bijgehouden. Klopt
+// er iets niet, dan geeft Read (van de ruwe stroom aan het eind) of Finish een fout in plaats van EOF.
+type CheckedObject struct {
+	io.Reader
+	raw    *checkedReader
+	closer io.Closer
+}
+
+// Close sluit het object en de verbinding.
+func (c *CheckedObject) Close() error { return c.closer.Close() }
+
+// Finish leest wat er van het object nog over is en geeft de uitslag van de controle (nil = alles klopt).
+func (c *CheckedObject) Finish() error { return c.raw.finish() }
+
+// OpenObjectChecked opent een backup om te downloaden, met controle van lengte, SHA-256 (wantSHA leeg = geen controle)
+// en MD5 (leeg = niet, oude backups). Met decrypt geeft Read de onversleutelde tar.zst (zie Plain); de checksums gaan
+// altijd over de bytes zoals ze op de locatie staan.
+func OpenObjectChecked(ctx context.Context, c S3, key, wantSHA, wantMD5 string, decrypt bool, identity string, wantEncrypted bool) (*CheckedObject, int64, error) {
+	if (wantSHA != "" && !reSHA.MatchString(wantSHA)) || !ValidMD5(wantMD5) {
+		return nil, 0, fmt.Errorf("%w: checksum", ErrInvalid)
+	}
+	rc, size, err := OpenObject(ctx, c, key)
+	if err != nil {
+		return nil, 0, err
+	}
+	want := size
+	if size <= 0 {
+		want = -1
+	}
+	cr := &checkedReader{r: rc, sums: NewChecksums(), sha: wantSHA, md5: wantMD5, size: want}
+	obj := &CheckedObject{Reader: cr, raw: cr, closer: rc}
+	if decrypt {
+		plain, err := Plain(cr, identity, wantEncrypted)
+		if err != nil {
+			rc.Close()
+			return nil, 0, err
+		}
+		obj.Reader = plain
+		size = 0 // ontsleuteld: lengte vooraf onbekend
+	}
+	return obj, size, nil
 }
 
 type closeBoth struct {

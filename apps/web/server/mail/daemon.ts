@@ -31,11 +31,12 @@ import type {
   DaemonMailRestoreRequest,
   DaemonMailStatus,
   DaemonMailTlsBatch,
+  DaemonSchemas,
   DaemonMailboxAcl,
 } from "@panel/api";
 
 /** Soort achtergrondtaak bij de daemon (pad `/api/mail/<soort>/<id>`). */
-export type MailJobKind = "imports" | "backups" | "restores";
+export type MailJobKind = "imports" | "backups" | "restores" | "verifies";
 
 // ---------- client ----------
 
@@ -103,6 +104,10 @@ export class MailDaemonClient extends DaemonClient {
   }
   startMailRestore(id: number, body: DaemonMailRestoreRequest) {
     return this.request<void>("PUT", `/api/mail/restores/${id}`, body, 30_000);
+  }
+  /** Hersteltest van een mailbox-object (id = backup-item); resultaat in `verify` van mailJob("verifies", id). */
+  startMailVerify(id: number, body: DaemonSchemas["MailVerifyRequest"]) {
+    return this.request<void>("PUT", `/api/mail/verifies/${id}`, body, 30_000);
   }
   mailJob(kind: MailJobKind, id: number) {
     return this.request<DaemonMailJobStatus>("GET", `/api/mail/${kind}/${id}`, undefined, 10_000);

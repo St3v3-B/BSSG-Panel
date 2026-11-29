@@ -7,7 +7,9 @@ import { notify, targetForServer } from "./notify";
 import { getDb, schema } from "./db";
 import { call, daemonFor } from "./daemon";
 import { decrypt } from "./lib/crypto";
-import { removeObject, s3Credentials, supportsIncremental, type LocationDaemon } from "./lib/s3";
+import { lockUntilFor, ObjectLockedError, removeObject, s3Credentials, supportsIncremental, type LocationDaemon } from "./lib/s3";
+import { backupRecipients } from "./backup-security";
+import { toVerification } from "./backup-verify-format";
 import type { ServerBundle } from "./servers-data";
 import { defaultKind, ensureRepo, existingRepo, pruneDue, repoCredentials, retentionOf } from "./backups-restic";
 
@@ -24,6 +26,7 @@ export const toBackup = (b: BackupRow, serverUuid: string): Backup => ({
   name: b.name,
   sizeBytes: b.sizeBytes,
   sha256: b.sha256,
+  md5: b.md5,
   status: b.status,
   includesDatabases: b.includesDatabases,
   error: b.error,
@@ -32,6 +35,9 @@ export const toBackup = (b: BackupRow, serverUuid: string): Backup => ({
   kind: b.kind === "incremental" ? "incremental" : "full",
   snapshotId: b.snapshotId,
   addedBytes: b.addedBytes,
+  encrypted: b.encryption === "age",
+  lockedUntil: b.lockedUntil,
+  verification: toVerification(b),
 });
 
 /** Maximum aantal backups per server (setting `max_backups_per_server`, standaard 7). */
@@ -99,7 +105,8 @@ export async function thawWorld(b: ServerBundle): Promise<void> {
   }
 }
 
-const backupKey = (uuid: string, id: number) => `servers/${uuid}/${id}.tar.zst`;
+/** Objectsleutel van een volledige backup; versleuteld (age) met `.age` erachter. */
+const backupKey = (uuid: string, id: number, encrypted: boolean) => `servers/${uuid}/${id}.tar.zst${encrypted ? ".age" : ""}`;
 const stamp = (d = new Date()) => d.toISOString().slice(0, 16).replace("T", " ");
 
 export interface StartBackupOptions {
@@ -120,11 +127,15 @@ export async function startBackup(b: ServerBundle, o: StartBackupOptions): Promi
   const repo = kind === "incremental" ? await ensureRepo(b.server.id, b.node.id) : null;
   const target = repo ? repo.target : await targetForNode(b.node.id);
   const databases = o.includeDatabases ? await databaseCredentials(b.server.id) : [];
+  // Volledige backups: versleuteld voor de panelsleutel en de herstelsleutel (restic versleutelt zelf), en op een
+  // vergrendelde bucket met retentie vanaf nu.
+  const recipients = repo ? null : await backupRecipients();
+  const lockedUntil = repo ? null : lockUntilFor(target);
   const [row] = await db
     .insert(schema.backups)
-    .values({ serverId: b.server.id, s3TargetId: target.id, name: o.name?.trim() || `Backup ${stamp()}`, s3Key: repo ? `restic/${b.server.uuid}` : "pending", status: "pending", includesDatabases: databases.length > 0, kind })
+    .values({ serverId: b.server.id, s3TargetId: target.id, name: o.name?.trim() || `Backup ${stamp()}`, s3Key: repo ? `restic/${b.server.uuid}` : "pending", status: "pending", includesDatabases: databases.length > 0, kind, encryption: recipients ? "age" : null, lockedUntil })
     .returning();
-  const key = repo ? row!.s3Key : backupKey(b.server.uuid, row!.id);
+  const key = repo ? row!.s3Key : backupKey(b.server.uuid, row!.id, !!recipients);
   if (!repo) await db.update(schema.backups).set({ s3Key: key }).where(eq(schema.backups.id, row!.id));
   const frozen = await freezeWorld(b);
   try {
@@ -133,7 +144,7 @@ export async function startBackup(b: ServerBundle, o: StartBackupOptions): Promi
         daemonFor(b.node).createResticBackup(b.server.uuid, { backup_id: row!.id, ...repoCredentials(repo), ignore: ["/.panel-deploy"], databases, retention: retentionOf(repo.row), prune: pruneDue(repo.row) }),
       );
     } else {
-      await call(() => daemonFor(b.node).createBackup(b.server.uuid, { backup_id: row!.id, s3: s3Credentials(target), key, ignore: ["/.panel-deploy"], databases }));
+      await call(() => daemonFor(b.node).createBackup(b.server.uuid, { backup_id: row!.id, s3: s3Credentials(target, { lockUntil: lockedUntil }), key, ignore: ["/.panel-deploy"], databases, ...(recipients ? { recipients } : {}) }));
     }
   } catch (e) {
     await db.update(schema.backups).set({ status: "failed", error: errText(e), completedAt: new Date() }).where(eq(schema.backups.id, row!.id));
@@ -169,13 +180,21 @@ export async function deleteBackup(row: BackupRow, force = false): Promise<void>
     await db.delete(schema.backups).where(eq(schema.backups.id, row.id));
     return;
   }
-  if (row.s3TargetId && row.status !== "pending" && row.status !== "failed") {
-    const [t] = await db.select().from(schema.s3Targets).where(eq(schema.s3Targets.id, row.s3TargetId));
+  const uploaded = row.s3TargetId && row.status !== "pending" && row.status !== "failed";
+  // Object lock: tot de vervaldatum kan het object niet weg; dan de rij ook laten staan en dat netjes melden.
+  if (uploaded && isLockedNow(row)) {
+    if (!force) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `BACKUP_LOCKED: ${row.lockedUntil!.toISOString()}` });
+    console.warn(`[backups] object ${row.s3Key} is locked until ${row.lockedUntil!.toISOString()}; it stays on the location`);
+  } else if (uploaded) {
+    const [t] = await db.select().from(schema.s3Targets).where(eq(schema.s3Targets.id, row.s3TargetId!));
     if (t) {
       try {
         await removeObject(t, row.s3Key, localLocationDaemon);
       } catch (e) {
-        if (!force) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `S3_ERROR: ${errText(e)}`, cause: e });
+        if (!force) {
+          if (e instanceof ObjectLockedError) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `BACKUP_LOCKED: ${errText(e)}`, cause: e });
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `S3_ERROR: ${errText(e)}`, cause: e });
+        }
         console.error(`[backups] object ${row.s3Key} not deleted:`, e);
       }
     }
@@ -183,7 +202,14 @@ export async function deleteBackup(row: BackupRow, force = false): Promise<void>
   await db.delete(schema.backups).where(eq(schema.backups.id, row.id));
 }
 
-/** Houdt maximaal `maxBackups()` voltooide volledige backups per server: de oudste gaan uit S3 en de database. Incrementele: retentiebeleid (restic forget). */
+/** Nog vergrendeld (S3 Object Lock)? */
+export const isLockedNow = (b: Pick<BackupRow, "lockedUntil">, now = new Date()) => !!b.lockedUntil && b.lockedUntil.getTime() > now.getTime();
+
+/**
+ * Houdt maximaal `maxBackups()` voltooide volledige backups per server: de oudste gaan uit S3 en de database.
+ * Incrementele: retentiebeleid (restic forget). Vergrendelde backups (object lock) blijven staan tot hun vervaldatum
+ * (een volgende opruimronde haalt ze dan weg); dat komt eenmalig in het activiteitenlog.
+ */
 export async function pruneBackups(serverId: number): Promise<number> {
   const max = await maxBackups();
   const done = await getDb()
@@ -192,13 +218,27 @@ export async function pruneBackups(serverId: number): Promise<number> {
     .where(and(eq(schema.backups.serverId, serverId), eq(schema.backups.status, "completed"), eq(schema.backups.kind, "full")))
     .orderBy(desc(schema.backups.id));
   let removed = 0;
+  const locked: number[] = [];
   for (const old of done.slice(max)) {
+    if (isLockedNow(old)) {
+      locked.push(old.id);
+      continue;
+    }
     try {
       await deleteBackup(old);
       removed++;
       await logActivity({ action: "server.backup.prune", serverId, metadata: { id: old.id, name: old.name } });
     } catch (e) {
       console.error(`[backups] prune ${old.id} failed:`, e);
+    }
+  }
+  if (locked.length) {
+    // Eén regel per backup die voor het eerst door de vergrendeling blijft staan.
+    const seen = await getDb().select({ m: schema.activityLog.metadata }).from(schema.activityLog).where(and(eq(schema.activityLog.serverId, serverId), eq(schema.activityLog.action, "server.backup.prune_locked")));
+    const known = new Set(seen.map((r) => Number((r.m as { id?: number }).id)));
+    for (const id of locked.filter((x) => !known.has(x))) {
+      const b = done.find((x) => x.id === id)!;
+      await logActivity({ action: "server.backup.prune_locked", serverId, metadata: { id, name: b.name, lockedUntil: b.lockedUntil!.toISOString() } });
     }
   }
   return removed;
@@ -237,6 +277,6 @@ export async function localLocationDaemon(): Promise<LocationDaemon> {
   return {
     testBackupLocation: (s3) => call(() => d.testBackupLocation(s3)),
     removeBackupObject: (s3, key) => call(() => d.removeBackupObject(s3, key)),
-    downloadBackupObject: (s3, key, signal) => d.downloadBackupObject(s3, key, signal),
+    downloadBackupObject: (s3, key, signal, decrypt, check) => d.downloadBackupObject(s3, key, signal, decrypt, check),
   };
 }

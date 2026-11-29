@@ -125,7 +125,7 @@ export function createMailFeaturesMock(d: {
   ];
   type MockBackup = s.MailBackupDetail;
   const item = (address: string, mailboxId: number | null, size: number, status: s.MailBackupItem["status"] = "completed"): s.MailBackupItem => ({
-    id: d.id(), address, mailboxId, sizeBytes: status === "completed" ? size : null, sha256: status === "completed" ? "ab".repeat(32) : null, status, error: status === "failed" ? "mailbox busy" : null, restoreStatus: null, restoreFolder: null, restoreError: null, restoredAt: null,
+    id: d.id(), address, mailboxId, sizeBytes: status === "completed" ? size : null, sha256: status === "completed" ? "ab".repeat(32) : null, md5: status === "completed" ? "cd".repeat(16) : null, status, error: status === "failed" ? "mailbox busy" : null, restoreStatus: null, restoreFolder: null, restoreError: null, restoredAt: null, verification: status === "completed" ? { status: "ok", at: new Date(Date.now() - 2 * 86_400_000), error: null, folders: 4, messages: 120, bytes: size * 3, empty: false, md5Checked: true, durationMs: 2100 } : null,
   });
   const backups: MockBackup[] = [];
   for (let i = 0; i < 4; i++) {

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { RecoveryCodesCard, RecoveryCodesList } from "@/app/_components/account/recovery-codes";
 import { SessionsCard } from "@/app/_components/account/sessions-card";
-import { ApiKeysCard } from "@/app/_components/account/api-keys-card";
+import { ApiLinkCard } from "@/app/_components/developers/api-link-card";
 import { PasswordLoginCard } from "@/app/_components/account/password-login-card";
 import { PasskeysCard } from "@/app/_components/account/passkeys-card";
 import { AccountWebhookCard } from "@/app/_components/notifications/webhook-card";
@@ -57,7 +57,7 @@ export default function AccountPage() {
         {!me.isEmergency && <PasswordLoginCard totpEnabled={me.totpEnabled} />}
         {!me.isEmergency && <PasskeysCard />}
         <SessionsCard />
-        <ApiKeysCard />
+        <ApiLinkCard />
         <NotificationSettingsCards isAdmin={me.isAdmin} />
         <AccountWebhookCard />
       </div>

@@ -36,7 +36,7 @@ test.describe("mobile 390px", () => {
 
   test("drawer opens, navigates, closes (Escape) and is hidden on desktop widths", async ({ page, context }) => {
     await asAdmin(context);
-    await page.goto("/");
+    await page.goto("/admin");
     await expect(page.getByTestId("sidebar")).toBeHidden();
     await page.getByTestId("nav-open").click();
     const drawer = page.getByTestId("nav-drawer");
@@ -76,12 +76,10 @@ test("sidebar: keyboard navigation, collapse state persists, aria-current", asyn
   await expect(sb.getByRole("link", { name: "Nodes" })).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/admin\/users/);
-  await expect(page.getByTestId("sidebar").getByRole("link", { name: "Users" })).toHaveAttribute("aria-current", "page");
-  // settings has sub navigation
-  await page.getByTestId("sidebar").getByRole("link", { name: "Settings", exact: true }).click();
-  await expect(page.getByTestId("nav-subitems")).toBeVisible();
-  await page.getByTestId("nav-subitems").getByRole("link", { name: "Backup storage" }).click();
+  await expect(page).toHaveURL(/\/admin\/templates/);
+  await expect(page.getByTestId("sidebar").getByRole("link", { name: "Templates" })).toHaveAttribute("aria-current", "page");
+  // system settings are their own group in the admin workspace
+  await page.getByTestId("sidebar").getByRole("link", { name: "Backup storage" }).click();
   await expect(page).toHaveURL(/backup-storage/);
   // collapse, reload: stays collapsed; links keep an accessible name
   await page.getByTestId("sidebar-toggle").click();

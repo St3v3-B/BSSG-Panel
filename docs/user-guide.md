@@ -4,6 +4,7 @@ For people who log in to a panel somebody else runs. Admins should also read the
 [admin guide](admin-guide.md). Examples use `panel.example.com` and `node1.example.com`; your
 panel has its own domains.
 
+- [Finding your way](#finding-your-way)
 - [Signing in, 2FA and recovery codes](#signing-in-2fa-and-recovery-codes)
 - [Your servers](#your-servers)
 - [Console and logs](#console-and-logs)
@@ -27,6 +28,20 @@ panel has its own domains.
 - [Notifications and the Discord bot](#notifications-and-the-discord-bot)
 - [Quotas: creating your own servers](#quotas-creating-your-own-servers)
 - [Mail and webmail](#mail-and-webmail)
+
+## Finding your way
+
+The sidebar (on a phone: the menu button at the top left) has three groups:
+
+- **Services**: **My servers** (game servers and websites), and when available **Status pages**, **phpMyAdmin** and **Mail**.
+- **Usage and billing**: **Usage**, and when your panel uses them **Plans** and **Billing**.
+- **Account and API**: **Account** (profile, 2FA, passkeys, sessions, notifications, push) and **API** (API keys and the REST API).
+
+The bar at the top shows where you are. Click a group heading to fold it away. Press Ctrl/Cmd+K to jump anywhere.
+
+Admins also have a second workspace, **Admin**, with its own sidebar and an orange stripe across the top; they switch with
+**Panel | Admin** in the top bar. In **Panel** an admin sees only their own servers, like everyone else. See the
+[admin guide](admin-guide.md#the-admin-area).
 
 ## Signing in, 2FA and recovery codes
 
@@ -130,7 +145,8 @@ You need `files.read` to browse and download, and `files.write` for everything t
 ## SFTP
 
 SFTP is handy for many files at once, with tools like FileZilla or WinSCP. The **SFTP** card on the **Settings** tab shows the exact
-connection details with copy buttons, and is where you set your SFTP password for that server.
+connection details with copy buttons, and is where you set your SFTP password for that server. The same card, for any of
+your servers, is on the **SFTP & SSH** tab of the **API** page.
 
 | Field | Value |
 |---|---|
@@ -217,7 +233,8 @@ from the same measurements as the Statistics tab; the backup trend is a daily sn
 
 Press **Ctrl+K** (or **⌘K** on a Mac), or tap the magnifying glass in the top bar (also on phones), to search and jump. Type part of a
 name, a domain, a database or mailbox name, or the first characters of a server ID; the search runs on the panel, so it also works with
-hundreds of servers. Without a search term you get the pages of the panel.
+hundreds of servers. Without a search term you get the pages of the panel. For admins pages and results are grouped per workspace
+(**Pages · Panel** and **Pages · Admin**, the current workspace first).
 
 - **↑/↓** move, **Enter** opens, **Esc** closes.
 - **→** (or the arrow button on a row) on a server or website shows its actions: open, console, start, restart, stop, create a backup,
@@ -306,12 +323,23 @@ Admins can turn the terminal off per server or for the whole panel; SFTP keeps w
 
 ## API keys
 
-Under **Account, API keys** you create keys for scripts and tools.
+Everything for scripts and tools is on the **API** page (`/developers`) in the menu. It has four tabs:
+
+| Tab | What is there |
+|---|---|
+| **Keys** | Create, review and revoke API keys |
+| **Quick start** | Base URL, the three steps to get going, examples in curl, Python and JavaScript, and **Try it** |
+| **Documentation** | Every endpoint, grouped per section, with search |
+| **SFTP & SSH** | Per server: the SFTP details, your SFTP password, the `ssh` command and a link to Git deploy |
+
+The **Account** page only links to it (old links to `/account#api-keys` still work via that card).
+
+On the **Keys** tab:
 
 - Pick a name, the permissions the key may use and optionally an expiry date. The key is shown **once**; copy it right away.
 - A key never gives more than you have yourself: on each server it gets the overlap of its permissions and yours. A key never
   gives admin access.
-- Send it as a bearer token (`Authorization: Bearer <key>`), or use it as the SFTP password.
+- Send it as a bearer token (`Authorization: Bearer <key>`), or use it as the SFTP/SSH password.
 - Optionally limit a key to some of your servers. Keys are rate limited (120 requests per minute).
 - The list shows the first characters of each key and when it was last used. Delete a key to revoke it immediately.
 
@@ -321,12 +349,22 @@ The panel has a small, stable REST API at `https://panel.example.com/api/v1` for
 actions, console commands, files (list, read, write, delete), backups (list, create, restore) and databases. It uses the same
 permissions as the panel and only accepts API keys (`Authorization: Bearer <key>`), never your browser session.
 
-The **Developers** page in the panel documents every endpoint with examples in curl, Python and JavaScript for your own domain,
-and lets you try GET requests with a key. The OpenAPI 3.1 description is at `/api/v1/openapi.json`.
+On the API page:
+
+- **Quick start** fills in your panel's address and one of your own servers (pick another one from the list). The examples only
+  contain actions you may do on that server, and never a real key: they read it from the `PANEL_KEY` environment variable.
+- **Documentation** only lists what you can use with a key: endpoints that need a permission you don't have on any of your
+  servers, or that belong to a feature the admin turned off (such as backups or databases), are hidden, with a note saying how
+  many. Should the API ever get admin-only endpoints, only admins see them, marked **Admins only**.
+- **Try it** sends read-only `GET` requests to this panel only, with a key you paste. The key stays in the page's memory
+  (it is not stored, not put in the URL, and your browser cookies are not sent). Other methods are refused.
+
+The OpenAPI 3.1 description is at `/api/v1/openapi.json`.
 
 ```bash
-curl -H "Authorization: Bearer $KEY" https://panel.example.com/api/v1/servers
-curl -H "Authorization: Bearer $KEY" -X POST -H 'content-type: application/json' \
+export PANEL_KEY="<your API key>"
+curl -H "Authorization: Bearer $PANEL_KEY" https://panel.example.com/api/v1/servers
+curl -H "Authorization: Bearer $PANEL_KEY" -X POST -H 'content-type: application/json' \
   -d '{"action":"restart"}' https://panel.example.com/api/v1/servers/<uuid>/power
 ```
 
@@ -351,7 +389,7 @@ servers and databases, allowed templates and nodes. Your usage is shown on the h
 
 ## Mail and webmail
 
-If your account includes mail hosting, the sidebar has a **Mail** page with your limits (domains, mailboxes, aliases, storage):
+If your account includes mail hosting (or you are a [domain manager](#domain-managers)), the sidebar has a **Mail** page with your limits (domains, mailboxes, aliases, storage):
 
 1. Add a domain you own and prove it with the TXT record `_bssg-verify.<domain>` the page shows (the same kind of record as for
    [web domains](#domains)). Unverified domains are removed after 7 days.
@@ -375,3 +413,20 @@ released or deleted by an administrator. **Message trace** shows what happened t
 (delivered, rejected, bounced, …) with every step. The **Traffic** chart (mail overview and per domain) shows how much
 mail was delivered, marked as spam, quarantined, rejected or bounced. Messages are kept for 14 days unless the
 administrator chose otherwise.
+
+### Domain managers
+
+The owner of a mail domain can let someone else manage it without making them the owner: open the domain on the
+**Mail** page, tab **Managers**, and invite a user by Discord ID or user name (like [subusers](#subusers-and-permissions)).
+Tick what they may do: mailboxes (create, password, quota, delete), aliases and lists, shared mailboxes, mailbox
+security (app passwords, reset webmail 2FA), backups, import, DNS/DKIM/MTA-STS, DMARC/TLS reports, and quarantine and
+trace. By default everything is ticked except **Manage domain managers**; with that right someone is a *full manager*
+who can add and remove other managers and see the activity log. Deleting or transferring the domain always stays with
+the owner (and administrators).
+
+A manager sees the domain on their own **Mail** page with the label **manager**, even without mail hosting of their
+own, and only the buttons and tabs their rights allow. Everything they create counts towards the owner's limits, never
+their own. They never see the owner's other domains. A manager can leave a domain at any time (**Leave domain**). The
+**Activity** tab (owner and full managers) shows who did what on the domain: the owner, managers and administrators.
+Managers get a notification when they are added, when their rights change and when they are removed (event "Access to
+a mail domain" in your notification settings).

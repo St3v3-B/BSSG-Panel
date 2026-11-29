@@ -99,6 +99,9 @@ type Config struct {
 	ImportImage string
 	// ImportUser: uid:gid waaronder imapsync draait (de image draait als nobody).
 	ImportUser string
+	// VerifyImage: image van de wegwerpcontainer voor hersteltests van mailbackups (er draait
+	// alleen de daemonbinary in; standaard dezelfde MariaDB-image als de hersteltest van serverbackups).
+	VerifyImage string
 	// ImportAllowPrivate: alleen voor tests (deploy/test/mail-stack.sh): een bron op een privé-adres toestaan.
 	ImportAllowPrivate bool
 }
@@ -145,8 +148,11 @@ type Service struct {
 	qCache map[string]qHeaders // quarantaine: kopregels per queue-id
 
 	jobs jobs // import, backup, herstel (jobs.go)
-	// Engine: containers en netwerken voor mailimports (nil = geen import mogelijk).
+	// Engine: containers en netwerken voor mailimports en hersteltests (nil = geen import of hersteltest mogelijk).
 	Engine ImportEngine
+	// ToolBinary: programma in de testcontainer van een hersteltest (`backup-tool verify-maildir`); standaard de
+	// daemon zelf (os.Executable, statisch gebouwd).
+	ToolBinary string
 }
 
 // New maakt de service.

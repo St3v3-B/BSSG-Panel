@@ -4,6 +4,7 @@
  */
 import { limitPerIp, REMOTE_BAD_TOKEN_PER_IP } from "./http-limits";
 import { publish } from "./realtime/bus";
+import { handleVerifyReport } from "./backup-verify";
 import { crashTarget } from "./alarms";
 import { randomBytes } from "node:crypto";
 import { hash as argonHash, verify as argonVerify } from "@node-rs/argon2";
@@ -236,6 +237,8 @@ export const reportBackup = remoteHandler<{ backup_id: string }>(async (req, nod
     z.object({
       successful: z.boolean(),
       sha256: z.string().regex(/^[a-f0-9]{64}$/).nullish(),
+      // MD5 over dezelfde bytes (oudere daemons sturen hem niet).
+      md5: z.string().regex(/^[a-f0-9]{32}$/).nullish(),
       size_bytes: z.number().int().min(0).nullish(),
       error: z.string().nullish(),
       // incrementeel (restic)
@@ -257,7 +260,7 @@ export const reportBackup = remoteHandler<{ backup_id: string }>(async (req, nod
         ? { status: "failed", error: b.error?.slice(0, 2000) ?? "unknown error", completedAt: new Date() }
         : incremental
           ? { status: "completed", snapshotId: b.snapshot_id, sizeBytes: b.size_bytes ?? null, addedBytes: b.added_bytes ?? null, error: null, completedAt: new Date() }
-          : { status: "completed", sha256: b.sha256, sizeBytes: b.size_bytes ?? null, error: null, completedAt: new Date() },
+          : { status: "completed", sha256: b.sha256, md5: b.md5 ?? null, sizeBytes: b.size_bytes ?? null, error: null, completedAt: new Date() },
     )
     .where(eq(schema.backups.id, r.b.id));
   if (b.successful && incremental) {
@@ -299,6 +302,40 @@ export const reportRestore = remoteHandler<{ backup_id: string }>(async (req, no
     metadata: b.successful ? { id: r.b.id } : { id: r.b.id, error: b.error?.slice(0, 2000) ?? null },
   });
   publish({ type: "backup.changed", uuid: r.s.uuid }, { kind: "server", uuid: r.s.uuid, need: "backup" });
+  return noContent();
+});
+
+/** Resultaat van een hersteltest (panel-remote.yaml, reportBackupVerify). */
+export const reportBackupVerify = remoteHandler<{ backup_id: string }>(async (req, node, { backup_id }) => {
+  const b = await body(
+    req,
+    z.object({
+      successful: z.boolean(),
+      error: z.string().max(5000).nullish(),
+      kind: z.enum(["full", "restic"]).optional(),
+      encrypted: z.boolean().optional(),
+      object_bytes: z.number().int().min(0).optional(),
+      md5_checked: z.boolean().optional(),
+      // restic check + proefherstel
+      snapshot_id: z.string().regex(/^[a-f0-9]{8,64}$/).optional(),
+      read_data_percent: z.number().int().min(0).max(100).optional(),
+      sample_file: z.string().max(4096).optional(),
+      sample_bytes: z.number().int().min(0).optional(),
+      cancelled: z.boolean().optional(),
+      files: z.number().int().min(0).optional(),
+      dirs: z.number().int().min(0).optional(),
+      symlinks: z.number().int().min(0).optional(),
+      bytes: z.number().int().min(0).optional(),
+      databases: z
+        .array(z.object({ name: z.string().max(64), ok: z.boolean(), bytes: z.number().int().min(0).optional(), loaded: z.boolean().optional(), tables: z.number().int().min(0).optional(), error: z.string().max(2000).optional() }))
+        .max(1000)
+        .nullish(),
+      duration_ms: z.number().int().min(0).optional(),
+    }),
+  );
+  if (!b) return error(400, "bad_request");
+  const n = Number(backup_id);
+  if (!Number.isInteger(n) || n < 1 || !(await handleVerifyReport(n, node, b))) return error(404, "not_found");
   return noContent();
 });
 

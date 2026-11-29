@@ -14,8 +14,6 @@ package mail
 import (
 	"archive/tar"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -49,6 +47,8 @@ type BackupItemRequest struct {
 type BackupRequest struct {
 	S3    backup.S3           `json:"s3"`
 	Items []BackupItemRequest `json:"items"`
+	// Recipients: publieke age-sleutels; leeg = onversleuteld (zie internal/backup/crypt.go).
+	Recipients []string `json:"recipients,omitempty"`
 }
 
 // RestoreRequest is MailRestoreRequest uit openapi.yaml.
@@ -57,9 +57,17 @@ type RestoreRequest struct {
 	Address string    `json:"address"`
 	Key     string    `json:"key"`
 	SHA256  string    `json:"sha256"`
-	Size    int64     `json:"size"`
-	Folder  *string   `json:"folder"`
+	// MD5: extra controle naast de SHA-256 (leeg bij oude backups).
+	MD5    string  `json:"md5,omitempty"`
+	Size   int64   `json:"size"`
+	Folder *string `json:"folder"`
+	// Encrypted en Identity: zoals backup.RestoreRequest (sleutel alleen voor de duur van het verzoek).
+	Encrypted bool   `json:"encrypted,omitempty"`
+	Identity  string `json:"identity,omitempty"`
 }
+
+// String houdt de sleutel en credentials uit logs.
+func (RestoreRequest) String() string { return "MailRestoreRequest{…}" }
 
 // mailboxDir: <vmail>/<domein>/<local> (gecontroleerd zoals DeleteMailboxData).
 func (s *Service) mailboxDir(address string) (string, error) {
@@ -77,8 +85,8 @@ func (s *Service) mailboxDir(address string) (string, error) {
 
 // StartBackup start een backup van de mailboxen in req op de achtergrond.
 func (s *Service) StartBackup(id int, req BackupRequest) error {
-	if !req.S3.Valid() || len(req.Items) == 0 || len(req.Items) > MaxBackupItems {
-		return fmt.Errorf("%w: location or items", ErrInvalid)
+	if !req.S3.Valid() || len(req.Items) == 0 || len(req.Items) > MaxBackupItems || !backup.ValidRecipients(req.Recipients) {
+		return fmt.Errorf("%w: location, items or recipients", ErrInvalid)
 	}
 	for _, it := range req.Items {
 		if _, err := s.mailboxDir(it.Address); err != nil {
@@ -103,13 +111,13 @@ func (s *Service) StartBackup(id int, req BackupRequest) error {
 				return ctx.Err()
 			}
 			j.update(func(st *JobStatus) { st.Items[i].Status = "running" })
-			sha, size, err := s.backupMailbox(ctx, req.S3, lower(it.Address), it.Key)
+			sums, err := s.backupMailbox(ctx, req.S3, req.Recipients, lower(it.Address), it.Key)
 			j.update(func(st *JobStatus) {
 				if err != nil {
 					failed++
 					st.Items[i].Status, st.Items[i].Error = "failed", trim(backup.Scrub(err.Error(), req.S3))
 				} else {
-					st.Items[i].Status, st.Items[i].SHA256, st.Items[i].Size = "completed", sha, size
+					st.Items[i].Status, st.Items[i].SHA256, st.Items[i].MD5, st.Items[i].Size = "completed", sums.SHA256, sums.MD5, sums.Size
 				}
 			})
 		}
@@ -120,15 +128,15 @@ func (s *Service) StartBackup(id int, req BackupRequest) error {
 	})
 }
 
-// backupMailbox streamt één mailbox naar de locatie en geeft SHA-256 en grootte van het object.
-func (s *Service) backupMailbox(ctx context.Context, loc backup.S3, address, key string) (string, int64, error) {
+// backupMailbox streamt één mailbox naar de locatie en geeft grootte, SHA-256 en MD5 van het object.
+func (s *Service) backupMailbox(ctx context.Context, loc backup.S3, recipients []string, address, key string) (backup.Sums, error) {
 	dir, err := s.mailboxDir(address)
 	if err != nil {
-		return "", 0, err
+		return backup.Sums{}, err
 	}
 	c, err := s.container(ctx, s.cfg.Dovecot)
 	if err != nil {
-		return "", 0, err
+		return backup.Sums{}, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -136,7 +144,7 @@ func (s *Service) backupMailbox(ctx context.Context, loc backup.S3, address, key
 	if _, err := s.exec(ctx, s.cfg.Dovecot, nil, "test", "-d", dir); err != nil {
 		var ee *ExecError
 		if !errors.As(err, &ee) {
-			return "", 0, err
+			return backup.Sums{}, err
 		}
 		exists = false // nog nooit mail ontvangen: leeg archief
 	}
@@ -157,14 +165,21 @@ func (s *Service) backupMailbox(ctx context.Context, loc backup.S3, address, key
 		}
 		tarW.CloseWithError(err)
 	}()
-	hasher := sha256.New()
 	objR, objW := io.Pipe()
 	encDone := make(chan error, 1)
 	go func() {
-		zw, err := backup.NewZstdWriter(io.MultiWriter(hasher, objW))
+		// tar → zstd → age (met recipients) → upload (PutObjectSums: SHA-256 + MD5 in dezelfde pass).
+		enc, err := backup.EncryptWriter(objW, recipients)
+		var zw io.WriteCloser
+		if err == nil {
+			zw, err = backup.NewZstdWriter(enc)
+		}
 		if err == nil {
 			_, err = io.Copy(zw, tarR)
 			if cerr := zw.Close(); err == nil {
+				err = cerr
+			}
+			if cerr := enc.Close(); err == nil {
 				err = cerr
 			}
 		}
@@ -172,16 +187,17 @@ func (s *Service) backupMailbox(ctx context.Context, loc backup.S3, address, key
 		objW.CloseWithError(err)
 		encDone <- err
 	}()
-	size, putErr := backup.PutObject(ctx, loc, key, objR)
+	sums, putErr := backup.PutObjectSums(ctx, loc, key, objR)
 	objR.CloseWithError(errors.New("upload ended"))
 	encErr := <-encDone
 	if putErr != nil {
-		return "", 0, fmt.Errorf("upload: %w", putErr)
+		return backup.Sums{}, fmt.Errorf("upload: %w", putErr)
 	}
 	if encErr != nil {
-		return "", 0, fmt.Errorf("archiving: %w", encErr)
+		_ = backup.RemoveObject(context.Background(), loc, key)
+		return backup.Sums{}, fmt.Errorf("archiving: %w", encErr)
 	}
-	return hex.EncodeToString(hasher.Sum(nil)), size, nil
+	return sums, nil
 }
 
 // ---------- herstel ----------
@@ -250,7 +266,7 @@ var inboxDirs = []string{"cur", "new"}
 
 // StartRestore start een herstel op de achtergrond.
 func (s *Service) StartRestore(id int, req RestoreRequest) error {
-	if !req.S3.Valid() || !backup.ValidKey(req.Key) || !reSHA256.MatchString(req.SHA256) || req.Size < 0 {
+	if !req.S3.Valid() || !backup.ValidKey(req.Key) || !reSHA256.MatchString(req.SHA256) || !backup.ValidMD5(req.MD5) || req.Size < 0 || !backup.ValidIdentity(req.Identity) {
 		return fmt.Errorf("%w: restore request", ErrInvalid)
 	}
 	if _, err := s.mailboxDir(req.Address); err != nil {
@@ -288,7 +304,7 @@ func (s *Service) runRestore(ctx context.Context, id int, req RestoreRequest) er
 	if err != nil {
 		return fmt.Errorf("download: %s", backup.Scrub(err.Error(), req.S3))
 	}
-	h := sha256.New()
+	h := backup.NewChecksums()
 	n, err := io.Copy(io.MultiWriter(f, h), rc)
 	rc.Close()
 	if err != nil {
@@ -297,8 +313,8 @@ func (s *Service) runRestore(ctx context.Context, id int, req RestoreRequest) er
 	if n != req.Size {
 		return fmt.Errorf("download incomplete: %d of %d bytes", n, req.Size)
 	}
-	if hex.EncodeToString(h.Sum(nil)) != req.SHA256 {
-		return errors.New("checksum mismatch: the backup is corrupt or was changed")
+	if err := h.Verify(req.SHA256, req.MD5); err != nil {
+		return err
 	}
 	// 2. Uitpakken in staging.
 	staging := path.Join(s.cfg.VmailDir, ".panel-restore", strconv.Itoa(id))
@@ -331,7 +347,11 @@ func (s *Service) runRestore(ctx context.Context, id int, req RestoreRequest) er
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	matched, err := s.extractTo(ctx, f, staging, keep)
+	plain, err := backup.Plain(f, req.Identity, req.Encrypted)
+	if err != nil {
+		return err
+	}
+	matched, err := s.extractTo(ctx, plain, staging, keep)
 	if err != nil {
 		return err
 	}

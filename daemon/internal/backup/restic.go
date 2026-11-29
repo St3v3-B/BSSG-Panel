@@ -286,11 +286,14 @@ type resticSpec struct {
 	Labels    map[string]string
 	// SSHDir (SFTP): hostmap met ssh-config, known_hosts, askpass en passwd (zie writeSSHDir).
 	SSHDir string
+	// Env: extra omgevingsvariabelen (bv. TMPDIR van restic check).
+	Env []string
 }
 
 // resticContainer bouwt de containerconfig. Geheimen staan alleen in de omgeving.
 func resticContainer(sp resticSpec) (engine.ContainerConfig, error) {
 	env := []string{"RESTIC_PASSWORD=" + sp.Repo.Password, "RESTIC_CACHE_DIR=" + resticCache, "RESTIC_PROGRESS_FPS=1", "HOME=/tmp", "TZ=Europe/Amsterdam"}
+	env = append(env, sp.Env...)
 	global := []string{"--retry-lock", "1m"}
 	mounts := append([]engine.Mount{}, sp.Mounts...)
 	if sp.Cache != "" {

@@ -31,6 +31,7 @@ import (
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/mail"
 	"panel/daemon/internal/panel"
+	"panel/daemon/internal/paneldr"
 	"panel/daemon/internal/selfupdate"
 	"panel/daemon/internal/server"
 	"panel/daemon/internal/setupenv"
@@ -55,6 +56,9 @@ type Deps struct {
 	Image server.ImageConfig
 	// Panel, als gezet, vervangt de standaard panel-client.
 	Panel *panel.Client
+	// BackupTool: het (statische) programma voor de testcontainer van een hersteltest; standaard de daemon zelf.
+	// Tests zetten een gebouwde panel-daemon (de testbinary zelf kan dat niet).
+	BackupTool string
 	// WSAuthTimeout: tijd voor het eerste auth-bericht (standaard 10 s).
 	WSAuthTimeout time.Duration
 	// TerminalIdle: webterminal sluiten na zoveel tijd zonder invoer (standaard 15 min; tests korter).
@@ -206,7 +210,7 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 		}()
 	})
 	verifier := auth.NewVerifier(d.panel.JWKS, cfg.NodeDomain)
-	d.backup = &backup.Service{Mgr: d.mgr, Rep: d.panel, Log: deps.Log}
+	d.backup = &backup.Service{Mgr: d.mgr, Rep: backupReporter{d.panel}, Log: deps.Log, ToolBinary: deps.BackupTool}
 	upd := deps.Updater
 	if upd == nil {
 		upd = &selfupdate.Updater{PanelURL: cfg.PanelURL}
@@ -231,6 +235,7 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 	d.api.SetNPM(d.npm)
 	if cfg.PanelRepoDir != "" {
 		d.api.SetUpgrade(&upgrade.Service{RepoDir: cfg.PanelRepoDir, UpgradeDir: filepath.Join(cfg.DataDir, "upgrade")})
+		d.api.SetPanelBackups(&paneldr.Service{RepoDir: cfg.PanelRepoDir, EnvFile: cfg.Mail.EnvFile, TmpDir: filepath.Join(cfg.DataDir, "tmp")})
 		// panel.env vanuit het panel (wizard / Admin > Instellingen). De mailmodule leest MAIL_* zelf live uit het
 		// bestand; de rest van de daemonconfig zet het apply-script zo nodig door met een herstart.
 		d.api.SetPanelEnv(&setupenv.Service{EnvFile: cfg.Mail.EnvFile, RepoDir: cfg.PanelRepoDir, OnChange: func(ch map[string]string) {
@@ -243,6 +248,7 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 		// Mail alleen op de lokale node (die heeft de panel-checkout en de compose-stack).
 		ms := mail.New(mailConfig(cfg), mail.NewDockerAdapter(dk), deps.Log)
 		ms.Engine = &importEngine{d: dk, mgr: d.mgr, egress: d.egress}
+		ms.ToolBinary = deps.BackupTool
 		d.mail = ms
 		d.api.SetMail(ms)
 		// Autoconfig-/autodiscover-routes van maildomeinen: alleen als deze Caddy zelf certificaten haalt.
@@ -619,6 +625,13 @@ func (d *Daemon) helloLoop() {
 		case <-time.After(wait):
 		}
 	}
+}
+
+// backupReporter koppelt backup.Reporter aan de panel-client (de andere Report*-methoden komen van de client zelf).
+type backupReporter struct{ *panel.Client }
+
+func (r backupReporter) ReportBackup(id int, ok bool, s backup.Sums, errMsg string) {
+	r.Client.ReportBackup(id, ok, s.SHA256, s.MD5, s.Size, errMsg)
 }
 
 // deployReporter koppelt deploy.Reporter aan de panel-client.

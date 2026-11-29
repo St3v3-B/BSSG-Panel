@@ -24,10 +24,11 @@ import { errorText } from "@/app/_lib/errors";
 import { formatBytes } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 import { cn } from "@/lib/utils";
+import { Checksums, MailVerificationLine } from "@/app/_components/backups/backup-safety";
 import { AddressChips } from "./aliases";
 import { ConfirmDialog, FormDialog } from "./forms";
 import { RelativeTime, Switch } from "./primitives";
-import { useMailScope } from "./scope";
+import { useDomainAccess, useMailScope } from "./scope";
 
 /** myMail heeft voor deze onderdelen dezelfde invoer/uitvoer als mail (zie scope.tsx); backups en dav zijn deels admin. */
 function useFeatureApi() {
@@ -150,6 +151,8 @@ export function ListsPanel({ domain }: { domain: MailDomainDetail }) {
   const t = useT().mailx.lists;
   const { fx, fu, invalidateSummary } = useFeatureApi();
   const q = fx.lists.list.useQuery({ domainId: domain.id });
+  // Lijsten vallen onder het recht `aliases` (domeinbeheerders); de server controleert het ook.
+  const canEdit = useDomainAccess(domain).can("aliases");
   const [editing, setEditing] = useState<MailList | "new" | null>(null);
   const [deleting, setDeleting] = useState<MailList | null>(null);
   const toggle = fx.lists.update.useMutation({ onSettled: () => void fu.lists.list.invalidate({ domainId: domain.id }) });
@@ -161,11 +164,11 @@ export function ListsPanel({ domain }: { domain: MailDomainDetail }) {
     },
   });
   if (q.error) return <QueryError error={q.error} />;
-  const add = (
+  const add = canEdit ? (
     <Button onClick={() => setEditing("new")} data-testid="list-add">
       <Plus /> {t.add}
     </Button>
-  );
+  ) : undefined;
   return (
     <div className="space-y-4" data-testid="lists-panel">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -199,13 +202,17 @@ export function ListsPanel({ domain }: { domain: MailDomainDetail }) {
                     {t.count(l.members.length)}: {l.members.join(", ")}
                   </div>
                 </div>
-                <Switch checked={l.active} onCheckedChange={(v) => toggle.mutate({ id: l.id, active: v })} label={`${t.active} ${l.address}`} disabled={toggle.isPending} />
-                <Button variant="ghost" size="icon-sm" aria-label={`${t.edit} ${l.address}`} onClick={() => setEditing(l)}>
-                  <Pencil />
-                </Button>
-                <Button variant="ghost" size="icon-sm" aria-label={`${t.delete} ${l.address}`} onClick={() => (del.reset(), setDeleting(l))}>
-                  <Trash2 />
-                </Button>
+                <Switch checked={l.active} onCheckedChange={(v) => toggle.mutate({ id: l.id, active: v })} label={`${t.active} ${l.address}`} disabled={toggle.isPending || !canEdit} />
+                {canEdit && (
+                  <>
+                    <Button variant="ghost" size="icon-sm" aria-label={`${t.edit} ${l.address}`} onClick={() => setEditing(l)}>
+                      <Pencil />
+                    </Button>
+                    <Button variant="ghost" size="icon-sm" aria-label={`${t.delete} ${l.address}`} onClick={() => (del.reset(), setDeleting(l))}>
+                      <Trash2 />
+                    </Button>
+                  </>
+                )}
               </li>
             ))}
           </ul>
@@ -594,7 +601,7 @@ function RestoreDialog({ item, onClose }: { item: MailBackupDetail["items"][numb
 function BackupDetail({ id }: { id: number }) {
   const t = useT().mailx.backups;
   const { fx } = useFeatureApi();
-  const q = fx.backups.get.useQuery({ id }, { refetchInterval: (query) => (query.state.data?.status === "running" || query.state.data?.items.some((i) => i.restoreStatus === "running") ? 3000 : false) });
+  const q = fx.backups.get.useQuery({ id }, { refetchInterval: (query) => (query.state.data?.status === "running" || query.state.data?.items.some((i) => i.restoreStatus === "running" || i.verification?.status === "running") ? 3000 : false) });
   const [restoring, setRestoring] = useState<MailBackupDetail["items"][number] | null>(null);
   if (q.error) return <QueryError error={q.error} />;
   if (!q.data) return <Skeleton className="h-16" />;
@@ -611,6 +618,12 @@ function BackupDetail({ id }: { id: number }) {
           <Button size="sm" variant="outline" disabled={i.status !== "completed" || i.restoreStatus === "running" || !i.mailboxId} onClick={() => setRestoring(i)} data-testid="backup-restore">
             <RotateCcw /> {t.restore}
           </Button>
+          {i.status === "completed" && (
+            <div className="w-full space-y-0.5" data-testid="backup-item-safety">
+              <Checksums sha256={i.sha256} md5={i.md5} />
+              <MailVerificationLine verification={i.verification} />
+            </div>
+          )}
         </li>
       ))}
       {restoring && <RestoreDialog item={restoring} onClose={() => setRestoring(null)} />}

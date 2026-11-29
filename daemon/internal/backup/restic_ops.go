@@ -164,14 +164,14 @@ func (s *Service) StartResticBackup(sv *server.Server, req ResticBackupRequest) 
 				msg = CancelledMsg
 			}
 			s.Log.Warn("incremental backup failed", "uuid", sv.UUID(), "backup", req.BackupID, "err", msg)
-			s.Rep.ReportBackup(req.BackupID, false, "", 0, msg)
+			s.Rep.ReportBackup(req.BackupID, false, Sums{}, msg)
 			return
 		}
 		if rr, ok := s.Rep.(ResticReporter); ok {
 			rr.ReportSnapshot(req.BackupID, res)
 			return
 		}
-		s.Rep.ReportBackup(req.BackupID, false, "", 0, "panel client cannot report snapshots")
+		s.Rep.ReportBackup(req.BackupID, false, Sums{}, "panel client cannot report snapshots")
 	}()
 	return nil
 }

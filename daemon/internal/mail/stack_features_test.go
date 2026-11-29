@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -208,7 +209,21 @@ func TestRealStackFeatures(t *testing.T) {
 		rc.Close()
 		t.Fatal(".part left behind")
 	}
-	t.Logf("backup alice: %d bytes, sha256 %s", st.Items[0].Size, st.Items[0].SHA256[:12])
+	t.Logf("backup alice: %d bytes, sha256 %s, md5 %s", st.Items[0].Size, st.Items[0].SHA256[:12], st.Items[0].MD5)
+	// Hersteltest van die echte Dovecot-Maildir (wegwerpcontainer zonder netwerk).
+	tool := filepath.Join(t.TempDir(), "panel-daemon")
+	build := exec.Command("go", "build", "-o", tool, "panel/daemon/cmd/panel-daemon")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	s.Engine, s.ToolBinary = &verifyEngine{d: d, inst: inst}, tool
+	if err := s.StartVerify(1, VerifyRequest{S3: loc, Key: "mail/panel.test/1/alice_at_panel.test.tar.zst", SHA256: st.Items[0].SHA256, MD5: st.Items[0].MD5, Size: st.Items[0].Size}); err != nil {
+		t.Fatal(err)
+	}
+	if v := waitJob(t, s, JobVerify, 1); v.State != "completed" || v.Verify == nil || v.Verify.Messages < before || !v.Verify.MD5Checked {
+		t.Fatalf("restore test of alice: %+v %+v", v, v.Verify)
+	}
 	// Verkeerde checksum: herstel weigert, er verandert niets.
 	if _, err := s.exec(ctx, cfg.Dovecot, nil, "doveadm", "expunge", "-u", "alice@panel.test", "mailbox", "INBOX", "all"); err != nil {
 		t.Fatal(err)

@@ -232,14 +232,17 @@ export class DaemonClient {
   removeBackupObject(s3: DaemonSchemas["S3Credentials"], key: string) {
     return this.request<void>("POST", "/api/backup-locations/remove", { s3, key }, 60_000);
   }
-  /** Streamt een backup van de locatie (de aanroeper leest en sluit de body). */
-  async downloadBackupObject(s3: DaemonSchemas["S3Credentials"], key: string, signal?: AbortSignal): Promise<Response> {
+  /**
+   * Streamt een backup van de locatie (de aanroeper leest en sluit de body). Met `decrypt` ontsleutelt de daemon een
+   * versleutelde backup onderweg (de sleutel alleen voor dit verzoek); zonder komen de bytes zoals ze op de locatie staan.
+   */
+  async downloadBackupObject(s3: DaemonSchemas["S3Credentials"], key: string, signal?: AbortSignal, decrypt?: { identity: string; encrypted: boolean }, check?: { sha256: string | null; md5: string | null }): Promise<Response> {
     let res: Response;
     try {
       res = await fetch(`${this.baseUrl}/api/backup-locations/download`, {
         method: "POST",
         headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
-        body: JSON.stringify({ s3, key }),
+        body: JSON.stringify({ s3, key, ...(decrypt ? { identity: decrypt.identity, encrypted: decrypt.encrypted } : {}), ...(check?.sha256 ? { sha256: check.sha256 } : {}), ...(check?.sha256 && check.md5 ? { md5: check.md5 } : {}) }),
         signal,
         cache: "no-store",
       });
@@ -257,6 +260,10 @@ export class DaemonClient {
   restoreBackup(uuid: string, backupId: number, body: DaemonRestoreRequest) {
     return this.request<void>("POST", `/api/servers/${uuid}/backups/${backupId}/restore`, body, 30_000);
   }
+  /** Hersteltest van een volledige backup (resultaat via POST /api/remote/backups/{id}/verify). 409 = er loopt er al een op de node. */
+  verifyBackup(uuid: string, backupId: number, body: DaemonSchemas["BackupVerifyRequest"]) {
+    return this.request<void>("POST", `/api/servers/${uuid}/backups/${backupId}/verify`, body, 30_000);
+  }
   /** Lopende backup of herstel van deze server (null = niets). */
   async backupProgress(uuid: string, timeoutMs = 3000): Promise<DaemonSchemas["BackupProgress"] | null> {
     return (await this.request<{ progress: DaemonSchemas["BackupProgress"] | null }>("GET", `/api/servers/${uuid}/backups/progress`, undefined, timeoutMs)).progress;
@@ -273,6 +280,10 @@ export class DaemonClient {
   }
   resticLs(uuid: string, body: DaemonSchemas["ResticLsRequest"]) {
     return this.request<{ entries: DaemonSchemas["ResticEntry"][]; truncated: boolean }>("POST", `/api/servers/${uuid}/restic/ls`, body, 120_000);
+  }
+  /** Hersteltest van de restic-repository (resultaat via POST /api/remote/backups/{id}/verify, kind restic). 409 = er loopt er al een of de server is bezig. */
+  resticCheck(uuid: string, backupId: number, body: DaemonSchemas["ResticCheckRequest"]) {
+    return this.request<void>("POST", `/api/servers/${uuid}/restic/backups/${backupId}/check`, body, 30_000);
   }
   resticForget(uuid: string, body: DaemonSchemas["ResticForgetRequest"]) {
     return this.request<void>("POST", `/api/servers/${uuid}/restic/forget`, body, 600_000);

@@ -1,7 +1,10 @@
 import { eq } from "drizzle-orm";
+import { setSetting } from "./test/settings";
 import { beforeAll, describe, expect, it } from "vitest";
 import { POST as reportBackupRoute } from "@/app/api/remote/backups/[backup_id]/route";
 import { POST as reportRestoreRoute } from "@/app/api/remote/backups/[backup_id]/restore/route";
+import { POST as reportVerifyRoute } from "@/app/api/remote/backups/[backup_id]/verify/route";
+import { resetVerifyTick, verifyTick } from "./backup-verify";
 import { getDb, schema } from "./db";
 import { decrypt } from "./lib/crypto";
 import { tick } from "./scheduler";
@@ -28,6 +31,8 @@ const accept = () => {
 };
 
 beforeAll(async () => {
+  // Deze tests dekken onversleutelde backups (zoals van voor de versleuteling); versleuteld: backup-encryption.test.ts.
+  await setSetting("backup_encryption_enabled", false);
   admin = await h.user({ discordId: OWNER, admin: true, totp: true });
   owner = await h.user({ discordId: "290000000000000001", name: "eigenaar" });
   creator = await h.user({ discordId: "290000000000000002", name: "maker" });
@@ -199,6 +204,73 @@ describe("schema's met soort", () => {
     const made = (await getDb().select().from(schema.backups).where(eq(schema.backups.serverId, serverId))).filter((b) => b.name.startsWith("elk uur"));
     expect(made).toHaveLength(1);
     expect(made[0]!.kind).toBe("incremental");
+  });
+});
+
+describe("hersteltest van de repository (restic check + proefherstel)", () => {
+  const verifyReport = (id: number, body: unknown) => reportVerifyRoute(req(`/api/remote/backups/${id}/verify`, body), params({ backup_id: String(id) }));
+  let snapId = 0;
+  const checkAccept = () => {
+    accept();
+    const prev = h.daemon.override;
+    h.daemon.override = (r) => (r.method === "POST" && r.path.endsWith("/check") ? { status: 202 } : prev?.(r));
+  };
+
+  it("verifyNow kind=incremental: de node krijgt repository, laatste snapshot en het percentage; daarna de uitslag bij de snapshot", async () => {
+    checkAccept();
+    const b = await creator.api.backups.create({ uuid, name: "inc check", includeDatabases: false, kind: "incremental" });
+    expect((await report(b.id, { successful: true, snapshot_id: snap("d"), size_bytes: 10, added_bytes: 1, forgotten_snapshots: [], pruned: false })).status).toBe(204);
+    snapId = b.id;
+    await admin.api.admin.backupSecurity.update({ resticCheckPercent: 7 });
+    await expect(owner.api.admin.backupSecurity.verifyNow({ kind: "incremental" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    h.daemon.requests.length = 0;
+    expect(await admin.api.admin.backupSecurity.verifyNow({ kind: "incremental" })).toEqual({ backupId: snapId, kind: "incremental" });
+    const sent = h.daemon.last("POST", `/api/servers/${uuid}/restic/backups/${snapId}/check`)!.body as Record<string, unknown>;
+    const [st] = await getDb().select().from(schema.serverBackupSettings).where(eq(schema.serverBackupSettings.serverId, serverId));
+    expect(sent).toMatchObject({ snapshot_id: snap("d"), read_data_percent: 7, password: decrypt(st!.resticPasswordEnc!), s3: { bucket: "panel-backups" } });
+    expect(st!.lastCheckAt).toBeInstanceOf(Date);
+    expect((await restorer.api.backups.list({ uuid })).find((x) => x.id === snapId)!.verification).toMatchObject({ status: "running", kind: "restic", readDataPercent: 7 });
+    expect((await verifyReport(snapId, { successful: true, kind: "restic", snapshot_id: snap("d"), read_data_percent: 7, sample_file: "world/level.dat", sample_bytes: 7, duration_ms: 900 })).status).toBe(204);
+    expect((await restorer.api.backups.list({ uuid })).find((x) => x.id === snapId)!.verification).toMatchObject({ status: "ok", kind: "restic", readDataPercent: 7, sampleFile: "world/level.dat", durationMs: 900, error: null });
+    expect((await admin.api.admin.backupSecurity.get()).recentVerifications.some((r) => r.backupId === snapId)).toBe(true);
+  });
+
+  it("afgebroken door een backup: geen uitslag, de repository komt weer aan de beurt; mislukt: fout bij de snapshot", async () => {
+    checkAccept();
+    await admin.api.admin.backupSecurity.verifyNow({ backupId: snapId });
+    expect((await verifyReport(snapId, { successful: false, kind: "restic", cancelled: true, error: "interrupted by a backup or restore of this server" })).status).toBe(204);
+    expect(await row(snapId)).toMatchObject({ verifyStatus: null, verifyError: null });
+    const [st] = await getDb().select().from(schema.serverBackupSettings).where(eq(schema.serverBackupSettings.serverId, serverId));
+    expect(st!.lastCheckAt).toBeNull();
+    await admin.api.admin.backupSecurity.verifyNow({ backupId: snapId });
+    expect((await verifyReport(snapId, { successful: false, kind: "restic", read_data_percent: 7, error: "restic check: restic exit code 1: Pack ID does not match" })).status).toBe(204);
+    expect((await restorer.api.backups.list({ uuid })).find((x) => x.id === snapId)!.verification).toMatchObject({ status: "failed", error: expect.stringContaining("Pack ID does not match") });
+    const acts = await getDb().select().from(schema.activityLog).where(eq(schema.activityLog.action, "server.backup.verify.failed"));
+    expect(acts.some((a) => (a.metadata as { kind?: string }).kind === "restic")).toBe(true);
+  });
+
+  it("tik: per repository volgens het interval van de locatie; node bezig (409) → later opnieuw", async () => {
+    checkAccept();
+    await getDb().update(schema.serverBackupSettings).set({ lastCheckAt: null }).where(eq(schema.serverBackupSettings.serverId, serverId));
+    await getDb().update(schema.backups).set({ verifyStatus: null }).where(eq(schema.backups.id, snapId));
+    resetVerifyTick();
+    h.daemon.requests.length = 0;
+    const now = new Date();
+    await verifyTick(now, { force: true });
+    const checks = () => h.daemon.requests.filter((r) => r.path.endsWith("/check"));
+    expect(checks()).toHaveLength(1);
+    expect(checks()[0]!.path).toBe(`/api/servers/${uuid}/restic/backups/${snapId}/check`);
+    // Binnen het interval (7 dagen): niets.
+    await verifyTick(new Date(now.getTime() + 86_400_000), { force: true });
+    expect(checks()).toHaveLength(1);
+    // Daarna wel; is de node bezig, dan blijft lastCheckAt staan (volgende tik opnieuw).
+    const prev = h.daemon.override;
+    h.daemon.override = (r) => (r.path.endsWith("/check") ? { status: 409, body: { error: "conflict", message: "busy" } } : prev?.(r));
+    const before = (await getDb().select().from(schema.serverBackupSettings).where(eq(schema.serverBackupSettings.serverId, serverId)))[0]!.lastCheckAt;
+    await verifyTick(new Date(now.getTime() + 8 * 86_400_000), { force: true });
+    expect(checks()).toHaveLength(2);
+    expect((await getDb().select().from(schema.serverBackupSettings).where(eq(schema.serverBackupSettings.serverId, serverId)))[0]!.lastCheckAt).toEqual(before);
+    h.daemon.override = prev;
   });
 });
 

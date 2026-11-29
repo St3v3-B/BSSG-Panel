@@ -92,6 +92,8 @@ export type NotifyEvent =
   | { kind: "disk_exceeded"; usedBytes: number; limitBytes: number }
   | { kind: "backup_failed"; name: string; error: string }
   | { kind: "backup_completed"; name: string; sizeBytes: number | null }
+  /** Hersteltest mislukt (voorkeur: backup_failed). */
+  | { kind: "backup_verify_failed"; name: string; error: string }
   | { kind: "install_failed"; error: string }
   | { kind: "ssl_failed"; hostname: string }
   | { kind: "node_offline"; nodeName: string; error: string | null }
@@ -107,7 +109,9 @@ export type NotifyEvent =
   | { kind: "deploy_succeeded"; branch: string; commit: string | null }
   | { kind: "panel_update"; version: string | null; behind: number }
   | { kind: "mail_send_limit"; address: string; window: "hour" | "day"; limit: number; sent: number; refused: number; blocked: boolean }
-  | { kind: "mail_ip_blocked"; ip: string; failures: number; minutes: number; level: number; services: string[]; usernames: string[] };
+  | { kind: "mail_ip_blocked"; ip: string; failures: number; minutes: number; level: number; services: string[]; usernames: string[] }
+  /** Domeinbeheerder van een maildomein: toegevoegd, rechten gewijzigd of verwijderd (alleen naar die gebruiker). */
+  | { kind: "mail_access"; change: "added" | "updated" | "removed"; domain: string; domainId: number; permissions: string[]; by: string | null };
 
 export interface Target {
   /** Voor de titel en de link; null bij node- en accountgebeurtenissen. */
@@ -136,6 +140,8 @@ export function prefKeyOf(e: NotifyEvent): NotificationEvent {
     case "mail_send_limit":
     case "mail_ip_blocked":
       return "mail_security";
+    case "backup_verify_failed":
+      return "backup_failed";
     default:
       return e.kind;
   }
@@ -151,7 +157,7 @@ export function adminPrefKeyOf(e: NotifyEvent): NotificationEvent | null {
 }
 
 /** Persoonlijk: nooit naar server- of admin-webhooks. */
-const isPersonal = (e: NotifyEvent) => e.kind === "login_new_ip";
+const isPersonal = (e: NotifyEvent) => e.kind === "login_new_ip" || e.kind === "mail_access";
 /** Te veel ruis voor gedeelde kanalen (alleen wie het zelf aanzet). */
 const isQuiet = (e: NotifyEvent) => e.kind === "backup_completed" || e.kind === "deploy_succeeded";
 
@@ -162,6 +168,7 @@ export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
   disk_exceeded: 3_600_000,
   backup_failed: 5 * 60_000,
   backup_completed: 60_000,
+  backup_verify_failed: 5 * 60_000,
   install_failed: 5 * 60_000,
   ssl_failed: 3_600_000,
   node_offline: 30 * 60_000,
@@ -180,6 +187,8 @@ export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
   // Per mailbox / per IP (dedupKey): één bericht per uur, herhalingen als samenvatting.
   mail_send_limit: 3_600_000,
   mail_ip_blocked: 3_600_000,
+  // Elke wijziging is een eigen bericht (dedupKey per domein en soort wijziging); alleen dubbele aanroepen samenvoegen.
+  mail_access: 1_000,
 };
 
 // ---------- opmaak (kanaalonafhankelijk) ----------
@@ -238,6 +247,12 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
     case "backup_failed":
       title = "Backup failed";
       describe = (b) => `Backup "${clip(e.name, 100)}" of ${b(sname)} failed.`;
+      f.push({ name: "Error", value: e.error, code: true, limit: 900 });
+      if (server) link = `/servers/${server.uuid}/backups`;
+      break;
+    case "backup_verify_failed":
+      title = "Backup restore test failed";
+      describe = (b) => `The automatic restore test of backup "${clip(e.name, 100)}" of ${b(sname)} failed. This backup may not be restorable; check the location and make a new backup.`;
       f.push({ name: "Error", value: e.error, code: true, limit: 900 });
       if (server) link = `/servers/${server.uuid}/backups`;
       break;
@@ -381,6 +396,23 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
       describe = (b) => (e.version ? `Version ${b(clip(e.version, 40))} of the panel is available.` : `${e.behind} new panel ${e.behind === 1 ? "commit is" : "commits are"} available.`);
       link = "/admin/settings/updates";
       break;
+    case "mail_access": {
+      const dom = clip(e.domain, 200);
+      const by = e.by ? ` by ${clip(e.by, 100)}` : "";
+      if (e.change === "removed") {
+        title = "Mail domain access removed";
+        level = "info";
+        describe = (b, c) => `You can no longer manage the mail domain ${c(dom)}${by}.`;
+        link = "/mail";
+      } else {
+        title = e.change === "added" ? "You can now manage a mail domain" : "Your rights on a mail domain changed";
+        level = "info";
+        describe = (b, c) => (e.change === "added" ? `You were added as a domain administrator of ${c(dom)}${by}.` : `Your rights as domain administrator of ${c(dom)} were changed${by}.`);
+        f.push({ name: "Rights", value: e.permissions.length ? e.permissions.join(", ") : "view only", limit: 500 });
+        link = `/mail/domains/${e.domainId}`;
+      }
+      break;
+    }
   }
   if (opts.repeats && opts.repeats > 0) f.push({ name: "Repeats", value: `${opts.repeats} more since the previous message (merged)`, inline: true });
   return { title, level, describe, fields: f, link };
@@ -590,7 +622,9 @@ function dedupKey(e: NotifyEvent, t: Target): string {
                 ? `${e.address}:${e.blocked}`
                 : e.kind === "mail_ip_blocked"
                   ? e.ip
-                  : (t.server?.uuid ?? "-");
+                  : e.kind === "mail_access"
+                    ? `${e.domainId}:${e.change}:${(t.users ?? []).join(",")}`
+                    : (t.server?.uuid ?? "-");
   return `${e.kind}:${id}`;
 }
 

@@ -38,7 +38,7 @@ import { getDb, schema } from "../db";
 import { getEnv } from "../env";
 import { dns } from "../lib/dns";
 import { MailDaemonClient } from "./daemon";
-import { requireMyMail } from "./quota";
+import { ADMIN, assertNeed, customerScope, mailDomainAccess, type Scope } from "./access";
 
 const D = 86_400_000;
 const R = schema.mailDmarcReports;
@@ -209,26 +209,25 @@ export async function dmarcTick(now = new Date()): Promise<void> {
 
 type Filter = { domainIds: number[] | null };
 
-/** Domeinfilter: admin met null = alles; anders precies dit domein (klant: alleen als het van hem is). */
-async function domainFilter(domainId: number | null, userId: number | null): Promise<{ filter: Filter; domain: typeof schema.mailDomains.$inferSelect | null }> {
+/**
+ * Domeinfilter: admin (scope null) met domainId null = alles; anders precies dit domein (klant: eigen domein of beheerd met
+ * het recht `reports`, zie access.ts; andermans id → NOT_FOUND).
+ */
+async function domainFilter(domainId: number | null, scope: Scope | null): Promise<{ filter: Filter; domain: typeof schema.mailDomains.$inferSelect | null }> {
   if (domainId === null) {
-    if (userId !== null) notFound("MAIL_DOMAIN_NOT_FOUND");
+    if (scope !== null) notFound("MAIL_DOMAIN_NOT_FOUND");
     return { filter: { domainIds: null }, domain: null };
   }
-  const [d] = await getDb()
-    .select()
-    .from(schema.mailDomains)
-    .where(and(eq(schema.mailDomains.id, domainId), userId === null ? undefined : eq(schema.mailDomains.ownerUserId, userId)));
-  if (!d) notFound("MAIL_DOMAIN_NOT_FOUND");
-  return { filter: { domainIds: [d!.id] }, domain: d! };
+  const { domain: d } = await mailDomainAccess(scope ?? ADMIN, domainId, "reports");
+  return { filter: { domainIds: [d.id] }, domain: d };
 }
 
 const whereReports = (f: Filter, since: Date | null): SQL | undefined => and(f.domainIds ? inArray(R.domainId, f.domainIds) : undefined, since ? gte(R.beginAt, since) : undefined);
 const n = (v: unknown) => Number(v ?? 0);
 
-export async function overview(domainId: number | null, days: DmarcDays, userId: number | null, now = new Date()): Promise<DmarcOverview> {
+export async function overview(domainId: number | null, days: DmarcDays, scope: Scope | null, now = new Date()): Promise<DmarcOverview> {
   const host = getEnv().MAIL_HOSTNAME ?? null;
-  const { filter, domain } = await domainFilter(domainId, userId);
+  const { filter, domain } = await domainFilter(domainId, scope);
   const db = getDb();
   const since = new Date(now.getTime() - days * D);
   const w = whereReports(filter, since);
@@ -335,8 +334,8 @@ const summaryCols = {
   receivedAt: R.receivedAt,
 };
 
-export async function reportPage(domainId: number | null, days: DmarcDays, cursor: number | undefined, limit: number, userId: number | null, now = new Date()): Promise<DmarcReportPage> {
-  const { filter } = await domainFilter(domainId, userId);
+export async function reportPage(domainId: number | null, days: DmarcDays, cursor: number | undefined, limit: number, scope: Scope | null, now = new Date()): Promise<DmarcReportPage> {
+  const { filter } = await domainFilter(domainId, scope);
   const db = getDb();
   let after: SQL | undefined;
   if (cursor !== undefined) {
@@ -356,14 +355,15 @@ export async function reportPage(domainId: number | null, days: DmarcDays, curso
 
 const MAX_DETAIL_RECORDS = 1000;
 
-export async function reportDetail(id: number, userId: number | null): Promise<DmarcReportDetail> {
+export async function reportDetail(id: number, scope: Scope | null): Promise<DmarcReportDetail> {
   const db = getDb();
   const [r] = await db
     .select({ r: R, owner: schema.mailDomains.ownerUserId })
     .from(R)
     .innerJoin(schema.mailDomains, eq(schema.mailDomains.id, R.domainId))
     .where(eq(R.id, id));
-  if (!r || (userId !== null && r.owner !== userId)) notFound("DMARC_REPORT_NOT_FOUND");
+  if (!r) notFound("DMARC_REPORT_NOT_FOUND");
+  if (scope !== null) await assertNeed(scope, { id: r!.r.domainId, ownerUserId: r!.owner }, "reports", "DMARC_REPORT_NOT_FOUND");
   const recs = await db.select().from(C).where(eq(C.dmarcReportId, id)).orderBy(desc(C.count), C.id).limit(MAX_DETAIL_RECORDS + 1);
   const x = r!.r;
   return {
@@ -456,15 +456,12 @@ export const mailDmarc: Implementation["mail"]["dmarc"] = {
 
 export const myMailDmarc: Implementation["myMail"]["dmarc"] = {
   overview: async ({ input, ctx }) => {
-    await requireMyMail(ctx.session!.userId);
-    return overview(input.domainId, input.days, ctx.session!.userId);
+    return overview(input.domainId, input.days, await customerScope(ctx));
   },
   reports: async ({ input, ctx }) => {
-    await requireMyMail(ctx.session!.userId);
-    return reportPage(input.domainId, input.days, input.cursor, input.limit, ctx.session!.userId);
+    return reportPage(input.domainId, input.days, input.cursor, input.limit, await customerScope(ctx));
   },
   report: async ({ input, ctx }) => {
-    await requireMyMail(ctx.session!.userId);
-    return reportDetail(input.id, ctx.session!.userId);
+    return reportDetail(input.id, await customerScope(ctx));
   },
 };

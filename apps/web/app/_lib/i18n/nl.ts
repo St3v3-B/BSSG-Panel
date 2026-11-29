@@ -1,13 +1,18 @@
 /** Nederlandse UI-teksten. Het type `Dict` dwingt dezelfde sleutels af als `en.ts`. */
 import { mcExtrasNl } from "./mc-extras-nl";
+import { shellNl } from "./shell-nl";
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
 import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
 import { mailFeaturesNl } from "./mail-features-nl";
+import { mailAdminsNl } from "./mail-admins-nl";
 import { realtimeNl } from "./realtime-nl";
+import { apiHubNl } from "./api-hub-nl";
+import { backupSecurityNl } from "./backup-security-nl";
 import { mailSecurityNl } from "./mail-security-nl";
+import { drNl } from "./dr-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -75,7 +80,7 @@ export const nl: Dict = {
       totp_locked: { title: "Te veel foute codes", text: "Voor je veiligheid ben je uitgelogd na te veel foute codes uit je authenticator-app. Log opnieuw in en wacht 10 minuten voordat je een code invoert." },
       denied: { title: "Inloggen geannuleerd", text: "Je hebt de toegang in Discord geweigerd." },
       state: { title: "Inlogsessie verlopen", text: "Het inloggen duurde te lang of de link was ongeldig. Probeer het opnieuw." },
-      discord_off: { title: "Inloggen met Discord is niet ingesteld", text: "Een beheerder kan Discord koppelen bij Admin > Instellingen. Log in met je gebruikersnaam en wachtwoord." },
+      discord_off: { title: "Inloggen met Discord is niet ingesteld", text: "Een beheerder kan Discord koppelen bij Beheer > Systeeminstellingen > Inloggen (Discord). Log in met je gebruikersnaam en wachtwoord." },
     },
     totpTitle: "Tweestapsverificatie",
     totpText: (name) => `${name ? `Hoi ${name}! ` : ""}Voer de 6-cijferige code uit je authenticator-app in.`,
@@ -127,9 +132,6 @@ export const nl: Dict = {
     fallback: "Je game-servers en websites",
     emptyTitle: "Je hebt nog geen servers",
     emptyText: "Servers en websites worden aangemaakt door een beheerder. Zodra er een voor je klaarstaat, zie je hem hier.",
-    scopeLabel: "Servers tonen",
-    scopeMine: "Mijn",
-    scopeAll: "Alle servers",
   },
   server: {
     of: (owner) => `van ${owner}`,
@@ -1206,6 +1208,7 @@ export const nl: Dict = {
     unknown: "Onbekende fout.",
     messages: {
       ...mcExtrasNl.errors,
+      ...drNl.errors,
       DEPLOY_RUNNING: "Er loopt al een deploy voor deze website.",
       DEPLOY_NOT_RUNNING: "Deze deploy loopt niet meer.",
       NOT_CANCELLABLE: "De deploy is al aan het publiceren en kan niet meer afgebroken worden.",
@@ -1289,6 +1292,12 @@ export const nl: Dict = {
       MAIL_QUEUE_ITEM_NOT_FOUND: "Dit bericht staat niet meer in de wachtrij.",
       DMARC_REPORT_NOT_FOUND: "Dit DMARC-rapport bestaat niet (meer).",
       MAIL_NOT_ENABLED: "Mailhosting staat niet aan voor je account. Vraag het een beheerder.",
+      MAIL_DOMAIN_PERMISSION: "Je hebt als domeinbeheerder geen recht voor deze actie. Vraag het de eigenaar van het domein.",
+      MAIL_OWNER_ONLY: "Alleen de eigenaar van het domein (of een admin) kan dit.",
+      MAIL_DOMAIN_ADMIN_EXISTS: "Deze gebruiker is al domeinbeheerder van dit domein.",
+      MAIL_DOMAIN_ADMIN_IS_OWNER: "Dit is de eigenaar van het domein; die heeft al alle rechten.",
+      MAIL_DOMAIN_ADMIN_SELF: "Je kunt je eigen rechten niet wijzigen.",
+      MAIL_DOMAIN_ADMIN_NOT_FOUND: "Deze domeinbeheerder bestaat niet (meer).",
       MAIL_QUOTA_DOMAINS: "Het maximale aantal maildomeinen is bereikt.",
       MAIL_QUOTA_MAILBOXES: "Het maximale aantal mailboxen is bereikt.",
       MAIL_QUOTA_ALIASES: "Het maximale aantal aliassen is bereikt.",
@@ -1724,6 +1733,10 @@ export const nl: Dict = {
       resultFailed: "Mislukt",
       close: "Sluiten",
       clear: "Selectie wissen",
+      viewLabel: "Weergave",
+      viewTable: "Tabel",
+      viewCards: "Kaarten",
+      ownerOnCard: (owner: string) => `Eigenaar: ${owner}`,
     },
     server: {
       docTitle: "Admin · server",
@@ -2403,6 +2416,7 @@ export const nl: Dict = {
       deploy_succeeded: "Deploy geslaagd",
       panel_update: "Panelupdate beschikbaar (admin)",
       mail_security: "Mailbeveiliging: limiet, blokkade, brute force (admin)",
+      mail_access: "Toegang tot een maildomein (domeinbeheerder)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Meldingen",
@@ -2822,6 +2836,7 @@ export const nl: Dict = {
     },
   },
   devaccess: {
+    hub: apiHubNl,
     viaApiKey: (name: string) => `via API-sleutel "${name}"`,
     terminal: {
       tab: "Terminal",
@@ -2889,11 +2904,11 @@ export const nl: Dict = {
       apiOnlySession: "Beheer sleutels terwijl je gewoon bent ingelogd (niet met een sleutel).",
     },
     developers: {
-      nav: "API-documentatie",
+      nav: "API",
       title: "API-documentatie",
       description: "Je servers scriptbaar: status, starten en stoppen, consolecommando's, bestanden, backups en databases.",
       authTitle: "Authenticatie",
-      authText: "Maak een API-sleutel onder Account → API-sleutels en stuur hem mee in de Authorization-header. Cookies werken hier niet: een sleutel is altijd nodig.",
+      authText: "Maak een API-sleutel op het tabblad Sleutels en stuur hem mee in de Authorization-header. Cookies werken hier niet: een sleutel is altijd nodig.",
       baseUrl: "Basis-URL",
       spec: "OpenAPI 3.1-document",
       rateTitle: "Limieten en fouten",
@@ -3330,7 +3345,7 @@ export const nl: Dict = {
       save: "Eigenaar opslaan",
       search: "Gebruikers zoeken",
       none: "Beheerder (geen klant)",
-      noneHint: "Alleen zichtbaar onder Admin > Mail",
+      noneHint: "Alleen zichtbaar onder Beheer > Mail",
       quotaHint: "Het domein met zijn mailboxen, aliassen en opslag moet binnen de mailquota van de nieuwe eigenaar passen.",
       filter: "Filteren op eigenaar",
       filterAll: "Alle eigenaren",
@@ -3444,11 +3459,15 @@ export const nl: Dict = {
   webmail: webmailNl,
   setup: setupNl,
   rt: realtimeNl,
+  bsec: backupSecurityNl,
   domainVerify: domainVerifyNl,
   mcx: mcExtrasNl,
   dmarc: dmarcNl,
   mailq: mailQuarantineNl,
   mailx: mailFeaturesNl,
+  maila: mailAdminsNl,
   mailsec: mailSecurityNl,
+  shell: shellNl,
+  dr: drNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

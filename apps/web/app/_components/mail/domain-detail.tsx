@@ -1,5 +1,5 @@
 "use client";
-import {  Archive, ArrowLeft, AtSign, Download, ListTree, Lock, BarChart3, ChartColumn, CheckCircle2, Fingerprint, Globe, KeyRound, MonitorSmartphone, RotateCw, ShieldAlert, SlidersHorizontal, Trash2, UserRound, Users  } from "lucide-react";
+import {  Archive, ArrowLeft, AtSign, Download, History, ListTree, ShieldCheck as ShieldUser, Lock, BarChart3, ChartColumn, CheckCircle2, Fingerprint, Globe, KeyRound, MonitorSmartphone, RotateCw, ShieldAlert, SlidersHorizontal, Trash2, UserRound, Users  } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -27,12 +27,14 @@ import { ConnectionInfo } from "./connection-info";
 import { DmarcDashboard } from "./dmarc";
 import { OwnerDialog } from "./owner";
 import { CopyPill, CopyValue, QuotaBar, RelativeTime, Switch, TabPanel, Tabs } from "./primitives";
-import { useMailScope } from "./scope";
+import { useDomainAccess, useMailScope } from "./scope";
+import { DomainActivityPanel, DomainAdminsPanel, LeaveDomainButton } from "./domain-admins";
+import { AdminsPausedBadge, ManagerBadge, PanelDomainBadge } from "./domains";
 import { MailStatsCard } from "@/app/_components/mail-quarantine/mail-stats";
 import { BackupsPanel, ImportsPanel, ListsPanel, MtaStsCard, TlsRptPanel } from "./features";
 
-type TabKey = "mailboxes" | "aliases" | "lists" | "imports" | "backups" | "dns" | "dkim" | "dmarc" | "tlsrpt" | "apps" | "traffic";
-const TAB_KEYS: TabKey[] = ["mailboxes", "aliases", "lists", "imports", "backups", "dns", "dkim", "dmarc", "tlsrpt", "apps", "traffic"];
+type TabKey = "mailboxes" | "aliases" | "lists" | "imports" | "backups" | "dns" | "dkim" | "dmarc" | "tlsrpt" | "apps" | "traffic" | "admins" | "activity";
+const TAB_KEYS: TabKey[] = ["mailboxes", "aliases", "lists", "imports", "backups", "dns", "dkim", "dmarc", "tlsrpt", "apps", "traffic", "admins", "activity"];
 
 /** Ongeverifieerd domein: mailboxen en aliassen pas na de verificatie (DNS-tab). */
 function VerifyFirst({ onShowDns }: { onShowDns: () => void }) {
@@ -213,6 +215,8 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
   const router = useRouter();
   const utils = trpc.useUtils();
   const { api, u, isAdmin, listHref, invalidateSummary } = useMailScope();
+  const access = useDomainAccess(d);
+  const me = trpc.auth.me.useQuery(undefined, { enabled: access.isManager });
   const [limits, setLimits] = useState(false);
   const [owner, setOwner] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -246,6 +250,9 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
                   <UserRound /> {d.owner.name}
                 </Badge>
               )}
+              {isAdmin && !d.owner && <PanelDomainBadge />}
+              {access.isManager && <ManagerBadge owner={d.owner?.name ?? null} />}
+              {d.adminsPaused && <AdminsPausedBadge />}
               {d.description && <span className="text-sm text-muted-foreground">{d.description}</span>}
             </div>
           </div>
@@ -265,9 +272,12 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
               </Button>
             </>
           )}
-          <Button variant="outline" className="text-destructive hover:bg-destructive/10" onClick={() => (del.reset(), setDeleting(true))} data-testid="domain-delete">
-            <Trash2 /> <span className="max-sm:sr-only">{t.detail.deleteDomain}</span>
-          </Button>
+          {access.isManager && me.data && <LeaveDomainButton domainId={d.id} meId={me.data.user.id} />}
+          {access.canDelete && (
+            <Button variant="outline" className="text-destructive hover:bg-destructive/10" onClick={() => (del.reset(), setDeleting(true))} data-testid="domain-delete">
+              <Trash2 /> <span className="max-sm:sr-only">{t.detail.deleteDomain}</span>
+            </Button>
+          )}
         </div>
       </div>
       {toggle.error && <p className="relative px-6 pb-3 text-sm text-destructive">{errorText(toggle.error)}</p>}
@@ -319,8 +329,11 @@ export function MailDomainDetailView({ id }: { id: number }) {
   const t = useT().mail;
   const tq = useT().mailq;
   const tx = useT().mailx;
+  const ta = useT().maila;
   const { api, listHref, isAdmin } = useMailScope();
   const q = api.domains.get.useQuery({ id }, { retry: false });
+  const access = useDomainAccess(q.data);
+  const me = trpc.auth.me.useQuery(undefined, { enabled: !isAdmin });
   const [tab, setTab] = useState<TabKey>("mailboxes");
   useDocumentTitle(q.data?.domain ?? t.domains.docTitle);
   const unverified = q.data ? !q.data.verifiedAt : false;
@@ -358,40 +371,48 @@ export function MailDomainDetailView({ id }: { id: number }) {
       </div>
     );
   const d = q.data;
+  const can = access.can;
+  // Tabbladen volgens de rechten (een domeinbeheerder ziet alleen wat hij mag; de server dwingt het ook af).
   const tabs = [
     { key: "mailboxes" as const, label: t.detail.tabs.mailboxes, icon: Users, count: d.mailboxCount },
     { key: "aliases" as const, label: t.detail.tabs.aliases, icon: AtSign, count: d.aliasCount },
-    ...(unverified ? [] : [{ key: "lists" as const, label: tx.tabs.lists, icon: ListTree }, { key: "imports" as const, label: tx.tabs.imports, icon: Download }, { key: "backups" as const, label: tx.tabs.backups, icon: Archive }]),
-    { key: "dns" as const, label: t.detail.tabs.dns, icon: Globe },
-    { key: "dkim" as const, label: t.detail.tabs.dkim, icon: Fingerprint },
-    { key: "dmarc" as const, label: t.detail.tabs.dmarc, icon: BarChart3 },
-    ...(unverified ? [] : [{ key: "tlsrpt" as const, label: tx.tabs.tlsrpt, icon: Lock }]),
+    ...(unverified ? [] : [{ key: "lists" as const, label: tx.tabs.lists, icon: ListTree }]),
+    ...(unverified || !can("imports") ? [] : [{ key: "imports" as const, label: tx.tabs.imports, icon: Download }]),
+    ...(unverified || !can("backups") ? [] : [{ key: "backups" as const, label: tx.tabs.backups, icon: Archive }]),
+    ...(can("dns") ? [{ key: "dns" as const, label: t.detail.tabs.dns, icon: Globe }, { key: "dkim" as const, label: t.detail.tabs.dkim, icon: Fingerprint }] : []),
+    ...(can("reports") ? [{ key: "dmarc" as const, label: t.detail.tabs.dmarc, icon: BarChart3 }] : []),
+    ...(unverified || !can("reports") ? [] : [{ key: "tlsrpt" as const, label: tx.tabs.tlsrpt, icon: Lock }]),
     { key: "apps" as const, label: t.detail.tabs.apps, icon: MonitorSmartphone },
-    ...(unverified ? [] : [{ key: "traffic" as const, label: tq.domainTab, icon: ChartColumn }]),
+    ...(unverified || !can("quarantine") ? [] : [{ key: "traffic" as const, label: tq.domainTab, icon: ChartColumn }]),
+    // Beheerders en activiteit: klantkant, voor de eigenaar en volledige beheerders (recht admins).
+    ...(can("admins") ? [{ key: "admins" as const, label: ta.tabs.admins, icon: ShieldUser }, { key: "activity" as const, label: ta.tabs.activity, icon: History }] : []),
   ];
+  const shown = tabs.some((x) => x.key === tab) ? tab : "mailboxes";
   return (
     <div className="space-y-5" data-testid="mail-domain-detail">
       {back}
       <DomainHeader d={d} />
-      <Tabs tabs={tabs} value={tab} onChange={change} label={t.detail.tabsLabel} idBase="mail-domain" />
-      <TabPanel idBase="mail-domain" k={tab}>
-        <div key={tab} className="animate-fade">
-          {tab === "mailboxes" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <MailboxesPanel domain={d} />)}
-          {tab === "aliases" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <AliasesPanel domain={d} />)}
-          {tab === "lists" && <ListsPanel domain={d} />}
-          {tab === "imports" && <ImportsPanel domain={d} />}
-          {tab === "backups" && <BackupsPanel domain={d} />}
-          {tab === "tlsrpt" && <TlsRptPanel domainId={d.id} />}
-          {tab === "dns" && (
+      <Tabs tabs={tabs} value={shown} onChange={change} label={t.detail.tabsLabel} idBase="mail-domain" />
+      <TabPanel idBase="mail-domain" k={shown}>
+        <div key={shown} className="animate-fade">
+          {shown === "mailboxes" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <MailboxesPanel domain={d} />)}
+          {shown === "aliases" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <AliasesPanel domain={d} />)}
+          {shown === "lists" && <ListsPanel domain={d} />}
+          {shown === "imports" && <ImportsPanel domain={d} />}
+          {shown === "backups" && <BackupsPanel domain={d} />}
+          {shown === "tlsrpt" && <TlsRptPanel domainId={d.id} />}
+          {shown === "dns" && (
             <div className="space-y-4">
               {!unverified && <MtaStsCard domain={d} />}
               <DnsRecords domainId={d.id} />
             </div>
           )}
-          {tab === "dkim" && <DkimPanel domain={d} onShowDns={() => change("dns")} />}
-          {tab === "dmarc" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <DmarcDashboard domainId={d.id} />)}
-          {tab === "apps" && <ConnectionInfo example={`info@${d.domain}`} />}
-          {tab === "traffic" && <MailStatsCard domainId={d.id} />}
+          {shown === "dkim" && <DkimPanel domain={d} onShowDns={() => change("dns")} />}
+          {shown === "dmarc" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <DmarcDashboard domainId={d.id} />)}
+          {shown === "apps" && <ConnectionInfo example={`info@${d.domain}`} />}
+          {shown === "traffic" && <MailStatsCard domainId={d.id} />}
+          {shown === "admins" && <DomainAdminsPanel domain={d} meId={me.data?.user.id ?? null} />}
+          {shown === "activity" && <DomainActivityPanel domainId={d.id} />}
         </div>
       </TabPanel>
     </div>

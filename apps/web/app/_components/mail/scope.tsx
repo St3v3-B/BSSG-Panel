@@ -8,6 +8,7 @@
  * alleen de admin heeft (update, rotateDkim, applyDns, …) tonen de componenten alleen als `isAdmin`.
  */
 import { createContext, useContext, type ReactNode } from "react";
+import type { MailDomain, MailDomainPermission } from "@panel/api";
 import { trpc } from "@/lib/trpc";
 
 export type MailScopeKind = "admin" | "user";
@@ -37,6 +38,22 @@ export function useMailScope() {
     newHref: `${base}/new`,
     domainHref: (id: number) => `${base}/${id}`,
     /** Na een wijziging: tellers/quota opnieuw ophalen. */
-    invalidateSummary: () => (isAdmin ? utils.mail.status.invalidate() : utils.myMail.quota.invalidate()),
+    invalidateSummary: () => (isAdmin ? utils.mail.status.invalidate() : Promise.all([utils.myMail.quota.invalidate(), utils.myMail.access.invalidate()])),
+  };
+}
+
+/**
+ * Rechten van de gebruiker op een domein (uit `MailDomain.access`), om knoppen te verbergen; de server dwingt ze zelf af.
+ * Admin-scope: alles. Zonder domein (nog aan het laden): niets.
+ */
+export function useDomainAccess(domain: Pick<MailDomain, "access"> | null | undefined) {
+  const { isAdmin } = useMailScope();
+  const a = domain?.access;
+  const can = (p: MailDomainPermission) => isAdmin || (!!a && a.permissions.includes(p));
+  return {
+    can,
+    role: isAdmin ? ("admin" as const) : (a?.role ?? null),
+    isManager: !isAdmin && a?.role === "manager",
+    canDelete: isAdmin || !!a?.canDelete,
   };
 }

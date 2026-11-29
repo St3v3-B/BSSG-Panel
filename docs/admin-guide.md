@@ -7,7 +7,7 @@ Examples use `panel.example.com`, `node1.example.com` and `node2.example.com`.
 - [The admin area](#the-admin-area)
 - [Nodes: adding machines (join)](#nodes-adding-machines-join)
 - [Templates](#templates)
-- [Settings](#settings)
+- [Settings](#settings) (System settings)
 - [Updates and upgrades](#updates-and-upgrades)
 - [Backups and S3](#backups-and-s3)
 - [Network isolation](#network-isolation)
@@ -58,9 +58,32 @@ rejected, bounced over 24 hours, 7 days or 30 days) is on the mail overview, the
 
 ## The admin area
 
-The admin area lives under `/admin`. It is only reachable for accounts that are in the admin list **and**
-have two-factor authentication enabled **and** verified it in the current session. This is enforced on the
-server for every admin call, not just hidden in the interface.
+The panel has two workspaces, each with its own sidebar (and menu on a phone):
+
+- **Panel**: what every user has. Your own servers and websites, status pages, usage, phpMyAdmin, mail, plans and billing,
+  **Account** (profile, 2FA, passkeys, notifications, push) and **API** (`/developers`). Admins see only their own things here,
+  exactly like a normal user; all servers are under **Admin, Servers**.
+- **Admin** (Dutch: **Beheer**): everything under `/admin`, only for admins.
+
+Admins switch with the **Panel | Admin** control in the top bar, at the top of the menu on a phone, or in the user menu. The switch
+takes you back to the page you last had open in the other workspace. The workspace follows the URL, so links between the two (for
+example from a user's usage to **Admin, Usage**) switch automatically. The admin workspace is always marked in orange: a stripe across
+the top, an **Admin** banner in the sidebar, orange active items and an **Admin** badge in the top bar on a phone. A dot on **Admin**
+means a panel or node update is waiting. In the command palette (Ctrl/Cmd+K) pages and results are grouped per workspace (users never
+see admin pages), and notifications that lead to the admin area are labelled **Admin**.
+
+The admin sidebar is grouped (click a heading to fold it; the browser remembers this, and the group of the open page always opens):
+
+| Group | Pages |
+|---|---|
+| Overview | Dashboard, Activity |
+| Servers and infrastructure | Servers, Nodes, Templates, Import |
+| Users and billing | Users, Usage, Plans, Billing, Billing settings |
+| Mail (when mail hosting is on) | Overview, Domains, Queue, Quarantine, Message trace, Security, DMARC reports |
+| System settings | General, Features, Sign-in (Discord), E-mail, Notifications, Updates, Image updates, Backup storage, DNS providers, Database hosts, Mail server, Terminal and SSH, CurseForge |
+
+The admin area is only reachable for accounts that are in the admin list **and** have two-factor authentication enabled **and**
+verified it in the current session. This is enforced on the server for every admin call, not just hidden in the interface.
 
 ### Admins
 
@@ -98,6 +121,11 @@ owner, ports and variables, suspend a server with a reason, switch its template 
 reinstall, delete, or **transfer** it to another node (see [multi-node.md](multi-node.md)). A toggle controls whether a game
 server may have domains attached.
 
+The list has a **Table / Cards** switch (remembered per browser). **Cards** shows the same cards as the Panel overview (status,
+address, CPU, memory and disk with the CPU sparkline) plus the owner; search, filters and *Load more* work in both views. Bulk
+actions and the quick power buttons are in the table. To stay fast with many servers, only running servers fetch usage, and only
+while their card is on screen.
+
 ### Live updates, command palette and push
 
 - **Live updates** go over one Server-Sent Events stream per browser tab (`GET /api/events` on the panel domain; same origin, so the
@@ -118,7 +146,7 @@ server may have domains attached.
 ### Activity log
 
 Every action is logged with user, server and IP. Search by user, server or action. Old entries are removed after the
-retention period in **Settings** (default 90 days, 0 keeps everything).
+retention period in **System settings, General** (default 90 days, 0 keeps everything).
 
 ## Nodes: adding machines (join)
 
@@ -359,18 +387,25 @@ imported.
 
 ## Settings
 
-**Admin, Settings** has these sections:
+**Admin, System settings** has these pages:
 
-| Section | What |
+| Page | What |
 |---|---|
-| General | Panel name, logo URL and accent colour; default limits for new servers; data retention of the activity log; **features** (switched-off features disappear from the menus and the server refuses them); **Discord** sign-in (OAuth2 app and bot token, these take precedence over `panel.env`); the **mail host name** (written to `panel.env` through the daemon, the panel restarts briefly); the web terminal; a Discord webhook for admin-wide notifications; default usage alarms |
-| Database hosts | The local MariaDB is registered at startup (`local`, host `panel-mariadb`); add and test more hosts |
-| DNS providers | Cloudflare API tokens, so the panel can create DNS records and issue wildcard certificates |
-| Backup storage | Backup locations (S3, SFTP, FTP, SMB), see [Backups and S3](#backups-and-s3) and [backups.md](backups.md#backup-locations) |
-| Image updates | Global policy `auto`, `notify` or `off` and a maintenance window; owners can override it per server. The daemon checks every `IMAGE_CHECK_INTERVAL` (default `24h`) |
+| General | Panel name, logo URL and accent colour; default limits for new servers; the MOTD of sleeping servers; data retention of the activity log |
+| Features | Switched-off features disappear from the menus and the server refuses them |
+| Sign-in (Discord) | Discord sign-in (OAuth2 app) and bot token; these take precedence over `panel.env` |
 | E-mail | The SMTP server for notification e-mails and confirmation links (password stored encrypted) |
+| Notifications | A Discord webhook for admin-wide notifications, and the default usage alarms for new servers |
 | Updates | Panel updates from GitHub, see below |
-| Billing | Optional plans and payments (Stripe or Mollie), off by default |
+| Image updates | Global policy `auto`, `notify` or `off` and a maintenance window; owners can override it per server. The daemon checks every `IMAGE_CHECK_INTERVAL` (default `24h`) |
+| Backup storage | Backup locations (S3, SFTP, FTP, SMB), see [Backups and S3](#backups-and-s3) and [backups.md](backups.md#backup-locations) |
+| DNS providers | Cloudflare API tokens, so the panel can create DNS records and issue wildcard certificates |
+| Database hosts | The local MariaDB is registered at startup (`local`, host `panel-mariadb`); add and test more hosts |
+| Mail server | The mail host name and public IPs (written to `panel.env` through the daemon, the panel restarts briefly) |
+| Terminal and SSH | The global switch for the web terminal and SSH shell |
+| CurseForge | The API key for CurseForge mods and modpacks |
+
+Billing (optional plans and payments with Stripe or Mollie, off by default) is configured under **Admin, Users and billing, Billing settings**.
 
 Install-specific settings (domains, keys, ports) live in `/etc/panel/panel.env`, not in the database. Discord values there are a fallback for the
 ones set in the panel. After changing that file: `systemctl restart panel-daemon` and bring the Compose stack up again. Reference:
@@ -387,7 +422,7 @@ tag `v<version>` with a GitHub release.
 
 ### From the panel
 
-**Admin, Settings, Updates** shows the installed and the newest version, the changes in the new version with their CI status and an **Update panel** button
+**Admin, System settings, Updates** shows the installed and the newest version, the changes in the new version with their CI status and an **Update panel** button
 (optionally only when CI is green). The update runs `deploy/upgrade.sh` detached on the host: the panel is unavailable for a minute or two,
 game servers keep running, and if the health check fails the previous version is restored automatically. The page shows the steps, the result and
 the last log lines. Turn **Allow panel updates** off on a machine where you develop.
@@ -415,15 +450,23 @@ Remote nodes are not updated by this. Use **Update daemon** on the node in **Adm
 ### Server backups
 
 Backups of servers go to S3-compatible storage (AWS S3, MinIO, Backblaze B2, Cloudflare R2 and similar). Add a target under
-**Admin, Settings, Backup storage**: endpoint URL, bucket, region, path-style on or off, access key and secret key, then run the connection
+**Admin, System settings, Backup storage**: endpoint URL, bucket, region, path-style on or off, access key and secret key, then run the connection
 test. A default target can be chosen per node. Keys are stored encrypted. Users create, restore and schedule backups themselves. Each server keeps
 at most `max_backups_per_server` completed backups (default 7); the oldest is removed from S3 when a new one completes. More: [backups.md](backups.md).
 
-### The panel itself
+### The panel itself (disaster recovery)
 
-The panel database lives in the `panel-postgres-data` volume, customer databases in `panel-mariadb-data` and server data in `/var/lib/panel`.
-Back them up, and keep a copy of `/etc/panel/panel.env`: without `PANEL_ENCRYPTION_KEY` the encrypted secrets in the database cannot be read.
-A quick manual dump:
+Use **panel backups**: one encrypted file with the panel database, `/etc/panel/panel.env` (with `PANEL_ENCRYPTION_KEY`, without which the
+encrypted secrets in the database cannot be read), the daemon state, all customer MariaDB databases, the Caddy certificates and the mail.
+Set them up in **Admin, Disaster recovery**: make the **recovery key** (shown once; store it outside the machine, without it a panel backup
+cannot be restored), then a schedule, a backup location and how many to keep. From the shell: `sudo deploy/panel-backup.sh [--to DIR]`.
+Server files are not in a panel backup; they come from the server backups above.
+
+Restoring on a new machine is one command (`get.sh --restore <location>`); see [disaster-recovery.md](disaster-recovery.md), "Machine
+broken, what now?". Check a backup now and then without changing anything:
+`sudo deploy/panel-restore.sh --from <location> --key-file key.txt --verify-only`.
+
+A quick manual dump (not a replacement for a panel backup):
 
 ```bash
 docker exec panel-postgres pg_dump -U panel panel > panel.sql
@@ -524,7 +567,8 @@ Without `--yes` it lists everything and asks you to type the panel domain (on a 
 | Containers, networks and locally built images with **both** `panel.managed=true` and `panel.instance=<PANEL_INSTANCE>`: the Compose stack, game servers, websites, install containers | always |
 | Docker volumes with those labels (PostgreSQL, MariaDB, Caddy certificates), `/etc/panel`, `DATA_DIR` (`/var/lib/panel`, all server files), `/opt/panel-node` | only with `--purge` |
 
-Without `--purge` volumes, configuration and data stay, so running `install.sh` again brings the panel back as it was. `--backup[=DIR]` writes
+Without `--purge` volumes, configuration and data stay, so running `install.sh` again brings the panel back as it was. To move the panel to
+another machine, make a [panel backup](disaster-recovery.md) first and restore it there. `--backup[=DIR]` writes
 `postgres.sql`, `mariadb.sql` and `panel.env` to `DIR` (default `/root/panel-backup-<date>`, mode 700) and aborts before removing anything if a
 dump fails. The script never touches Docker objects without both labels, other panel instances, the git checkout, Docker itself, firewall rules
 or DNS records. A node that joined with the join script can also be removed with `join.sh --uninstall [--purge]`; delete the node in

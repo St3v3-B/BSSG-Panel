@@ -66,6 +66,7 @@ type API struct {
 	dbadmin  DBAdmin
 	dbHost   string
 	upgrader Upgrader
+	panelBak PanelBackups
 	relay    Relay
 	npm      NPM
 	mail     Mail
@@ -121,6 +122,9 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/update", p(a.updateDaemon))
 	mux.Handle("GET /api/panel-upgrade/status", p(a.panelUpgradeStatus))
 	mux.Handle("POST /api/panel-upgrade", p(a.startPanelUpgrade))
+	mux.Handle("PUT /api/panel-backups/{id}", p(a.startPanelBackup))
+	mux.Handle("GET /api/panel-backups/{id}", p(a.panelBackupStatus))
+	mux.Handle("DELETE /api/panel-backups/{id}", p(a.cancelPanelBackup))
 	mux.Handle("GET /api/panel-env", p(a.getPanelEnv))
 	mux.Handle("PUT /api/panel-env", p(a.putPanelEnv))
 	mux.Handle("GET /api/servers", p(a.listServers))
@@ -173,12 +177,14 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/backup-locations/remove", p(a.removeBackupObject))
 	mux.Handle("POST /api/backup-locations/download", p(a.downloadBackupObject))
 	mux.Handle("POST /api/servers/{uuid}/backups/{backup_id}/restore", p(a.withServer(a.restoreBackup)))
+	mux.Handle("POST /api/servers/{uuid}/backups/{backup_id}/verify", p(a.withServer(a.verifyBackup)))
 	mux.Handle("GET /api/servers/{uuid}/backups/progress", p(a.withServer(a.backupProgress)))
 	mux.Handle("POST /api/servers/{uuid}/backups/{backup_id}/cancel", p(a.withServer(a.cancelBackup)))
 	mux.Handle("POST /api/servers/{uuid}/restic/backups", p(a.withServer(a.createResticBackup)))
 	mux.Handle("POST /api/servers/{uuid}/restic/backups/{backup_id}/restore", p(a.withServer(a.restoreResticBackup)))
 	mux.Handle("POST /api/servers/{uuid}/restic/ls", p(a.withServer(a.resticLs)))
 	mux.Handle("POST /api/servers/{uuid}/restic/forget", p(a.withServer(a.resticForget)))
+	mux.Handle("POST /api/servers/{uuid}/restic/backups/{backup_id}/check", p(a.withServer(a.resticCheck)))
 
 	mux.Handle("POST /api/servers/{uuid}/deploy", p(a.withServer(a.startDeploy)))
 	mux.Handle("GET /api/servers/{uuid}/deploy", p(a.withServer(a.deployProgress)))

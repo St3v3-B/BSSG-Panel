@@ -15,6 +15,7 @@
  * `MAIL_INVALID_FOLDER`.
  */
 import { z } from "zod";
+import { MailBackupVerification } from "./backup-verify-schemas";
 
 const Id = z.number().int().positive();
 const Count = z.number().int().nonnegative();
@@ -239,12 +240,16 @@ export const MailBackupItem = z.object({
   mailboxId: Id.nullable(),
   sizeBytes: Count.nullable(),
   sha256: z.string().nullable(),
+  /** MD5 over dezelfde bytes als sha256 (extra controle); null bij oude backups. */
+  md5: z.string().nullable().default(null),
   status: z.enum(["pending", "completed", "failed"]),
   error: z.string().nullable(),
   restoreStatus: z.enum(["running", "completed", "failed"]).nullable(),
   restoreFolder: z.string().nullable(),
   restoreError: z.string().nullable(),
   restoredAt: z.date().nullable(),
+  /** Laatste hersteltest van dit object (null = nog nooit getest). */
+  verification: MailBackupVerification.nullable().default(null),
 });
 export type MailBackupItem = z.infer<typeof MailBackupItem>;
 export const MailBackup = z.object({

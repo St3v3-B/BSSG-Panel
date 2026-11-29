@@ -3,14 +3,19 @@
  * Values are strings or small functions for interpolation.
  */
 import { mcExtrasEn } from "./mc-extras-en";
+import { shellEn } from "./shell-en";
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
 import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
 import { mailFeaturesEn } from "./mail-features-en";
+import { mailAdminsEn } from "./mail-admins-en";
 import { realtimeEn } from "./realtime-en";
+import { apiHubEn } from "./api-hub-en";
+import { backupSecurityEn } from "./backup-security-en";
 import { mailSecurityEn } from "./mail-security-en";
+import { drEn } from "./dr-en";
 
 export const en = {
   common: {
@@ -76,7 +81,7 @@ export const en = {
       totp_locked: { title: "Too many wrong codes", text: "For your security you were signed out after too many wrong authenticator codes. Sign in again and wait 10 minutes before entering a code." },
       denied: { title: "Sign-in cancelled", text: "You declined access in Discord." },
       state: { title: "Sign-in session expired", text: "Signing in took too long or the link was invalid. Please try again." },
-      discord_off: { title: "Discord sign-in is not set up", text: "An administrator can connect Discord in Admin > Settings. Sign in with your username and password instead." },
+      discord_off: { title: "Discord sign-in is not set up", text: "An administrator can connect Discord in Admin > System settings > Sign-in (Discord). Sign in with your username and password instead." },
     },
     totpTitle: "Two-factor authentication",
     totpText: (name: string | null) => `${name ? `Hi ${name}! ` : ""}Enter the 6-digit code from your authenticator app.`,
@@ -128,9 +133,6 @@ export const en = {
     fallback: "Your game servers and websites",
     emptyTitle: "You don't have any servers yet",
     emptyText: "Servers and websites are created by an administrator. As soon as one is ready for you, it shows up here.",
-    scopeLabel: "Show servers",
-    scopeMine: "Mine",
-    scopeAll: "All servers",
   },
   server: {
     of: (owner: string) => `owned by ${owner}`,
@@ -1206,6 +1208,7 @@ export const en = {
     unknown: "Unknown error.",
     messages: {
       ...mcExtrasEn.errors,
+      ...drEn.errors,
       DEPLOY_RUNNING: "A deploy is already running for this website.",
       DEPLOY_NOT_RUNNING: "This deploy is no longer running.",
       NOT_CANCELLABLE: "The deploy is already publishing and can no longer be cancelled.",
@@ -1289,6 +1292,12 @@ export const en = {
       MAIL_QUEUE_ITEM_NOT_FOUND: "This message is no longer in the queue.",
       DMARC_REPORT_NOT_FOUND: "This DMARC report doesn't exist (anymore).",
       MAIL_NOT_ENABLED: "Mail hosting isn't enabled for your account. Ask an administrator.",
+      MAIL_DOMAIN_PERMISSION: "As a domain manager you don't have the right for this action. Ask the owner of the domain.",
+      MAIL_OWNER_ONLY: "Only the owner of the domain (or an admin) can do this.",
+      MAIL_DOMAIN_ADMIN_EXISTS: "This user already manages this domain.",
+      MAIL_DOMAIN_ADMIN_IS_OWNER: "This is the owner of the domain; they already have all rights.",
+      MAIL_DOMAIN_ADMIN_SELF: "You can't change your own rights.",
+      MAIL_DOMAIN_ADMIN_NOT_FOUND: "This domain manager doesn't exist (anymore).",
       MAIL_QUOTA_DOMAINS: "The maximum number of mail domains has been reached.",
       MAIL_QUOTA_MAILBOXES: "The maximum number of mailboxes has been reached.",
       MAIL_QUOTA_ALIASES: "The maximum number of aliases has been reached.",
@@ -1724,6 +1733,10 @@ export const en = {
       resultFailed: "Failed",
       close: "Close",
       clear: "Clear selection",
+      viewLabel: "View",
+      viewTable: "Table",
+      viewCards: "Cards",
+      ownerOnCard: (owner: string) => `Owner: ${owner}`,
     },
     server: {
       docTitle: "Admin · server",
@@ -2404,6 +2417,7 @@ export const en = {
       deploy_succeeded: "Deploy succeeded",
       panel_update: "Panel update available (admin)",
       mail_security: "Mail security: limit, block, brute force (admin)",
+      mail_access: "Access to a mail domain (domain administrator)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Notifications",
@@ -2823,6 +2837,7 @@ export const en = {
     },
   },
   devaccess: {
+    hub: apiHubEn,
     viaApiKey: (name: string) => `via API key "${name}"`,
     terminal: {
       tab: "Terminal",
@@ -2890,11 +2905,11 @@ export const en = {
       apiOnlySession: "Manage keys while signed in normally (not with a key).",
     },
     developers: {
-      nav: "API documentation",
+      nav: "API",
       title: "API documentation",
       description: "Script your servers: status, power, console commands, files, backups and databases.",
       authTitle: "Authentication",
-      authText: "Create an API key under Account → API keys and send it in the Authorization header. Cookies don't work here, so a key is always needed.",
+      authText: "Create an API key on the Keys tab and send it in the Authorization header. Cookies don't work here, so a key is always needed.",
       baseUrl: "Base URL",
       spec: "OpenAPI 3.1 document",
       rateTitle: "Limits and errors",
@@ -3445,12 +3460,16 @@ export const en = {
   webmail: webmailEn,
   setup: setupEn,
   rt: realtimeEn,
+  bsec: backupSecurityEn,
   domainVerify: domainVerifyEn,
   mcx: mcExtrasEn,
   dmarc: dmarcEn,
   mailq: mailQuarantineEn,
   mailx: mailFeaturesEn,
+  maila: mailAdminsEn,
   mailsec: mailSecurityEn,
+  shell: shellEn,
+  dr: drEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

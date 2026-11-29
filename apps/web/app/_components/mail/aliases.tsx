@@ -3,7 +3,7 @@ import { Asterisk, AtSign, CornerDownRight, Forward, Pencil, Plus, ShieldCheck, 
 import { useState, type KeyboardEvent } from "react";
 import type { MailAlias, MailDomainDetail } from "@panel/api";
 import { MailAddress, MailLocalPart } from "@panel/api/schemas";
-import { useMailScope } from "./scope";
+import { useDomainAccess, useMailScope } from "./scope";
 import { QueryError } from "@/app/_components/query-error";
 import { Badge } from "@/app/_components/ui/badge";
 import { Button } from "@/app/_components/ui/button";
@@ -89,7 +89,7 @@ export function AddressChips({ id, value, onChange, suggestions = [] }: { id: st
   );
 }
 
-function AliasRow({ a, onEdit, onDelete }: { a: MailAlias; onEdit: () => void; onDelete: () => void }) {
+function AliasRow({ a, canEdit, onEdit, onDelete }: { a: MailAlias; canEdit: boolean; onEdit: () => void; onDelete: () => void }) {
   const t = useT().mail.aliases;
   const { api, u: mu, invalidateSummary } = useMailScope();
   const update = api.aliases.update.useMutation({
@@ -137,13 +137,17 @@ function AliasRow({ a, onEdit, onDelete }: { a: MailAlias; onEdit: () => void; o
         </div>
       </div>
       <div className="flex items-center gap-1 self-end sm:self-center">
-        <Switch checked={a.active} onCheckedChange={(v) => update.mutate({ id: a.id, active: v })} label={t.activeLabel(a.address)} disabled={update.isPending} className="mr-2" />
-        <Button variant="ghost" size="icon-sm" onClick={onEdit} aria-label={`${t.edit} ${a.address}`}>
-          <Pencil />
-        </Button>
-        <Button variant="ghost" size="icon-sm" onClick={onDelete} aria-label={`${t.delete} ${a.address}`} className="text-muted-foreground hover:text-destructive" data-testid="alias-delete">
-          <Trash2 />
-        </Button>
+        <Switch checked={a.active} onCheckedChange={(v) => update.mutate({ id: a.id, active: v })} label={t.activeLabel(a.address)} disabled={update.isPending || !canEdit} className="mr-2" />
+        {canEdit && (
+          <>
+            <Button variant="ghost" size="icon-sm" onClick={onEdit} aria-label={`${t.edit} ${a.address}`}>
+              <Pencil />
+            </Button>
+            <Button variant="ghost" size="icon-sm" onClick={onDelete} aria-label={`${t.delete} ${a.address}`} className="text-muted-foreground hover:text-destructive" data-testid="alias-delete">
+              <Trash2 />
+            </Button>
+          </>
+        )}
       </div>
     </li>
   );
@@ -231,6 +235,7 @@ export function AliasesPanel({ domain }: { domain: MailDomainDetail }) {
   const boxes = api.mailboxes.list.useQuery({ domainId: domain.id });
   const [dialog, setDialog] = useState<{ alias: MailAlias | null } | null>(null);
   const [deleting, setDeleting] = useState<MailAlias | null>(null);
+  const canEdit = useDomainAccess(domain).can("aliases");
   const del = api.aliases.delete.useMutation({
     onSuccess: () => {
       setDeleting(null);
@@ -243,14 +248,14 @@ export function AliasesPanel({ domain }: { domain: MailDomainDetail }) {
   const list = [...(q.data ?? [])].sort((a, b) => Number(b.catchAll) - Number(a.catchAll) || a.address.localeCompare(b.address));
   const hasCatchAll = list.some((a) => a.catchAll);
   const suggestions = (boxes.data ?? []).map((m) => m.address);
-  const add = (
+  const add = canEdit ? (
     <Button onClick={() => setDialog({ alias: null })} data-testid="alias-add">
       <Plus /> {t.add}
     </Button>
-  );
+  ) : undefined;
   return (
     <div className="space-y-4">
-      {list.length > 0 && <div className="flex justify-end">{add}</div>}
+      {list.length > 0 && add && <div className="flex justify-end">{add}</div>}
       {!q.data ? (
         <Card className="space-y-4 p-4" aria-busy>
           {[0, 1, 2].map((i) => (
@@ -273,7 +278,7 @@ export function AliasesPanel({ domain }: { domain: MailDomainDetail }) {
         <Card className="overflow-hidden">
           <ul className="divide-y divide-border" data-testid="alias-list">
             {list.map((a) => (
-              <AliasRow key={a.id} a={a} onEdit={() => setDialog({ alias: a })} onDelete={() => (del.reset(), setDeleting(a))} />
+              <AliasRow key={a.id} a={a} canEdit={canEdit} onEdit={() => setDialog({ alias: a })} onDelete={() => (del.reset(), setDeleting(a))} />
             ))}
           </ul>
         </Card>
