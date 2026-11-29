@@ -9,6 +9,8 @@ import { resetEnv } from "./env";
 import { resetLimiter } from "./lib/ratelimit";
 import { totpNow } from "./lib/totp";
 import { authProxy } from "./proxy";
+import { TOTP_WINDOW_SECONDS } from "./routers/auth";
+import { SESSION_COOKIE } from "./session";
 import { sha256 } from "./lib/crypto";
 import { OWNER, useHarness } from "./test/harness";
 
@@ -273,6 +275,33 @@ describe("account.*", () => {
     // 5 fouten gehad (1 hergebruik + 4 fout): nu ook een geldige nieuwe code geweigerd
     await expect(again.api.auth.verifyTotp({ code: totpNow(setup.secret, Date.now() + 30_000) })).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
     await expect(again.api.account.totpDisable({ code: bad })).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+    await resetLimiter();
+  });
+
+  it("TOTP: na 5 fouten vervalt de pending sessie (cookie gewist, gelogd); Retry-After bij de blokkade", async () => {
+    await resetLimiter();
+    const u = await h.user({ discordId: "600000000000000004", name: "stolen", totp: true, verified: false });
+    const bad = h.totp(u) === "000000" ? "111111" : "000000";
+    for (let i = 0; i < 4; i++) await expect(u.api.auth.verifyTotp({ code: bad })).rejects.toThrow(/INVALID_CODE/);
+    expect((await h.ctxFor(u.cookie)).session).not.toBeNull();
+    await expect(u.api.auth.verifyTotp({ code: bad })).rejects.toThrow(/INVALID_CODE/);
+    expect((await h.ctxFor(u.cookie)).session).toBeNull();
+    expect(u.ctx!.resHeaders.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE}=;`) || /Max-Age=0/.test(c))).toBe(true);
+    const actions = (await getDb().select().from(schema.activityLog).where(eq(schema.activityLog.userId, u.id))).map((a) => a.action);
+    expect(actions).toContain("auth.totp.session_revoked");
+    // nieuwe sessie (opnieuw via Discord): nog geblokkeerd, met Retry-After van het venster
+    const fresh = await h.user({ discordId: "600000000000000004", name: "stolen", totp: true, verified: false });
+    await expect(fresh.api.auth.verifyTotp({ code: h.totp(fresh) })).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+    expect(fresh.ctx!.resHeaders.get("retry-after")).toBe(String(TOTP_WINDOW_SECONDS));
+    await resetLimiter();
+  });
+
+  it("TOTP-fouten in een al geverifieerde sessie laten die sessie staan", async () => {
+    await resetLimiter();
+    const u = await h.user({ discordId: "600000000000000005", totp: true });
+    const bad = h.totp(u) === "000000" ? "111111" : "000000";
+    for (let i = 0; i < 5; i++) await expect(u.api.auth.verifyTotp({ code: bad })).rejects.toThrow(/INVALID_CODE/);
+    expect((await h.ctxFor(u.cookie)).session).not.toBeNull();
     await resetLimiter();
   });
 
