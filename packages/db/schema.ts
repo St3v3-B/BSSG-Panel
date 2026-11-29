@@ -1118,6 +1118,103 @@ export const mailVSenders = mail
     sql`select m.address as sender, m.address as login from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null union select a.address as sender, mb.address as login from mail.aliases a join mail.domains d on d.id = a.domain_id cross join lateral unnest(string_to_array(a.goto, ',')) as g(target) join mail.mailboxes mb on mb.address = lower(trim(g.target)) and mb.active join mail.domains md on md.id = mb.domain_id and md.active and md.verified_at is not null where a.active and d.active and d.verified_at is not null and a.address not like '@%'`,
   );
 
+// ---------- quarantaine, message trace en statistieken (schema `mail`) ----------
+// Bron: de daemon (hold-queue van Postfix en de logs van Postfix/Rspamd); het panel spiegelt en bewaart (bewaartermijn
+// in settings `mail.quarantine`, standaard 14 dagen). Domeinen in kleine letters.
+
+/** Spiegel van de hold-queue (quarantaine). Eén rij per bericht; `queue_id` is uniek zolang het bericht vastgehouden wordt. */
+export const mailQuarantine = mail.table("quarantine", {
+  id: pk(),
+  queueId: text("queue_id").notNull(),
+  receivedAt: ts("received_at").notNull(),
+  sender: text("sender").notNull().default(""),
+  fromHeader: text("from_header"),
+  recipients: text("recipients").array().notNull().default(sql`'{}'::text[]`),
+  /** Domeinen van de ontvangers (voor de klantweergave). */
+  rcptDomains: text("rcpt_domains").array().notNull().default(sql`'{}'::text[]`),
+  subject: text("subject"),
+  messageId: text("message_id"),
+  size: bigint("size", { mode: "number" }).notNull().default(0),
+  /** spam | virus | other */
+  reason: text("reason").notNull().default("other"),
+  score: real("score"),
+  symbols: jsonb("symbols").$type<string[]>().notNull().default([]),
+  virus: text("virus"),
+  /** held | released | deleted | expired */
+  status: text("status").notNull().default("held"),
+  closedAt: ts("closed_at"),
+  closedBy: integer("closed_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("mail_quarantine_held_queue_unique").on(t.queueId).where(sql`status = 'held'`),
+  index("mail_quarantine_received_idx").on(t.receivedAt),
+  index("mail_quarantine_rcpt_domains_idx").using("gin", t.rcptDomains),
+]);
+
+/** Toegestane afzenders per domein (naar Rspamd als map; spam van hen gaat niet in quarantaine, virussen wel). */
+export const mailQuarantineAllow = mail.table("quarantine_allow", {
+  id: pk(),
+  domainId: integer("domain_id").notNull().references(() => mailDomains.id, { onDelete: "cascade" }),
+  /** Adres of `@domein`. */
+  sender: text("sender").notNull(),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("mail_quarantine_allow_unique").on(t.domainId, t.sender)]);
+
+/** Message trace: één rij per bericht (per queue-id; een geweigerd bericht zonder queue-id krijgt ook een rij). */
+export const mailTraceMessages = mail.table("trace_messages", {
+  id: pk(),
+  queueId: text("queue_id"),
+  messageId: text("message_id"),
+  sender: text("sender").notNull().default(""),
+  senderDomain: text("sender_domain"),
+  recipients: text("recipients").array().notNull().default(sql`'{}'::text[]`),
+  rcptDomains: text("rcpt_domains").array().notNull().default(sql`'{}'::text[]`),
+  subject: text("subject"),
+  size: bigint("size", { mode: "number" }),
+  /** in | out */
+  direction: text("direction").notNull().default("in"),
+  /** Zie MailTraceStatus in packages/api/mail-quarantine-schemas.ts. */
+  status: text("status").notNull().default("queued"),
+  spamAction: text("spam_action"),
+  spamScore: real("spam_score"),
+  symbols: jsonb("symbols").$type<string[]>().notNull().default([]),
+  client: text("client"),
+  /** Categorie waarin het bericht in mail.trace_stats geteld is (één keer). */
+  counted: text("counted"),
+  /** `removed` gezien: een volgend bericht met dezelfde (korte) queue-id is een nieuw bericht. */
+  closed: boolean("closed").notNull().default(false),
+  firstSeen: ts("first_seen").notNull(),
+  lastSeen: ts("last_seen").notNull(),
+}, (t) => [
+  index("mail_trace_queue_idx").on(t.queueId),
+  index("mail_trace_first_seen_idx").on(t.firstSeen),
+  index("mail_trace_message_id_idx").on(t.messageId),
+  index("mail_trace_rcpt_domains_idx").using("gin", t.rcptDomains),
+  index("mail_trace_sender_domain_idx").on(t.senderDomain),
+]);
+
+/** Stappen van een bericht (route). */
+export const mailTraceEvents = mail.table("trace_events", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  messageId: integer("message_id").notNull().references(() => mailTraceMessages.id, { onDelete: "cascade" }),
+  at: ts("at").notNull(),
+  kind: text("kind").notNull(),
+  queueId: text("queue_id"),
+  recipient: text("recipient"),
+  relay: text("relay"),
+  dsn: text("dsn"),
+  detail: text("detail"),
+}, (t) => [index("mail_trace_events_message_idx").on(t.messageId, t.at)]);
+
+/** Tellers per uur, domein ('' = alles) en categorie (delivered/spam/quarantined/rejected/bounced); 400 dagen bewaard. */
+export const mailTraceStats = mail.table("trace_stats", {
+  bucket: ts("bucket").notNull(),
+  domain: text("domain").notNull(),
+  category: text("category").notNull(),
+  count: integer("count").notNull().default(0),
+}, (t) => [primaryKey({ columns: [t.bucket, t.domain, t.category] })]);
+
 // ---------- webmail (schema `mail`) ----------
 
 /** Webmail-sessies (cookie `webmail_session`, alleen de SHA-256). Idle 14 dagen, max. 30. */

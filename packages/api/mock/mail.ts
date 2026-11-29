@@ -8,6 +8,9 @@
 import { TRPCError } from "@trpc/server";
 import type * as s from "../schemas";
 import type { Implementation } from "../trpc-builder";
+import { createMailQuarantineMock } from "./mail-quarantine";
+
+type QuarantineKeys = "quarantine" | "allowlist" | "trace" | "stats";
 
 const ok = { ok: true as const };
 const H = 3600_000;
@@ -354,7 +357,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     return uid;
   });
 
-  const myMail: Implementation["myMail"] = {
+  const myMail: Omit<Implementation["myMail"], QuarantineKeys> = {
     quota: ({ ctx }) => {
       const o = overview(ctx.session!.userId);
       return o.enabled ? o : null;
@@ -386,7 +389,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     aliases: customer.aliases,
   };
 
-  const mail: Implementation["mail"] = {
+  const mail: Omit<Implementation["mail"], QuarantineKeys> = {
     status: () => {
       const containers: s.MailContainer[] = enabled
         ? [
@@ -515,5 +518,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
       },
     },
   };
-  return { mail, myMail };
+  // Quarantaine, toegestane afzenders, trace en statistieken: ./mail-quarantine.ts.
+  const qm = createMailQuarantineMock({ domains: () => domains });
+  return { mail: { ...mail, ...qm.mail }, myMail: { ...myMail, ...qm.myMail } };
 }
