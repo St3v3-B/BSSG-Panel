@@ -1,0 +1,91 @@
+# Browser-e2e (Playwright, `make e2e` = tests/e2e/run.sh) tegen een echt panel (next dev), een echte daemon en Docker,
+# zoals lokaal. Infra (Postgres, Redis, MariaDB) komt uit tests/lib/env.sh: eigen containers met panel.test=true, vrije
+# poorten op 127.0.0.1, domeinen panel.test/node1.test. De test-login (PANEL_INSECURE_TEST_LOGIN) zet alleen env.sh, en
+# het panel staat hem alleen toe op een .test-domein; deze workflow zet hem nergens zelf.
+#
+#   pull request en push naar main: de hele suite behalve phpMyAdmin (E2E_PMA=0: geen image-build, 11-phpmyadmin wordt
+#     overgeslagen); nachtelijk en handmatig: alles.
+#   Specs die internet nodig hebben (Modrinth, GeyserMC) of iets dat de runner niet heeft, slaan zichzelf over
+#   (test.skip met reden) in plaats van te falen. Het egress-filter staat op .test uit (de daemon raakt de firewall
+#   van de runner niet), en systemd (panel-updates via systemd-run) gebruikt de suite niet.
+#   Bij een fout: traces, screenshots, het HTML-rapport en de logs van panel en daemon als artifact (14 dagen).
+name: e2e
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 2 * * *" # nachtelijk 02:41 UTC, volledig
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/tests/e2e/.browsers
+      E2E_PMA: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false # run.sh draait als root (sudo), zie check.yml
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+          cache-dependency-path: daemon/go.sum
+
+      - run: pnpm install --frozen-lockfile --reporter=silent
+
+      - name: Playwright version
+        id: pw
+        run: echo "version=$(cd tests/e2e && node -p 'require("@playwright/test/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: pwcache
+        uses: actions/cache@v6
+        with:
+          path: tests/e2e/.browsers
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-chromium
+      - name: Install Chromium
+        if: steps.pwcache.outputs.cache-hit != 'true'
+        working-directory: tests/e2e
+        run: pnpm exec playwright install chromium
+      # Systeembibliotheken van Chromium (apt); niet gecachet, de runner heeft de meeste al.
+      - name: Chromium system dependencies
+        working-directory: tests/e2e
+        run: sudo -E env "PATH=$PATH" pnpm exec playwright install-deps chromium
+
+      # Als root, zoals in productie (de daemon chownt naar uid 1000 en praat met de Docker-socket).
+      - name: make e2e
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" "E2E_PMA=$E2E_PMA" make e2e
+
+      - name: Collect traces, screenshots and logs
+        if: failure()
+        run: |
+          mkdir -p e2e-artifacts
+          for d in tests/e2e/.work/*/; do
+            n="$(basename "$d")"
+            mkdir -p "e2e-artifacts/$n"
+            sudo cp -r "$d/results" "$d/report" "e2e-artifacts/$n/" 2>/dev/null || true
+            sudo sh -c "cp $d/*.log e2e-artifacts/$n/" 2>/dev/null || true
+          done
+          sudo chown -R "$(id -u):$(id -g)" e2e-artifacts
+          sudo docker ps -a --filter label=panel.test=true --format '{{.Names}} {{.Status}}' | head -50
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          path: e2e-artifacts
+          if-no-files-found: ignore
+          retention-days: 14
