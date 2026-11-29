@@ -1,8 +1,13 @@
 /**
  * Wegwerp-Postgres in Docker voor tests. Labels: panel.test=true, panel.instance=panel-api-<pid>-<rand>
  * en panel.agent=panel-api. Ruimt alleen eigen containers op (beide labels + eigen prefix).
+ *
+ * pg_stat_statements staat aan (shared_preload_libraries + extensie in de testdatabase). Met
+ * PANEL_PGSS_OUT=<bestand> schrijft stop() de statements van deze database (JSON per regel) naar dat bestand,
+ * om trage queries over de hele testsuite te vinden (scripts/pgss-report.mjs vat ze samen).
  */
 import { execFile } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { promisify } from "node:util";
 
@@ -46,8 +51,15 @@ export async function startPostgres(): Promise<TestPg> {
     "-e", "POSTGRES_PASSWORD=test", "-e", "POSTGRES_DB=panel",
     "-p", "127.0.0.1::5432",
     "postgres:16-alpine", "-c", "fsync=off", "-c", "full_page_writes=off", "-c", "synchronous_commit=off",
+    "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=all", "-c", "pg_stat_statements.max=10000",
   );
   const stop = async () => {
+    const out = process.env.PANEL_PGSS_OUT;
+    if (out) {
+      const sql = "select coalesce(json_agg(t), '[]') from (select query, calls, total_exec_time, mean_exec_time, max_exec_time, rows, shared_blks_hit + shared_blks_read as blks from pg_stat_statements s join pg_database d on d.oid = s.dbid where d.datname = 'panel') t";
+      const rows = await docker("exec", id, "psql", "-U", "postgres", "-d", "panel", "-h", "127.0.0.1", "-At", "-c", sql).catch(() => "");
+      if (rows) appendFileSync(out, `${JSON.stringify({ file: process.env.VITEST_POOL_ID ?? "", instance, rows: JSON.parse(rows) })}\n`);
+    }
     await docker("rm", "-f", id).catch(() => {});
   };
   try {
@@ -66,6 +78,7 @@ export async function startPostgres(): Promise<TestPg> {
       }
     }
     if (okCount < 2) throw new Error("postgres does not start");
+    await docker("exec", id, "psql", "-U", "postgres", "-d", "panel", "-h", "127.0.0.1", "-c", "create extension if not exists pg_stat_statements");
     return { url: `postgres://postgres:test@127.0.0.1:${port}/panel`, instance, stop };
   } catch (e) {
     await stop();
