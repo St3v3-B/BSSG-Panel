@@ -1,21 +1,29 @@
 "use client";
 import {
   Activity,
+  Archive,
   BarChart3,
+  BellRing,
   Blocks,
   BookOpen,
+  Container,
+  CreditCard,
   Database,
   DatabaseZap,
   FileCode2,
+  FlaskConical,
   Gauge,
   Globe,
   HardDrive,
-  LifeBuoy,
   Import,
   Inbox,
+  KeyRound,
   LayoutDashboard,
+  LifeBuoy,
+  List,
   LogIn,
   Mail,
+  MailCheck,
   Network,
   Package,
   Puzzle,
@@ -32,8 +40,6 @@ import {
   User,
   Users,
   Webhook,
-  Container,
-  BellRing,
   type LucideIcon,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -47,6 +53,8 @@ import { useFeatures } from "@/app/_components/setup/use-features";
 export type Workspace = "panel" | "admin";
 
 export interface NavItem {
+  /** Stabiele sleutel (data-tour="nav-<werkruimte>-<id>", ook voor de rondleiding). */
+  id: string;
   href: string;
   label: string;
   /** De pagina (of een subpagina daarvan) is open. */
@@ -61,7 +69,48 @@ export interface NavItem {
 export interface NavGroup {
   id: string;
   title: string;
+  /** Zonder kop en niet inklapbaar (Beheer: korte vaste lijst, gescheiden door een lijn). */
+  flat?: boolean;
   items: NavItem[];
+}
+
+/** Tab van een hub in Beheer (bv. Mail › Wachtrij); de actieve tab staat in de URL. */
+export interface HubTab {
+  id: string;
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  /** Extra paden die bij deze tab horen (bv. /admin/servers/<uuid> bij Servers). */
+  also?: string[];
+  /** Alleen bij de instellingen: de sectie in de linkerkolom (Algemeen, Toegang en inloggen, …). */
+  section?: { id: string; title: string };
+  /** Extra zoekwoorden voor het commandopalet en het zoekveld van de instellingen. */
+  keywords?: string;
+  dot?: string;
+  active: boolean;
+  current: boolean;
+}
+
+/** Hoofdonderdeel van Beheer: één item in de zijbalk, met tabs (of een linkerkolom bij Instellingen) op de pagina zelf. */
+export interface Hub {
+  id: string;
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  /** "tabs": tabbalk boven de pagina; "column": linkerkolom met secties en zoekveld (Instellingen). */
+  layout: "tabs" | "column";
+  /** Zijbalkgroep: "main" (bovenaan) of "system" (onder de lijn). */
+  group: "main" | "system";
+  tabs: HubTab[];
+  keywords?: string;
+  dot?: string;
+  active: boolean;
+  current: boolean;
+}
+
+export interface Crumb {
+  label: string;
+  href: string;
 }
 
 export const isAdminPath = (pathname: string) => pathname === "/admin" || pathname.startsWith("/admin/");
@@ -72,6 +121,7 @@ export function workspaceOf(pathname: string, isAdmin: boolean): Workspace {
 }
 
 interface Spec {
+  id: string;
   href: string;
   label: string;
   icon: LucideIcon;
@@ -80,23 +130,60 @@ interface Spec {
   dot?: string;
 }
 
+type TabSpec = Omit<HubTab, "active" | "current">;
+type HubSpec = Omit<Hub, "active" | "current" | "tabs"> & { tabs: TabSpec[] };
+
+const is = (pathname: string, href: string) => pathname === href || pathname === `${href}/`;
+const under = (pathname: string, href: string) => is(pathname, href) || (href !== "/" && pathname.startsWith(`${href}/`));
+
+/** Langste passende prefix wint (zodat /admin niet alles opslokt). */
+function best<T>(pathname: string, entries: { key: T; paths: string[] }[]): T | null {
+  let hit: { key: T; len: number } | null = null;
+  for (const e of entries) for (const p of e.paths) if (under(pathname, p) && (!hit || p.length > hit.len)) hit = { key: e.key, len: p.length };
+  return hit?.key ?? null;
+}
+
 /** Markeert in een werkruimte het item met de langste passende prefix als actief. */
-function resolve(pathname: string, groups: { id: string; title: string; items: Spec[] }[]): NavGroup[] {
-  const is = (href: string) => pathname === href || pathname === `${href}/`;
-  const under = (href: string) => is(href) || (href !== "/" && pathname.startsWith(`${href}/`));
-  let best: { href: string; len: number } | null = null;
-  for (const g of groups)
-    for (const it of g.items)
-      for (const p of [it.href, ...(it.also ?? [])])
-        if (under(p) && (!best || p.length > best.len)) best = { href: it.href, len: p.length };
+function resolve(pathname: string, groups: { id: string; title: string; flat?: boolean; items: Spec[] }[]): NavGroup[] {
+  const hit = best(
+    pathname,
+    groups.flatMap((g) => g.items.map((it) => ({ key: it.href, paths: [it.href, ...(it.also ?? [])] }))),
+  );
   return groups.map((g) => ({
     id: g.id,
     title: g.title,
-    items: g.items.map((it) => ({ href: it.href, label: it.label, icon: it.icon, dot: it.dot, active: best?.href === it.href, current: is(it.href) })),
+    flat: g.flat,
+    items: g.items.map((it) => ({ id: it.id, href: it.href, label: it.label, icon: it.icon, dot: it.dot, active: hit === it.href, current: is(pathname, it.href) })),
   }));
 }
 
-/** Enige bron voor de navigatie: zijbalk (desktop), lade (mobiel), broodkruimels en commandopalet. */
+/** Hubs van Beheer: welke hub en welke tab actief is (langste prefix over alle tabs van alle hubs). */
+export function resolveHubs(pathname: string, specs: HubSpec[]): Hub[] {
+  const hit = best(
+    pathname,
+    specs.flatMap((h) => [{ key: `${h.id}|`, paths: [h.href] }, ...h.tabs.map((t) => ({ key: `${h.id}|${t.id}`, paths: [t.href, ...(t.also ?? [])] }))]),
+  );
+  const [hubId, tabId] = hit ? hit.split("|") : [null, null];
+  return specs.map((h) => {
+    const active = h.id === hubId;
+    // De hub-URL zelf hoort bij de eerste tab met dezelfde URL.
+    const tabHit = active ? tabId || h.tabs.find((t) => t.href === h.href)?.id || null : null;
+    return {
+      ...h,
+      active,
+      current: is(pathname, h.href),
+      tabs: h.tabs.map((t) => ({ ...t, active: t.id === tabHit, current: is(pathname, t.href) })),
+    };
+  });
+}
+
+/**
+ * Enige bron voor de navigatie: zijbalk (desktop), lade (mobiel), hub-tabs, broodkruimels en commandopalet.
+ *
+ * Beheer is een korte vaste lijst hubs (Dashboard, Servers, Nodes, Gebruikers, Mail, Backups, Facturatie | Activiteit,
+ * Instellingen); de onderdelen van een hub zijn tabs op de pagina (`AdminHubFrame`). Een nieuwe beheerpagina krijgt
+ * een plek door een hub of tab toe te voegen in `adminHubs` hieronder.
+ */
 export function useNav(isAdmin: boolean) {
   const pathname = usePathname() ?? "/";
   const t = useT();
@@ -110,19 +197,21 @@ export function useNav(isAdmin: boolean) {
   // Mail: als de gebruiker mailhosting heeft (eigen pakket) of minstens één maildomein beheert (domeinbeheerder).
   const myMail = trpc.myMail.access.useQuery(undefined, { staleTime: 60_000, retry: false });
   const upd = useUpdatesSummary(isAdmin).data;
-  const dot = (on: boolean | undefined) => (isAdmin && on ? t.nodeUpdates.navDot : undefined);
+  // Mailproblemen (stip op Mail): daemon onbereikbaar of de laatste systeemcheck faalde.
+  const mailStatus = trpc.mail.status.useQuery(undefined, { enabled: isAdmin && features.mail, staleTime: 60_000, retry: false });
+  const dot = (on: boolean | undefined, label = t.nodeUpdates.navDot) => (isAdmin && on ? label : undefined);
 
   // ---------- Panel: wat elke gebruiker heeft (ook een admin, als gewone gebruiker) ----------
-  const services: Spec[] = [{ href: "/", label: t.nav.myServers, icon: Server, also: ["/servers"] }];
-  if (features.statusPages) services.push({ href: "/status-pages", label: t.statusPage.navTitle, icon: Globe });
-  if (pma.info?.visible && features.databases) services.push({ href: "/databases", label: t.phpmyadmin.nav, icon: Database });
-  if (myMail.data?.enabled) services.push({ href: "/mail", label: t.mail.my.nav, icon: Mail });
-  const usage: Spec[] = [{ href: "/usage", label: t.rt.usage.nav, icon: Gauge }];
-  if (b?.plansEnabled) usage.push({ href: "/plans", label: t.billing.nav.plans, icon: Package });
-  if (b && (b.billingEnabled || b.hasSubscriptions)) usage.push({ href: "/billing", label: t.billing.nav.billing, icon: Receipt });
+  const services: Spec[] = [{ id: "servers", href: "/", label: t.nav.myServers, icon: Server, also: ["/servers"] }];
+  if (features.statusPages) services.push({ id: "status-pages", href: "/status-pages", label: t.statusPage.navTitle, icon: Globe });
+  if (pma.info?.visible && features.databases) services.push({ id: "databases", href: "/databases", label: t.phpmyadmin.nav, icon: Database });
+  if (myMail.data?.enabled) services.push({ id: "mail", href: "/mail", label: t.mail.my.nav, icon: Mail });
+  const usage: Spec[] = [{ id: "usage", href: "/usage", label: t.rt.usage.nav, icon: Gauge }];
+  if (b?.plansEnabled) usage.push({ id: "plans", href: "/plans", label: t.billing.nav.plans, icon: Package });
+  if (b && (b.billingEnabled || b.hasSubscriptions)) usage.push({ id: "billing", href: "/billing", label: t.billing.nav.billing, icon: Receipt });
   const accountItems: Spec[] = [
-    { href: "/account", label: t.nav.account, icon: User },
-    { href: "/developers", label: s.items.api, icon: BookOpen },
+    { id: "account", href: "/account", label: t.nav.account, icon: User },
+    { id: "developers", href: "/developers", label: s.items.api, icon: BookOpen },
   ];
   const panel = resolve(pathname, [
     { id: "services", title: s.groups.services, items: services },
@@ -130,91 +219,143 @@ export function useNav(isAdmin: boolean) {
     { id: "account", title: s.groups.account, items: accountItems },
   ]);
 
-  // ---------- Beheer: alles onder /admin, in groepen ----------
+  // ---------- Beheer: korte lijst hubs, de rest als tabs op de pagina ----------
+  let hubs: Hub[] = [];
   let admin: NavGroup[] = [];
   if (isAdmin) {
-    const n = t.admin2.nav;
-    const sub = t.admin2.sub;
-    const mn = t.mail.nav;
-    const groups: { id: string; title: string; items: Spec[] }[] = [
+    const a = s.admin;
+    const tb = a.tabs;
+    const kw = a.keywords;
+    const st = s.settings;
+    const sec = (id: keyof typeof st.sections) => ({ id, title: st.sections[id] });
+    const m = mailStatus.data;
+    const mailProblem = !!m && m.configured && (!m.reachable || m.lastCheck?.ok === false);
+    const specs: HubSpec[] = [
+      { id: "dashboard", group: "main", layout: "tabs", href: "/admin", label: a.items.dashboard, icon: LayoutDashboard, keywords: kw.dashboard, tabs: [] },
       {
-        id: "overview",
-        title: s.groups.overview,
-        items: [
-          { href: "/admin", label: n.dashboard, icon: LayoutDashboard },
-          { href: "/admin/activity", label: n.activity, icon: Activity },
+        id: "servers",
+        group: "main",
+        layout: "tabs",
+        href: "/admin/servers",
+        label: a.items.servers,
+        icon: Server,
+        tabs: [
+          { id: "list", href: "/admin/servers", label: tb.servers.list, icon: List, keywords: kw.servers },
+          { id: "templates", href: "/admin/templates", label: tb.servers.templates, icon: FileCode2, keywords: kw.templates },
+          { id: "import", href: "/admin/import", label: tb.servers.import, icon: Import, keywords: kw.import },
         ],
       },
-      {
-        id: "infra",
-        title: s.groups.infra,
-        items: [
-          { href: "/admin/servers", label: n.servers, icon: Server },
-          { href: "/admin/nodes", label: n.nodes, icon: Network, dot: dot((upd?.outdatedNodes.length ?? 0) > 0) },
-          { href: "/admin/templates", label: n.templates, icon: FileCode2 },
-          { href: "/admin/import", label: t.hostops.imp.nav, icon: Import },
-        ],
-      },
+      { id: "nodes", group: "main", layout: "tabs", href: "/admin/nodes", label: a.items.nodes, icon: Network, keywords: kw.nodes, dot: dot((upd?.outdatedNodes.length ?? 0) > 0), tabs: [] },
       {
         id: "users",
-        title: s.groups.users,
-        items: [
-          { href: "/admin/users", label: n.users, icon: Users },
-          { href: "/admin/usage", label: t.rt.usage.adminNav, icon: Gauge },
-          ...(b?.plansEnabled ? [{ href: "/admin/plans", label: t.billing.nav.adminPlans, icon: Package }] : []),
-          ...(b?.plansEnabled || b?.billingEnabled ? [{ href: "/admin/billing", label: t.billing.nav.adminBilling, icon: Receipt }] : []),
-          { href: "/admin/settings/billing", label: s.items.billingSettings, icon: ReceiptText },
+        group: "main",
+        layout: "tabs",
+        href: "/admin/users",
+        label: a.items.users,
+        icon: Users,
+        tabs: [
+          { id: "list", href: "/admin/users", label: tb.users.list, icon: Users, keywords: kw.users },
+          { id: "usage", href: "/admin/usage", label: tb.users.usage, icon: Gauge, keywords: kw.usage },
         ],
       },
     ];
     if (features.mail)
-      groups.push({
+      specs.push({
         id: "mail",
-        title: s.groups.mail,
-        items: [
-          { href: "/admin/mail", label: mn.overview, icon: Mail },
-          { href: "/admin/mail/domains", label: mn.domains, icon: Globe },
-          { href: "/admin/mail/queue", label: mn.queue, icon: Inbox },
-          { href: "/admin/mail/quarantine", label: t.mailq.nav.quarantine, icon: ShieldAlert },
-          { href: "/admin/mail/trace", label: t.mailq.nav.trace, icon: Route },
-          { href: "/admin/mail/security", label: t.mailsec.nav.security, icon: Shield },
-          { href: "/admin/mail/dmarc", label: t.dmarc.adminLink, icon: BarChart3 },
+        group: "main",
+        layout: "tabs",
+        href: "/admin/mail",
+        label: a.items.mail,
+        icon: Mail,
+        dot: dot(mailProblem, a.mailDot),
+        tabs: [
+          { id: "overview", href: "/admin/mail", label: tb.mail.overview, icon: MailCheck, keywords: kw.overview },
+          { id: "domains", href: "/admin/mail/domains", label: tb.mail.domains, icon: Globe, keywords: kw.domains },
+          { id: "queue", href: "/admin/mail/queue", label: tb.mail.queue, icon: Inbox, keywords: kw.queue },
+          { id: "quarantine", href: "/admin/mail/quarantine", label: tb.mail.quarantine, icon: ShieldAlert, keywords: kw.quarantine },
+          { id: "trace", href: "/admin/mail/trace", label: tb.mail.trace, icon: Route, keywords: kw.trace },
+          { id: "security", href: "/admin/mail/security", label: tb.mail.security, icon: Shield, keywords: kw.security },
+          { id: "dmarc", href: "/admin/mail/dmarc", label: tb.mail.dmarc, icon: BarChart3, keywords: kw.dmarc },
         ],
       });
-    groups.push({
-      id: "system",
-      title: s.groups.system,
-      items: [
-        { href: "/admin/settings", label: sub.general, icon: SlidersHorizontal },
-        { href: "/admin/settings/features", label: s.items.features, icon: Blocks },
-        { href: "/admin/settings/login", label: s.items.login, icon: LogIn },
-        { href: "/admin/settings/email", label: t.notif2.smtpNav, icon: Mail },
-        { href: "/admin/settings/notifications", label: s.items.notifications, icon: BellRing },
-        { href: "/admin/settings/updates", label: sub.updates, icon: RefreshCw, dot: dot(!!upd?.panelUpdates) },
-        { href: "/admin/settings/image-updates", label: sub.imageUpdates, icon: Container },
-        ...(features.backups ? [{ href: "/admin/settings/backup-storage", label: sub.s3Targets, icon: HardDrive }] : []),
-        { href: "/admin/settings/disaster-recovery", label: t.dr.title, icon: LifeBuoy },
-        { href: "/admin/settings/dns-providers", label: sub.dnsProviders, icon: Webhook },
-        ...(features.databases ? [{ href: "/admin/settings/database-hosts", label: sub.databaseHosts, icon: DatabaseZap }] : []),
-        { href: "/admin/settings/mail-host", label: s.items.mailHost, icon: Settings },
-        { href: "/admin/settings/terminal", label: s.items.terminal, icon: SquareTerminal },
-        { href: "/admin/settings/curseforge", label: s.items.curseforge, icon: Puzzle },
+    specs.push({
+      id: "backups",
+      group: "main",
+      layout: "tabs",
+      href: "/admin/backups",
+      label: a.items.backups,
+      icon: Archive,
+      tabs: [
+        { id: "locations", href: "/admin/backups", label: tb.backups.locations, icon: HardDrive, keywords: kw.locations },
+        { id: "encryption", href: "/admin/backups/encryption", label: tb.backups.encryption, icon: KeyRound, keywords: kw.encryption },
+        { id: "tests", href: "/admin/backups/restore-tests", label: tb.backups.tests, icon: FlaskConical, keywords: kw.tests },
+        { id: "dr", href: "/admin/backups/disaster-recovery", label: tb.backups.dr, icon: LifeBuoy, keywords: kw.dr },
       ],
     });
-    admin = resolve(pathname, groups);
+    if (b?.plansEnabled || b?.billingEnabled)
+      specs.push({
+        id: "billing",
+        group: "main",
+        layout: "tabs",
+        href: "/admin/billing",
+        label: a.items.billing,
+        icon: CreditCard,
+        tabs: [
+          { id: "billing", href: "/admin/billing", label: tb.billing.billing, icon: Receipt, keywords: kw.billing },
+          ...(b?.plansEnabled ? [{ id: "plans", href: "/admin/plans", label: tb.billing.plans, icon: Package, keywords: kw.plans }] : []),
+        ],
+      });
+    // ---- onder de lijn: systeem. Hier komen ook Monitoring en Fouten (zie het rapport van agent/admin-nav). ----
+    specs.push({ id: "activity", group: "system", layout: "tabs", href: "/admin/activity", label: a.items.activity, icon: Activity, keywords: kw.activity, tabs: [] });
+    specs.push({
+      id: "settings",
+      group: "system",
+      layout: "column",
+      href: "/admin/settings",
+      label: a.items.settings,
+      icon: Settings,
+      dot: dot(!!upd?.panelUpdates),
+      tabs: [
+        { id: "general", href: "/admin/settings", label: st.pages.general, icon: SlidersHorizontal, section: sec("general"), keywords: st.keywords.general },
+        { id: "login", href: "/admin/settings/login", label: st.pages.login, icon: LogIn, section: sec("access"), keywords: st.keywords.login },
+        { id: "features", href: "/admin/settings/features", label: st.pages.features, icon: Blocks, section: sec("access"), keywords: st.keywords.features },
+        { id: "terminal", href: "/admin/settings/terminal", label: st.pages.terminal, icon: SquareTerminal, section: sec("access"), keywords: st.keywords.terminal },
+        { id: "email", href: "/admin/settings/email", label: st.pages.email, icon: Mail, section: sec("notify"), keywords: st.keywords.email },
+        { id: "notifications", href: "/admin/settings/notifications", label: st.pages.notifications, icon: BellRing, section: sec("notify"), keywords: st.keywords.notifications },
+        { id: "updates", href: "/admin/settings/updates", label: st.pages.updates, icon: RefreshCw, section: sec("updates"), keywords: st.keywords.updates, dot: dot(!!upd?.panelUpdates) },
+        { id: "images", href: "/admin/settings/image-updates", label: st.pages.images, icon: Container, section: sec("updates"), keywords: st.keywords.images },
+        { id: "dns", href: "/admin/settings/dns-providers", label: st.pages.dns, icon: Webhook, section: sec("integrations"), keywords: st.keywords.dns },
+        { id: "curseforge", href: "/admin/settings/curseforge", label: st.pages.curseforge, icon: Puzzle, section: sec("integrations"), keywords: st.keywords.curseforge },
+        ...(features.databases ? [{ id: "db-hosts", href: "/admin/settings/database-hosts", label: st.pages.dbHosts, icon: DatabaseZap, section: sec("integrations"), keywords: st.keywords.dbHosts }] : []),
+        { id: "mail-host", href: "/admin/settings/mail-host", label: st.pages.mailHost, icon: Mail, section: sec("mail"), keywords: st.keywords.mailHost },
+        { id: "billing", href: "/admin/settings/billing", label: st.pages.billing, icon: ReceiptText, section: sec("billing"), keywords: st.keywords.billing },
+      ],
+    });
+    hubs = resolveHubs(pathname, specs);
+    const item = (h: Hub): NavItem => ({ id: h.id, href: h.href, label: h.label, icon: h.icon, dot: h.dot, active: h.active, current: h.current });
+    admin = [
+      { id: "main", title: a.groups.main, flat: true, items: hubs.filter((h) => h.group === "main").map(item) },
+      { id: "system", title: a.groups.system, flat: true, items: hubs.filter((h) => h.group === "system").map(item) },
+    ];
   }
 
   const groups = workspace === "admin" ? admin : panel;
   /** Er staat iets klaar in Beheer (stip op de wissel als je in Panel zit). */
   const adminDot = dot(!!upd?.panelUpdates || (upd?.outdatedNodes.length ?? 0) > 0);
 
-  /** Broodkruimels: Beheer › groep › pagina, of in Panel alleen de pagina. */
-  const crumbs: string[] = [];
-  for (const g of groups)
-    for (const it of g.items) {
-      if (!it.active) continue;
-      if (workspace === "admin") crumbs.push(s.ws.admin, g.title);
-      crumbs.push(it.label);
-    }
-  return { pathname, workspace, groups, panel, admin, crumbs, adminDot };
+  /** De open hub en tab in Beheer (null in Panel). */
+  const hub = workspace === "admin" ? (hubs.find((h) => h.active) ?? null) : null;
+  const tab = hub?.tabs.find((x) => x.active) ?? null;
+
+  /** Broodkruimels: Beheer › hub › tab (de tab niet als die zo heet als de hub), of in Panel alleen de pagina. */
+  const crumbs: Crumb[] = [];
+  if (workspace === "admin") {
+    crumbs.push({ label: s.ws.admin, href: "/admin" });
+    if (hub && hub.id !== "dashboard") crumbs.push({ label: hub.label, href: hub.href });
+    if (hub && tab && tab.label !== hub.label) crumbs.push({ label: tab.label, href: tab.href });
+    if (hub?.id === "dashboard") crumbs.push({ label: hub.label, href: hub.href });
+  } else {
+    for (const g of groups) for (const it of g.items) if (it.active) crumbs.push({ label: it.label, href: it.href });
+  }
+  return { pathname, workspace, groups, panel, admin, hubs, hub, tab, crumbs, adminDot };
 }

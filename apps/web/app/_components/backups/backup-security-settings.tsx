@@ -2,7 +2,7 @@
 /**
  * Admin: versleuteling van backups, herstelsleutel, hersteltests en (per locatie) object lock en testinterval.
  * Los te plaatsen in de admin-UI:
- *  - <BackupSecuritySettings /> op Admin > Instellingen > Backupopslag (boven of onder de lijst met locaties);
+ *  - <BackupSecuritySettings part="keys" /> en part="tests" op Beheer > Backups (tabs Versleuteling en Hersteltests);
  *  - <LocationSafetyEditor location={…} /> in het bewerkformulier of de kaart van één locatie.
  * Procedures: admin.backupSecurity.* en admin.s3Targets.update/test.
  */
@@ -26,7 +26,13 @@ import { errorText } from "@/app/_lib/errors";
 import { formatDate } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 
-export function BackupSecuritySettings() {
+/**
+ * `part`: "all" (alles in één kaart), "keys" (versleuteling, panelsleutel, herstelsleutel) of "tests" (hersteltests).
+ * Beheer > Backups toont "keys" en "tests" als aparte tabs.
+ */
+export function BackupSecuritySettings({ part = "all" }: { part?: "all" | "keys" | "tests" } = {}) {
+  const keys = part !== "tests";
+  const tests = part !== "keys";
   const t = useT();
   const utils = trpc.useUtils();
   const q = trpc.admin.backupSecurity.get.useQuery();
@@ -53,14 +59,16 @@ export function BackupSecuritySettings() {
   const pctValid = pct !== "" && Number.isInteger(p) && p >= 0 && p <= 100;
   const err = update.error ?? create.error ?? verify.error;
   return (
-    <Card data-testid="backup-security">
+    <Card data-testid="backup-security" data-part={part}>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
-          <Lock className="size-4" /> {t.bsec.admin.title}
+          {part === "tests" ? <FlaskConical className="size-4" /> : <Lock className="size-4" />} {part === "keys" ? t.shell.backups.encryption.title : part === "tests" ? t.bsec.admin.verifyTitle : t.bsec.admin.title}
         </CardTitle>
-        <CardDescription>{t.bsec.admin.description}</CardDescription>
+        <CardDescription>{part === "tests" ? t.bsec.admin.verifyHelp : t.bsec.admin.description}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
+        {keys && (
+        <>
         <div className="space-y-1">
           <Label className="flex items-center gap-2 font-normal">
             <Checkbox checked={s.encryptionEnabled} disabled={update.isPending} onChange={(e) => update.mutate({ encryptionEnabled: e.target.checked })} /> {t.bsec.admin.encryption}
@@ -108,12 +116,19 @@ export function BackupSecuritySettings() {
             </Button>
           )}
         </div>
+        </>
+        )}
 
+        {tests && (
         <div className="space-y-3">
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <FlaskConical className="size-4" /> {t.bsec.admin.verifyTitle}
-          </div>
-          <p className="text-xs text-muted-foreground">{t.bsec.admin.verifyHelp}</p>
+          {part === "all" && (
+            <>
+              <div className="flex items-center gap-2 text-sm font-medium">
+                <FlaskConical className="size-4" /> {t.bsec.admin.verifyTitle}
+              </div>
+              <p className="text-xs text-muted-foreground">{t.bsec.admin.verifyHelp}</p>
+            </>
+          )}
           <form
             className="flex flex-wrap items-end gap-3"
             onSubmit={(e) => {
@@ -211,6 +226,7 @@ export function BackupSecuritySettings() {
             </div>
           )}
         </div>
+        )}
         {update.isSuccess && <p className="text-sm text-success">{t.bsec.admin.saved}</p>}
         {err && <p className="text-sm text-destructive">{errorText(err)}</p>}
       </CardContent>

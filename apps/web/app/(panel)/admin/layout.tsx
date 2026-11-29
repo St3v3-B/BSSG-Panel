@@ -3,6 +3,7 @@ import { Lock, ShieldAlert } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { trpc } from "@/lib/trpc";
+import { AdminHubFrame } from "@/app/_components/admin/hub-frame";
 import { Button } from "@/app/_components/ui/button";
 import { Card } from "@/app/_components/ui/card";
 import { Spinner } from "@/app/_components/ui/spinner";
@@ -10,7 +11,7 @@ import { useDocumentTitle } from "@/app/_hooks/use-document-title";
 import { decideAdmin } from "@/app/_lib/auth-routing";
 import { useT } from "@/app/_lib/i18n";
 
-/** /admin alleen voor admins met 2FA; de server controleert dit ook bij elke admin-procedure. */
+/** /admin alleen voor admins met 2FA; de server controleert dit ook bij elke admin-procedure. Daarna het hubkader (tabs/kolom). */
 export default function AdminLayout({ children }: { children: ReactNode }) {
   const me = trpc.auth.me.useQuery(undefined, { retry: false, staleTime: 30_000 });
   const decision = me.data ? decideAdmin(me.data) : null;
@@ -41,7 +42,5 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
       </Card>
     );
   }
-  return (
-    <>{children}</>
-  );
+  return <AdminHubFrame>{children}</AdminHubFrame>;
 }

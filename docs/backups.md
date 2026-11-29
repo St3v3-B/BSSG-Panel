@@ -5,7 +5,7 @@ This page is about **server backups** (the files of game servers and websites). 
 
 ## Backup locations
 
-An admin adds locations under **Admin, System settings, Backup storage** and can run a connection test on each (a small file is written, read
+An admin adds locations under **Admin, Backups, Storage locations** and can run a connection test on each (a small file is written, read
 back and deleted). A default location can be chosen per node. Passwords and keys are stored encrypted and never shown again.
 
 | Type | Fields | Notes |
@@ -148,7 +148,7 @@ encrypted, an object without the age header is refused (it may have been replace
   encrypted with `PANEL_ENCRYPTION_KEY` (`settings.backup_key`). A node gets only the public keys for a backup, and the
   private key only for the duration of a restore, a decrypted download or a restore test, exactly like the location
   credentials; it never appears in logs, error messages or on disk.
-- **Recovery key**: under **Admin, Settings, Backup storage** an admin creates a second key pair. Its private key is shown
+- **Recovery key**: under **Admin, Backups, Encryption and keys** an admin creates a second key pair. Its private key is shown
   **once** (copy it or download the key file) and the panel keeps only the public half. Every backup encrypted after that is
   also encrypted for the recovery key, so it can be opened without the panel and without `PANEL_ENCRYPTION_KEY`. Store it
   offline (password manager, printed in a safe). Replacing it affects new backups only; older backups need the old recovery
@@ -194,7 +194,7 @@ fails with `OBJECT_LOCK_NOT_ENABLED` otherwise.
 
 A backup is only useful if it can be restored. The panel tests that regularly:
 
-- **When**: per location every *N* days (location setting, or the global setting under **Admin, Settings, Backup storage**;
+- **When**: per location every *N* days (location setting, or the global setting under **Admin, Backups, Restore tests**;
   default 7 days, 0 = off). **Test a backup now** starts one immediately.
 - **What**: a random backup out of the ten most recent completed full backups on that location. The node of its server:
   1. downloads the object to a temporary folder and checks length, SHA-256 and MD5 (only SHA-256 for old backups without MD5);

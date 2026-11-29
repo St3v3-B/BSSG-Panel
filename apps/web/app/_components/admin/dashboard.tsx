@@ -1,5 +1,5 @@
 "use client";
-import { Activity, AlertTriangle, CheckCircle2, HardDrive, Plus, Server, Settings, Users } from "lucide-react";
+import { Activity, AlertTriangle, Archive, CheckCircle2, HardDrive, Mail, Plus, RefreshCw, Server, Settings, Users } from "lucide-react";
 import Link from "next/link";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
@@ -13,27 +13,44 @@ import { Skeleton } from "@/app/_components/ui/skeleton";
 import { formatBytes, formatDate } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 import { ActiveAlarms } from "@/app/_components/admin/alarms";
-import { OutdatedBadge, UpdateNotices } from "@/app/_components/admin/version-notices";
+import { OutdatedBadge, UpdateNotices, useUpdatesSummary } from "@/app/_components/admin/version-notices";
+import { useFeatures } from "@/app/_components/setup/use-features";
+import { cn } from "@/lib/utils";
 import { useLiveInterval } from "@/app/_lib/realtime/provider";
 
-function Stat({ label, value, href, testId, icon: Icon }: { label: string; value: ReactNode; href?: string; testId: string; icon: LucideIcon }) {
+type Tone = "ok" | "warn" | "bad" | "neutral";
+const TONE: Record<Tone, string> = { ok: "bg-success/12 text-success", warn: "bg-warning/12 text-warning", bad: "bg-destructive/12 text-destructive", neutral: "bg-primary/12 text-primary" };
+
+/** Tegel op het dashboard: status van een onderdeel en een link ernaartoe (data-tour="dash-<id>"). */
+function Stat({ label, value, sub, href, testId, icon: Icon, tone = "neutral" }: { label: string; value: ReactNode; sub?: ReactNode; href?: string; testId: string; icon: LucideIcon; tone?: Tone }) {
   const body = (
-    <Card className="relative h-full overflow-hidden p-3.5 sm:p-4" data-testid={testId}>
-      <span aria-hidden className="pointer-events-none absolute -right-6 -top-6 size-20 rounded-full bg-primary/20 blur-2xl" />
-      <span className="mb-2 grid size-8 place-items-center rounded-lg bg-primary/12 text-primary sm:size-9">
-        <Icon className="size-4 sm:size-[18px]" />
+    <Card className="relative h-full overflow-hidden p-3.5 sm:p-4" data-testid={testId} data-tone={tone}>
+      <span className={cn("mb-2 grid size-8 place-items-center rounded-lg sm:size-9", TONE[tone])}>
+        <Icon className="size-4 sm:size-[18px]" aria-hidden />
       </span>
       <div className="text-xs text-muted-foreground">{label}</div>
       <div className="mt-0.5 text-lg font-bold leading-tight tabular-nums sm:text-2xl">{value}</div>
+      {sub && <div className="mt-1 space-y-0.5 text-xs text-muted-foreground">{sub}</div>}
     </Card>
   );
   return href ? (
-    <Link href={href} className="block rounded-2xl transition-transform hover:-translate-y-0.5">
+    <Link href={href} className="block rounded-2xl outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none" data-tour={`dash-${testId.replace(/^stat-/, "")}`}>
       {body}
     </Link>
   ) : (
-    body
+    <div data-tour={`dash-${testId.replace(/^stat-/, "")}`}>{body}</div>
   );
+}
+
+/** Extra tegels (servers online, mail, backups, updates); elke query alleen als het onderdeel aanstaat. */
+function useTileData() {
+  const features = useFeatures();
+  const online = trpc.admin.servers.list.useQuery({ status: "online", limit: 100 }, { staleTime: 30_000, retry: false });
+  const mail = trpc.mail.status.useQuery(undefined, { enabled: features.mail, staleTime: 30_000, retry: false });
+  const bsec = trpc.admin.backupSecurity.get.useQuery(undefined, { enabled: features.backups, staleTime: 60_000, retry: false });
+  const dr = trpc.admin.panelBackups.overview.useQuery(undefined, { staleTime: 60_000, retry: false });
+  const upd = useUpdatesSummary();
+  return { features, online: online.data, mail: mail.data, bsec: bsec.data, dr: dr.data, upd: upd.data };
 }
 
 export function AdminDashboard() {
@@ -41,12 +58,14 @@ export function AdminDashboard() {
   const d = t.admin2.dashboard;
   const q = trpc.admin.dashboard.useQuery(undefined, { refetchInterval: useLiveInterval(30_000, 120_000) });
   const nodes = trpc.admin.nodes.list.useQuery();
+  const x = useTileData();
+  const s = t.shell.dash;
   if (q.error) return <QueryError error={q.error} />;
   if (!q.data)
     return (
       <div className="space-y-6" aria-busy>
-        <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-          {[0, 1, 2].map((i) => (
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 xl:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-28 rounded-2xl" />
           ))}
         </div>
@@ -57,15 +76,72 @@ export function AdminDashboard() {
   const { nodes: health, alerts, serverCount, userCount } = q.data;
   const nameOf = (id: number) => nodes.data?.find((n) => n.id === id)?.name ?? `node ${id}`;
   const online = health.filter((h) => h.online).length;
+  const outdated = x.upd?.outdatedNodes.length ?? 0;
+  const serversOnline = x.online ? `${x.online.items.length}${x.online.nextCursor ? "+" : ""}` : null;
+  const m = x.mail;
+  const queue = m?.queue ? m.queue.active + m.queue.deferred + m.queue.hold : null;
+  const mailTone: Tone = !m ? "neutral" : !m.configured ? "neutral" : !m.reachable || m.lastCheck?.ok === false ? "bad" : (m.queue?.deferred ?? 0) + (m.queue?.hold ?? 0) > 0 ? "warn" : "ok";
+  const test = x.bsec?.recentVerifications[0]?.verification ?? null;
+  const testLabel = test ? (test.status === "ok" ? s.testOk : test.status === "failed" ? s.testFailed : s.testRunning) : null;
+  const backupTone: Tone = test?.status === "failed" ? "bad" : !x.dr?.lastCompletedAt && !test ? "warn" : test?.status === "ok" ? "ok" : "neutral";
+  const panelUpdates = x.upd?.panelUpdates ?? 0;
 
   return (
     <div className="space-y-6" data-testid="admin-dashboard">
       <UpdateNotices />
-      <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-        <Stat label={d.servers} value={serverCount} href="/admin/servers" testId="stat-servers" icon={Server} />
-        <Stat label={d.users} value={userCount} href="/admin/users" testId="stat-users" icon={Users} />
-        <Stat label={d.nodes} value={d.nodesOnline(online, health.length)} href="/admin/nodes" testId="stat-nodes" icon={HardDrive} />
-      </div>
+      <section aria-labelledby="dash-tiles" className="space-y-3">
+        <h2 id="dash-tiles" className="sr-only">
+          {s.tiles}
+        </h2>
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 xl:grid-cols-4">
+          <Stat label={d.servers} value={serverCount} sub={serversOnline !== null && s.serversOnline(serversOnline, serverCount)} href="/admin/servers" testId="stat-servers" icon={Server} />
+          <Stat
+            label={d.nodes}
+            value={d.nodesOnline(online, health.length)}
+            sub={outdated > 0 ? s.nodesOutdated(outdated) : s.nodesOk}
+            tone={online < health.length ? "bad" : outdated > 0 ? "warn" : "ok"}
+            href="/admin/nodes"
+            testId="stat-nodes"
+            icon={HardDrive}
+          />
+          <Stat label={d.users} value={userCount} href="/admin/users" testId="stat-users" icon={Users} />
+          {x.features.mail && (
+            <Stat
+              label={s.mailQueue}
+              value={!m ? "–" : !m.configured ? s.mailNotConfigured : (queue ?? "–")}
+              sub={m?.configured && (!m.reachable ? s.mailDown : m.lastCheck?.ok === false ? s.mailCheckFailed : m.queue ? s.mailQueueText(m.queue.active, m.queue.deferred, m.queue.hold) : null)}
+              tone={mailTone}
+              href={m?.configured ? "/admin/mail/queue" : "/admin/mail"}
+              testId="stat-mail"
+              icon={Mail}
+            />
+          )}
+          <Stat
+            label={t.shell.admin.items.backups}
+            value={testLabel ?? (x.dr?.lastCompletedAt ? "✓" : "–")}
+            sub={
+              <>
+                <div>{test ? s.lastTest(testLabel ?? "", formatDate(test.at)) : s.noTest}</div>
+                <div>{x.dr?.lastCompletedAt ? s.lastPanelBackup(formatDate(x.dr.lastCompletedAt)) : s.noPanelBackup}</div>
+              </>
+            }
+            tone={backupTone}
+            href={test ? "/admin/backups/restore-tests" : "/admin/backups"}
+            testId="stat-backups"
+            icon={Archive}
+          />
+          <Stat
+            label={s.updates}
+            value={panelUpdates > 0 ? panelUpdates : "✓"}
+            sub={panelUpdates > 0 ? s.updatesAvailable(panelUpdates) : s.updatesNone}
+            tone={panelUpdates > 0 ? "warn" : "ok"}
+            href="/admin/settings/updates"
+            testId="stat-updates"
+            icon={RefreshCw}
+          />
+          <Stat label={s.warnings} value={alerts.length} sub={s.warningsText(alerts.length)} tone={alerts.length ? "warn" : "ok"} href="#alerts" testId="stat-warnings" icon={AlertTriangle} />
+        </div>
+      </section>
 
       <section className="space-y-3">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">{d.nodes}</h2>
@@ -115,7 +191,7 @@ export function AdminDashboard() {
         )}
       </section>
 
-      <section className="space-y-3">
+      <section className="scroll-mt-20 space-y-3" id="alerts">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">{d.alerts}</h2>
         {alerts.length === 0 ? (
           <Card className="flex items-center gap-3 p-4 text-sm text-muted-foreground" data-testid="no-alerts">
