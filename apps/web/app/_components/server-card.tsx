@@ -21,6 +21,7 @@ import { useT } from "@/app/_lib/i18n";
 import { applyOptimisticPower } from "@/app/_lib/optimistic-power";
 import { cn } from "@/lib/utils";
 import { useLiveInterval } from "@/app/_lib/realtime/provider";
+import { useInView } from "@/app/_hooks/use-in-view";
 
 const STATUS_TONE: Record<ServerSummary["status"], string> = {
   installing: "var(--info)",
@@ -34,12 +35,19 @@ const STATUS_TONE: Record<ServerSummary["status"], string> = {
   unknown: "var(--muted-foreground)",
 };
 
-export function ServerCard({ server, sparkline }: { server: ServerSummary; sparkline?: StatsSparkline }) {
+/**
+ * Serverkaart van het Panel-overzicht, ook gebruikt in Beheer > Servers (kaartweergave).
+ * `showOwner`: de eigenaar altijd tonen (ook als jij het bent). `lazyStats`: stats alleen ophalen zolang de kaart
+ * in beeld is (lange lijsten); draaiende servers buiten beeld pollen dan niet.
+ */
+export function ServerCard({ server, sparkline, showOwner = false, lazyStats = false }: { server: ServerSummary; sparkline?: StatsSparkline; showOwner?: boolean; lazyStats?: boolean }) {
   const t = useT();
   const running = isRunning(server.status);
+  const [viewRef, inView] = useInView<HTMLDivElement>(lazyStats);
+  const fetchStats = running && inView;
   // Met het realtime-kanaal pusht het panel de stats elke 10 s; dan alleen een traag vangnet.
   const statsEvery = useLiveInterval(10_000, 60_000);
-  const stats = trpc.servers.stats.useQuery({ uuid: server.uuid }, { enabled: running, refetchInterval: running ? statsEvery : false, retry: false });
+  const stats = trpc.servers.stats.useQuery({ uuid: server.uuid }, { enabled: fetchStats, refetchInterval: fetchStats ? statsEvery : false, retry: false });
   const s = running ? stats.data : null;
   const utils = trpc.useUtils();
   const start = trpc.servers.power.useMutation({
@@ -56,7 +64,7 @@ export function ServerCard({ server, sparkline }: { server: ServerSummary; spark
   const tone = STATUS_TONE[server.status];
   const canStart = server.isOwner && !server.suspended && powerAvailability(server.status).start && server.status !== "sleeping";
   return (
-    <Card className="group relative flex flex-col gap-4 overflow-hidden p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-foreground/20 sm:p-5" data-testid="server-card" data-status={server.status} onMouseEnter={prefetch} onFocus={prefetch} onTouchStart={prefetch} style={{ "--tone": tone } as CSSProperties}>
+    <Card ref={viewRef} className="group relative flex flex-col gap-4 overflow-hidden p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-foreground/20 sm:p-5" data-testid="server-card" data-status={server.status} onMouseEnter={prefetch} onFocus={prefetch} onTouchStart={prefetch} style={{ "--tone": tone } as CSSProperties}>
       <span aria-hidden className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-[var(--tone)] to-transparent opacity-80" />
       <span aria-hidden className={cn("pointer-events-none absolute -right-10 -top-10 size-40 rounded-full bg-[var(--tone)] blur-3xl transition-opacity", running ? "opacity-20 group-hover:opacity-30" : "opacity-[0.07]")} />
       <div className="relative flex flex-wrap items-start justify-between gap-x-3 gap-y-2.5">
@@ -70,8 +78,13 @@ export function ServerCard({ server, sparkline }: { server: ServerSummary; spark
             </Link>
             <p className="line-clamp-2 text-xs text-muted-foreground">
               {server.templateName} · {server.nodeName}
-              {!server.isOwner && <> · {t.server.of(displayName(server.owner))}</>}
+              {!server.isOwner && !showOwner && <> · {t.server.of(displayName(server.owner))}</>}
             </p>
+            {showOwner && (
+              <p className="truncate text-xs text-muted-foreground" data-testid="card-owner">
+                {t.admin2.list.ownerOnCard(displayName(server.owner))}
+              </p>
+            )}
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 max-sm:w-full sm:flex-col sm:items-end sm:gap-1">

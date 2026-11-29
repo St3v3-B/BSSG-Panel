@@ -121,6 +121,11 @@ owner, ports and variables, suspend a server with a reason, switch its template 
 reinstall, delete, or **transfer** it to another node (see [multi-node.md](multi-node.md)). A toggle controls whether a game
 server may have domains attached.
 
+The list has a **Table / Cards** switch (remembered per browser). **Cards** shows the same cards as the Panel overview (status,
+address, CPU, memory and disk with the CPU sparkline) plus the owner; search, filters and *Load more* work in both views. Bulk
+actions and the quick power buttons are in the table. To stay fast with many servers, only running servers fetch usage, and only
+while their card is on screen.
+
 ### Live updates, command palette and push
 
 - **Live updates** go over one Server-Sent Events stream per browser tab (`GET /api/events` on the panel domain; same origin, so the

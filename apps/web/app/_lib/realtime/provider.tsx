@@ -6,7 +6,7 @@
  */
 import type { ServerSummary } from "@panel/api";
 import type { RealtimeEvent } from "@panel/api/realtime";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { trpc } from "@/lib/trpc";
@@ -23,6 +23,12 @@ export function applyRealtimeEvent(utils: Utils, qc: QueryClient, e: RealtimeEve
       utils.servers.get.setData({ uuid: e.uuid }, (d) => (d && d.status !== e.status ? { ...d, status: e.status } : d));
       // Alle varianten van servers.list (eigen en "alle servers" voor admins).
       qc.setQueriesData<ServerSummary[]>({ queryKey: getQueryKey(trpc.servers.list) }, (l) => (l?.some((s) => s.uuid === e.uuid && s.status !== e.status) ? l.map((s) => (s.uuid === e.uuid ? { ...s, status: e.status } : s)) : l));
+      // Beheer > Servers (oneindige lijst, ook de kaartweergave).
+      qc.setQueriesData<InfiniteData<{ items: ServerSummary[] }>>({ queryKey: getQueryKey(trpc.admin.servers.list) }, (d) =>
+        d?.pages?.some((p) => p.items.some((s) => s.uuid === e.uuid && s.status !== e.status))
+          ? { ...d, pages: d.pages.map((p) => ({ ...p, items: p.items.map((s) => (s.uuid === e.uuid ? { ...s, status: e.status } : s)) })) }
+          : d,
+      );
       if (e.status === "offline" || e.status === "sleeping") utils.servers.stats.setData({ uuid: e.uuid }, null);
       break;
     case "server.stats":
@@ -51,6 +57,7 @@ export function applyRealtimeEvent(utils: Utils, qc: QueryClient, e: RealtimeEve
       void utils.admin.dashboard.invalidate();
       void utils.admin.nodes.list.invalidate();
       void utils.servers.list.invalidate();
+      void utils.admin.servers.list.invalidate();
       break;
     case "hello":
       break;

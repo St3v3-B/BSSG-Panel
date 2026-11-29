@@ -132,9 +132,6 @@ export const nl: Dict = {
     fallback: "Je game-servers en websites",
     emptyTitle: "Je hebt nog geen servers",
     emptyText: "Servers en websites worden aangemaakt door een beheerder. Zodra er een voor je klaarstaat, zie je hem hier.",
-    scopeLabel: "Servers tonen",
-    scopeMine: "Mijn",
-    scopeAll: "Alle servers",
   },
   server: {
     of: (owner) => `van ${owner}`,
@@ -1736,6 +1733,10 @@ export const nl: Dict = {
       resultFailed: "Mislukt",
       close: "Sluiten",
       clear: "Selectie wissen",
+      viewLabel: "Weergave",
+      viewTable: "Tabel",
+      viewCards: "Kaarten",
+      ownerOnCard: (owner: string) => `Eigenaar: ${owner}`,
     },
     server: {
       docTitle: "Admin · server",
