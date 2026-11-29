@@ -78,6 +78,9 @@ nooit in die bestanden: de entrypoints vullen ze bij de start in vanuit de omgev
    ```
 
    (Of in één keer: `sudo MAIL_HOSTNAME=mail.voorbeeld.nl deploy/install.sh --non-interactive`.)
+   Zonder shell kan het ook in het panel: de stap **Mail** van de installatiewizard of de kaart **Hostnaam van de mailserver** in
+   **Admin > Instellingen** schrijft `MAIL_HOSTNAME` (en `MAIL_PUBLIC_IPV4`/`MAIL_PUBLIC_IPV6`) via de daemon naar `panel.env`
+   (`deploy/panel-env-apply.sh` maakt panel en Caddy daarna opnieuw aan; het panel is even weg).
 3. Open in het panel **Admin > Mail** en draai de systeemcheck. Als alle verplichte checks groen zijn, zet je de
    mailserver aan. Het panel laat de daemon dan `deploy/mail.sh enable` uitvoeren.
 

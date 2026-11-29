@@ -21,6 +21,7 @@ the tested target). Windows is fine for development and for building.
 | Node daemon (Go) | `daemon/` | static Linux binary `panel-daemon` (amd64 or arm64) |
 | Caddy | `deploy/caddy/` | Docker image `panel-caddy:local` |
 | phpMyAdmin | `deploy/phpmyadmin/` | Docker image `panel-phpmyadmin:local` |
+| Mail module (optional, compose profile `mail`) | `deploy/mail/` | Docker images `panel-postfix:local`, `panel-dovecot:local`, `panel-rspamd:local`, `panel-unbound:local` |
 
 ## Toolchain
 
@@ -86,7 +87,7 @@ make check
 ```
 
 This runs the OpenAPI lint, typecheck and tests for all TypeScript packages, `gofmt`/`go vet`/`go build`/`go test` for the
-daemon, and a migration run on an empty PostgreSQL. Several daemon tests start real (small) containers, so Docker must be
+daemon, a migration run on an empty PostgreSQL and the sandbox tests of `upgrade.sh` and `uninstall.sh`. Several daemon tests start real (small) containers, so Docker must be
 running. Some Go tests need root (network and quota tests); CI runs `sudo make check`.
 
 Extra test suites:
@@ -135,7 +136,7 @@ sudo deploy/install.sh --daemon-bin daemon/bin/panel-daemon # reuse the daemon y
 sudo deploy/install.sh --dry-run                            # show what it would do, change nothing
 ```
 
-See [installation.md](installation.md) for the questions it asks, DNS and Discord setup.
+See [installation.md](installation.md) for the questions it asks, DNS, the installation wizard and Discord setup.
 
 ---
 
@@ -264,7 +265,7 @@ Normally you do not need this: running `sudo deploy/install.sh` on the server bu
 |---|---|
 | `bash\r: No such file or directory` or `$'\r': command not found` | The scripts got Windows line endings. In the repo: `git config core.autocrlf input`, then `git rm --cached -r . && git reset --hard`. |
 | `pnpm: command not found` | `corepack enable` (as admin/sudo), then open a new terminal. |
-| `go: go.mod requires go >= 1.26` | Your Go is too old. Install the version from `daemon/go.mod` or newer, or let the installer build the daemon in a container. |
+| `go: go.mod requires go >= 1.26` | Your Go is too old. Install the version from `daemon/go.mod` or newer, or pass a prebuilt binary with `--daemon-bin`. (Only `install.sh --node-only` builds the daemon in a `golang` container when Go is missing.) |
 | `permission denied ... /var/run/docker.sock` | Add yourself to the `docker` group (`sudo usermod -aG docker $USER`) and log in again. |
 | Go tests fail with `operation not permitted` | Those tests need root: `sudo make check` (as CI does). |
 | `make dev` keeps reloading the page | Stop it, delete `apps/web/.next/dev/cache` and start again. |

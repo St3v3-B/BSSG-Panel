@@ -13,19 +13,22 @@ its databases, Caddy and the node daemon. You can add more machines later, see
 | Go | Go 1.26 or newer, to build the daemon. Alternatively pass a prebuilt binary with `--daemon-bin`. |
 | Free ports | `80`, `443` (TCP and UDP) and `2022` (SFTP). Game servers use extra ports of your choice. |
 | DNS | Two A records pointing to the machine, for example `panel.example.com` and `node1.example.com`. |
-| Discord | A Discord application (OAuth2) and your own Discord user ID. |
+| Discord | Optional: a Discord application (OAuth2) for Discord sign-in. You can add it in the installation wizard or later. |
 | Memory | The panel stack itself is light. Plan the rest for your game servers (a Paper server wants 1.5 GB or more). |
 
 There is no IPv6 support yet. Remove stale AAAA records for your domains.
 
-## 1. Create the Discord application
+## 1. Create the Discord application (optional)
+
+Without Discord the first admin signs in with a username, password and authenticator code; you can connect Discord later in the
+installation wizard or in **Admin, Settings**. To prepare it now:
 
 1. Open the [Discord developer portal](https://discord.com/developers/applications) and create an application.
 2. Under **OAuth2**, add the redirect URI `https://panel.example.com/api/auth/discord/callback`
    (replace the domain with yours; it must match exactly).
 3. Copy the **client ID** and **client secret**.
-4. In Discord, enable Developer Mode (Settings, Advanced) and copy your own user ID. This is the
-   owner account.
+4. Optional: in Discord, enable Developer Mode (Settings, Advanced) and copy your own user ID. Set it as
+   `OWNER_DISCORD_ID` if that Discord account should be the owner (always an admin).
 
 Optional: for the slash-command bot (`/servers`, `/status`, `/start`, `/stop`, `/restart`) create a bot in the same
 application, invite it with the `applications.commands` scope and keep the bot token for `DISCORD_BOT_TOKEN`.
@@ -38,11 +41,15 @@ cd BSSG-Panel
 sudo deploy/install.sh
 ```
 
-The installer asks for the values below, then:
+The installer asks for the panel domain, the node domain and an e-mail address for Let's Encrypt, then:
 
 1. writes `/etc/panel/panel.env` (mode `600`) and generates every key and password,
 2. builds the daemon to `/usr/local/bin/panel-daemon` and installs the `panel-daemon` systemd unit,
-3. builds and starts the Docker Compose stack: panel, PostgreSQL, Redis, MariaDB and Caddy.
+3. builds and starts the Docker Compose stack: panel, PostgreSQL, Redis, MariaDB, phpMyAdmin and Caddy,
+4. prints the address of the installation wizard and a one-time **setup code**.
+
+Admin account, Discord and features are not asked; the installation wizard sets them up. `OWNER_DISCORD_ID`,
+`DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` and `DISCORD_BOT_TOKEN` from the environment or an existing `panel.env` still work.
 
 Running it again is safe. Existing values are kept, generated secrets are never regenerated, and
 restarting the daemon leaves running game servers alone.
@@ -56,7 +63,12 @@ restarting the daemon leaves running game servers alone.
 --daemon-bin PATH   use a prebuilt panel-daemon instead of building with Go
 --no-start          do not (re)start the unit and compose
 --node-only         install a remote node only (see multi-node.md)
+--http-mode M       direct (Caddy on 80/443) or npm (behind Nginx Proxy Manager, see the admin guide)
+--set-emergency-password   set the emergency account (see the admin guide), changes nothing else
+--reset-setup-code  print a new setup code while the wizard is not finished
 ```
+
+`deploy/install.sh --help` lists every option.
 
 Every variable in [`deploy/panel.env.example`](../deploy/panel.env.example) can be passed in the
 environment. A variable set in the environment wins over the value in an existing `panel.env`.
@@ -65,18 +77,31 @@ environment. A variable set in the environment wins over the value in an existin
 
 ```bash
 sudo PANEL_DOMAIN=panel.example.com NODE_DOMAIN=node1.example.com \
-     ACME_EMAIL=you@example.com OWNER_DISCORD_ID=<your discord id> \
-     DISCORD_CLIENT_ID=<id> DISCORD_CLIENT_SECRET=<secret> \
+     ACME_EMAIL=you@example.com \
      deploy/install.sh --non-interactive
 ```
 
-## 3. First login
+Add `OWNER_DISCORD_ID=<your discord id> DISCORD_CLIENT_ID=<id> DISCORD_CLIENT_SECRET=<secret>` to set up Discord sign-in
+right away; with an owner set, the panel already has an admin and skips the wizard.
 
-1. Open `https://panel.example.com` and sign in with Discord. The owner is always an admin.
-2. Open **Account** and enable two-factor authentication with any TOTP app. Admins must do this
-   before the admin area opens.
-3. Open **Admin, Nodes**, add a port range to the local node (allocations), then create your first
-   server or website.
+## 3. Installation wizard and first login
+
+Open `https://panel.example.com/setup` (until the wizard is finished every page leads there):
+
+1. **Setup code**: enter the code the installer printed. It is also in the panel log
+   (`docker logs panel-web 2>&1 | grep 'Setup code'`); `sudo deploy/install.sh --reset-setup-code` prints a new one.
+2. **Admin account**: a username and password, plus a mandatory authenticator app (TOTP). Save the recovery codes shown once.
+3. **Discord** (optional): client ID, client secret and optionally the bot token, with a test. Values set here take precedence
+   over `panel.env`.
+4. **Features**: switch off what you do not need (game servers, websites, databases, backups, Git deploy, status pages, mail).
+   Switched-off features disappear from the menus and the server refuses them.
+5. **Mail** (optional): the mail host name and public IPs, see [mail.md](mail.md).
+6. **Finish**: after this `/setup` no longer exists. Everything can be changed later in **Admin, Settings**.
+
+Then open **Admin, Nodes**, add a port range to the local node (allocations) and create your first server or website.
+
+With `OWNER_DISCORD_ID` set there is no wizard: sign in with Discord (the owner is always an admin), enable two-factor
+authentication under **Account** (admins must do this before the admin area opens) and continue in **Admin**.
 
 ## Configuration
 
@@ -88,14 +113,19 @@ daemon's systemd unit. The commented reference is
 |---|---|
 | `PANEL_DOMAIN`, `NODE_DOMAIN` | Domains of the panel and of this node's daemon |
 | `ACME_EMAIL` | E-mail for Let's Encrypt |
-| `OWNER_DISCORD_ID` | Owner, always admin, can never be removed |
-| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Discord OAuth2 application |
+| `OWNER_DISCORD_ID` | Optional owner, always admin, can never be removed; empty means the wizard creates the first admin |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Optional Discord OAuth2 application (fallback; values from the wizard or **Admin, Settings** take precedence) |
 | `DISCORD_BOT_TOKEN` | Optional slash-command bot; empty means off |
 | `PANEL_ENCRYPTION_KEY` | 32 bytes base64, AES-256-GCM for secrets in the database (generated) |
 | `NODE_TOKEN` | Token of the local node (generated) |
 | `NODE_PUBLIC_IP` | IPv4 for DNS instructions; empty means auto-detect |
 | `MARIADB_ROOT_PASSWORD` | Root password of the bundled MariaDB (generated) |
 | `SFTP_PORT`, `DAEMON_PORT` | Defaults `2022` and `8080` |
+| `HTTP_MODE` | `direct` (default, Caddy on 80/443), `relay` or `npm`; see the [admin guide](admin-guide.md#nodes-adding-machines-join) |
+| `DOCKER_NETWORK_POOL` | Address block for the per-server networks; see [Network isolation](admin-guide.md#network-isolation) |
+| `DOCKER_EGRESS_FILTER`, `DOCKER_EGRESS_ALLOW` | Egress filter on/off (empty = on) and the IPv4 addresses/prefixes that stay reachable; see [Network isolation](admin-guide.md#network-isolation) |
+| `MAIL_HOSTNAME` and the other `MAIL_*` | Optional mail server; empty means off, see [mail.md](mail.md) |
+| `SESSION_IDLE_DAYS`, `SESSION_MAX_DAYS` | Session lifetime without use and in total (defaults `30` and `90`) |
 | `IMAGE_CHECK_INTERVAL` | How often the daemon checks for new images (default `24h`, `0` is off) |
 | `NODE_POLL_INTERVAL_MS` and friends | Background node monitor tuning |
 

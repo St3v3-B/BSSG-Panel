@@ -17,5 +17,5 @@ The project is in active development and has no tagged releases yet. Fixes land 
 
 ## Design notes
 
-A summary of the security model is in the [README](README.md#security), and an internal review of the panel, daemon, Caddy and deploy setup is in
+A summary of the security model is in the [README](README.md#security-model), and an internal review of the panel, daemon, Caddy and deploy setup is in
 [docs/security-review.md](docs/security-review.md).

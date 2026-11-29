@@ -6,13 +6,20 @@ except `caddy/` (web-hosting).
 | File | What |
 |---|---|
 | `install.sh` | installs everything from this checkout (see below) |
-| `docker-compose.yml` | `panel` (Next.js), `postgres:16`, `redis:7`, `mariadb:11` (customer databases), `caddy:2` |
-| `panel.Dockerfile` | panel image: builds the monorepo, Next standalone, runs as uid 1000 |
-| `systemd/panel-daemon.service` | the Go daemon on the host |
+| `upgrade.sh` | updates the checkout to a newer commit, runs `install.sh`, health check, rolls back on failure |
+| `docker-compose.yml` | `panel` (Next.js), `postgres:16`, `redis:7`, `mariadb:11` (customer databases), `phpmyadmin`, `caddy` (own build); the mail stack behind the profile `mail` |
+| `docker-compose.node.yml` | remote node (`install.sh --node-only`, join script): MariaDB and Caddy (profiles `caddy`, `caddy-relay`, `caddy-npm`) |
+| `docker-compose.npm.yml` | panel machine behind Nginx Proxy Manager (`install.sh --http-mode npm`) |
+| `panel.Dockerfile` | panel image: builds the monorepo, Next standalone, runs as uid 1000; also embeds the daemon (amd64 + arm64) and the file bundle for the join script |
+| `systemd/panel-daemon.service` | the Go daemon on the host (sandboxed: `ProtectSystem=full`, `PrivateTmp`, ...) |
 | `panel.env.example` | all variables (contract; only the orchestrator changes names) |
+| `panel-env-apply.sh` | applies `panel.env` keys the panel changed (installation wizard, Admin > Settings); started by the daemon |
+| `join/join.sh` | the one-line node join script, served as `GET /join` (see below) |
+| `mail.sh`, `mail/` | the optional mail module (see [docs/mail.md](../docs/mail.md)) |
+| `phpmyadmin/` | phpMyAdmin image with single sign-on and the `bssg` theme |
 | `caddy/` | Caddyfile and documentation (web-hosting) |
 | `uninstall.sh` | removes a panel or node installation (labelled Docker objects, unit, optionally data) |
-| `test.sh` | tests, do not touch the real installation |
+| `test.sh`, `test/` | tests, do not touch the real installation (`test/mail-stack.sh`: the mail stack end to end) |
 | `test-upgrade.sh`, `test-uninstall.sh` | sandbox tests for `upgrade.sh` and `uninstall.sh` (part of `make check`) |
 
 ## Installing
@@ -25,13 +32,16 @@ sudo deploy/install.sh
 Requires: Docker with the compose plugin, systemd, and Go 1.26+ (or `--daemon-bin PATH` with a
 prebuilt `panel-daemon`). The script
 
-1. asks for the required values (domains, ACME email, Discord ID of the owner, Discord
-   OAuth2 app) and writes `/etc/panel/panel.env` (chmod 600). Existing values are
-   kept; `PANEL_ENCRYPTION_KEY`, `NODE_TOKEN`, `POSTGRES_PASSWORD` (+ `DATABASE_URL`) and
-   `MARIADB_ROOT_PASSWORD` are only generated if they do not exist yet. Unknown keys are preserved.
+1. asks for the required values (panel and node domain, ACME email) and writes `/etc/panel/panel.env`
+   (chmod 600). Existing values are kept; `PANEL_ENCRYPTION_KEY`, `NODE_TOKEN`, `POSTGRES_PASSWORD`
+   (+ `DATABASE_URL`), `MARIADB_ROOT_PASSWORD`, `PMA_SHARED_SECRET`, `PMA_BLOWFISH_SECRET`, `MAIL_DB_PASSWORD`
+   and `MAIL_MASTER_PASSWORD` are only generated if they do not exist yet. Unknown keys are preserved.
+   The owner and Discord are not asked: the installation wizard (`https://$PANEL_DOMAIN/setup`) sets them up;
+   `OWNER_DISCORD_ID` and `DISCORD_*` from the environment still work.
 2. builds the daemon to `/usr/local/bin/panel-daemon`,
 3. installs the unit, `systemctl enable` + `restart panel-daemon`,
-4. `docker compose up -d --build`.
+4. `docker compose up -d --build`,
+5. prints the setup code of the installation wizard (only while the wizard is not finished).
 
 Running it again is safe (same values; restarting the daemon leaves game servers running).
 
@@ -39,7 +49,6 @@ Without prompts:
 
 ```
 sudo PANEL_DOMAIN=panel.example.com NODE_DOMAIN=node1.example.com ACME_EMAIL=... \
-     OWNER_DISCORD_ID=... DISCORD_CLIENT_ID=... DISCORD_CLIENT_SECRET=... \
      deploy/install.sh --non-interactive
 ```
 
@@ -83,17 +92,18 @@ Without `--purge` the volumes, `/etc/panel` and the data directory stay, so `ins
 internet ─► caddy :80/:443 ─► panel:3000              (network panel-frontend)
                           └─► unix//run/panel/daemon.sock (bind mount from the host)
 panel ─► DAEMON_URL = https://$NODE_DOMAIN ─► extra_hosts → host-gateway ─► caddy :443 ─► daemon
-panel ─► postgres:5432, redis:6379, mariadb:3306       (network panel-backend, internal)
-site container ─► mariadb:3306                         (network panel-db, internal; the daemon attaches sites that have a database)
+caddy ─► phpmyadmin:80 (/phpmyadmin/)                  (network panel-pma, internal)
+panel, phpmyadmin ─► postgres:5432, redis:6379, mariadb:3306   (network panel-backend, internal)
+site container ─► panel-mariadb:3306                   (network panel-site-<uuid>: the daemon connects panel-mariadb to it)
 daemon (host) ─► Caddy admin unix:///run/panel/caddy-admin.sock, Docker, PANEL_URL (install.sh: http://127.0.0.1:3000)
 ```
 
 - Published: Caddy `80`, `443` (tcp+udp); panel `127.0.0.1:3000`. Not published: the Caddy admin
-  (unix socket in `/run/panel`), Postgres, Redis and MariaDB.
+  (unix socket in `/run/panel`), Postgres, Redis, MariaDB and phpMyAdmin.
 - All containers, networks and volumes have `panel.managed=true`, `panel.instance=main` and
-  `panel.role=infra`. Names are fixed (`panel-web`, `panel-postgres`, `panel-redis`,
-  `panel-mariadb`, `panel-caddy`, `panel-frontend`, `panel-backend`, `panel-db`, `panel-*-data`), so that `CADDY_CONTAINER`
-  is correct and `uninstall.sh` (phase 4) finds them.
+  `panel.role=infra` (the mail stack `panel.role=mail`). Names are fixed (`panel-web`, `panel-postgres`, `panel-redis`,
+  `panel-mariadb`, `panel-phpmyadmin`, `panel-caddy`, `panel-frontend`, `panel-backend`, `panel-db`, `panel-pma`, `panel-*-data`),
+  so that `CADDY_CONTAINER` is correct and `uninstall.sh` (phase 4) finds them.
 - `/run/panel` comes from systemd (`RuntimeDirectory=panel`) with `RuntimeDirectoryPreserve=yes`:
   otherwise systemd wipes the directory when the daemon restarts and the bind mount in Caddy
   points at a deleted directory (socket not found until Caddy restarts). Start Caddy before the
@@ -110,12 +120,11 @@ daemon (host) ─► Caddy admin unix:///run/panel/caddy-admin.sock, Docker, PAN
   `utf8mb4`, `--skip-name-resolve`, data in volume `panel-mariadb-data`.
 - Manage as `root` with `MARIADB_ROOT_PASSWORD` from `panel.env` (generated by `install.sh`;
   only applies to an empty volume). The panel reaches it as `mariadb:3306`
-  via `panel-backend`; the daemon (host) has no published port and uses a
-  container on `panel-db` (e.g. `mariadb-dump` for backups).
-- `panel-db` is `internal`: sites with a database are attached to it by the daemon and
-  only see MariaDB there (host `mariadb` or `panel-mariadb`, port 3306). Note: sites on
-  this network can also reach each other; isolation between sites relies on the MariaDB privileges
-  (a separate user per database).
+  via `panel-backend`; the daemon (host) has no published port and manages databases with
+  `docker exec` and the mariadb client in `panel-mariadb` (daemon endpoints `/api/db/*`).
+- Sites are **not** put on a shared network: for a site with a database the daemon connects
+  `panel-mariadb` to the site's own network `panel-site-<uuid>` (host `panel-mariadb`, port 3306), so
+  sites never see each other. `panel-db` (internal) remains, with MariaDB as its only service.
 
 ## Mail (compose profile `mail`)
 
@@ -146,19 +155,22 @@ The sidebar item "phpMyAdmin" opens `https://$PANEL_DOMAIN/phpmyadmin/`, signed 
   full admins: all customer databases). Never `GRANT OPTION`, never `mysql`/`sys`/`performance_schema`.
 - **Variables** (`panel.env`, generated by `install.sh`, also on upgrades): `PMA_SHARED_SECRET`,
   `PMA_BLOWFISH_SECRET`. Without `PMA_SHARED_SECRET` in the panel the item is hidden and the endpoint answers 404.
-- **Multi-node**: phpMyAdmin only sees the MariaDB of the panel machine (the local node). Databases on other
-  nodes are not available; the UI says so.
+- **Multi-node**: databases on remote nodes are reached through the daemon of that node: the panel listens per node on
+  `PMA_TUNNEL_PORT_BASE + node id` (inside its container, only for `PMA_TUNNEL_ALLOW`) and forwards each connection
+  through `GET /api/db/tunnel` to the node's MariaDB. No MariaDB port is published. Databases on external database
+  hosts are not available; the UI says so.
 - Screenshots: `docs/assets/phpmyadmin.png`.
 
 ## Assumptions about `caddy/` (web-hosting)
 
-`caddy/Caddyfile` at `/etc/caddy/Caddyfile` and `caddy/global.d/` at `/etc/caddy/global.d`
-(both read-only; `global.d` is empty in production), default command of `caddy:2` without
-`--resume`, volumes at `/data` and `/config`, `/run/panel` as a directory (daemon socket and
-admin socket `caddy-admin.sock`). Caddy only gets `PANEL_DOMAIN`, `NODE_DOMAIN` and
-`ACME_EMAIL` as env (not the whole panel.env, so no secrets). Upstreams: `panel:3000` and
-`unix//run/panel/daemon.sock`. `deploy/test.sh` runs `caddy validate` with exactly this env and
-mounts.
+`caddy/Caddyfile` at `/etc/caddy/Caddyfile`, `caddy/global.d/` at `/etc/caddy/global.d` and `caddy/mail/` at
+`/etc/caddy/mail` (all read-only; `global.d` only holds the committed `headers/` in production), the command of the
+own image (`deploy/caddy/Dockerfile`: deletes an old `autosave.json`, then `caddy run` without `--resume`; the Caddyfile
+sets `persist_config off`), volumes at `/data` and `/config`, `/run/panel` as a directory (daemon socket and
+admin socket `caddy-admin.sock`). Caddy only gets `PANEL_DOMAIN`, `NODE_DOMAIN`, `ACME_EMAIL`, `MAIL_HOSTNAME` and
+`MAIL_CADDY` as env (not the whole panel.env, so no secrets). Upstreams: `panel:3000`, `phpmyadmin:80` and
+`unix//run/panel/daemon.sock`. `deploy/test.sh` checks this env and these mounts in the compose config and runs
+`caddy validate` on the Caddyfile with the three domain variables and `global.d` (without the mail site).
 
 ## Testing
 

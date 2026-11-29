@@ -1,5 +1,9 @@
 # QA-rapport (agent qa)
 
+> Stand bij de docs-review: de drie bugs hieronder zijn inmiddels opgelost in de code (de settings-kaarten hebben een vaste
+> `key` per server, de spinner heet standaard "Loading…", de Bedrock-tab gebruikt `server.templateSlug`). De rest van dit
+> rapport beschrijft de run zoals hij toen was.
+
 Gedraaid tegen branch `agent/qa` (basis `main` ac62b67) met `tests/e2e/run.sh`: echt panel (next dev) +
 echte daemon + Docker, Chromium via Playwright. Alle containers kregen `panel.test=true` en
 `panel.instance=e2e-<pid>` (run.sh zet het instance-label; eigen S3-container idem). Er is geen

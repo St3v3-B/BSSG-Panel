@@ -52,7 +52,7 @@ HTTP(S) relay or sets records through a DNS provider, the server's owner must pr
 - Not done: an HTTP challenge (`/.well-known/...`) as an alternative, and automatic re-checking of verified domains
   (a domain that changes hands keeps its verification; an admin removes it).
 
-**Cloudflare (optional).** An admin adds an API token under **Admin, Settings**. After that the panel can create the records with one click and
+**Cloudflare (optional).** An admin adds an API token under **Admin, Settings, DNS providers**. After that the panel can create the records with one click and
 Caddy can issue **wildcard certificates** through the DNS-01 challenge.
 
 ## PHP settings
@@ -151,5 +151,5 @@ Passwords are stored encrypted and can be reset.
 
 ## Files and logs
 
-Use the file manager or SFTP (`<name>.<shortId>` on port 2022). The **Logs** tab is read-only with filter, pause/follow and colour-coded errors,
+Use the file manager or SFTP (`<name>.<shortId>` on port 2022, with the SFTP password from the **Settings** tab or an API key). The **Logs** tab is read-only with filter, pause/follow and colour-coded errors,
 and downloads as a `.txt` file.

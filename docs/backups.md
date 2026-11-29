@@ -3,7 +3,7 @@
 ## S3 targets
 
 Backups go to S3-compatible storage (AWS S3, MinIO, Backblaze B2, Cloudflare R2 and similar). An admin adds a target under **Admin,
-Settings** with endpoint URL, bucket, region, path-style on or off, access key and secret key, and can run a connection test. A default target
+Settings, Backup storage** with endpoint URL, bucket, region, path-style on or off, access key and secret key, and can run a connection test. A default target
 can be chosen per node. Keys are stored encrypted.
 
 ## Two kinds of backup
