@@ -238,7 +238,7 @@ describe("melding panel_update (scheduler)", () => {
 });
 
 describe("nieuwe versie pas aanbieden als de release klaar is", () => {
-  it("zonder SHA256SUMS op de GitHub-release geen update; met wel", async () => {
+  it("zonder SHA256SUMS en zijn handtekening op de GitHub-release geen update; met beide wel", async () => {
     const prev = h.daemon.override!;
     h.daemon.override = (r) => {
       const o = prev(r);
@@ -259,6 +259,11 @@ describe("nieuwe versie pas aanbieden als de release klaar is", () => {
       resetCiCache();
       resetSummaryCache();
       assets = [...assets, { name: "SHA256SUMS" }];
+      st = await admin.api.admin.updates.status({ refresh: false });
+      expect(st).toMatchObject({ latestVersion: "0.3.0", upToDate: true }); // nog niet ondertekend
+      resetCiCache();
+      resetSummaryCache();
+      assets = [...assets, { name: "SHA256SUMS.sigstore.json" }];
       st = await admin.api.admin.updates.status({ refresh: false });
       expect(st).toMatchObject({ currentVersion: "0.3.0", latestVersion: "0.4.0", behind: 2, upToDate: false });
     } finally {

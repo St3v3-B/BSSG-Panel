@@ -46,11 +46,13 @@ export const resetCiCache = () => (ciCache.clear(), releaseCache.clear());
 // ---------- release klaar? ----------
 
 /**
- * Een nieuwe versie wordt pas aangeboden als de GitHub-release `v<versie>` zijn bestanden heeft (SHA256SUMS van de
- * daemon-binaries): dan zijn ook de kant-en-klare images gebouwd en hoeft een update niets lokaal te bouwen.
+ * Een nieuwe versie wordt pas aangeboden als de GitHub-release `v<versie>` zijn bestanden heeft: SHA256SUMS (daemon-binaries
+ * en IMAGES) én de cosign-handtekening daarvan (`SHA256SUMS.sigstore.json`). De release-workflow uploadt die twee als
+ * laatste, na de ondertekende images; zonder handtekening zou install.sh (PANEL_VERIFY) de daemon weigeren.
  * Gecachet: klaar 1 uur, niet klaar of onbekend 2 minuten. Zonder repo (geen GitHub-origin) altijd klaar.
  */
 const releaseCache = new Map<string, { ready: boolean; at: number }>();
+export const RELEASE_ASSETS = ["SHA256SUMS", "SHA256SUMS.sigstore.json"] as const;
 export async function releaseReady(repo: string | null, version: string): Promise<boolean> {
   if (!repo || process.env.PANEL_UPDATES_SKIP_RELEASE_CHECK === "1") return true;
   const key = `${repo}@${version}`;
@@ -63,7 +65,10 @@ export async function releaseReady(repo: string | null, version: string): Promis
       headers: { accept: "application/vnd.github+json", "user-agent": "panel-updates", "x-github-api-version": "2022-11-28" },
       signal: AbortSignal.timeout(8_000),
     });
-    if (res.ok) ready = (((await res.json()) as { assets?: Array<{ name?: string }> }).assets ?? []).some((a) => a.name === "SHA256SUMS");
+    if (res.ok) {
+      const names = new Set((((await res.json()) as { assets?: Array<{ name?: string }> }).assets ?? []).map((a) => a.name));
+      ready = RELEASE_ASSETS.every((n) => names.has(n));
+    }
   } catch {
     /* niet bereikbaar: nog niet aanbieden */
   }
