@@ -1841,6 +1841,59 @@ paths:
         "404": { $ref: "#/components/responses/MailNotLocal" }
         "409": { $ref: "#/components/responses/MailNotRunning" }
 
+  /api/mail/dmarc/reports:
+    get:
+      tags: [mail]
+      operationId: getMailDmarcReports
+      summary: Ontvangen DMARC-aggregaterapporten ophalen (RFC 7489), geparst
+      description: |
+        Postfix levert `dmarc-reports@<MAIL_HOSTNAME>` af via de pipe-dienst `dmarc` aan `dmarc-store`, dat elk
+        bericht als los bestand in `/var/spool/postfix/dmarc-reports/new` zet (volume `panel-postfix-spool`). Dit
+        endpoint leest de oudste `limit` berichten (`docker exec panel-postfix ls/cat`) en parst ze met strikte
+        limieten: `.xml`, `.xml.gz` en `.zip` (max. 16 entries), bericht en bijlage max. 8 MiB, uitgepakt max. 20 MiB,
+        max. 20 000 records, geen DOCTYPE/ENTITY. Berichten zonder geldig rapport komen terug met `error`. Het panel
+        slaat de rapporten op en bevestigt daarna **alle** teruggegeven ids met `POST /api/mail/dmarc/reports/ack`
+        (pas dan verdwijnen de bestanden). Ontbreekt de map (oud image), dan is de lijst leeg.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: Berichten met hun rapporten
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MailDmarcBatch" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+
+  /api/mail/dmarc/reports/ack:
+    post:
+      tags: [mail]
+      operationId: ackMailDmarcReports
+      summary: Verwerkte DMARC-berichten verwijderen
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  maxItems: 200
+                  items: { type: string, pattern: "^[0-9A-Za-z][0-9A-Za-z._-]{0,127}\\.eml$" }
+      responses:
+        "204": { description: Verwijderd (of bestond al niet) }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+
   /api/webmail/folders:
     get:
       tags: [webmail]
@@ -2615,6 +2668,65 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/MailQuotaItem" }
+
+    MailDmarcRecord:
+      type: object
+      required: [source_ip, count, disposition, dkim_aligned, spf_aligned, header_from, reasons]
+      properties:
+        source_ip: { type: string, description: "IPv4 of IPv6 (IPv4-mapped wordt IPv4)" }
+        count: { type: integer, format: int64 }
+        disposition: { type: string, description: "none, quarantine of reject (policy_evaluated)" }
+        dkim_aligned: { type: boolean, description: "policy_evaluated/dkim = pass" }
+        spf_aligned: { type: boolean, description: "policy_evaluated/spf = pass" }
+        header_from: { type: string }
+        envelope_from: { type: string }
+        envelope_to: { type: string }
+        dkim_domain: { type: string, description: "Eerste geslaagde DKIM-handtekening, anders de eerste" }
+        dkim_selector: { type: string }
+        dkim_result: { type: string }
+        spf_domain: { type: string }
+        spf_result: { type: string }
+        reasons:
+          type: array
+          items: { type: string, description: "type[: comment] (forwarded, local_policy, …)" }
+    MailDmarcReport:
+      type: object
+      required: [org_name, report_id, begin, end, domain, p, errors, records]
+      properties:
+        org_name: { type: string }
+        org_email: { type: string }
+        report_id: { type: string }
+        begin: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        domain: { type: string, description: "policy_published/domain (lowercase)" }
+        adkim: { type: string }
+        aspf: { type: string }
+        p: { type: string }
+        sp: { type: string }
+        pct: { type: integer }
+        errors:
+          type: array
+          items: { type: string }
+        records:
+          type: array
+          items: { $ref: "#/components/schemas/MailDmarcRecord" }
+    MailDmarcMessage:
+      type: object
+      required: [id, reports]
+      properties:
+        id: { type: string, description: "Bestandsnaam (voor ack)" }
+        reports:
+          type: array
+          items: { $ref: "#/components/schemas/MailDmarcReport" }
+        error: { type: string, description: "Gezet als het bericht geen geldig rapport bevatte" }
+    MailDmarcBatch:
+      type: object
+      required: [messages, remaining]
+      properties:
+        messages:
+          type: array
+          items: { $ref: "#/components/schemas/MailDmarcMessage" }
+        remaining: { type: integer, description: "Aantal berichten dat nog wacht" }
 
     WebmailAddress:
       type: object
