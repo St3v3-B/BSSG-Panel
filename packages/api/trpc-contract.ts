@@ -770,6 +770,18 @@ export const contract = {
        * MAIL_HOSTNAME) serveert het panel alleen voor actieve, geverifieerde domeinen; het id in `_mta-sts` verandert mee.
        */
       setMtaSts: mutation("admin", s.MailMtaStsInput, s.MailDnsRecords),
+      /** Activiteitenlog van het domein (eigenaar, domeinbeheerders en admins), nieuwste eerst; `cursor` = laatste id. */
+      activity: query("admin", s.MailDomainActivityInput, s.MailDomainActivityPage),
+    },
+    /**
+     * Domeinbeheerders van een domein met een eigenaar (zie packages/api/mail-admins-schemas.ts). Een admin mag ze altijd
+     * beheren. Activiteitenlog `admin.mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`).
+     */
+    domainAdmins: {
+      list: query("admin", z.object({ domainId: s.Id }), z.array(s.MailDomainAdmin)),
+      invite: mutation("admin", s.MailDomainAdminInvite, s.MailDomainAdmin),
+      update: mutation("admin", s.MailDomainAdminUpdate, s.MailDomainAdmin),
+      remove: mutation("admin", s.MailDomainAdminRef, s.Ok),
     },
     mailboxes: {
       /** Met quotaverbruik van de daemon (best effort: onbereikbaar → usedBytes null). */
@@ -950,16 +962,26 @@ export const contract = {
   },
 
   /**
-   * Mailhosting voor klanten: eigen maildomeinen, mailboxen en aliassen binnen de mailquota (zie `mail.quotas`).
-   * Alles behalve `quota` geeft FORBIDDEN `MAIL_NOT_ENABLED` als MAIL_HOSTNAME leeg is of de gebruiker geen mailquota met
-   * enabled heeft. Elk domein-/mailbox-/alias-id wordt gecontroleerd op eigendom (andermans id → NOT_FOUND). Een nieuw domein
+   * Mailhosting voor klanten: eigen maildomeinen, mailboxen en aliassen binnen de mailquota (zie `mail.quotas`), en
+   * domeinen waarvan de gebruiker domeinbeheerder is (zie `domainAdmins`). Alles behalve `quota` en `access` geeft
+   * FORBIDDEN `MAIL_NOT_ENABLED` als MAIL_HOSTNAME leeg is of de gebruiker geen mailquota met enabled heeft en ook geen
+   * domein beheert (`domains.create` vraagt altijd een eigen quota). Elk domein-/mailbox-/alias-id wordt gecontroleerd
+   * op eigendom of beheer (andermans id → NOT_FOUND); een beheerder zonder het nodige recht → FORBIDDEN
+   * `MAIL_DOMAIN_PERMISSION`, verwijderen als beheerder → FORBIDDEN `MAIL_OWNER_ONLY`. Wat een beheerder aanmaakt telt
+   * voor de quota van de eigenaar. Een nieuw domein
    * is pas actief (in de views, dus bij Postfix/Dovecot) na `domains.verify` met het TXT-record `_bssg-verify.<domein>`.
    * Fouten: zie packages/api/mail-schemas.ts. Activiteitenlog: `mail.<onderdeel>.<actie>`.
    */
   myMail: {
-    /** null = geen mail voor deze gebruiker (navigatie verbergt de pagina). Gooit niet. */
+    /**
+     * Eigen mailquota; null = geen eigen mailhosting (dan kan de gebruiker nog wel domeinbeheerder zijn, zie `access`).
+     * Gooit niet.
+     */
     quota: query("user", none, s.MailQuotaOverview.nullable()),
+    /** Of de pagina Mail er is (eigen mailquota of domeinbeheerder) en hoeveel eigen/beheerde domeinen. Gooit niet. */
+    access: query("user", none, s.MyMailAccess),
     domains: {
+      /** Eigen domeinen plus beheerde domeinen; `access` per domein geeft de rol en rechten van deze gebruiker. */
       list: query("user", none, z.array(s.MailDomain)),
       get: query("user", byId, s.MailDomainDetail),
       /** Maakt het domein ongeverifieerd, met een verificatietoken en een DKIM-sleutel (pas na de verificatie naar de daemon). */
@@ -971,6 +993,19 @@ export const contract = {
       /** TXT-record controleren; klopt het, dan is het domein vanaf nu actief (anders blijft `verification.status` missing/wrong). */
       verify: mutation("user", byId, s.MailDnsRecords),
       setMtaSts: mutation("user", s.MailMtaStsInput, s.MailDnsRecords),
+      /** Activiteitenlog van het domein (eigenaar of volledige beheerder, recht `admins`). */
+      activity: query("user", s.MailDomainActivityInput, s.MailDomainActivityPage),
+    },
+    /**
+     * Domeinbeheerders van een eigen domein: alleen de eigenaar en volledige beheerders (recht `admins`); een beheerder
+     * wordt nooit eigenaar en kan het domein niet verwijderen. Uitnodigen op Discord-ID of gebruikersnaam (zoals subusers).
+     * Activiteitenlog `mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`).
+     */
+    domainAdmins: {
+      list: query("user", z.object({ domainId: s.Id }), z.array(s.MailDomainAdmin)),
+      invite: mutation("user", s.MailDomainAdminInvite, s.MailDomainAdmin),
+      update: mutation("user", s.MailDomainAdminUpdate, s.MailDomainAdmin),
+      remove: mutation("user", s.MailDomainAdminRef, s.Ok),
     },
     mailboxes: {
       list: query("user", z.object({ domainId: s.Id, search: z.string().trim().max(100).optional() }), z.array(s.MailMailbox)),

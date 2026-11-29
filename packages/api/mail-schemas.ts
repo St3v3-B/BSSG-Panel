@@ -17,6 +17,7 @@
  * Andermans domein/mailbox/alias → NOT_FOUND (zelfde als niet bestaand).
  */
 import { z } from "zod";
+import { MailDomainAccess } from "./mail-admins-schemas";
 
 const Id = z.number().int().positive();
 
@@ -128,6 +129,8 @@ export const MailDomain = z.object({
   quotaAllocatedMb: z.number().int(),
   /** MTA-STS-modus (RFC 8461): none = geen policy. */
   mtaStsMode: z.enum(["none", "testing", "enforce"]),
+  /** Rol en rechten van de aanroeper op dit domein (admin, eigenaar of domeinbeheerder); zie ./mail-admins-schemas.ts. */
+  access: MailDomainAccess,
 });
 export type MailDomain = z.infer<typeof MailDomain>;
 

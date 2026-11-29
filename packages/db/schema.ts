@@ -831,6 +831,11 @@ export const activityLog = pgTable("activity_log", {
   id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
   userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
   serverId: integer("server_id").references(() => servers.id, { onDelete: "set null" }),
+  /**
+   * Maildomein waarop de actie betrekking had (activiteitenlog per domein voor eigenaar en volledige beheerders). Bewust
+   * zonder foreign key: ook de regel "domein verwijderd" (na het verwijderen geschreven) houdt zijn id; ids worden niet hergebruikt.
+   */
+  mailDomainId: integer("mail_domain_id"),
   action: text("action").notNull(),
   metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
   ip: text("ip"),
@@ -843,6 +848,7 @@ export const activityLog = pgTable("activity_log", {
    */
   index("activity_user_idx").on(t.userId, t.id),
   index("activity_server_idx").on(t.serverId, t.id),
+  index("activity_mail_domain_idx").on(t.mailDomainId, t.id).where(sql`${t.mailDomainId} is not null`),
   /** text_pattern_ops: ook voor het voorvoegsel-filter `action like 'server.power.%'` (admin.activity.search). */
   index("activity_action_idx").on(t.action.op("text_pattern_ops")),
   /**
@@ -1127,6 +1133,19 @@ export const mailDomains = mail.table("domains", {
   mtaStsMode: text("mta_sts_mode").notNull().default("testing"),
   createdAt: createdAt(),
 }, (t) => [index("mail_domains_owner_idx").on(t.ownerUserId)]);
+
+/**
+ * Domeinbeheerders: een gebruiker die een maildomein van een ander mag beheren met deze rechten (zie
+ * packages/api/mail-admins-schemas.ts: mailboxes, aliases, shared, security, backups, imports, dns, reports, quarantine,
+ * admins). Nooit de eigenaar zelf; verwijderen/overdragen van het domein blijft bij eigenaar en admin.
+ */
+export const mailDomainAdmins = mail.table("domain_admins", {
+  domainId: integer("domain_id").notNull().references(() => mailDomains.id, { onDelete: "cascade" }),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  permissions: text("permissions").array().notNull().default(sql`'{}'::text[]`),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.domainId, t.userId] }), index("mail_domain_admins_user_idx").on(t.userId)]);
 
 /**
  * Mailhosting per klant (override): staat er een rij, dan geldt die (ook `enabled = false`); anders de som van de
