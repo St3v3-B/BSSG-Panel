@@ -83,7 +83,8 @@ type Status struct {
 	// Versies uit VERSION.md in HEAD en op origin/main (MAJOR.MINOR.PATCH); nil = geen VERSION.md.
 	CurrentVersion *string `json:"current_version"`
 	LatestVersion  *string `json:"latest_version"`
-	// Release: de laatste commit op origin/main die VERSION.md wijzigde (het doel van een upgrade); nil = geen.
+	// Release: de laatste commit op main zelf (eerste ouder, dus de merge en niet een commit op een zijtak) die
+	// VERSION.md wijzigde: het doel van een upgrade; nil = geen.
 	Release *string `json:"release"`
 	// Laatste geslaagde `git fetch` (mtime van FETCH_HEAD, RFC 3339); nil = nooit.
 	LastFetch *string `json:"last_fetch"`
@@ -180,7 +181,7 @@ func (s *Service) Status(ctx context.Context, fetch bool) (Status, error) {
 	target := "origin/main"
 	newer := true
 	if st.LatestVersion != nil {
-		if out, err := s.git(ctx, "log", "-1", "--format=%H", "origin/main", "--", VersionFile); err == nil && strings.TrimSpace(out) != "" {
+		if out, err := s.git(ctx, "log", "-1", "--first-parent", "--format=%H", "origin/main", "--", VersionFile); err == nil && strings.TrimSpace(out) != "" {
 			r := strings.TrimSpace(out)
 			st.Release = &r
 			target = r

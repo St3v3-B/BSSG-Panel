@@ -142,5 +142,18 @@ check "an explicit sha still works" test "$(head_of)" = "$(git -C "$W/work" rev-
 "$UP" >"$W/out" 2>&1; rc=$?
 check "never back to an older release from a newer checkout" test "$rc" = 0 -a "$(head_of)" = "$(git -C "$W/work" rev-parse HEAD)"
 
+echo "== versions: a release merged from a side branch installs the merge on main, with everything merged before it"
+setup
+push 'printf "# Version\n\n1.0.0\n" > VERSION.md' "release 1.0.0"
+"$UP" >/dev/null 2>&1
+(cd "$W/work" && git checkout -q -b feat && printf "# Version\n\n1.1.0\n" > VERSION.md && git add -A && git commit -q -m "bump on branch" \
+  && git checkout -q main && echo other > other.txt && git add -A && git commit -q -m "other work on main" \
+  && git merge -q --no-ff feat -m "merge feat (1.1.0)" && git push -q origin HEAD:main)
+M="$(git -C "$W/work" rev-parse HEAD)"
+push 'echo later > later.txt' "after the release"
+"$UP" >"$W/out" 2>&1; rc=$?
+check "upgrade goes to the merge commit on main" test "$rc" = 0 -a "$(head_of)" = "$M"
+check "work merged before the release is included" test -f "$W/repo/other.txt" -a ! -f "$W/repo/later.txt"
+
 echo
 [ "$FAILS" = 0 ] && echo "all ok" || { echo "$FAILS failed"; exit 1; }

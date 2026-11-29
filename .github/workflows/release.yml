@@ -27,4 +27,6 @@ jobs:
           V: ${{ steps.v.outputs.version }}
         run: |
           prev="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
-          gh release create "v$V" --target "$GITHUB_SHA" --title "BSSG Panel $V" --generate-notes ${prev:+--notes-start-tag "$prev"}
+          # Zelfde commit als de panels installeren: de laatste commit op main zelf (eerste ouder) die VERSION.md wijzigde.
+          target="$(git log -1 --first-parent --format=%H "$GITHUB_SHA" -- VERSION.md)"
+          gh release create "v$V" --target "${target:-$GITHUB_SHA}" --title "BSSG Panel $V" --generate-notes ${prev:+--notes-start-tag "$prev"}
