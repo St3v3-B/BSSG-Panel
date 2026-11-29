@@ -1,0 +1,26 @@
+diff --git a/index.js b/index.js
+index d45e67d91d38c91d05e68e8b338e4bc2de591dcc..f7c713c8f5baeebf78a360bb4554226d44b8c71b 100644
+--- a/index.js
++++ b/index.js
+@@ -1,6 +1,7 @@
+ 'use strict';
+ const strictUriEncode = require('strict-uri-encode');
+-const decodeComponent = require('decode-uri-component');
++// decode-uri-component 0.5 (override) is ESM-only: require() geeft dan de namespace met de functie als default.
++const decodeComponent = (m => (typeof m === 'function' ? m : m.default))(require('decode-uri-component'));
+ const splitOnFirst = require('split-on-first');
+ const filterObject = require('filter-obj');
+ 
+diff --git a/package.json b/package.json
+index d87d6df22bcbcd2c1f28b36294343d819afd2383..7bae5d02557a37d3a3be51351402b32cb6b49fb7 100644
+--- a/package.json
++++ b/package.json
+@@ -38,7 +38,7 @@
+ 		"filter"
+ 	],
+ 	"dependencies": {
+-		"decode-uri-component": "^0.2.2",
++		"decode-uri-component": "^0.5.1",
+ 		"filter-obj": "^1.1.0",
+ 		"split-on-first": "^1.0.0",
+ 		"strict-uri-encode": "^2.0.0"

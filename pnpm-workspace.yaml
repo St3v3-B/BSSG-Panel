@@ -15,10 +15,15 @@ minimumReleaseAgeExclude:
   - '@vitest/spy@5.1.2'
   - lucide-react@1.81.0
   - vitest@5.1.2
-# `pnpm audit --prod --audit-level high` (make audit, check.yml): bewust geaccepteerde meldingen, elk met reden.
-# Weghalen zodra er een fix is; Dependabot (.github/dependabot.yml) stelt die voor.
-auditConfig:
-  ignoreGhsas:
-    # decode-uri-component <=0.5.0 (DoS bij veel %-reeksen), via minio > query-string@7 (vereist ^0.2.2; de 0.4+-lijn
-    # is ESM-only en ook kwetsbaar). minio 8 roept alleen qs.stringify aan; decode-uri-component zit alleen in parse.
-    - GHSA-qr28-fpjm-wq7f
+# Transitieve dependencies met een beveiligingsfix die de ouder (nog) niet vraagt. Weghalen zodra de ouder zelf een
+# gepatchte versie vraagt (minio 8.0.7 en drizzle-kit 0.31.11 zijn de nieuwste).
+overrides:
+  # minio > query-string@7 vraagt ^0.2.2; 0.5.1 is ESM-only, zie patches/query-string@7.1.3.patch.
+  decode-uri-component: ^0.5.1
+  # minio vraagt ^1.8.0; 3.x is ESM-only met een andere jsonl-API, zie patches/minio@8.0.7.patch.
+  stream-json: ^3.9.0
+  # drizzle-kit > @esbuild-kit/esm-loader > @esbuild-kit/core-utils vraagt ~0.18.20 (alleen dev).
+  '@esbuild-kit/core-utils>esbuild': ^0.25.12
+patchedDependencies:
+  minio@8.0.7: patches/minio@8.0.7.patch
+  query-string@7.1.3: patches/query-string@7.1.3.patch
