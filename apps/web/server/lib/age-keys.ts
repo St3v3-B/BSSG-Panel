@@ -1,9 +1,15 @@
 /**
- * age-sleutels (X25519) in het formaat van https://age-encryption.org/v1: `age1…` (publiek) en `AGE-SECRET-KEY-1…`
- * (privé), beide bech32. Alleen sleutelbeheer; versleutelen en ontsleutelen doet de daemon (filippo.io/age).
- * Een sleutel van hier werkt met `age -d -i sleutel.txt` en met `panel-daemon backup-tool decrypt`.
+ * age-sleutels (X25519) in het formaat van https://age-encryption.org/v1 — de enige age-module van het panel, voor
+ * de panelsleutels van backups (backup-security.ts), de herstelsleutel van backups en de herstelsleutel van
+ * panelbackups (panel-backups.ts).
+ *
+ * - publiek (recipient): `age1…`; privé (identity): `AGE-SECRET-KEY-1…`, beide bech32 (BIP 173, zonder lengtegrens);
+ * - vingerafdruk: eerste 16 hex-tekens van SHA-256 over de recipient (zelfde als agecrypt.Fingerprint in de daemon).
+ *
+ * Alleen sleutelbeheer; versleutelen en ontsleutelen doet de daemon (daemon/internal/agecrypt, filippo.io/age). Een
+ * sleutel van hier werkt met `age -d -i sleutel.txt`, `panel-daemon backup-tool decrypt` en `panel-daemon panel-dr`.
  */
-import { createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
 
 const CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
@@ -26,7 +32,7 @@ function convertBits(data: Uint8Array | number[], from: number, to: number, pad:
   const out: number[] = [];
   const max = (1 << to) - 1;
   for (const v of data) {
-    acc = (acc << from) | v;
+    acc = ((acc << from) | v) & 0xfff;
     bits += from;
     while (bits >= to) {
       bits -= to;
@@ -50,6 +56,7 @@ export function bech32Encode(hrp: string, data: Uint8Array): string {
   return `${h}1${[...words, ...checksum].map((w) => CHARSET[w]).join("")}`;
 }
 
+/** Gooit bij een ongeldige string (gemengde hoofdletters, onbekend teken, checksum, opvulling). */
 export function bech32Decode(s: string): { hrp: string; data: Buffer } {
   if (s !== s.toLowerCase() && s !== s.toUpperCase()) throw new Error("mixed case");
   const lower = s.toLowerCase();
@@ -76,15 +83,36 @@ export function agePublicKeyOf(secretKey: string): string {
   return bech32Encode("age", Buffer.from(x, "base64url"));
 }
 
+/** Zoals agePublicKeyOf, maar null bij een ongeldige sleutel (voor ingevoerde sleutels). */
+export function recipientOf(secretKey: string): string | null {
+  try {
+    return agePublicKeyOf(secretKey);
+  } catch {
+    return null;
+  }
+}
+
+/** Vingerafdruk: korte, niet-geheime naam van een sleutelpaar. */
+export const fingerprintOf = (publicKey: string) => createHash("sha256").update(publicKey.trim()).digest("hex").slice(0, 16);
+
+export interface AgeKeyPair {
+  /** Privésleutel `AGE-SECRET-KEY-1…` (geheim). */
+  secretKey: string;
+  /** Publieke sleutel `age1…`. */
+  publicKey: string;
+  fingerprint: string;
+}
+
 /** Nieuw sleutelpaar. */
-export function generateAgeKeyPair(): { secretKey: string; publicKey: string } {
+export function generateAgeKeyPair(): AgeKeyPair {
   const { privateKey, publicKey } = generateKeyPairSync("x25519");
   const d = Buffer.from(privateKey.export({ format: "jwk" }).d!, "base64url");
   const x = Buffer.from(publicKey.export({ format: "jwk" }).x!, "base64url");
-  return { secretKey: bech32Encode("age-secret-key-", d).toUpperCase(), publicKey: bech32Encode("age", x) };
+  const pub = bech32Encode("age", x);
+  return { secretKey: bech32Encode("age-secret-key-", d).toUpperCase(), publicKey: pub, fingerprint: fingerprintOf(pub) };
 }
 
-/** Is s een geldige publieke age-sleutel? */
+/** Is s een geldige publieke age-sleutel (kleine letters, 32 bytes)? */
 export function isAgePublicKey(s: string): boolean {
   try {
     const { hrp, data } = bech32Decode(s);

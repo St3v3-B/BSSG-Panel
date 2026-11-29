@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { GET as downloadRoute } from "@/app/api/panel-backups/[id]/download/route";
 import { getDb, schema } from "./db";
-import { bech32Decode, fingerprintOf, generateRecoveryKey, isRecipient, recipientOf } from "./lib/age-key";
+import { bech32Decode, fingerprintOf, generateAgeKeyPair, isAgePublicKey, recipientOf } from "./lib/age-keys";
 import { KEY_SETTING, SETTINGS_SETTING, panelBackupTick } from "./panel-backups";
 import { OWNER, useHarness, type TestUser } from "./test/harness";
 
@@ -45,11 +45,12 @@ describe("herstelsleutel (age X25519)", () => {
     const id = "AGE-SECRET-KEY-1VPP4Q9HQ6S0SWRPNZPCJEMNLA9LZHZ3XME53SDRZGG0L8PJ0D3DQLDQ3QZ";
     expect(recipientOf(id)).toBe("age1hq5z2m37783sn7l8tphvqs4gjk3adf3hlyagqvd9l0l8v3rg84yqw62qtj");
     expect(fingerprintOf("age1hq5z2m37783sn7l8tphvqs4gjk3adf3hlyagqvd9l0l8v3rg84yqw62qtj")).toBe("1008e98efa91151c");
-    const k = generateRecoveryKey();
-    expect(k.identity).toMatch(/^AGE-SECRET-KEY-1[0-9A-Z]{58}$/);
-    expect(isRecipient(k.recipient)).toBe(true);
-    expect(recipientOf(k.identity)).toBe(k.recipient);
-    expect(bech32Decode(k.recipient.slice(0, -1) + (k.recipient.endsWith("q") ? "p" : "q"))).toBeNull(); // checksum
+    const k = generateAgeKeyPair();
+    expect(k.secretKey).toMatch(/^AGE-SECRET-KEY-1[0-9A-Z]{58}$/);
+    expect(isAgePublicKey(k.publicKey)).toBe(true);
+    expect(recipientOf(k.secretKey)).toBe(k.publicKey);
+    expect(k.fingerprint).toBe(fingerprintOf(k.publicKey));
+    expect(() => bech32Decode(k.publicKey.slice(0, -1) + (k.publicKey.endsWith("q") ? "p" : "q"))).toThrow(); // checksum
     expect(recipientOf("AGE-SECRET-KEY-1NOPE")).toBeNull();
   });
 
@@ -72,7 +73,7 @@ describe("herstelsleutel (age X25519)", () => {
     expect((await admin.api.admin.panelBackups.overview()).key).toMatchObject({ fingerprint: k.fingerprint, source: "panel" });
     await expect(admin.api.admin.panelBackups.generateKey({ replace: false })).rejects.toMatchObject({ code: "CONFLICT", message: "RECOVERY_KEY_EXISTS" });
     expect(await admin.api.admin.panelBackups.checkKey({ key: k.key })).toEqual({ matches: true, fingerprint: k.fingerprint });
-    expect((await admin.api.admin.panelBackups.checkKey({ key: generateRecoveryKey().identity })).matches).toBe(false);
+    expect((await admin.api.admin.panelBackups.checkKey({ key: generateAgeKeyPair().secretKey })).matches).toBe(false);
   });
 
   it("een nieuwe sleutel met replace", async () => {

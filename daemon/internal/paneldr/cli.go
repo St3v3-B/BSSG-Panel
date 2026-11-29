@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"panel/daemon/internal/agecrypt"
 	"panel/daemon/internal/backup"
 )
 
@@ -59,23 +60,23 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	switch args[0] {
 	case "keygen":
-		id, rec, err := GenerateKey()
+		id, rec, err := agecrypt.Generate()
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Fprintf(stdout, "key=%s\nrecipient=%s\nfingerprint=%s\n", id, rec, Fingerprint(rec))
+		fmt.Fprintf(stdout, "key=%s\nrecipient=%s\nfingerprint=%s\n", id, rec, agecrypt.Fingerprint(rec))
 	case "recipient":
 		key, err := readKey(*keyFile)
 		if err != nil {
 			return fail(err)
 		}
-		rec, err := RecipientOf(key)
+		rec, err := agecrypt.RecipientOf(key)
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Fprintf(stdout, "recipient=%s\nfingerprint=%s\n", rec, Fingerprint(rec))
+		fmt.Fprintf(stdout, "recipient=%s\nfingerprint=%s\n", rec, agecrypt.Fingerprint(rec))
 	case "seal":
-		if *out == "" || !ValidRecipient(strings.TrimSpace(*recipient)) {
+		if *out == "" || !agecrypt.ValidRecipient(strings.TrimSpace(*recipient)) {
 			return fail(errors.New("seal needs --out FILE and --recipient age1…"))
 		}
 		tmp := *out + ".part"

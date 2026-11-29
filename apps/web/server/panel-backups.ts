@@ -1,7 +1,7 @@
 /**
  * Disaster recovery: panelbackups (docs/disaster-recovery.md, contract admin.panelBackups).
  *
- * - Herstelsleutel: age-X25519 (lib/age-key.ts). In settings `panel_dr_key` staat alleen de publieke sleutel
+ * - Herstelsleutel: age-X25519 (lib/age-keys.ts). In settings `panel_dr_key` staat alleen de publieke sleutel
  *   (recipient) + vingerafdruk; de sleutel zelf geeft generateKey één keer terug.
  * - Maken: de lokale daemon draait deploy/panel-backup.sh --stream en versleutelt + uploadt naar een backuplocatie
  *   (PUT /api/panel-backups/{id}). Het panel vraagt de status op (list, overview en elke scheduler-tik).
@@ -16,7 +16,7 @@ import { localLocationDaemon, targetForNode, type S3Row } from "./backups";
 import { DaemonClient, DaemonHttpError, call } from "./daemon";
 import { getDb, schema } from "./db";
 import { getEnv } from "./env";
-import { fingerprintOf, generateRecoveryKey, recipientOf } from "./lib/age-key";
+import { fingerprintOf, generateAgeKeyPair, recipientOf } from "./lib/age-keys";
 import { nextRuns, validateCron } from "./lib/cron";
 import { isS3, removeObject, s3Credentials } from "./lib/s3";
 import { notify } from "./notify";
@@ -125,11 +125,11 @@ export async function updateSettings(input: PanelBackupSettings, userId: number 
 export async function generateKey(replace: boolean, userId: number | null) {
   const old = await recoveryKey();
   if (old && !replace) fail("CONFLICT", "RECOVERY_KEY_EXISTS");
-  const k = generateRecoveryKey();
+  const k = generateAgeKeyPair();
   const createdAt = new Date();
-  await writeSetting(KEY_SETTING, { recipient: k.recipient, fingerprint: k.fingerprint, createdAt: createdAt.toISOString(), source: "panel" } satisfies StoredKey);
+  await writeSetting(KEY_SETTING, { recipient: k.publicKey, fingerprint: k.fingerprint, createdAt: createdAt.toISOString(), source: "panel" } satisfies StoredKey);
   await logActivity({ action: "admin.panel_backup.key", userId, metadata: { fingerprint: k.fingerprint, replaced: old?.fingerprint ?? null } });
-  return { key: k.identity, fingerprint: k.fingerprint, createdAt };
+  return { key: k.secretKey, fingerprint: k.fingerprint, createdAt };
 }
 
 export async function checkKey(key: string) {
