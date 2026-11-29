@@ -148,7 +148,7 @@ ALL_PROFILES=(caddy caddy-relay caddy-npm)
 envget() { [ -f "$ENV_FILE" ] && sed -n "s/^$1=//p" "$ENV_FILE" | tail -1; return 0; }
 release_image_lines() { # PANEL_PREBUILT/PANEL_IMAGE_* lines for the env file
   local rel pre reg
-  rel="$(sed -n 's/^PANEL_RELEASE=\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)$/\1/p' "$INSTALL_DIR/release.env" 2>/dev/null | head -1)"
+  rel="$(sed -n 's/^PANEL_RELEASE=\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)$/\1/p' "$INSTALL_DIR/release.env" 2>/dev/null | head -1 || true)"
   pre="${PANEL_PREBUILT:-$(envget PANEL_PREBUILT)}"
   reg="${PANEL_IMAGE_REGISTRY:-$(envget PANEL_IMAGE_REGISTRY)}"; reg="${reg:-ghcr.io/st3v3-b}"
   if ! [[ "$reg" =~ ^[a-z0-9.-]+(:[0-9]{1,5})?(/[a-z0-9._-]+)*$ ]]; then warn "invalid PANEL_IMAGE_REGISTRY $reg: using ghcr.io/st3v3-b"; reg=ghcr.io/st3v3-b; fi

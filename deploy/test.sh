@@ -45,9 +45,9 @@ done
 docker run --rm "${LABELS[@]}" \
   -v "$DEPLOY:/deploy:ro" -v "$WORK/sc:/templates:ro" \
   koalaman/shellcheck:stable -x /deploy/install.sh /deploy/test.sh /deploy/join/join.sh /deploy/uninstall.sh /deploy/test-uninstall.sh \
-    /deploy/mail.sh /deploy/test/mail-stack.sh /deploy/panel-env-apply.sh \
+    /deploy/mail.sh /deploy/test/mail-stack.sh /deploy/panel-env-apply.sh /deploy/test-prebuilt.sh \
   || fail "shellcheck deploy/*.sh"
-pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/test/mail-stack.sh, deploy/panel-env-apply.sh"
+pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/test/mail-stack.sh, deploy/panel-env-apply.sh, deploy/test-prebuilt.sh"
 docker run --rm "${LABELS[@]}" -v "$DEPLOY/mail:/mail:ro" koalaman/shellcheck:stable -s sh \
   /mail/tls.sh /mail/postfix/entrypoint.sh /mail/postfix/mail-reload.sh /mail/dovecot/entrypoint.sh /mail/dovecot/mail-reload.sh \
   /mail/rspamd/entrypoint.sh /mail/rspamd/mail-reload.sh || fail "shellcheck deploy/mail (POSIX sh)"
@@ -68,6 +68,8 @@ sed -e 's/^PANEL_DOMAIN=.*/PANEL_DOMAIN=panel.test/' \
 # MARIADB_ROOT_PASSWORD staat leeg in het voorbeeld; voor de test een vaste waarde.
 sed -i '/^MARIADB_ROOT_PASSWORD=/d' "$TEST_ENV"
 echo "MARIADB_ROOT_PASSWORD=testtesttesttest" >> "$TEST_ENV"
+# Idem POSTGRES_PASSWORD (compose weigert zonder; install.sh genereert hem).
+sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=testtesttesttest/' "$TEST_ENV"
 # Idem voor de phpMyAdmin-geheimen (install.sh genereert ze).
 sed -i '/^PMA_SHARED_SECRET=/d;/^PMA_BLOWFISH_SECRET=/d' "$TEST_ENV"
 printf 'PMA_SHARED_SECRET=%s\nPMA_BLOWFISH_SECRET=%s\n' "$(printf 's%.0s' {1..40})" "$(printf 'b%.0s' {1..40})" >> "$TEST_ENV"
@@ -225,7 +227,8 @@ done
 if command -v systemd-analyze >/dev/null; then
   mkdir -p "$WORK/unit"
   sed "s#^ExecStart=.*#ExecStart=/bin/true#; s#^EnvironmentFile=.*#EnvironmentFile=-$TEST_ENV#" "$UNIT" > "$WORK/unit/panel-daemon.service"
-  out=$(systemd-analyze verify "$WORK/unit/panel-daemon.service" 2>&1 || true)
+  # Only messages about our unit (other units on the host may warn too).
+  out=$(systemd-analyze verify "$WORK/unit/panel-daemon.service" 2>&1 | grep -F "$WORK/unit/panel-daemon.service" || true)
   [ -z "$out" ] && pass "systemd-analyze verify" || fail "systemd-analyze verify: $out"
 fi
 
@@ -233,7 +236,8 @@ fi
 step "install.sh --dry-run"
 ROOT="$WORK/root"
 inst_env=(PANEL_DOMAIN=panel.test NODE_DOMAIN=node1.test ACME_EMAIL=it@panel.test
-  OWNER_DISCORD_ID=200000000000000001 DISCORD_CLIENT_ID=it-client DISCORD_CLIENT_SECRET=it-secret)
+  OWNER_DISCORD_ID=200000000000000001 DISCORD_CLIENT_ID=it-client DISCORD_CLIENT_SECRET=it-secret
+  PANEL_PREBUILT=0)   # deterministic on a release checkout too; the prebuilt route: deploy/test-prebuilt.sh
 BIN_STUB="$WORK/panel-daemon-stub"; printf '#!/bin/sh\nexit 0\n' > "$BIN_STUB"; chmod +x "$BIN_STUB"
 env "${inst_env[@]}" bash "$DEPLOY/install.sh" --dry-run --non-interactive --root "$ROOT" --daemon-bin "$BIN_STUB" \
   > "$WORK/install1.log" 2>&1 || { cat "$WORK/install1.log"; fail "install.sh dry-run"; }
@@ -308,7 +312,7 @@ out="$(bash "$DEPLOY/install.sh" --dry-run --root "$WROOT" --reset-setup-code 2>
 # ------------------------------------------------------------------ install.sh --node-only
 step "install.sh --node-only --dry-run"
 NROOT="$WORK/noderoot"
-node_env=(PANEL_URL=https://panel.test NODE_DOMAIN=node2.test NODE_TOKEN="$(printf 'a%.0s' {1..40})" ACME_EMAIL=it@panel.test)
+node_env=(PANEL_URL=https://panel.test NODE_DOMAIN=node2.test NODE_TOKEN="$(printf 'a%.0s' {1..40})" ACME_EMAIL=it@panel.test PANEL_PREBUILT=0)
 env "${node_env[@]}" bash "$DEPLOY/install.sh" --node-only --dry-run --non-interactive --root "$NROOT" --daemon-bin "$BIN_STUB" \
   > "$WORK/node1.log" 2>&1 || { cat "$WORK/node1.log"; fail "install.sh --node-only dry-run"; }
 NE="$NROOT/etc/panel/panel.env"
@@ -331,6 +335,12 @@ env "${node_env[@]}" NODE_TOKEN=short bash "$DEPLOY/install.sh" --node-only --dr
   && fail "short node token accepted" || pass "node: invalid token rejected"
 env -u PANEL_URL "${node_env[@]:1}" bash "$DEPLOY/install.sh" --node-only --dry-run --non-interactive --root "$WORK/noderoot4" --daemon-bin "$BIN_STUB" >/dev/null 2>&1 \
   && fail "node without PANEL_URL accepted" || pass "node: PANEL_URL required"
+
+# ------------------------------------------------------------------ prebuilt release route
+step "install.sh: prebuilt images/daemon of a release and the fallbacks (deploy/test-prebuilt.sh)"
+bash "$DEPLOY/test-prebuilt.sh" > "$WORK/prebuilt.log" 2>&1 || { cat "$WORK/prebuilt.log"; fail "deploy/test-prebuilt.sh"; }
+grep -qE '^.*route: (build locally|prebuilt release)' "$WORK/install1.log" && pass "install.sh --dry-run prints the chosen route" || fail "no route in the install.sh log"
+pass "deploy/test-prebuilt.sh: $(grep -c '  ok ' "$WORK/prebuilt.log") checks"
 
 # ------------------------------------------------------------------ template
 step "templates/game"
