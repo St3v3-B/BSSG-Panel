@@ -6,7 +6,8 @@
  */
 import { Bug, CheckCircle2, ChevronLeft, ChevronRight, Eye, Paperclip, Search, Send, ShieldAlert, ShieldCheck, Trash2, Users } from "lucide-react";
 import { useEffect, useState } from "react";
-import { MailAllowSender, type MailQuarantineItem, type MailQuarantineReason, type MailQuarantineStatus } from "@panel/api";
+import type { MailQuarantineItem, MailQuarantineReason, MailQuarantineStatus } from "@panel/api";
+import { MailAllowSender } from "@panel/api/schemas";
 import { QueryError } from "@/app/_components/query-error";
 import { Alert, AlertDescription } from "@/app/_components/ui/alert";
 import { Badge } from "@/app/_components/ui/badge";
