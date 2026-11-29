@@ -475,7 +475,8 @@ caddy_profile() {
 
 # Profiles for compose: the explicit environment wins (tests); otherwise COMPOSE_PROFILES from panel.env (the
 # panel machine: "mail" when the mail module is on, see deploy/mail.sh) plus the Caddy profile of a node.
-# "mail" and "mail-dav" (Radicale) only with a MAIL_HOSTNAME, so a stale value never starts a mail stack that cannot work.
+# "mail" and "mail-dav" (Radicale) only with a MAIL_HOSTNAME, so a stale value never starts a mail stack that cannot work;
+# "dns" (own DNS server, deploy/dns-primary.sh) only with a PDNS_API_KEY.
 compose_profiles() { # caddy-profile
   if [ -n "${COMPOSE_PROFILES:-}" ]; then printf '%s' "$COMPOSE_PROFILES"; return; fi
   local p out=() saved="${VAL[COMPOSE_PROFILES]:-${OLD[COMPOSE_PROFILES]:-}}" host="${VAL[MAIL_HOSTNAME]:-${OLD[MAIL_HOSTNAME]:-}}"
@@ -484,6 +485,7 @@ compose_profiles() { # caddy-profile
     for p in ${saved//,/ }; do
       [ "$p" = mail ] && [ -z "$host" ] && { warn "COMPOSE_PROFILES contains mail but MAIL_HOSTNAME is empty: mail stack not started"; continue; }
       [ "$p" = mail-dav ] && [ -z "$host" ] && { warn "COMPOSE_PROFILES contains mail-dav but MAIL_HOSTNAME is empty: calendars/contacts not started"; continue; }
+      [ "$p" = dns ] && [ -z "${VAL[PDNS_API_KEY]:-${OLD[PDNS_API_KEY]:-}}" ] && { warn "COMPOSE_PROFILES contains dns but PDNS_API_KEY is empty: own DNS not started"; continue; }
       out+=("$p")
     done
   fi
@@ -584,6 +586,12 @@ validate() {
       [ -z "$v" ] || [[ "$v" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || { echo "not a valid host name (lowercase), e.g. mail.example.com"; return 1; } ;;
     MAIL_DB_PASSWORD|MAIL_MASTER_PASSWORD)
       [[ "$v" =~ ^[A-Za-z0-9]{16,}$ ]] || { echo "at least 16 characters [A-Za-z0-9]"; return 1; } ;;
+    PDNS_DB_PASSWORD)
+      [[ "$v" =~ ^[A-Za-z0-9]{16,}$ ]] || { echo "at least 16 characters [A-Za-z0-9]"; return 1; } ;;
+    PDNS_API_KEY)
+      [[ "$v" =~ ^[A-Za-z0-9]{32,}$ ]] || { echo "at least 32 characters [A-Za-z0-9]"; return 1; } ;;
+    DNS_PRIMARY_HOSTNAME)
+      [ -z "$v" ] || [[ "$v" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || { echo "not a valid host name (lowercase), e.g. ns1.example.com"; return 1; } ;;
     MAIL_PUBLIC_IPV4)
       [ -z "$v" ] || [[ "$v" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { echo "not an IPv4 address"; return 1; } ;;
     MAIL_PUBLIC_IPV6)
@@ -728,6 +736,10 @@ collect_values() {
   keep_or_generate MAIL_DB_PASSWORD gen_pg_password
   # Mail module: password of the Dovecot master user panel-webmail (webmail via the daemon).
   keep_or_generate MAIL_MASTER_PASSWORD gen_pg_password
+  # Own DNS (docs/dns.md): API key of PowerDNS (internal network only) and the password of the database user pdns.
+  # Generated also when own DNS stays off (costs nothing); the panel creates the database when DNS is switched on.
+  keep_or_generate PDNS_API_KEY gen_pma_secret
+  keep_or_generate PDNS_DB_PASSWORD gen_pg_password
 
   # De daemon bereikt het lokale panel rechtstreeks (127.0.0.1:3000 wordt door compose
   # gepubliceerd): geen afhankelijkheid van externe DNS of hairpin-NAT. Een gezette waarde blijft.

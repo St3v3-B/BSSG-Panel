@@ -36,7 +36,13 @@ export const isUnauthorized = (err: unknown) => errorInfo(err).code === "UNAUTHO
 export function errorText(err: unknown, t: Dict = getT()): string {
   const { code, message } = errorInfo(err);
   const key = message.split(/[\s(:]/)[0] ?? "";
-  const messages = { ...(t.errors.messages as Record<string, string>), ...(t.setup.errors as Record<string, string>), ...(t.mailq.errors as Record<string, string>), ...(t.mailsec.errors as Record<string, string>), ...(t.bsec.errors as Record<string, string>), ...t.obs.errors };
+  // Eigen DNS: "DNS_RECORD_INVALID: <code>[@<index>]" (code uit dns-util.ts) als leesbare tekst.
+  if (key === "DNS_RECORD_INVALID") {
+    const m = /^DNS_RECORD_INVALID:\s*([a-z_0-9]+)(?:@(\d+))?/.exec(message);
+    const text = m ? t.ownDns.errorsRecord[m[1]!] : undefined;
+    if (text) return m![2] !== undefined ? t.ownDns.lineError(Number(m![2]) + 1, text) : text;
+  }
+  const messages = { ...(t.errors.messages as Record<string, string>), ...(t.ownDns.errors as Record<string, string>), ...(t.setup.errors as Record<string, string>), ...(t.mailq.errors as Record<string, string>), ...(t.mailsec.errors as Record<string, string>), ...(t.bsec.errors as Record<string, string>), ...t.obs.errors };
   const codes = t.errors.codes as Record<string, string>;
   if (messages[key]) {
     if (key === "MISSING_PERMISSION") {

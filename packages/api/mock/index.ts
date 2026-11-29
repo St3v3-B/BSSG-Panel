@@ -22,6 +22,7 @@ import { createCloneMock } from "./clone";
 import { createHostopsMock } from "./hostops";
 import { createDeployMock } from "./deploy";
 import { createMailMock } from "./mail";
+import { createDnsMock } from "./dns";
 import { createPublishMock } from "./publish";
 import { createSetupMock } from "./setup";
 import { createRealtimeUiMock } from "./realtime-ui";
@@ -358,7 +359,9 @@ export function createMock(): Implementation {
     isAdmin: (ctx) => !!ctx.session?.isAdmin,
     nextId: id,
   });
+  const dnsMock = createDnsMock({ id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null });
   return {
+    dns: dnsMock.dns,
     uptime: obs.uptime,
     deploy,
     setup: sm.setup,
@@ -1266,6 +1269,7 @@ export function createMock(): Implementation {
         },
       },
       panelBackups: createDisasterRecoveryMock({ targets: () => [{ id: 1, name: "Unraid" }, { id: 2, name: "NAS (SMB)" }] }),
+      dnsServer: dnsMock.dnsServer,
       dnsProviders: {
         list: () => [{ id: 1, type: "cloudflare" as const, name: "Cloudflare", zones: [{ id: "z1", name: "blokgenoten.test" }] }],
         create: ({ input }) => ({ id: id(), type: input.type, name: input.name, zones: [] }),

@@ -1,0 +1,75 @@
+/**
+ * Panelrecords voor mail en gameservers in een zone op eigen DNS (echte PowerDNS): MX/SPF/DMARC/MTA-STS/TLS-RPT/autoconfig
+ * van een geverifieerd maildomein, A + SRV `_minecraft._tcp` van een gameserver, en een conflict met een eigen SPF.
+ */
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getDb, schema } from "../db";
+import { setDnsLookup } from "../lib/dns";
+import { query } from "../lib/dnswire";
+import { startDnsStack, type DnsStack } from "../test/docker-dns";
+import { OWNER, useHarness, type TestUser } from "../test/harness";
+import { dnsTouch } from "./zones";
+
+let st: DnsStack;
+const env: Record<string, string> = {};
+beforeAll(async () => {
+  st = await startDnsStack();
+  Object.assign(env, { NODE_PUBLIC_IP: "192.0.2.10", MAIL_HOSTNAME: "mail.panel.test", MAIL_PUBLIC_IPV4: "192.0.2.25", PDNS_API_URL: st.apiUrl, PDNS_API_KEY: st.apiKey, PDNS_DB_PASSWORD: "pdnspdnspdnspdnspdns1234", DNS_PRIMARY_HOSTNAME: "ns1.panel.test", DNS_PRIMARY_IPV4: "192.0.2.53" });
+}, 180_000);
+const h = useHarness({ env });
+afterAll(async () => {
+  setDnsLookup(null);
+  await st?.stop();
+});
+
+const ZONE = "spel.test";
+const ask = (name: string, type: string) => query("127.0.0.1", name, type, { port: st.udpPort, tcpPort: st.tcpPort, timeoutMs: 3000 });
+let admin: TestUser, alice: TestUser;
+let zoneId = 0;
+
+beforeAll(async () => {
+  setDnsLookup({ a: async () => [], aaaa: async () => [], cname: async () => [], ns: async () => [], srv: async () => [], txt: async () => [] });
+  h.daemon.override = (r) => (r.path.startsWith("/api/pdns/") ? { status: 204 } : undefined);
+  admin = await h.user({ discordId: OWNER, name: "eigenaar", admin: true, totp: true });
+  alice = await h.user({ discordId: "297000000000000001", name: "alice" });
+  await admin.api.admin.dnsServer.setEnabled({ enabled: true });
+  zoneId = (await admin.api.dns.zones.create({ name: ZONE, ownerUserId: alice.id })).id;
+}, 180_000);
+
+describe("panelrecords voor mail en gameservers", () => {
+  it("maildomein: MX, SPF, DMARC, MTA-STS, TLS-RPT en autoconfig in de zone; een eigen tweede SPF is een conflict", async () => {
+    await alice.api.dns.records.set({ zoneId, name: "@", type: "TXT", ttl: 300, values: ["v=spf1 include:elders.test -all"], previous: null });
+    await getDb().insert(schema.mailDomains).values({ domain: ZONE, ownerUserId: alice.id, verifiedAt: new Date() });
+    await dnsTouch(ZONE);
+    const z = await alice.api.dns.zones.get({ id: zoneId });
+    const vals = (n: string, t: string) => z.rrsets.find((r) => r.name === n && r.type === t)?.values ?? [];
+    expect(vals("@", "MX")).toEqual([{ value: "10 mail.panel.test", managed: { source: "mail", ref: `${ZONE}:mx` } }]);
+    expect(vals("_dmarc", "TXT")[0]!.value).toMatch(/^v=DMARC1;/);
+    expect(vals("_mta-sts", "TXT")[0]!.value).toMatch(/^v=STSv1; id=/);
+    expect(vals("mta-sts", "CNAME")[0]!.value).toBe("mail.panel.test");
+    expect(vals("_smtp._tls", "TXT")[0]!.value).toMatch(/^v=TLSRPTv1; rua=mailto:/);
+    expect(vals("autoconfig", "CNAME")[0]!.value).toBe("mail.panel.test");
+    expect(vals("_imaps._tcp", "SRV")[0]!.value).toBe("0 1 993 mail.panel.test");
+    // SPF: de eigen waarde blijft staan, het panel meldt het conflict.
+    expect(vals("@", "TXT")).toEqual([{ value: "v=spf1 include:elders.test -all", managed: null }]);
+    expect(z.conflictList).toContainEqual(expect.objectContaining({ name: ZONE, type: "TXT", source: "mail", found: ['"v=spf1 include:elders.test -all"'] }));
+    expect((await ask(ZONE, "MX")).answers[0]!.content).toBe("10 mail.panel.test.");
+    // Eigen SPF weg → het panel zet de zijne bij de volgende synchronisatie.
+    await alice.api.dns.records.delete({ zoneId, name: "@", type: "TXT" });
+    const s = await alice.api.dns.zones.sync({ id: zoneId });
+    expect(s.rrsets.find((r) => r.name === "@" && r.type === "TXT")!.values).toEqual([{ value: "v=spf1 mx -all", managed: { source: "mail", ref: `${ZONE}:spf` } }]);
+    expect(s.conflicts).toBe(0);
+  });
+
+  it("gameserver met een Minecraft-domein: A naar de node en SRV naar de poort", async () => {
+    const alloc = await h.allocation(25570, "192.0.2.10");
+    const srv = await admin.api.admin.servers.create({ name: "MC", ownerId: alice.id, nodeId: h.localNodeId, templateId: await h.templateId("testgame"), limits: { cpuPct: 100, ramMb: 512, swapMb: 0, diskMb: 1024 }, allocationIds: [alloc], variables: {}, startOnInstall: false });
+    await getDb().update(schema.servers).set({ domainsAllowed: true }).where(eq(schema.servers.uuid, srv.uuid));
+    await alice.api.domains.add({ uuid: srv.uuid, hostname: `play.${ZONE}`, protocol: "minecraft", targetPort: null, redirectTo: null, wildcard: false, dnsProviderId: null });
+    const z = await alice.api.dns.zones.get({ id: zoneId });
+    expect(z.rrsets.find((r) => r.name === "play" && r.type === "A")!.values).toEqual([{ value: "192.0.2.10", managed: { source: "game", ref: `play.${ZONE}` } }]);
+    expect(z.rrsets.find((r) => r.name === "_minecraft._tcp.play" && r.type === "SRV")!.values[0]!.value).toBe(`0 5 25570 play.${ZONE}`);
+    expect((await ask(`_minecraft._tcp.play.${ZONE}`, "SRV")).answers[0]!.content).toBe(`0 5 25570 play.${ZONE}.`);
+  });
+});

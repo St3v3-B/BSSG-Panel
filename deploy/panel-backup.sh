@@ -8,7 +8,7 @@
 #   deploy/panel-backup.sh --stream --manifest-out F   # (de daemon) onversleutelde tar op stdout; de daemon versleutelt
 #
 # Inhoud (tar, daarna zstd + age): manifest.json, panel.env (met PANEL_ENCRYPTION_KEY en alle andere geheimen),
-# postgres.sql (pg_dump van de paneldatabase), mariadb.sql + mariadb-users.sql (alle klantdatabases en hun gebruikers),
+# postgres.sql (pg_dump van de paneldatabase), pdns.sql (eigen DNS, als die database bestaat), mariadb.sql + mariadb-users.sql (alle klantdatabases en hun gebruikers),
 # state.tar ($DATA_DIR/state: routes, specs, SFTP-host-sleutel, TLS, relay), volumes/<naam>.tar (Caddy-certificaten,
 # mail: vmail, DKIM, Rspamd, mail-Redis, Radicale; Postfix-wachtrij alleen met --postfix-spool), server-backups.json (de
 # laatste serverbackup per server) en dns.json (domeinen voor het herstelplan).
@@ -154,6 +154,16 @@ log "PostgreSQL: pg_dump in $PG_CONTAINER"
 docker exec "$PG_CONTAINER" sh -c 'exec pg_dump -U "${POSTGRES_USER:-panel}" -d "${POSTGRES_DB:-panel}" --no-owner' > "$STAGE/postgres.sql" \
   || die "pg_dump failed"
 grep -q 'PostgreSQL database dump complete' "$STAGE/postgres.sql" || die "the PostgreSQL dump is incomplete"
+
+# Own DNS (docs/dns.md): the database pdns (zones, records, DNSSEC keys, TSIG keys) when it exists.
+# shellcheck disable=SC2016
+if docker exec "$PG_CONTAINER" sh -c 'exec psql -X -At -U "${POSTGRES_USER:-panel}" -d "${POSTGRES_DB:-panel}" -c "$1"' psql "select 1 from pg_database where datname = 'pdns'" | grep -qx 1; then
+  log "PostgreSQL: pg_dump of the DNS database pdns"
+  # shellcheck disable=SC2016
+  docker exec "$PG_CONTAINER" sh -c 'exec pg_dump -U "${POSTGRES_USER:-panel}" -d pdns --no-owner --no-privileges' > "$STAGE/pdns.sql" \
+    || die "pg_dump of pdns failed"
+  grep -q 'PostgreSQL database dump complete' "$STAGE/pdns.sql" || die "the pdns dump is incomplete"
+fi
 
 DATABASES=()
 if running "$MARIADB_CONTAINER"; then

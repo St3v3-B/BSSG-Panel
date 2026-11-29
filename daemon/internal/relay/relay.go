@@ -85,8 +85,9 @@ type Host struct {
 
 // DNSChallenge zoals in openapi.yaml.
 type DNSChallenge struct {
-	Provider string `json:"provider"`
-	APIToken string `json:"api_token"`
+	Provider  string `json:"provider"`
+	APIToken  string `json:"api_token"`
+	ServerURL string `json:"server_url,omitempty"`
 }
 
 func mac(secret string, parts ...string) string {

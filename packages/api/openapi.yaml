@@ -1885,6 +1885,46 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/MailNotLocal" }
 
+  /api/pdns/enable:
+    post:
+      tags: [mail]
+      operationId: enablePdns
+      summary: Eigen DNS-server starten (compose-profiel dns, docs/dns.md)
+      description: |
+        `$PANEL_REPO_DIR/deploy/dns-primary.sh enable` met `PANEL_ENV_FILE` in de omgeving: zet `dns` in `COMPOSE_PROFILES` in
+        panel.env en start panel-pdns en panel-dnsdist met `--no-deps` (de rest van de stack wordt niet aangeraakt).
+        Synchroon (los van de aanvraag, hoogstens 10 min). Het panel maakt vooraf de database pdns aan. Exitcode 3 van het
+        script = 409 `dns_not_configured`, exitcode 4 = 409 `port_53_in_use`. (Niet `/api/dns`: dat is de secundaire op een node.)
+      responses:
+        "204": { description: Gestart }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409":
+          description: "`dns_not_configured` (PDNS_API_KEY of PDNS_DB_PASSWORD leeg) of `port_53_in_use`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: dns-primary.sh faalde (`message` bevat het einde van stderr)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/pdns/disable:
+    post:
+      tags: [mail]
+      operationId: disablePdns
+      summary: Eigen DNS-server stoppen (`deploy/dns-primary.sh disable`; de zones blijven in de database pdns)
+      responses:
+        "204": { description: Gestopt }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "500":
+          description: dns-primary.sh faalde
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /api/mail/reload:
     post:
       tags: [mail]
@@ -4930,11 +4970,16 @@ components:
         read_only: { type: boolean, default: false, description: "Alleen GET en HEAD naar de upstream; andere methodes krijgen 405 van Caddy (bv. een live-kaart zoals BlueMap)" }
         dns_challenge:
           type: [object, "null"]
-          description: Nodig voor wildcard-certificaten
+          description: >-
+            Nodig voor wildcard-certificaten. `cloudflare`: API-token van Cloudflare. `powerdns`: de eigen DNS-server van
+            het panel (docs/dns.md); `api_token` is dan een token per domein dat alleen `_acme-challenge.<host>` (TXT) mag
+            zetten, en `server_url` de beperkte ACME-DNS-API van het panel (http(s)://.../api/remote/acme-dns) waar Caddy
+            (caddy-dns/powerdns) naartoe praat. Nooit de echte PowerDNS-sleutel.
           required: [provider, api_token]
           properties:
-            provider: { type: string, enum: [cloudflare] }
+            provider: { type: string, enum: [cloudflare, powerdns] }
             api_token: { type: string }
+            server_url: { type: string, description: "Alleen bij powerdns (verplicht): http(s)-URL zonder query" }
 
     RouteWithStatus:
       allOf:

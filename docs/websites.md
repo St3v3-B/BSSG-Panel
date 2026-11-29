@@ -55,6 +55,10 @@ HTTP(S) relay or sets records through a DNS provider, the server's owner must pr
 **Cloudflare (optional).** An admin adds an API token under **Admin, Settings, Integrations, DNS providers**. After that the panel can create the records with one click and
 Caddy can issue **wildcard certificates** through the DNS-01 challenge.
 
+**Own DNS (optional).** When the domain's zone is on the panel's own nameservers ([dns.md](dns.md)), the panel sets the A
+records (and the Minecraft SRV) itself, the domain check shows the block *Own DNS* (nameservers at the registrar, serial on
+every nameserver, DNSSEC), and wildcard certificates work without Cloudflare (DNS-01 through the panel's limited ACME-DNS API).
+
 ## PHP image
 
 The PHP templates run on `ghcr.io/st3v3-b/bssg-php:<version>` (8.2, 8.3, 8.4; amd64 and arm64), built from

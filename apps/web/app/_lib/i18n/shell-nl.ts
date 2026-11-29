@@ -30,6 +30,7 @@ export const shellNl: typeof shellEn = {
     terminal: { title: "Terminal en SSH", description: "Of gebruikers een webterminal of SSH-shell voor hun servers mogen openen." },
     curseforge: { title: "CurseForge", description: "De API-sleutel om CurseForge-mods en -modpacks te zoeken en te installeren." },
     mailHost: { title: "Mailserver", description: "De hostnaam en de publieke IP's van de mailserver." },
+    dnsServer: { title: "DNS-server", description: "De eigen authoritative nameservers van het panel (PowerDNS): aan/uit, status en nameservers." },
   },
   admin: {
     groups: { main: "Beheren", system: "Systeem" },
@@ -113,6 +114,7 @@ export const shellNl: typeof shellEn = {
       curseforge: "CurseForge",
       dbHosts: "Databasehosts",
       mailHost: "Mailserver",
+      dnsServer: "DNS-server",
       billing: "Facturatie-instellingen",
     },
     keywords: {
@@ -128,6 +130,7 @@ export const shellNl: typeof shellEn = {
       curseforge: "curseforge api-sleutel mods modpacks",
       dbHosts: "database mariadb mysql host phpmyadmin",
       mailHost: "mail hostnaam ip mx",
+      dnsServer: "dns nameserver powerdns zone dnssec primair secundair poort 53",
       billing: "facturatie stripe mollie betalingen pakketten valuta btw",
     },
   },

@@ -1,0 +1,244 @@
+/**
+ * Eigen DNS (PowerDNS Authoritative op de panelmachine, plus secundaire nameservers op nodes): zones, records,
+ * DNSSEC, import/export en de controle. Wordt via ./schemas.ts geëxporteerd. Zie docs/dns.md.
+ *
+ * Rollen op een zone (DnsZoneRole):
+ * - `admin`   volledige admin (2FA in deze sessie): alles, ook zones van anderen
+ * - `owner`   eigenaar van de zone: alles
+ * - `manager` subuser met `domain.manage` op een server van de eigenaar met een domein in de zone: records bewerken,
+ *             importeren en exporteren; niet: zone verwijderen, DNSSEC of de standaard-TTL wijzigen
+ * - `mail`    domeinbeheerder van het maildomein (= de zone) met het recht `dns`: alleen mailrecords (MX, TXT op de apex,
+ *             `_dmarc`, `*._domainkey`, `_mta-sts`, `mta-sts`, `_smtp._tls`, autoconfig/autodiscover en de mail-SRV's)
+ *
+ * Fouten (message): DNS_DISABLED (eigen DNS staat uit, PRECONDITION_FAILED), DNS_UNREACHABLE (PowerDNS antwoordt niet),
+ * DNS_ZONE_NOT_FOUND, DNS_ZONE_TAKEN, DNS_ZONE_INVALID, DNS_ZONE_RESERVED, DNS_ZONE_UNVERIFIED, DNS_RECORD_INVALID: <code>
+ * (code uit dns-util.ts), DNS_RECORD_MANAGED (de naam/het type is van het panel), DNS_RECORD_NOT_ALLOWED (rol mag dit
+ * record niet), DNS_IMPORT_TOO_LARGE, DNS_AXFR_REFUSED, DNS_AXFR_FAILED, ADMIN_ONLY.
+ */
+import { z } from "zod";
+import { DNS_MAX_TTL, DNS_MIN_TTL, DNS_RECORD_TYPES, isZoneName, normZone } from "./dns-util";
+
+const Id = z.number().int().positive();
+
+export const DnsRecordType = z.enum(DNS_RECORD_TYPES);
+export type DnsRecordType = z.infer<typeof DnsRecordType>;
+export const DnsTtl = z.number().int().min(DNS_MIN_TTL).max(DNS_MAX_TTL);
+
+/** Zonenaam: kleine letters, zonder punt aan het eind, geen wildcard. */
+export const DnsZoneName = z
+  .string()
+  .trim()
+  .transform(normZone)
+  .refine(isZoneName, "invalid zone name");
+
+/** Wie een record beheert: het panel zet en houdt deze waarden bij (niet bewerkbaar in de editor). */
+export const DnsManagedSource = z.enum(["site", "game", "mail", "verify", "caa", "ns"]);
+export type DnsManagedSource = z.infer<typeof DnsManagedSource>;
+
+export const DnsRecordValue = z.object({
+  /** Waarde in de notatie van de editor (zie dns-util.ts). */
+  value: z.string(),
+  /** null = eigen record van de gebruiker. */
+  managed: z.object({ source: DnsManagedSource, ref: z.string().nullable() }).nullable(),
+});
+
+export const DnsRrset = z.object({
+  /** Relatief ("@", "www", "_dmarc"). */
+  name: z.string(),
+  /** Volledig, zonder punt aan het eind. */
+  fqdn: z.string(),
+  /** Een type uit DNS_RECORD_TYPES, of een geïmporteerd type (PTR, TLSA, …) dat alleen getoond en verwijderd kan worden. */
+  type: z.string(),
+  ttl: z.number().int(),
+  values: z.array(DnsRecordValue),
+  /** De aanroeper mag deze RRset bewerken (rol en type); beheerde waarden blijven altijd staan. */
+  editable: z.boolean(),
+});
+export type DnsRrset = z.infer<typeof DnsRrset>;
+
+/** Het panel wil een record zetten, maar er staat al een eigen record dat ermee botst: niet overschreven, gemeld. */
+export const DnsConflict = z.object({
+  name: z.string(),
+  type: z.string(),
+  wanted: z.array(z.string()),
+  found: z.array(z.string()),
+  source: DnsManagedSource,
+});
+export type DnsConflict = z.infer<typeof DnsConflict>;
+
+export const DnsNameserverRole = z.enum(["primary", "secondary"]);
+/** Zoals dns_nameservers.health (dns-secondary): disabled = uitgezet. */
+export const DnsNameserverHealth = z.enum(["unknown", "ok", "lagging", "unreachable", "disabled"]);
+/** Uit de tabel dns_nameservers (contract met dns-secondary, docs/dns.md). */
+export const DnsNameserver = z.object({
+  hostname: z.string(),
+  ipv4: z.string().nullable(),
+  ipv6: z.string().nullable(),
+  role: DnsNameserverRole,
+  health: DnsNameserverHealth,
+});
+export type DnsNameserver = z.infer<typeof DnsNameserver>;
+
+export const DnsZoneRole = z.enum(["admin", "owner", "manager", "mail"]);
+export type DnsZoneRole = z.infer<typeof DnsZoneRole>;
+
+/**
+ * pending_verification: eigendom nog niet bewezen, de zone staat nog niet op de nameservers.
+ * active: staat op de nameservers. error: laatste synchronisatie met PowerDNS mislukte (syncError).
+ */
+export const DnsZoneStatus = z.enum(["pending_verification", "active", "error"]);
+
+export const DnsZone = z.object({
+  id: Id,
+  name: z.string(),
+  ownerUserId: Id,
+  ownerName: z.string().nullable(),
+  status: DnsZoneStatus,
+  dnssec: z.boolean(),
+  defaultTtl: z.number().int(),
+  role: DnsZoneRole,
+  conflicts: z.number().int(),
+  syncError: z.string().nullable(),
+  lastCheckedAt: z.date().nullable(),
+  /** Uitslag van de laatste controle in één woord (null = nog niet gecontroleerd). */
+  lastCheckStatus: z.enum(["ok", "warning", "error"]).nullable(),
+  createdAt: z.date(),
+});
+export type DnsZone = z.infer<typeof DnsZone>;
+
+export const DnsDsRecord = z.object({
+  keyTag: z.number().int(),
+  algorithm: z.number().int(),
+  digestType: z.number().int(),
+  digest: z.string(),
+  /** Volledige regel voor de registrar: `<zone>. IN DS <keytag> <alg> <type> <digest>`. */
+  text: z.string(),
+});
+export type DnsDsRecord = z.infer<typeof DnsDsRecord>;
+
+export const DnsZonePermissions = z.object({
+  /** Alle eigen records bewerken (anders alleen `mailRecords`). */
+  records: z.boolean(),
+  /** Mailrecords bewerken. */
+  mailRecords: z.boolean(),
+  /** Zone verwijderen, DNSSEC en standaard-TTL. */
+  manage: z.boolean(),
+});
+
+/** Verificatie van een nog niet geverifieerde zone (zelfde soort TXT-record als bij domeinen). */
+export const DnsZoneVerification = z.object({
+  name: z.string(),
+  value: z.string(),
+  status: z.enum(["ok", "missing", "wrong", "unchecked"]),
+  actual: z.array(z.string()),
+  checkedAt: z.date().nullable(),
+});
+
+export const DnsZoneDetail = DnsZone.extend({
+  rrsets: z.array(DnsRrset),
+  conflictList: z.array(DnsConflict),
+  /** Deze NS-records zet de gebruiker bij zijn registrar (de primaire en de secundaires die aan staan). */
+  nameservers: z.array(DnsNameserver),
+  /** Glue: nameservers die zelf in deze zone liggen (bij de registrar als "eigen nameserver" met IP opgeven). */
+  glue: z.array(z.object({ hostname: z.string(), ipv4: z.string().nullable(), ipv6: z.string().nullable() })),
+  /** DS-records voor de registrar (leeg zonder DNSSEC of als de zone nog niet actief is). */
+  ds: z.array(DnsDsRecord),
+  /** DNSKEY-regel (sommige registrars vragen die in plaats van een DS). */
+  dnskey: z.string().nullable(),
+  verification: DnsZoneVerification.nullable(),
+  /** SOA-serial op de primaire (null als de zone niet actief is). */
+  serial: z.number().int().nullable(),
+  /** SOA-minimum: zo lang onthoudt een resolver een eerder "bestaat niet". */
+  negativeTtl: z.number().int(),
+  permissions: DnsZonePermissions,
+});
+export type DnsZoneDetail = z.infer<typeof DnsZoneDetail>;
+
+export const DnsCheckStatus = z.enum(["ok", "missing", "wrong", "partial", "unchecked"]);
+/** Uitslag van dns.zones.check (en het blok `ownDns` in de domeincheck). */
+export const DnsZoneCheck = z.object({
+  zoneId: Id,
+  zone: z.string(),
+  checkedAt: z.date(),
+  /** NS bij de registrar (de parent, via 1.1.1.1 en 8.8.8.8) tegen de nameserverlijst. */
+  delegation: z.object({ status: DnsCheckStatus, expected: z.array(z.string()), actual: z.array(z.string()) }),
+  /** SOA-serial per nameserver, rechtstreeks gevraagd. lagging = lagere serial dan de primaire. */
+  serials: z.array(
+    z.object({
+      hostname: z.string(),
+      ip: z.string().nullable(),
+      role: DnsNameserverRole,
+      serial: z.number().int().nullable(),
+      status: z.enum(["ok", "lagging", "unreachable"]),
+    }),
+  ),
+  primarySerial: z.number().int().nullable(),
+  /** DNSSEC: DS bij de parent tegen onze sleutels. off = DNSSEC uit voor de zone. */
+  dnssec: z.object({
+    status: z.enum(["ok", "missing", "wrong", "off", "unchecked"]),
+    expected: z.array(z.string()),
+    actual: z.array(z.string()),
+  }),
+  status: z.enum(["ok", "warning", "error"]),
+});
+export type DnsZoneCheck = z.infer<typeof DnsZoneCheck>;
+
+export const DnsImportSource = z.discriminatedUnion("kind", [
+  /** Zonebestand geplakt (hooguit 1 MB). */
+  z.object({ kind: z.literal("zonefile"), text: z.string().min(1).max(1_000_000) }),
+  /** AXFR bij de oude provider (hostnaam of IP, poort 53); werkt alleen als die het toestaat. */
+  z.object({ kind: z.literal("axfr"), server: z.string().trim().min(1).max(253) }),
+]);
+
+export const DnsImportInput = z.object({
+  id: Id,
+  source: DnsImportSource,
+  /** true: bestaande eigen RRsets met dezelfde naam en hetzelfde type vervangen; false: die overslaan. */
+  overwrite: z.boolean().default(false),
+  /** Alleen tonen wat er zou gebeuren. */
+  dryRun: z.boolean().default(false),
+});
+
+export const DnsImportResult = z.object({
+  added: z.number().int(),
+  replaced: z.number().int(),
+  /** Niet overgenomen, met reden (system_type, apex_ns, managed, exists, not_allowed, unsupported_type, invalid_value, syntax, out_of_zone). */
+  skipped: z.array(z.object({ name: z.string(), type: z.string(), reason: z.string(), line: z.number().int().nullable() })),
+  dryRun: z.boolean(),
+});
+export type DnsImportResult = z.infer<typeof DnsImportResult>;
+
+export const DnsRecordSetInput = z.object({
+  zoneId: Id,
+  /** Relatief ("@", "www") of volledig. */
+  name: z.string().trim().max(253),
+  type: DnsRecordType,
+  ttl: DnsTtl,
+  /** Waarden in de editornotatie; vervangen de eigen waarden van deze RRset (beheerde waarden blijven). */
+  values: z.array(z.string().max(4000)).min(1).max(100),
+  /** Bij hernoemen of van type wisselen: de oude RRset (wordt verwijderd). */
+  previous: z.object({ name: z.string().trim().max(253), type: z.string() }).nullable().default(null),
+});
+
+export const DnsRecordDeleteInput = z.object({ zoneId: Id, name: z.string().trim().max(253), type: z.string() });
+
+/** Voor iedereen: staat eigen DNS aan, en welke nameservers. */
+export const DnsServiceStatus = z.object({
+  enabled: z.boolean(),
+  nameservers: z.array(DnsNameserver),
+});
+
+/** Beheer › Instellingen › DNS-server. */
+export const DnsServerStatus = z.object({
+  enabled: z.boolean(),
+  /** PDNS_API_KEY en PDNS_DB_PASSWORD staan in panel.env. */
+  configured: z.boolean(),
+  reachable: z.boolean(),
+  version: z.string().nullable(),
+  zones: z.number().int(),
+  catalogZone: z.string(),
+  primaryHostname: z.string().nullable(),
+  nameservers: z.array(DnsNameserver.extend({ enabled: z.boolean(), nodeId: Id.nullable(), lastSeenAt: z.date().nullable() })),
+  error: z.string().nullable(),
+});
+export type DnsServerStatus = z.infer<typeof DnsServerStatus>;

@@ -4,6 +4,7 @@ import { shellNl } from "./shell-nl";
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
+import { dnsNl } from "./dns-nl";
 import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
 import { mailFeaturesNl } from "./mail-features-nl";
@@ -3472,6 +3473,7 @@ export const nl: Dict = {
   rt: realtimeNl,
   bsec: backupSecurityNl,
   domainVerify: domainVerifyNl,
+  ownDns: dnsNl,
   mcx: mcExtrasNl,
   dmarc: dmarcNl,
   mailq: mailQuarantineNl,

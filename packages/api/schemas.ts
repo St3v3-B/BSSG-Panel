@@ -3,6 +3,7 @@
  * Eigenaar: orchestrator. Agents wijzigen dit bestand niet; vraag een wijziging aan.
  */
 import { z } from "zod";
+import { DnsZoneCheck } from "./dns-schemas";
 import { MailBackupVerification } from "./backup-verify-schemas";
 import { NodeMaintenance } from "./hostops-schemas";
 import { PublicUptimeCheck } from "./observability-schemas";
@@ -552,6 +553,11 @@ export const DnsCheck = z.object({
   provider: z.string(),
   warnings: z.array(z.enum(["cloudflare_proxy", "stale_aaaa", "cname_at_apex"])),
   checkedAt: z.date(),
+  /**
+   * Het domein valt in een zone op de eigen DNS-server (docs/dns.md): delegatie bij de registrar, serial op alle
+   * nameservers en DNSSEC. Ontbreekt of null = geen eigen DNS.
+   */
+  ownDns: DnsZoneCheck.nullable().optional(),
 });
 export type DnsCheck = z.infer<typeof DnsCheck>;
 
@@ -2269,6 +2275,7 @@ export * from "./mail-security-schemas";
 export * from "./mail-admins-schemas";
 export * from "./setup-schemas";
 export * from "./dr-schemas";
+export * from "./dns-schemas";
 
 // ---------- Minecraft: BlueMap ----------
 

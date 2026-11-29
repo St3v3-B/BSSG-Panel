@@ -86,13 +86,13 @@ export async function httpIp(node: IpNode): Promise<string> {
 
 export const routeHostOf = (d: Pick<DomainRow, "hostname" | "wildcard">) => (d.wildcard ? `*.${d.hostname}` : d.hostname);
 
-type RelayHost = { host: string; wildcard: boolean; dns_challenge: { provider: "cloudflare"; api_token: string } | null };
+type RelayHost = { host: string; wildcard: boolean; dns_challenge: { provider: "cloudflare" | "powerdns"; api_token: string; server_url?: string } | null };
 
 /** De HTTP-hostnamen van alle servers op een node: precies wat de relay voor die node mag doorsturen. */
 export async function relayHosts(nodeId: number): Promise<RelayHost[]> {
   const db = getDb();
   const rows = await db
-    .select({ d: schema.domains })
+    .select({ d: schema.domains, ownerId: schema.servers.ownerId })
     .from(schema.domains)
     .innerJoin(schema.servers, eq(schema.servers.id, schema.domains.serverId))
     .where(and(eq(schema.servers.nodeId, nodeId), ne(schema.domains.protocol, "minecraft"), isNotNull(schema.domains.verifiedAt))) // ongeverifieerd: niet doorsturen
@@ -101,12 +101,15 @@ export async function relayHosts(nodeId: number): Promise<RelayHost[]> {
   // Nooit doorsturen: het panel-domein en de domeinen van nodes (die horen bij hun eigen node of route).
   const reserved = new Set([getEnv().PANEL_DOMAIN, ...(await db.select({ fqdn: schema.nodes.fqdn }).from(schema.nodes)).map((n) => n.fqdn)].map((x) => x.toLowerCase()));
   const covers = (d: DomainRow) => reserved.has(d.hostname) || (d.wildcard && [...reserved].some((r) => r.endsWith(`.${d.hostname}`) && !r.slice(0, -d.hostname.length - 1).includes(".")));
-  return rows
-    .filter(({ d }) => !covers(d))
-    .map(({ d }) => {
-      const p = d.wildcard && d.dnsProviderId ? providers.get(d.dnsProviderId) : undefined;
-      return { host: routeHostOf(d), wildcard: d.wildcard, dns_challenge: p ? { provider: "cloudflare" as const, api_token: decrypt(p.apiTokenEnc) } : null };
-    });
+  const out: RelayHost[] = [];
+  for (const { d, ownerId } of rows.filter(({ d }) => !covers(d))) {
+    const p = d.wildcard && d.dnsProviderId ? providers.get(d.dnsProviderId) : undefined;
+    let ch: RelayHost["dns_challenge"] = p ? { provider: "cloudflare", api_token: decrypt(p.apiTokenEnc) } : null;
+    // Wildcard op eigen DNS: de relay-node haalt het certificaat via de ACME-DNS-API van het panel (publieke URL).
+    if (!ch && d.wildcard) ch = await import("./dns/acme").then((m) => m.ownDnsChallenge(d.hostname, ownerId, { isLocal: false })).catch(() => null);
+    out.push({ host: routeHostOf(d), wildcard: d.wildcard, dns_challenge: ch });
+  }
+  return out;
 }
 
 export interface RelayConfig {

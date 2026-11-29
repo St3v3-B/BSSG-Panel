@@ -105,6 +105,8 @@ async function runBoot(): Promise<void> {
   const localNodeId = await upsertLocalNode();
   await ensureLocalDatabaseHost(localNodeId);
   await ensureMailReader().catch((e) => console.warn(`[boot] mail_reader role not set up: ${e instanceof Error ? e.message : e}`));
+  // Eigen DNS (docs/dns.md): database pdns, de primaire in dns_nameservers en de catalog zone, als het aan staat.
+  await import("./dns/router").then((m) => m.bootDns()).catch((e) => console.warn(`[boot] own DNS not set up: ${e instanceof Error ? e.message : e}`));
   if (await seedLocalNpm(localNodeId).catch((e) => (console.warn(`[boot] NPM settings from panel.env not applied: ${e instanceof Error ? e.message : e}`), false))) {
     console.info("[boot] Nginx Proxy Manager settings from panel.env applied to the local node");
   }

@@ -181,7 +181,7 @@ export async function davEnabledSetting(): Promise<boolean> {
   return r?.v === true;
 }
 
-async function recordContext(d: DomainRow): Promise<RecordContext> {
+export async function recordContext(d: DomainRow): Promise<RecordContext> {
   const k = await activeDkim(d.id);
   return {
     domain: d.domain,

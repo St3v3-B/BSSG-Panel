@@ -1,0 +1,5 @@
+# Gerenderd door de startup van de image (jinja, uit de omgeving van de container). Niet met de hand wijzigen.
+gpgsql-host={{ PDNS_DB_HOST | default('postgres', true) }}
+gpgsql-password={{ PDNS_DB_PASSWORD }}
+api-key={{ PDNS_API_KEY }}
+resolver={{ PDNS_RESOLVER | default('1.1.1.1', true) }}

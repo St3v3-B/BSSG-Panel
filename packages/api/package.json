@@ -9,6 +9,7 @@
     ".": "./index.ts",
     "./mock": "./mock/index.ts",
     "./schemas": "./schemas.ts",
+    "./dns-util": "./dns-util.ts",
     "./network": "./network.ts",
     "./players": "./players.ts",
     "./player-activity": "./player-activity.ts",

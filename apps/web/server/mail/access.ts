@@ -179,4 +179,9 @@ export async function logMail(ctx: Ctx, scope: Scope, action: string, metadata: 
     ip: ctx.ip,
     ctx,
   });
+  // Eigen DNS (docs/dns.md): na een wijziging aan een maildomein (aanmaken, verifiëren, DKIM, MTA-STS, verwijderen) de
+  // mailrecords in de zone bijwerken. Doet niets als eigen DNS uit staat.
+  if (DNS_ACTIONS.has(action) && typeof metadata.domain === "string") await import("../dns/zones").then((m) => m.dnsTouch(metadata.domain as string)).catch(() => {});
 }
+
+const DNS_ACTIONS = new Set(["domain.create", "domain.verify", "domain.delete", "domain.rotate_dkim", "domain.mta_sts", "domain.update"]);

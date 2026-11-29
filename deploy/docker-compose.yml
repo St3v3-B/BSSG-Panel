@@ -28,6 +28,13 @@ x-mail-labels: &mail-labels
 # panel.env (e.g. ghcr.io/st3v3-b/bssg-panel- and 0.3.0), pulls the images CI built for that release
 # (.github/workflows/release.yml) and starts with --no-build; build: stays as the fallback. See docs/installation.md.
 
+# Own DNS (compose profile "dns", off by default; docs/dns.md): same labels, panel.role=dns. The daemon only starts and
+# stops the profile (deploy/dns-primary.sh); the panel talks to the PowerDNS API on the internal network dns-api.
+x-dns-labels: &dns-labels
+  panel.managed: "true"
+  panel.instance: "${PANEL_INSTANCE:-main}"
+  panel.role: "dns"
+
 x-logging: &logging
   driver: json-file
   options:
@@ -74,7 +81,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    networks: [frontend, backend]
+    # dns-api: only the PowerDNS API (own DNS); without the profile it has no other members.
+    networks: [frontend, backend, dns-api]
     logging: *logging
 
   postgres:
@@ -98,7 +106,8 @@ services:
     # mail-db: only for the read-only role mail_reader of Postfix/Dovecot (mail module). Compose cannot make the
     # networks of a service depend on a profile, so postgres is always on it; without the profile it has no
     # other members (internal, nothing published).
-    networks: [backend, mail-db]
+    # dns-db: only for PowerDNS (database pdns, own user; profile dns), same reasoning as mail-db.
+    networks: [backend, mail-db, dns-db]
     logging: *logging
 
   redis:
@@ -417,6 +426,72 @@ services:
     networks: [mail]
     logging: *logging
 
+  # ------------------------------------------------------------------ own DNS (profile "dns", docs/dns.md)
+  # PowerDNS Authoritative (no recursion) with gpgsql on the panel Postgres (database pdns, user pdns; the panel creates
+  # both), behind dnsdist on port 53 UDP+TCP (rate limiting, TC for ANY/UDP floods, proxy protocol to PowerDNS). The API
+  # (api-key PDNS_API_KEY) is only on the internal network dns-api. Upstream images, pinned by digest (multi-arch index).
+  # On/off: deploy/dns-primary.sh enable|disable (keeps COMPOSE_PROFILES in panel.env in sync; the panel calls it via the daemon).
+  pdns:
+    profiles: [dns]
+    image: powerdns/pdns-auth-50:5.0.10@sha256:cdfeac364469d41adc908e20c605a544e97ed9bf1401735705671fc9456a29c7
+    container_name: panel-pdns
+    restart: unless-stopped
+    labels: *dns-labels
+    environment:
+      TEMPLATE_FILES: panel
+      PDNS_DB_HOST: postgres
+      PDNS_DB_PASSWORD: ${PDNS_DB_PASSWORD:-}
+      PDNS_API_KEY: ${PDNS_API_KEY:-}
+      PDNS_RESOLVER: ${PDNS_RESOLVER:-1.1.1.1}
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./dns/pdns.conf:/etc/powerdns/pdns.conf:ro
+      - ./dns/templates.d:/etc/powerdns/templates.d:ro
+    read_only: true
+    tmpfs:
+      - /etc/powerdns/pdns.d:uid=953,gid=953
+      - /var/run/pdns:uid=953,gid=953
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # dns: outbound NOTIFY to the secondaries and ALIAS lookups; dns-db: Postgres; dns-api: the panel.
+    networks: [dns, dns-db, dns-api]
+    logging: *logging
+
+  dnsdist:
+    profiles: [dns]
+    image: powerdns/dnsdist-20:2.0.12@sha256:f77615179b015637b8736d550343c99235c01539ac60dcfa4a6e02f4ffc46d05
+    container_name: panel-dnsdist
+    restart: unless-stopped
+    labels: *dns-labels
+    environment:
+      PDNS_BACKEND: panel-pdns:5300
+      DNS_RATE_LIMIT_QPS: ${DNS_RATE_LIMIT_QPS:-50}
+      DNS_BLOCK_QPS: ${DNS_BLOCK_QPS:-500}
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./dns/dnsdist.conf:/etc/dnsdist/dnsdist.conf:ro
+    # Port 53 only with the profile. DNS_BIND_ADDR: set it to the public IP when something (systemd-resolved on
+    # 127.0.0.53) already holds port 53 on all addresses.
+    ports:
+      - "${DNS_BIND_ADDR:-0.0.0.0}:53:53/udp"
+      - "${DNS_BIND_ADDR:-0.0.0.0}:53:53/tcp"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    depends_on:
+      pdns:
+        condition: service_started
+    networks: [dns]
+    logging: *logging
+
 networks:
   # Caddy <-> phpMyAdmin, verder niemand. Intern: geen internet.
   pma:
@@ -448,6 +523,20 @@ networks:
   mail:
     name: panel-mail
     labels: *mail-labels
+  # Own DNS: dnsdist + PowerDNS, with internet (port 53 published by dnsdist, NOTIFY outbound).
+  dns:
+    name: panel-dns
+    labels: *dns-labels
+  # Own DNS: postgres + PowerDNS (database pdns). Internal.
+  dns-db:
+    name: panel-dns-db
+    internal: true
+    labels: *dns-labels
+  # Own DNS: panel + PowerDNS API (port 8081, api-key). Internal.
+  dns-api:
+    name: panel-dns-api
+    internal: true
+    labels: *dns-labels
 
 volumes:
   postgres_data:

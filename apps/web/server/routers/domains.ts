@@ -17,6 +17,9 @@ import { zonesOrThrow } from "./dns-providers";
 import { domainsChanged, httpEntry, httpIp, nodeIp, sslStatuses } from "../relay";
 import { isFullAdmin, requireServer, type ServerAccess } from "../servers-data";
 import { checkOwnership, coveredForOwner, domainVerifyValue, pendingUnder, verificationOf } from "../domain-verify";
+import { ownDnsChallenge } from "../dns/acme";
+import { dnsTouch, zoneForHostname } from "../dns/zones";
+import { checkZone } from "../dns/check";
 
 type DomainRow = typeof schema.domains.$inferSelect;
 const ok = { ok: true as const };
@@ -57,8 +60,17 @@ export async function routeFor(d: Pick<DomainRow, "hostname" | "targetPort" | "r
   let dns_challenge: DaemonRoute["dns_challenge"] = null;
   if (d.wildcard) {
     const [p] = d.dnsProviderId ? await getDb().select().from(schema.dnsProviders).where(eq(schema.dnsProviders.id, d.dnsProviderId)) : [];
-    if (!p) throw new TRPCError({ code: "BAD_REQUEST", message: "WILDCARD_NEEDS_DNS_PROVIDER" });
-    dns_challenge = { provider: "cloudflare", api_token: decrypt(p.apiTokenEnc) };
+    if (p) dns_challenge = { provider: "cloudflare", api_token: decrypt(p.apiTokenEnc) };
+    else {
+      // Eigen DNS (docs/dns.md): de zone staat op de eigen nameservers en is van dezelfde eigenaar → DNS-01 via het panel.
+      const [s] = await getDb()
+        .select({ ownerId: schema.servers.ownerId, isLocal: schema.nodes.isLocal })
+        .from(schema.servers)
+        .innerJoin(schema.nodes, eq(schema.nodes.id, schema.servers.nodeId))
+        .where(eq(schema.servers.uuid, serverUuid));
+      dns_challenge = s ? await ownDnsChallenge(d.hostname, s.ownerId, { isLocal: s.isLocal }) : null;
+      if (!dns_challenge) throw new TRPCError({ code: "BAD_REQUEST", message: "WILDCARD_NEEDS_DNS_PROVIDER" });
+    }
   }
   return { host: routeHost(d), server_uuid: serverUuid, port: d.targetPort, redirect_to: d.redirectTo, wildcard: d.wildcard, dns_challenge, read_only: !!d.readOnly };
 }
@@ -100,7 +112,10 @@ async function runCheck(d: DomainRow, a: ServerAccess): Promise<DnsCheck> {
   const port = isMc(d) ? await mcPort(d, a) : null;
   const r = isMc(d) && port ? await checkMinecraftDomain(d.hostname, ip, port) : await checkDomain(d.hostname, ip);
   const checkedAt = new Date();
-  const result: DnsCheck = { domainId: d.id, records: r.records, nameservers: r.nameservers, provider: r.provider, warnings: r.warnings, checkedAt };
+  // Eigen DNS: delegatie, serial op alle nameservers en DNSSEC van de zone erbij (docs/dns.md).
+  const zone = await zoneForHostname(d.hostname).catch(() => null);
+  const ownDns = zone ? await checkZone(zone).catch(() => null) : null;
+  const result: DnsCheck = { domainId: d.id, records: r.records, nameservers: r.nameservers, provider: ownDns ? "own" : r.provider, warnings: r.warnings, checkedAt, ownDns };
   await getDb()
     .update(schema.domains)
     .set({ dnsStatus: r.dnsStatus, lastCheck: { ...result, checkedAt: checkedAt.toISOString() }, lastCheckedAt: checkedAt })
@@ -169,6 +184,7 @@ export const domains: Implementation["domains"] = {
     await getDb().delete(schema.domains).where(eq(schema.domains.id, d.id));
     if (!isMc(d) && d.verifiedAt) await domainsChanged(a.bundle.node);
     await logActivity({ action: "server.domain.remove", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { hostname: d.hostname }, ip: ctx.ip, ctx });
+    await dnsTouch(d.hostname);
     return ok;
   },
 
@@ -180,8 +196,8 @@ export const domains: Implementation["domains"] = {
   lastCheck: async ({ input, ctx }) => {
     const { d } = await domainById(ctx, input.id, "any");
     if (!d.lastCheck) return null;
-    const c = d.lastCheck as DnsCheck & { checkedAt: string };
-    return { ...c, checkedAt: new Date(c.checkedAt) };
+    const c = d.lastCheck as DnsCheck & { checkedAt: string; ownDns?: (NonNullable<DnsCheck["ownDns"]> & { checkedAt: string }) | null };
+    return { ...c, checkedAt: new Date(c.checkedAt), ownDns: c.ownDns ? { ...c.ownDns, checkedAt: new Date(c.ownDns.checkedAt) } : null };
   },
 
   /** Zet A-records (zonder proxy) via de gekoppelde Cloudflare-provider en checkt daarna. */
@@ -273,6 +289,7 @@ export const domains: Implementation["domains"] = {
     }
     if (routed) await domainsChanged(a.bundle.node);
     await logActivity({ action: "server.domain.verify", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { hostname: d.hostname, status: "ok", forced: input.force, covered, verified: done }, ip: ctx.ip, ctx });
+    await dnsTouch(d.hostname);
     const [cur] = await db.select().from(schema.domains).where(eq(schema.domains.id, d.id));
     return toDomain(cur!, a.bundle.server.uuid, ownerId);
   },
@@ -354,5 +371,7 @@ export async function addDomain(
   // Loopt de node via een relay, dan moet die de nieuwe hostnaam doorsturen (en het certificaat halen).
   if (!mc && verified) await domainsChanged(a.bundle.node);
   await logActivity({ action: "server.domain.add", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { hostname, redirectTo: input.redirectTo, protocol: input.protocol, verified, ...(takenOver ? { takenOverFromServerId: takenOver } : {}) }, ip: ctx.ip, ctx });
+  // Eigen DNS: A/AAAA (en SRV) van dit domein meteen in de zone.
+  await dnsTouch(hostname);
   return toDomain(row!, input.uuid, ownerId);
 }

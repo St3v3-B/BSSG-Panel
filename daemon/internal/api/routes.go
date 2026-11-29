@@ -27,8 +27,9 @@ import (
 
 // DNSChallenge zoals in openapi.yaml.
 type DNSChallenge struct {
-	Provider string `json:"provider"`
-	APIToken string `json:"api_token"`
+	Provider  string `json:"provider"`
+	APIToken  string `json:"api_token"`
+	ServerURL string `json:"server_url,omitempty"`
 }
 
 // Route is het Route-schema.
@@ -139,7 +140,7 @@ func NewRoutes(path string, router proxy.Router, mgr *server.Manager, log *slog.
 					log.Warn("DNS token of route cannot be decrypted (token.key changed?); route kept without DNS challenge", "host", rt.Host)
 					rt.DNSChallenge = nil
 				} else {
-					rt.DNSChallenge = &DNSChallenge{Provider: d.Provider, APIToken: tok}
+					rt.DNSChallenge = &DNSChallenge{Provider: d.Provider, APIToken: tok, ServerURL: d.ServerURL}
 				}
 			} else {
 				migrate = true // oud formaat: leesbaar token
@@ -172,7 +173,7 @@ func (r *Routes) saveLocked() error {
 			if err != nil {
 				return err
 			}
-			rt.DNSChallenge = &DNSChallenge{Provider: d.Provider, APIToken: sealed}
+			rt.DNSChallenge = &DNSChallenge{Provider: d.Provider, APIToken: sealed, ServerURL: d.ServerURL}
 		}
 		list = append(list, rt)
 	}
@@ -187,7 +188,7 @@ func (r *Routes) toProxy(rt Route) (proxy.Route, bool) {
 		pr.RedirectTo = *rt.RedirectTo
 	}
 	if rt.DNSChallenge != nil {
-		pr.DNSChallenge = &proxy.DNSChallenge{Provider: rt.DNSChallenge.Provider, APIToken: rt.DNSChallenge.APIToken}
+		pr.DNSChallenge = &proxy.DNSChallenge{Provider: rt.DNSChallenge.Provider, APIToken: rt.DNSChallenge.APIToken, ServerURL: rt.DNSChallenge.ServerURL}
 	}
 	port := 0
 	if rt.Port != nil {
@@ -384,7 +385,7 @@ func (a *API) setRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		rt.RedirectTo = &v
 	}
-	if rt.DNSChallenge != nil && (rt.DNSChallenge.Provider != "cloudflare" || rt.DNSChallenge.APIToken == "") {
+	if d := rt.DNSChallenge; d != nil && (d.APIToken == "" || (d.Provider != "cloudflare" && d.Provider != "powerdns") || (d.Provider == "powerdns" && !proxy.ValidDNSServerURL(d.ServerURL))) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "dns_challenge invalid")
 		return
 	}

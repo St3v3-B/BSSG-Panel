@@ -160,12 +160,22 @@ export async function tick(now: Date = new Date()): Promise<number> {
   if (!process.env.VITEST) await verifyTick(now).catch((e) => console.error("[scheduler] backup restore tests:", e));
   if (!process.env.VITEST) await uptimeTick(now).catch((e) => console.error("[scheduler] uptime:", e));
   if (!process.env.VITEST) await sampleMonitoring(now.getTime()).catch((e) => console.error("[scheduler] monitoring:", e));
+  if (!process.env.VITEST) await dnsTick(now).catch((e) => console.error("[scheduler] dns:", e));
   if (!process.env.VITEST) {
     // Meldingen die nog (opnieuw) verstuurd moeten worden.
     await deliverDue().catch((e) => console.error("[scheduler] outbox:", e));
     await housekeeping(now).catch((e) => console.error("[scheduler] cleanup:", e));
   }
   return ran;
+}
+
+let lastDnsSync = 0;
+/** Eigen DNS: elke 5 minuten alle panelrecords bijwerken (IP's van nodes, nameservers, mail); zie dns/zones.ts. */
+async function dnsTick(now: Date): Promise<void> {
+  if (now.getTime() - lastDnsSync < 5 * 60_000) return;
+  lastDnsSync = now.getTime();
+  const { syncAllZones } = await import("./dns/zones");
+  await syncAllZones();
 }
 
 let lastCleanup = 0;

@@ -274,6 +274,47 @@ export const nodeJoinCodes = pgTable("node_join_codes", {
   createdAt: createdAt(),
 });
 
+/**
+ * Nameservers van de eigen DNS (zie docs/dns.md): de primaire (PowerDNS op de panelmachine, role primary) en de
+ * secundaires op nodes (Knot DNS, role secondary, één rij per node). Gedeeld contract met de primaire (dns-primary):
+ * NS-records van alle zones, allow-axfr/also-notify en de TSIG-sleutels komen uit deze tabel (`enabled`).
+ * De secundaire haalt zijn configuratie met GET /api/remote/dns en meldt zijn zones met POST /api/remote/dns/status.
+ */
+export const dnsNameservers = pgTable("dns_nameservers", {
+  id: pk(),
+  /** NS-hostnaam zonder punt aan het eind, bv. ns2.example.com */
+  hostname: text("hostname").notNull().unique(),
+  ipv4: text("ipv4"),
+  ipv6: text("ipv6"),
+  /** primary | secondary */
+  role: text("role").notNull(),
+  /** De node waarop hij draait (primary: de lokale node). Eén rij per node. */
+  nodeId: integer("node_id").references(() => nodes.id, { onDelete: "cascade" }).unique(),
+  /** Uit = niet in de NS-set, geen transfers; de rij (en de sleutel) blijft. */
+  enabled: boolean("enabled").notNull().default(true),
+  /** TSIG voor AXFR/IXFR van deze secundaire (hmac-sha256): naam en geheim (base64, versleuteld). Null bij de primaire. */
+  tsigKeyName: text("tsig_key_name"),
+  tsigAlgorithm: text("tsig_algorithm").notNull().default("hmac-sha256"),
+  tsigKeyEnc: text("tsig_key_enc"),
+  tsigRotatedAt: ts("tsig_rotated_at"),
+  /** Laagste serial over alle zones bij de laatste melding (snel overzicht; per zone in `status`). */
+  lastSerial: bigint("last_serial", { mode: "number" }),
+  /** unknown | ok | lagging | unreachable | disabled */
+  health: text("health").notNull().default("unknown"),
+  /** Laatste melding van de secundaire, per zone, plus de afgeleide achterstand. Tijden als ISO-tekst. */
+  status: jsonb("status").$type<{
+    running: boolean;
+    error: string | null;
+    zones: { name: string; serial: number | null; primarySerial: number | null; lastTransferAt: string | null; lastRefreshAt: string | null; lagSince: string | null; error: string | null }[];
+    errors: string[];
+    reportedAt: string;
+  }>(),
+  /** Laatste controle van poort 53 vanaf het panel. */
+  portCheck: jsonb("port_check").$type<{ udp: boolean; tcp: boolean; error: string | null; checkedAt: string }>(),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [check("dns_nameservers_role", sql`${t.role} in ('primary', 'secondary')`)]);
+
 export const templates = pgTable("templates", {
   id: pk(),
   slug: text("slug").notNull().unique(),
@@ -425,6 +466,55 @@ export const domains = pgTable("domains", {
   /** Alleen-lezen route (Caddy: alleen GET/HEAD), bv. de BlueMap-kaart. */
   readOnly: boolean("read_only").notNull().default(false),
 }, (t) => [index("domains_server_idx").on(t.serverId)]);
+
+// ---------- eigen DNS (PowerDNS, zie docs/dns.md) ----------
+
+/**
+ * Zones op de eigen nameservers. De records zelf staan in PowerDNS (database `pdns`, eigen gebruiker); hier alleen wat
+ * het panel nodig heeft. Een zone staat pas in PowerDNS als het eigendom bewezen is (`verified_at`): een ongeverifieerde
+ * claim mag geen antwoorden geven (anders kan een ander het TXT-bewijs zelf serveren).
+ */
+export const dnsZones = pgTable("dns_zones", {
+  id: pk(),
+  /** Kleine letters, zonder punt aan het eind (example.test). */
+  name: text("name").notNull().unique(),
+  ownerUserId: integer("owner_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  /** Standaard-TTL voor nieuwe records (seconden; standaard 60 zodat een wijziging vrijwel meteen werkt). */
+  defaultTtl: integer("default_ttl").notNull().default(60),
+  dnssec: boolean("dnssec").notNull().default(true),
+  verifiedAt: ts("verified_at"),
+  /** Laatste TXT-controle van `_bssg-verify.*` (zoals domains.verify_check). */
+  verifyCheck: jsonb("verify_check"),
+  /** Conflicten tussen panelrecords en eigen records van de gebruiker (laatste synchronisatie). */
+  conflicts: jsonb("conflicts").$type<Array<{ name: string; type: string; wanted: string[]; found: string[]; source: string }>>().notNull().default([]),
+  /** Laatste controle (NS bij de registrar, serials, DS bij de parent): DnsZoneCheck uit het contract. */
+  lastCheck: jsonb("last_check"),
+  lastCheckedAt: ts("last_checked_at"),
+  syncedAt: ts("synced_at"),
+  syncError: text("sync_error"),
+  createdAt: createdAt(),
+}, (t) => [index("dns_zones_owner_idx").on(t.ownerUserId)]);
+
+/**
+ * Records die het panel zelf in een zone zet en bijhoudt (sites, gameservers, mail, verificatie, CAA, NS). Per waarde,
+ * zodat eigen waarden van de gebruiker in dezelfde RRset (bv. een extra TXT op de apex) blijven staan.
+ * `adopted`: de gebruiker had precies deze waarde al; bij weghalen door het panel blijft hij dan staan.
+ */
+export const dnsManagedRecords = pgTable("dns_managed_records", {
+  zoneId: integer("zone_id").notNull().references(() => dnsZones.id, { onDelete: "cascade" }),
+  /** Volledige naam met punt (www.example.test.). */
+  name: text("name").notNull(),
+  type: text("type").notNull(),
+  /** Inhoud in PowerDNS-notatie (zoals in de API). */
+  content: text("content").notNull(),
+  /** site | game | mail | verify | caa | ns */
+  source: text("source").notNull(),
+  /** Uitleg voor het scherm, bv. de hostnaam van het domein of de mailrecord-id. */
+  ref: text("ref"),
+  ttl: integer("ttl").notNull().default(60),
+  adopted: boolean("adopted").notNull().default(false),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.zoneId, t.name, t.type, t.content] })]);
 
 /** BlueMap per server: welk domein bij de kaart hoort (de jar staat in server_content). */
 export const serverBluemap = pgTable("server_bluemap", {
@@ -923,6 +1013,8 @@ export const activityLog = pgTable("activity_log", {
    * zonder foreign key: ook de regel "domein verwijderd" (na het verwijderen geschreven) houdt zijn id; ids worden niet hergebruikt.
    */
   mailDomainId: integer("mail_domain_id"),
+  /** DNS-zone (activiteitenlog per zone); zonder foreign key, zoals mail_domain_id. */
+  dnsZoneId: integer("dns_zone_id"),
   action: text("action").notNull(),
   metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
   ip: text("ip"),
@@ -936,6 +1028,7 @@ export const activityLog = pgTable("activity_log", {
   index("activity_user_idx").on(t.userId, t.id),
   index("activity_server_idx").on(t.serverId, t.id),
   index("activity_mail_domain_idx").on(t.mailDomainId, t.id).where(sql`${t.mailDomainId} is not null`),
+  index("activity_dns_zone_idx").on(t.dnsZoneId, t.id).where(sql`${t.dnsZoneId} is not null`),
   /** text_pattern_ops: ook voor het voorvoegsel-filter `action like 'server.power.%'` (admin.activity.search). */
   index("activity_action_idx").on(t.action.op("text_pattern_ops")),
   /**
