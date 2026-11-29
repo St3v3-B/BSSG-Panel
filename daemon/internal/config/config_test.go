@@ -116,3 +116,15 @@ func TestMailConfig(t *testing.T) {
 		t.Fatalf("%+v", c.Mail)
 	}
 }
+
+func TestEgressDefault(t *testing.T) {
+	c, err := Load(env(map[string]string{"NODE_TOKEN": "t", "NODE_DOMAIN": "node1.test", "PANEL_DOMAIN": "panel.test"}))
+	if err != nil || c.Egress.Enabled || len(c.Egress.Allow) != 0 {
+		t.Fatalf("testinstallatie: filter moet uit staan: %+v %v", c.Egress, err)
+	}
+	// Een domein dat niet op .test eindigt (hier een gereserveerde .invalid-naam): standaard aan.
+	c, err = Load(env(map[string]string{"NODE_TOKEN": "t", "NODE_DOMAIN": "node1.test.invalid", "PANEL_DOMAIN": "panel.test"}))
+	if err != nil || !c.Egress.Enabled {
+		t.Fatalf("filter moet standaard aan staan: %+v %v", c.Egress, err)
+	}
+}
