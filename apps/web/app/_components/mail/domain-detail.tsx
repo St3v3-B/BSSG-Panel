@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, AtSign, CheckCircle2, Fingerprint, Globe, KeyRound, MonitorSmartphone, RotateCw, ShieldAlert, SlidersHorizontal, Trash2, UserRound, Users } from "lucide-react";
+import { ArrowLeft, AtSign, BarChart3, CheckCircle2, Fingerprint, Globe, KeyRound, MonitorSmartphone, RotateCw, ShieldAlert, SlidersHorizontal, Trash2, UserRound, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -24,12 +24,13 @@ import { DnsRecords, DnsStatusBadge } from "./dns-records";
 import { ConfirmDialog, FormDialog, TypeToConfirmDialog } from "./forms";
 import { MailboxesPanel } from "./mailboxes";
 import { ConnectionInfo } from "./connection-info";
+import { DmarcDashboard } from "./dmarc";
 import { OwnerDialog } from "./owner";
 import { CopyPill, CopyValue, QuotaBar, RelativeTime, Switch, TabPanel, Tabs } from "./primitives";
 import { useMailScope } from "./scope";
 
-type TabKey = "mailboxes" | "aliases" | "dns" | "dkim" | "apps";
-const TAB_KEYS: TabKey[] = ["mailboxes", "aliases", "dns", "dkim", "apps"];
+type TabKey = "mailboxes" | "aliases" | "dns" | "dkim" | "dmarc" | "apps";
+const TAB_KEYS: TabKey[] = ["mailboxes", "aliases", "dns", "dkim", "dmarc", "apps"];
 
 /** Ongeverifieerd domein: mailboxen en aliassen pas na de verificatie (DNS-tab). */
 function VerifyFirst({ onShowDns }: { onShowDns: () => void }) {
@@ -358,6 +359,7 @@ export function MailDomainDetailView({ id }: { id: number }) {
     { key: "aliases" as const, label: t.detail.tabs.aliases, icon: AtSign, count: d.aliasCount },
     { key: "dns" as const, label: t.detail.tabs.dns, icon: Globe },
     { key: "dkim" as const, label: t.detail.tabs.dkim, icon: Fingerprint },
+    { key: "dmarc" as const, label: t.detail.tabs.dmarc, icon: BarChart3 },
     { key: "apps" as const, label: t.detail.tabs.apps, icon: MonitorSmartphone },
   ];
   return (
@@ -371,6 +373,7 @@ export function MailDomainDetailView({ id }: { id: number }) {
           {tab === "aliases" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <AliasesPanel domain={d} />)}
           {tab === "dns" && <DnsRecords domainId={d.id} />}
           {tab === "dkim" && <DkimPanel domain={d} onShowDns={() => change("dns")} />}
+          {tab === "dmarc" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <DmarcDashboard domainId={d.id} />)}
           {tab === "apps" && <ConnectionInfo example={`info@${d.domain}`} />}
         </div>
       </TabPanel>

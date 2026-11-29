@@ -4,6 +4,7 @@
  */
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
+import { dmarcEn } from "./dmarc-en";
 
 export const en = {
   common: {
@@ -1276,6 +1277,7 @@ export const en = {
       MAIL_MAILBOX_NOT_FOUND: "This mailbox doesn't exist (anymore).",
       MAIL_ALIAS_NOT_FOUND: "This alias doesn't exist (anymore).",
       MAIL_QUEUE_ITEM_NOT_FOUND: "This message is no longer in the queue.",
+      DMARC_REPORT_NOT_FOUND: "This DMARC report doesn't exist (anymore).",
       MAIL_NOT_ENABLED: "Mail hosting isn't enabled for your account. Ask an administrator.",
       MAIL_QUOTA_DOMAINS: "The maximum number of mail domains has been reached.",
       MAIL_QUOTA_MAILBOXES: "The maximum number of mailboxes has been reached.",
@@ -3152,7 +3154,7 @@ export const en = {
     },
     detail: {
       back: "All domains",
-      tabs: { mailboxes: "Mailboxes", aliases: "Aliases", dns: "DNS", dkim: "DKIM", apps: "Mail apps" },
+      tabs: { mailboxes: "Mailboxes", aliases: "Aliases", dns: "DNS", dkim: "DKIM", apps: "Mail apps", dmarc: "DMARC" },
       tabsLabel: "Domain sections",
       active: "Domain active",
       activeHint: "Inactive: mail for this domain is refused.",
@@ -3392,6 +3394,7 @@ export const en = {
   },
   webmail: webmailEn,
   setup: setupEn,
+  dmarc: dmarcEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 
