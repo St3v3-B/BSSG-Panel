@@ -79,6 +79,31 @@ export const contract = {
     logout: mutation("pending", none, s.Ok),
     /** Verificatielink uit de e-mail (/verify-email?token=…); werkt ook zonder sessie. Ongeldig of verlopen → BAD_REQUEST `INVALID_TOKEN`. */
     verifyEmail: mutation("public", z.object({ token: z.string().min(20).max(200) }), z.object({ ok: z.literal(true), email: z.string() })),
+    // ---- uitnodigingen (/invite/<token>, zonder sessie) ----
+    /**
+     * Wat de uitnodigingspagina toont. Elk ongeldig token (onbekend, verlopen, gebruikt, ingetrokken, geblokkeerde
+     * gebruiker) geeft hetzelfde BAD_REQUEST `INVALID_INVITE`; TOO_MANY_REQUESTS `TOO_MANY_ATTEMPTS` per IP.
+     */
+    inviteInfo: query("public", z.object({ token: s.InviteToken }), s.InviteInfo),
+    /** Admin-uitnodiging zonder TOTP: nieuw secret voor de QR-code (vervangt een eerder). BAD_REQUEST `INVALID_INVITE` / `TOTP_NOT_NEEDED`. */
+    inviteTotpSetup: mutation("public", z.object({ token: s.InviteToken }), z.object({ secret: z.string(), otpauthUrl: z.string() })),
+    /**
+     * Accepteert de uitnodiging: wachtwoord (Argon2id) zetten, bij `totp: setup|verify` de code controleren,
+     * link verbruiken, oude sessies beëindigen en een nieuwe sessie zetten (cookie). `recoveryCodes` alleen als
+     * TOTP hier is aangezet. BAD_REQUEST `INVALID_INVITE`, `INVALID_CODE`, `TOTP_SETUP_FIRST`; TOO_MANY_REQUESTS.
+     */
+    acceptInvite: mutation(
+      "public",
+      z.object({ token: s.InviteToken, password: s.LoginPassword, code: z.string().regex(/^\d{6}$/).optional() }),
+      z.object({ ok: z.literal(true), recoveryCodes: z.array(z.string()).nullable() }),
+    ),
+    /**
+     * Na een login met een tijdelijk wachtwoord (Me.passwordChangeRequired): nieuw wachtwoord kiezen. Pending-niveau,
+     * maar met TOTP aan moet de sessie eerst geverifieerd zijn (FORBIDDEN `TOTP_PENDING`). UNAUTHORIZED
+     * `INVALID_CREDENTIALS` (huidig wachtwoord fout), BAD_REQUEST `PASSWORD_UNCHANGED` / `PASSWORD_CHANGE_NOT_REQUIRED`.
+     * Roteert het sessietoken en beëindigt de andere sessies.
+     */
+    changeRequiredPassword: mutation("pending", z.object({ currentPassword: z.string().min(1).max(200), newPassword: s.LoginPassword }), s.Ok),
   },
 
   /**
@@ -1307,6 +1332,31 @@ export const contract = {
       get: query("admin", byId, s.AdminUser),
       /** Vooraf aanmaken op Discord-ID; naam en avatar komen bij de eerste login. */
       create: mutation("admin", z.object({ discordId: s.DiscordId }), s.AdminUser),
+      /**
+       * Volledig account (Beheer › Gebruikers › Nieuwe gebruiker): gebruikersnaam, weergavenaam, optioneel Discord-ID,
+       * e-mail en quotum, rol, en toegang via een uitnodigingslink of een tijdelijk wachtwoord (beide maar één keer
+       * terug). Een nieuwe admin → melding `admin_security` naar alle admins. CONFLICT `USERNAME_TAKEN` /
+       * `DISCORD_ID_TAKEN`, TOO_MANY_REQUESTS `RATE_LIMITED`.
+       */
+      createAccount: mutation("admin", s.CreateAccountInput, s.CreateAccountResult),
+      /**
+       * Admin-recht geven of afnemen (users.is_admin, en bij afnemen ook admin_discord_ids). FORBIDDEN
+       * `CANNOT_DEMOTE_OWNER`, `LAST_ADMIN` (zou geen andere actieve admin overlaten), `EMERGENCY_ACCOUNT`.
+       */
+      setAdmin: mutation("admin", byId.extend({ admin: z.boolean() }), s.Ok),
+      /**
+       * Nieuwe uitnodigingslink (opnieuw uitnodigen of wachtwoord resetten); eerdere open links vervallen.
+       * `username` is verplicht als het account nog geen loginnaam heeft (BAD_REQUEST `USERNAME_REQUIRED`).
+       * FORBIDDEN `BLOCKED` / `EMERGENCY_ACCOUNT`, TOO_MANY_REQUESTS `RATE_LIMITED`.
+       */
+      invite: mutation("admin", byId.extend({ username: s.LoginUsername.optional(), sendEmail: z.boolean().default(false) }), s.InviteLink),
+      /** Trekt open uitnodigingen in. */
+      revokeInvite: mutation("admin", byId, z.object({ revoked: z.number().int() })),
+      /**
+       * Tijdelijk wachtwoord (één keer terug): de gebruiker moet het bij de volgende login wijzigen; zijn sessies
+       * worden beëindigd. `username` zoals bij `invite`. FORBIDDEN `EMERGENCY_ACCOUNT`, TOO_MANY_REQUESTS.
+       */
+      temporaryPassword: mutation("admin", byId.extend({ username: s.LoginUsername.optional() }), s.TemporaryPassword),
       setBlocked: mutation("admin", byId.extend({ blocked: z.boolean() }), s.Ok),
       resetTotp: mutation("admin", byId, s.Ok),
       /** Backup-login van een gebruiker (ook van de admin zelf). */

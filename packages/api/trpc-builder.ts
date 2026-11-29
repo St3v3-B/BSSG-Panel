@@ -22,6 +22,8 @@ export interface SessionCtx {
   blocked: boolean;
   totpEnabled: boolean;
   totpVerified: boolean; // in deze sessie de code ingevoerd
+  /** Tijdelijk wachtwoord nog niet gewijzigd: alleen `public`/`pending` (FORBIDDEN `PASSWORD_CHANGE_REQUIRED`). */
+  passwordChangeRequired?: boolean;
 }
 
 export interface Ctx {
@@ -68,6 +70,7 @@ export function checkAccess(access: Access, ctx: Ctx): void {
   if (s.blocked) throw new TRPCError({ code: "FORBIDDEN", message: "BLOCKED" });
   if (access === "pending") return;
   if (s.totpEnabled && !s.totpVerified) throw new TRPCError({ code: "FORBIDDEN", message: "TOTP_PENDING" });
+  if (s.passwordChangeRequired) throw new TRPCError({ code: "FORBIDDEN", message: "PASSWORD_CHANGE_REQUIRED" });
   if (access === "user") return;
   if (!s.isAdmin) throw new TRPCError({ code: "FORBIDDEN", message: "NOT_ADMIN" });
   if (!s.totpEnabled || !s.totpVerified) throw new TRPCError({ code: "FORBIDDEN", message: "TOTP_REQUIRED" });

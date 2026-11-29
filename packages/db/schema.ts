@@ -83,6 +83,11 @@ export const users = pgTable("users", {
    * admin_discord_ids (OWNER_DISCORD_ID blijft daar werken); voor het admin-niveau blijft TOTP verplicht.
    */
   isAdmin: boolean("is_admin").notNull().default(false),
+  /**
+   * Tijdelijk wachtwoord van een admin (Beheer › Gebruikers): de gebruiker moet het eerst zelf wijzigen
+   * (auth.changeRequiredPassword); tot dan werken alleen `pending`-procedures.
+   */
+  passwordChangeRequired: boolean("password_change_required").notNull().default(false),
 }, (t) => [
   // Elke gewone gebruiker heeft een loginmethode: Discord, of (wizard-admin) een eigen gebruikersnaam.
   check("users_discord_or_emergency", sql`${t.discordId} is not null or ${t.isEmergency} or ${t.loginUsername} is not null`),
@@ -96,6 +101,25 @@ export const adminDiscordIds = pgTable("admin_discord_ids", {
   addedBy: integer("added_by").references(() => users.id, { onDelete: "set null" }),
   addedAt: ts("added_at").notNull().defaultNow(),
 });
+
+/**
+ * Uitnodigingslinks voor accounts die een admin aanmaakt (of opnieuw uitnodigt): eenmalig en tijdsgebonden, alleen
+ * de SHA-256 van het token. Met de link kiest de gebruiker zelf een wachtwoord (en zet een admin TOTP aan).
+ */
+export const userInvites = pgTable("user_invites", {
+  id: pk(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  expiresAt: ts("expires_at").notNull(),
+  usedAt: ts("used_at"),
+  revokedAt: ts("revoked_at"),
+  /** Adres waar de link heen ging; na het accepteren is dat adres geverifieerd. */
+  emailedTo: text("emailed_to"),
+  /** TOTP-secret dat de uitgenodigde admin op de uitnodigingspagina instelt (versleuteld), tot het accepteren. */
+  totpSecretEnc: text("totp_secret_enc"),
+  createdAt: createdAt(),
+}, (t) => [index("user_invites_user_idx").on(t.userId)]);
 
 export const sessions = pgTable("sessions", {
   id: uuid("id").primaryKey().defaultRandom(),
