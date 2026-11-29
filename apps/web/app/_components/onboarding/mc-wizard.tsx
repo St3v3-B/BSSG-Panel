@@ -213,7 +213,7 @@ export function MinecraftWizard({ me }: { me: Me }) {
     );
 
   const field = (k: string) => ({ id: `${baseId}-${k}`, "aria-invalid": errors[k] ? true : undefined, "aria-describedby": errors[k] ? `${baseId}-${k}-err` : `${baseId}-${k}-hint` });
-  const Err = ({ k }: { k: string }) =>
+  const err = (k: string) =>
     errors[k] ? (
       <p id={`${baseId}-${k}-err`} className="text-xs text-destructive" role="alert">
         {errors[k]}
@@ -283,7 +283,7 @@ export function MinecraftWizard({ me }: { me: Me }) {
               <p id={`${baseId}-name-hint`} className="text-xs text-muted-foreground">
                 {w.nameHint}
               </p>
-              <Err k="name" />
+              {err("name")}
             </div>
           )}
 
@@ -304,7 +304,7 @@ export function MinecraftWizard({ me }: { me: Me }) {
                     {!admin && hint ? " · " : null}
                     {hint}
                   </p>
-                  <Err k={k} />
+                  {err(k)}
                 </div>
               ))}
             </div>
@@ -323,7 +323,7 @@ export function MinecraftWizard({ me }: { me: Me }) {
                       </option>
                     ))}
                   </Select>
-                  <Err k="nodeId" />
+                  {err("nodeId")}
                 </div>
                 <div className="space-y-1.5">
                   {admin ? (
@@ -337,7 +337,7 @@ export function MinecraftWizard({ me }: { me: Me }) {
                           </option>
                         ))}
                       </Select>
-                      <Err k="allocationId" />
+                      {err("allocationId")}
                     </>
                   ) : (
                     <>
@@ -367,7 +367,7 @@ export function MinecraftWizard({ me }: { me: Me }) {
                   <div className="ml-7 max-w-48 space-y-1.5">
                     <Label htmlFor={field("sleepMinutes").id}>{w.sleepMinutes}</Label>
                     <Input {...field("sleepMinutes")} type="number" min={1} max={1440} value={s.sleepMinutes} onChange={(e) => set({ sleepMinutes: e.target.value })} />
-                    <Err k="sleepMinutes" />
+                    {err("sleepMinutes")}
                   </div>
                 )}
               </div>
@@ -391,7 +391,7 @@ export function MinecraftWizard({ me }: { me: Me }) {
                         className="w-full rounded-lg border border-input bg-background/40 px-3 py-2 font-mono text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
                         spellCheck={false}
                       />
-                      <Err k="whitelistNames" />
+                      {err("whitelistNames")}
                     </div>
                   )}
                 </div>
@@ -405,7 +405,7 @@ export function MinecraftWizard({ me }: { me: Me }) {
                   <a href={EULA_URL} target="_blank" rel="noreferrer noopener" className="ml-7 inline-block text-xs text-primary underline-offset-4 hover:underline">
                     {w.eulaLink}
                   </a>
-                  <Err k="eula" />
+                  {err("eula")}
                 </div>
               )}
             </div>

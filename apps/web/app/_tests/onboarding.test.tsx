@@ -11,7 +11,7 @@ import { MinecraftWizard } from "@/app/_components/onboarding/mc-wizard";
 import { WizardFollowUp } from "@/app/_components/onboarding/follow-up";
 import { TourRestartCard } from "@/app/_components/account/tour-card";
 import { buildVariables, initialState, loadFollowUp, parseNames, saveFollowUp, stepForError, validateStep, type StepContext } from "@/app/_components/onboarding/wizard-state";
-import { getT } from "@/app/_lib/i18n";
+import { en } from "@/app/_lib/i18n/en";
 import { renderWithTrpc, sessionFor } from "./utils";
 
 const nav = vi.hoisted(() => ({ path: "/", push: vi.fn() }));
@@ -191,7 +191,7 @@ describe("rondleiding", () => {
 
 // ---------- wizard ----------
 
-const w = getT("en").onb.wizard;
+const w = en.onb.wizard;
 const ctx = (p: Partial<StepContext> = {}): StepContext => ({ templateAvailable: true, bounds: { ram: { min: 64, max: 4096 }, cpu: { min: 1, max: 300 }, disk: { min: 64, max: 8000 } }, quotaFull: false, nodeAvailable: true, portAvailable: true, admin: false, ...p });
 
 describe("wizard: validatie (puur)", () => {
