@@ -261,8 +261,13 @@ export const nodes = pgTable("nodes", {
   npmCloudflareTokenEnc: text("npm_cloudflare_token_enc"),
   /** Laatste melding van de daemon over NPM (POST /api/remote/npm/status). */
   npmStatus: jsonb("npm_status").$type<{ state: string; error: string | null; version: string | null; proxyHosts: number; managedHosts: number; conflicts: string[]; hosts: { host: string; ssl: string; error: string | null }[]; httpMode: string | null; reportedAt: string }>(),
+  /**
+   * full (standaard): servers, sites, Caddy, MariaDB. dns: alleen een secundaire nameserver (install.sh/join.sh --dns-only,
+   * NODE_ROLE=dns): het panel plaatst er nooit servers, allocations, databases of relay-verkeer op (NODE_DNS_ONLY).
+   */
+  role: text("role").notNull().default("full"),
   createdAt: createdAt(),
-}, (t) => [uniqueIndex("nodes_one_local").on(t.isLocal).where(sql`${t.isLocal}`)]);
+}, (t) => [uniqueIndex("nodes_one_local").on(t.isLocal).where(sql`${t.isLocal}`), check("nodes_role", sql`${t.role} in ('full', 'dns')`)]);
 
 /** Eenmalige join-codes (alleen de SHA-256 staat hier): de node ruilt de code in voor zijn token en configuratie. */
 export const nodeJoinCodes = pgTable("node_join_codes", {
