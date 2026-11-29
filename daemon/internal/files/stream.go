@@ -65,16 +65,17 @@ func walkTree(sink archiveSink, dirfd int, name, arcName, skipRel, rel string, d
 		}
 		return sink.symlink(arcName, string(buf[:n]), &st)
 	case unix.S_IFREG:
-		fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		// Opnieuw stat via de fd (in openRegularAt): dat is het bestand dat we echt lezen. Is
+		// het tussendoor door een FIFO of iets anders vervangen, dan overslaan.
+		fd, err := openRegularAt(dirfd, name, &st)
+		if errors.Is(err, ErrNotFile) {
+			return nil
+		}
 		if err != nil {
-			return mapErr(err)
+			return err
 		}
 		f := os.NewFile(uintptr(fd), name)
 		defer f.Close()
-		// Opnieuw stat via de fd: dat is het bestand dat we echt lezen.
-		if err := unix.Fstat(fd, &st); err != nil {
-			return err
-		}
 		return sink.file(arcName, &st, f)
 	}
 	return nil
