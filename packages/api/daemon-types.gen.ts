@@ -878,7 +878,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Een backup van een SFTP-, FTP- of SMB-locatie streamen */
+        /**
+         * Een backup streamen (SFTP/FTP/SMB; ook S3 voor een ontsleutelde download)
+         * @description Met `identity` streamt de daemon het ontsleutelde tar.zst (zonder Content-Length). Zonder sleutel komen de bytes zoals ze op de locatie staan (bij een versleutelde backup: age).
+         */
         post: {
             parameters: {
                 query?: never;
@@ -892,16 +895,26 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Het object (tar.zst) */
+                /** @description Het object */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/zstd": string;
+                        "application/octet-stream": string;
                     };
                 };
                 400: components["responses"]["BadRequest"];
+                /** @description `decrypt_failed`: geen of een verkeerde sleutel, of het object is niet versleuteld terwijl dat moest */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
                 /** @description De locatie gaf een fout */
                 502: {
                     headers: {
@@ -1057,6 +1070,35 @@ export interface paths {
          *     met `successful: false` en `error: "cancelled"`.
          */
         post: operations["cancelBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{uuid}/backups/{backup_id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uuid: components["parameters"]["Uuid"];
+                backup_id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hersteltest van een volledige backup (de server wordt niet aangeraakt)
+         * @description De daemon downloadt het object naar een tijdelijke map en controleert lengte en SHA-256. Daarna draait een
+         *     wegwerpcontainer (`panel-<uuid>-verify-<hex>`, `panel.role=install`, geen netwerk, read-only rootfs, uid 1000,
+         *     geen capabilities, 1 GiB geheugen) met het object read-only: ontsleutelen (age; de sleutel alleen in de omgeving
+         *     van die container), volledig uitpakken met dezelfde veilige extract als een herstel, en de dumps controleren
+         *     (`-- Dump completed`) en met `load_databases` laden in een tijdelijke MariaDB in de container. Eén hersteltest
+         *     tegelijk per node (409); een backup of herstel van de server wordt niet tegengehouden. Resultaat via
+         *     `POST /api/remote/backups/{backup_id}/verify` (panel-remote.yaml).
+         */
+        post: operations["verifyBackup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2840,6 +2882,7 @@ export interface components {
         MailBackupRequest: {
             s3: components["schemas"]["S3Credentials"];
             items: components["schemas"]["MailBackupItemRequest"][];
+            recipients?: components["schemas"]["BackupRecipients"];
         };
         MailRestoreRequest: {
             s3: components["schemas"]["S3Credentials"];
@@ -2850,6 +2893,9 @@ export interface components {
             size: number;
             /** @description IMAP-naam (scheidingsteken `/`); leeg/null = hele mailbox */
             folder?: string | null;
+            /** @description Zoals RestoreRequest.encrypted */
+            encrypted?: boolean;
+            identity?: components["schemas"]["BackupIdentity"];
         };
         MailJobItem: {
             address: string;
@@ -3581,11 +3627,15 @@ export interface components {
             ftp_tls?: boolean;
             /** @description SFTP: verwachte host-sleutel (authorized_keys-formaat) */
             host_key?: string;
+            object_lock?: components["schemas"]["ObjectLock"];
         };
         BackupLocationRequest: {
             s3: components["schemas"]["S3Credentials"];
             /** @description Objectsleutel (remove/download) */
             key?: string;
+            /** @description download: het object moet versleuteld zijn */
+            encrypted?: boolean;
+            identity?: components["schemas"]["BackupIdentity"];
         };
         BackupLocationTest: {
             ok: boolean;
@@ -3593,6 +3643,8 @@ export interface components {
             /** @description SFTP: de host-sleutel van de server (authorized_keys-formaat) */
             host_key?: string;
             host_key_fingerprint?: string;
+            /** @description Object lock staat op de bucket aan (alleen gezet als de locatie object_lock vraagt) */
+            object_lock?: boolean;
         };
         ResticRepo: {
             s3: components["schemas"]["S3Credentials"];
@@ -3658,6 +3710,7 @@ export interface components {
             ignore?: string[];
             /** @description Dumps komen in het archief onder `_databases/{name}.sql` */
             databases: components["schemas"]["DatabaseCredentials"][];
+            recipients?: components["schemas"]["BackupRecipients"];
         };
         DeployRequest: {
             deploy_id: number;
@@ -3755,8 +3808,37 @@ export interface components {
         RestoreRequest: {
             s3: components["schemas"]["S3Credentials"];
             key: string;
+            /** @description Over het object zoals het op de locatie staat (bij versleuteling: de versleutelde bytes) */
             sha256: string;
             databases: components["schemas"]["DatabaseCredentials"][];
+            /** @description Het panel weet dat de backup versleuteld is; een object zonder age-header wordt dan geweigerd (mogelijk vervangen). Zonder deze vlag wordt het formaat aan de header herkend (oude backups zijn tar.zst). */
+            encrypted?: boolean;
+            identity?: components["schemas"]["BackupIdentity"];
+        };
+        /** @description Publieke age-sleutels (X25519). Met recipients wordt het archief tijdens het streamen versleuteld (tar, zstd, age v1: ChaCha20-Poly1305 in stukken van 64 KiB). Leeg of weggelaten = onversleuteld. De SHA-256 gaat over de versleutelde bytes. */
+        BackupRecipients: string[];
+        /** @description Privésleutel om een versleutelde backup te lezen, alleen voor de duur van het verzoek (zoals S3-credentials); de daemon bewaart of logt hem nooit. */
+        BackupIdentity: string;
+        BackupVerifyRequest: {
+            s3: components["schemas"]["S3Credentials"];
+            key: string;
+            sha256: string;
+            /**
+             * Format: int64
+             * @description Verwachte grootte van het object (optioneel)
+             */
+            size_bytes?: number;
+            encrypted?: boolean;
+            identity?: components["schemas"]["BackupIdentity"];
+            /** @description Dumps kort laden in een tijdelijke MariaDB in de testcontainer (anders alleen controleren dat ze volledig zijn) */
+            load_databases?: boolean;
+        };
+        /** @description S3 Object Lock (alleen S3): uploads (server- en mailbackups) krijgen deze retentie (x-amz-object-lock-mode en retain-until-date, met Content-MD5 per deel). De locatietest controleert dan dat object lock op de bucket aan staat (`object_lock: true` in het resultaat, anders een fout). */
+        ObjectLock: {
+            /** @enum {string} */
+            mode: "GOVERNANCE" | "COMPLIANCE";
+            /** Format: date-time */
+            retain_until: string;
         };
         Route: {
             host: string;
@@ -5529,6 +5611,35 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    verifyBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                uuid: components["parameters"]["Uuid"];
+                backup_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Gestart */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     restoreBackup: {

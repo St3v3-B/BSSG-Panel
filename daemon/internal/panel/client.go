@@ -328,6 +328,13 @@ func (c *Client) ReportRestore(id int, ok bool, errMsg string) {
 	})
 }
 
+// ReportVerify meldt het resultaat van een hersteltest (asynchroon met retry). r is een backup.VerifyResult.
+func (c *Client) ReportVerify(id int, r any) {
+	c.async(fmt.Sprintf("verify %d", id), func(ctx context.Context) error {
+		return c.do(ctx, http.MethodPost, fmt.Sprintf("/api/remote/backups/%d/verify", id), r, nil)
+	})
+}
+
 // ImageSettings zijn de globale instellingen uit het panel (GET /api/remote/settings/image-updates).
 type ImageSettings struct {
 	DefaultPolicy string `json:"default_policy"` // auto | notify | off

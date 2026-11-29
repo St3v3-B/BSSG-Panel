@@ -13,6 +13,7 @@ import { mailFeaturesEn } from "./mail-features-en";
 import { mailAdminsEn } from "./mail-admins-en";
 import { realtimeEn } from "./realtime-en";
 import { apiHubEn } from "./api-hub-en";
+import { backupSecurityEn } from "./backup-security-en";
 import { mailSecurityEn } from "./mail-security-en";
 
 export const en = {
@@ -3456,6 +3457,7 @@ export const en = {
   webmail: webmailEn,
   setup: setupEn,
   rt: realtimeEn,
+  bsec: backupSecurityEn,
   domainVerify: domainVerifyEn,
   mcx: mcExtrasEn,
   dmarc: dmarcEn,

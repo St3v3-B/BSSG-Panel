@@ -518,6 +518,49 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/remote/backups/{backup_id}/verify:
+    parameters:
+      - name: backup_id
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      operationId: reportBackupVerify
+      summary: Resultaat van een hersteltest (POST /api/servers/{uuid}/backups/{backup_id}/verify)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [successful]
+              properties:
+                successful: { type: boolean }
+                error: { type: [string, "null"] }
+                encrypted: { type: boolean, description: "Het object was versleuteld (age)" }
+                object_bytes: { type: integer, format: int64 }
+                files: { type: integer }
+                dirs: { type: integer }
+                symlinks: { type: integer }
+                bytes: { type: integer, format: int64, description: "Uitgepakte bytes (bestanden en dumps)" }
+                databases:
+                  type: [array, "null"]
+                  items:
+                    type: object
+                    required: [name, ok]
+                    properties:
+                      name: { type: string }
+                      ok: { type: boolean }
+                      bytes: { type: integer, format: int64 }
+                      loaded: { type: boolean, description: "In een tijdelijke MariaDB geladen" }
+                      tables: { type: integer }
+                      error: { type: string }
+                duration_ms: { type: integer, format: int64 }
+      responses:
+        "204": { description: OK }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/remote/sftp/auth:
     post:
       operationId: sftpAuth

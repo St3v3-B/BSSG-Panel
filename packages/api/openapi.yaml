@@ -1047,11 +1047,15 @@ paths:
         "502": { description: De locatie gaf een fout, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/backup-locations/download:
     post:
-      summary: Een backup van een SFTP-, FTP- of SMB-locatie streamen
+      summary: Een backup streamen (SFTP/FTP/SMB; ook S3 voor een ontsleutelde download)
+      description: >-
+        Met `identity` streamt de daemon het ontsleutelde tar.zst (zonder Content-Length). Zonder sleutel komen de bytes
+        zoals ze op de locatie staan (bij een versleutelde backup: age).
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/BackupLocationRequest" } } } }
       responses:
-        "200": { description: Het object (tar.zst), content: { application/zstd: { schema: { type: string, format: binary } } } }
+        "200": { description: "Het object", content: { application/zstd: { schema: { type: string, format: binary } }, application/octet-stream: { schema: { type: string, format: binary } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "422": { description: "`decrypt_failed`: geen of een verkeerde sleutel, of het object is niet versleuteld terwijl dat moest", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502": { description: De locatie gaf een fout, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/servers/{uuid}/backups:
     parameters: [{ $ref: "#/components/parameters/Uuid" }]
@@ -1213,6 +1217,37 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { description: "Server onbekend, of `not_running`: deze backup loopt niet", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "409": { description: "`not_cancellable`: het herstel wisselt al om of de backup rondt af", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+
+  /api/servers/{uuid}/backups/{backup_id}/verify:
+    parameters:
+      - { $ref: "#/components/parameters/Uuid" }
+      - name: backup_id
+        in: path
+        required: true
+        schema: { type: integer }
+    post:
+      tags: [backups]
+      operationId: verifyBackup
+      summary: Hersteltest van een volledige backup (de server wordt niet aangeraakt)
+      description: |
+        De daemon downloadt het object naar een tijdelijke map en controleert lengte en SHA-256. Daarna draait een
+        wegwerpcontainer (`panel-<uuid>-verify-<hex>`, `panel.role=install`, geen netwerk, read-only rootfs, uid 1000,
+        geen capabilities, 1 GiB geheugen) met het object read-only: ontsleutelen (age; de sleutel alleen in de omgeving
+        van die container), volledig uitpakken met dezelfde veilige extract als een herstel, en de dumps controleren
+        (`-- Dump completed`) en met `load_databases` laden in een tijdelijke MariaDB in de container. Eén hersteltest
+        tegelijk per node (409); een backup of herstel van de server wordt niet tegengehouden. Resultaat via
+        `POST /api/remote/backups/{backup_id}/verify` (panel-remote.yaml).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackupVerifyRequest" }
+      responses:
+        "202": { description: Gestart }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
 
   /api/servers/{uuid}/backups/{backup_id}/restore:
     parameters:
@@ -3513,6 +3548,7 @@ components:
           type: array
           maxItems: 5000
           items: { $ref: "#/components/schemas/MailBackupItemRequest" }
+        recipients: { $ref: "#/components/schemas/BackupRecipients" }
     MailRestoreRequest:
       type: object
       required: [s3, address, key, sha256, size]
@@ -3523,6 +3559,8 @@ components:
         sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
         size: { type: integer, format: int64 }
         folder: { type: [string, "null"], description: "IMAP-naam (scheidingsteken `/`); leeg/null = hele mailbox" }
+        encrypted: { type: boolean, description: "Zoals RestoreRequest.encrypted" }
+        identity: { $ref: "#/components/schemas/BackupIdentity" }
     MailJobItem:
       type: object
       required: [address, status]
@@ -4349,6 +4387,7 @@ components:
         domain: { type: string }
         ftp_tls: { type: boolean, description: "FTP met expliciete TLS (AUTH TLS)" }
         host_key: { type: string, description: "SFTP: verwachte host-sleutel (authorized_keys-formaat)" }
+        object_lock: { $ref: "#/components/schemas/ObjectLock" }
 
     BackupLocationRequest:
       type: object
@@ -4356,6 +4395,8 @@ components:
       properties:
         s3: { $ref: "#/components/schemas/S3Credentials" }
         key: { type: string, description: "Objectsleutel (remove/download)" }
+        encrypted: { type: boolean, description: "download: het object moet versleuteld zijn" }
+        identity: { $ref: "#/components/schemas/BackupIdentity" }
 
     BackupLocationTest:
       type: object
@@ -4365,6 +4406,7 @@ components:
         error: { type: string }
         host_key: { type: string, description: "SFTP: de host-sleutel van de server (authorized_keys-formaat)" }
         host_key_fingerprint: { type: string }
+        object_lock: { type: boolean, description: "Object lock staat op de bucket aan (alleen gezet als de locatie object_lock vraagt)" }
 
     # ---------- incrementele backups (restic) ----------
     ResticRepo:
@@ -4458,6 +4500,7 @@ components:
           type: array
           description: Dumps komen in het archief onder `_databases/{name}.sql`
           items: { $ref: "#/components/schemas/DatabaseCredentials" }
+        recipients: { $ref: "#/components/schemas/BackupRecipients" }
 
     DeployRequest:
       type: object
@@ -4553,10 +4596,55 @@ components:
       properties:
         s3: { $ref: "#/components/schemas/S3Credentials" }
         key: { type: string }
-        sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$", description: "Over het object zoals het op de locatie staat (bij versleuteling: de versleutelde bytes)" }
         databases:
           type: array
           items: { $ref: "#/components/schemas/DatabaseCredentials" }
+        encrypted:
+          type: boolean
+          description: >-
+            Het panel weet dat de backup versleuteld is; een object zonder age-header wordt dan geweigerd (mogelijk
+            vervangen). Zonder deze vlag wordt het formaat aan de header herkend (oude backups zijn tar.zst).
+        identity: { $ref: "#/components/schemas/BackupIdentity" }
+
+    BackupRecipients:
+      type: array
+      maxItems: 8
+      items: { type: string, pattern: "^age1[02-9ac-hj-np-z]{58}$" }
+      description: >-
+        Publieke age-sleutels (X25519). Met recipients wordt het archief tijdens het streamen versleuteld (tar, zstd,
+        age v1: ChaCha20-Poly1305 in stukken van 64 KiB). Leeg of weggelaten = onversleuteld. De SHA-256 gaat over de
+        versleutelde bytes.
+
+    BackupIdentity:
+      type: string
+      pattern: "^AGE-SECRET-KEY-1[02-9AC-HJ-NP-Z]{58}$"
+      description: >-
+        Privésleutel om een versleutelde backup te lezen, alleen voor de duur van het verzoek (zoals S3-credentials);
+        de daemon bewaart of logt hem nooit.
+
+    BackupVerifyRequest:
+      type: object
+      required: [s3, key, sha256]
+      properties:
+        s3: { $ref: "#/components/schemas/S3Credentials" }
+        key: { type: string }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        size_bytes: { type: integer, format: int64, description: "Verwachte grootte van het object (optioneel)" }
+        encrypted: { type: boolean }
+        identity: { $ref: "#/components/schemas/BackupIdentity" }
+        load_databases: { type: boolean, description: "Dumps kort laden in een tijdelijke MariaDB in de testcontainer (anders alleen controleren dat ze volledig zijn)" }
+
+    ObjectLock:
+      type: object
+      required: [mode, retain_until]
+      description: >-
+        S3 Object Lock (alleen S3): uploads (server- en mailbackups) krijgen deze retentie (x-amz-object-lock-mode en
+        retain-until-date, met Content-MD5 per deel). De locatietest controleert dan dat object lock op de bucket aan
+        staat (`object_lock: true` in het resultaat, anders een fout).
+      properties:
+        mode: { type: string, enum: [GOVERNANCE, COMPLIANCE] }
+        retain_until: { type: string, format: date-time }
 
     Route:
       type: object

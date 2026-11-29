@@ -23,6 +23,8 @@ let s3Url = "";
 let s3Down = false;
 
 beforeAll(async () => {
+  // Deze tests dekken onversleutelde backups (zoals van voor de versleuteling); versleuteld: backup-encryption.test.ts.
+  await setSetting("backup_encryption_enabled", false);
   s3 = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c) => chunks.push(c as Buffer));

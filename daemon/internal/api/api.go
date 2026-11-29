@@ -173,6 +173,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/backup-locations/remove", p(a.removeBackupObject))
 	mux.Handle("POST /api/backup-locations/download", p(a.downloadBackupObject))
 	mux.Handle("POST /api/servers/{uuid}/backups/{backup_id}/restore", p(a.withServer(a.restoreBackup)))
+	mux.Handle("POST /api/servers/{uuid}/backups/{backup_id}/verify", p(a.withServer(a.verifyBackup)))
 	mux.Handle("GET /api/servers/{uuid}/backups/progress", p(a.withServer(a.backupProgress)))
 	mux.Handle("POST /api/servers/{uuid}/backups/{backup_id}/cancel", p(a.withServer(a.cancelBackup)))
 	mux.Handle("POST /api/servers/{uuid}/restic/backups", p(a.withServer(a.createResticBackup)))

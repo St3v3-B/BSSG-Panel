@@ -41,7 +41,7 @@ func TestExtractRejectsTraversal(t *testing.T) {
 	dst, dumps := t.TempDir(), t.TempDir()
 	rd, _ := os.OpenRoot(dst)
 	rdd, _ := os.OpenRoot(dumps)
-	err := extract(context.Background(), bytes.NewReader(makeArchive(t, map[string]string{"../evil": "x"})), rd, rdd, os.Getuid(), os.Getgid())
+	err := extract(context.Background(), bytes.NewReader(makeArchive(t, map[string]string{"../evil": "x"})), rd, rdd, os.Getuid(), os.Getgid(), nil)
 	if err == nil || !strings.Contains(err.Error(), "unsafe") {
 		t.Fatalf("verwacht onveilig pad, kreeg %v", err)
 	}
@@ -54,7 +54,7 @@ func TestExtractSplitsDumps(t *testing.T) {
 	dst, dumps := t.TempDir(), t.TempDir()
 	rd, _ := os.OpenRoot(dst)
 	rdd, _ := os.OpenRoot(dumps)
-	err := extract(context.Background(), bytes.NewReader(makeArchive(t, map[string]string{"a/b.txt": "hi", "_databases/site.sql": "SELECT 1;"})), rd, rdd, os.Getuid(), os.Getgid())
+	err := extract(context.Background(), bytes.NewReader(makeArchive(t, map[string]string{"a/b.txt": "hi", "_databases/site.sql": "SELECT 1;"})), rd, rdd, os.Getuid(), os.Getgid(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
