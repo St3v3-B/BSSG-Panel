@@ -223,12 +223,13 @@ function TourCard({ step, index, total, tour, onBack, onNext, onSkip, onToAdmin 
 
   // Focus in de kaart; bij sluiten terug naar waar hij was.
   useEffect(() => {
+    if (!mounted) return;
     const prev = document.activeElement as HTMLElement | null;
     primary.current?.focus({ preventScroll: true });
     return () => {
       if (prev && prev.isConnected && !card.current?.contains(prev)) prev.focus?.({ preventScroll: true });
     };
-  }, []);
+  }, [mounted]);
   useLayoutEffect(() => {
     const m = () => setSize({ vw: window.innerWidth, vh: window.innerHeight, h: card.current?.offsetHeight ?? 220 });
     m();
