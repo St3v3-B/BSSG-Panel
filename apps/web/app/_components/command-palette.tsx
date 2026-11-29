@@ -88,7 +88,7 @@ function PaletteDialog({ me, onClose }: { me: Me; onClose: () => void }) {
   const pathname = usePathname() ?? "/";
   const features = useFeatures();
   const utils = trpc.useUtils();
-  const { sections, account } = useNav(me.isAdmin);
+  const { panel, admin, workspace } = useNav(!!me.isAdmin);
   const [q, setQ] = useState("");
   const [hi, setHi] = useState(0);
   const [target, setTarget] = useState<ServerTarget | null>(null);
@@ -159,22 +159,25 @@ function PaletteDialog({ me, onClose }: { me: Me; onClose: () => void }) {
     [p, go, runPower, backup, features.backups, utils],
   );
 
-  const pages = useMemo<Item[]>(() => {
-    const out: Item[] = [];
-    const seen = new Set<string>();
-    const add = (href: string, label: string, icon: LucideIcon) => {
-      if (seen.has(href)) return;
-      seen.add(href);
-      out.push({ id: `page:${href}`, group: p.groups.pages, label, sub: href, icon, run: () => go(href) });
+  // Pagina's per werkruimte: eerst die van de huidige werkruimte. Gebruikers zien alleen Panel.
+  const pages = useMemo<Item[][]>(() => {
+    const ws = t.shell.ws;
+    const build = (groups: typeof panel, wsLabel: string | null): Item[] => {
+      const out: Item[] = [];
+      const seen = new Set<string>();
+      const group = wsLabel ? t.shell.palette.pages(wsLabel) : p.groups.pages;
+      for (const g of groups)
+        for (const it of g.items) {
+          if (seen.has(it.href)) continue;
+          seen.add(it.href);
+          out.push({ id: `page:${it.href}`, group, label: it.label, sub: `${g.title} · ${it.href}`, icon: it.icon, run: () => go(it.href), keywords: `${g.title} ${wsLabel ?? ""}` });
+        }
+      return out;
     };
-    for (const s of sections)
-      for (const it of s.items) {
-        add(it.href, s.id === "admin" ? `${t.nav.admin} · ${it.label}` : it.label, it.icon);
-        for (const c of it.children ?? []) add(c.href, `${s.id === "admin" ? `${t.nav.admin} · ` : ""}${it.label} · ${c.label}`, c.icon);
-      }
-    add(account.href, account.label, account.icon);
-    return out;
-  }, [sections, account, go, p.groups.pages, t.nav.admin]);
+    if (!admin.length) return [build(panel, null)];
+    const both = { panel: build(panel, ws.panel), admin: build(admin, ws.admin) };
+    return workspace === "admin" ? [both.admin, both.panel] : [both.panel, both.admin];
+  }, [panel, admin, workspace, go, p.groups.pages, t.shell]);
 
   const items = useMemo<Item[]>(() => {
     if (target) {
@@ -188,15 +191,21 @@ function PaletteDialog({ me, onClose }: { me: Me; onClose: () => void }) {
       const acts = actionsFor({ uuid: cur.uuid, name: cur.name, status: cur.status, permissions: cur.permissions }, `${p.groups.current}: ${cur.name}`).filter((x) => !x.id.endsWith(":open"));
       out.push(...(s ? acts.filter((x) => `${x.label} ${x.keywords ?? ""}`.toLowerCase().includes(s)) : acts));
     }
-    out.push(...(s ? pages.filter((x) => x.label.toLowerCase().includes(s) || x.sub?.toLowerCase().includes(s)) : pages).slice(0, s ? 6 : 12));
+    const match = (x: Item) => `${x.label} ${x.sub ?? ""} ${x.keywords ?? ""}`.toLowerCase().includes(s);
+    // Zonder zoekterm: de huidige werkruimte ruim, de andere kort; met zoekterm max. 6 per werkruimte.
+    pages.forEach((list, i) => out.push(...(s ? list.filter(match) : list).slice(0, s ? 6 : i === 0 ? 10 : 4)));
     if (s && search.data && term === q.trim()) {
       for (const h of search.data.hits) {
         const tgt: ServerTarget | undefined = (h.kind === "server" || h.kind === "website") && h.serverUuid ? { uuid: h.serverUuid, name: h.title, status: h.status, permissions: h.permissions } : undefined;
-        out.push({ id: `${h.kind}:${h.id}`, group: p.groups[h.kind], label: h.title, sub: h.subtitle, icon: KIND_ICON[h.kind], run: () => go(h.href), target: tgt });
+        // Resultaten die naar Beheer leiden (gebruikers, mail van anderen) staan in een eigen groep.
+        const group = admin.length && /^\/admin(\/|$)/.test(h.href) ? t.shell.palette.inWorkspace(p.groups[h.kind], t.shell.ws.admin) : p.groups[h.kind];
+        out.push({ id: `${h.kind}:${h.id}`, group, label: h.title, sub: h.subtitle, icon: KIND_ICON[h.kind], run: () => go(h.href), target: tgt });
       }
     }
-    return out;
-  }, [target, q, term, actionsFor, current.data, currentUuid, pages, search.data, go, p.groups]);
+    // Groepen aaneengesloten houden (volgorde van eerste voorkomen), zodat elke kop maar één keer staat.
+    const order = [...new Set(out.map((x) => x.group))];
+    return order.flatMap((g) => out.filter((x) => x.group === g));
+  }, [target, q, term, actionsFor, current.data, currentUuid, pages, search.data, go, p.groups, admin.length, t.shell]);
 
   useEffect(() => setHi(0), [q, target, search.data]);
   useEffect(() => {

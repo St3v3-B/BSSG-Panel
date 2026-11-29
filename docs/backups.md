@@ -2,7 +2,7 @@
 
 ## Backup locations
 
-An admin adds locations under **Admin, Settings, Backup storage** and can run a connection test on each (a small file is written, read
+An admin adds locations under **Admin, System settings, Backup storage** and can run a connection test on each (a small file is written, read
 back and deleted). A default location can be chosen per node. Passwords and keys are stored encrypted and never shown again.
 
 | Type | Fields | Notes |

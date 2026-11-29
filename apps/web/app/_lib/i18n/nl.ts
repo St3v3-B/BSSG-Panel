@@ -1,5 +1,6 @@
 /** Nederlandse UI-teksten. Het type `Dict` dwingt dezelfde sleutels af als `en.ts`. */
 import { mcExtrasNl } from "./mc-extras-nl";
+import { shellNl } from "./shell-nl";
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
@@ -76,7 +77,7 @@ export const nl: Dict = {
       totp_locked: { title: "Te veel foute codes", text: "Voor je veiligheid ben je uitgelogd na te veel foute codes uit je authenticator-app. Log opnieuw in en wacht 10 minuten voordat je een code invoert." },
       denied: { title: "Inloggen geannuleerd", text: "Je hebt de toegang in Discord geweigerd." },
       state: { title: "Inlogsessie verlopen", text: "Het inloggen duurde te lang of de link was ongeldig. Probeer het opnieuw." },
-      discord_off: { title: "Inloggen met Discord is niet ingesteld", text: "Een beheerder kan Discord koppelen bij Admin > Instellingen. Log in met je gebruikersnaam en wachtwoord." },
+      discord_off: { title: "Inloggen met Discord is niet ingesteld", text: "Een beheerder kan Discord koppelen bij Beheer > Systeeminstellingen > Inloggen (Discord). Log in met je gebruikersnaam en wachtwoord." },
     },
     totpTitle: "Tweestapsverificatie",
     totpText: (name) => `${name ? `Hoi ${name}! ` : ""}Voer de 6-cijferige code uit je authenticator-app in.`,
@@ -3332,7 +3333,7 @@ export const nl: Dict = {
       save: "Eigenaar opslaan",
       search: "Gebruikers zoeken",
       none: "Beheerder (geen klant)",
-      noneHint: "Alleen zichtbaar onder Admin > Mail",
+      noneHint: "Alleen zichtbaar onder Beheer > Mail",
       quotaHint: "Het domein met zijn mailboxen, aliassen en opslag moet binnen de mailquota van de nieuwe eigenaar passen.",
       filter: "Filteren op eigenaar",
       filterAll: "Alle eigenaren",
@@ -3452,5 +3453,6 @@ export const nl: Dict = {
   mailq: mailQuarantineNl,
   mailx: mailFeaturesNl,
   mailsec: mailSecurityNl,
+  shell: shellNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

@@ -51,7 +51,7 @@ export const setupEn = {
   },
   discord: {
     title: "Discord sign-in",
-    text: "Let users sign in with Discord, and optionally run the Discord bot. You can skip this and do it later in Admin > Settings.",
+    text: "Let users sign in with Discord, and optionally run the Discord bot. You can skip this and do it later in Admin > System settings > Sign-in (Discord).",
     howTitle: "How to get these values",
     how: [
       "Open the Discord Developer Portal (discord.com/developers/applications) and create an application.",
@@ -84,7 +84,7 @@ export const setupEn = {
   },
   features: {
     title: "Choose features",
-    text: "Turn off what you don't need: it disappears from the menus and the server refuses it. You can change this any time in Admin > Settings.",
+    text: "Turn off what you don't need: it disappears from the menus and the server refuses it. You can change this any time in Admin > System settings > Features.",
     items: {
       games: { label: "Game servers", text: "Minecraft and other game servers, plugins/mods, players." },
       websites: { label: "Websites", text: "Web hosting with PHP, one-click apps and staging → production." },
@@ -117,7 +117,7 @@ export const setupEn = {
   },
   finish: {
     title: "All set",
-    text: "Check the summary. You can change everything later in Admin > Settings.",
+    text: "Check the summary. You can change everything later in Admin > System settings.",
     admin: "Admin account",
     discord: "Discord sign-in",
     features: "Features",

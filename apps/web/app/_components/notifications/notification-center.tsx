@@ -84,6 +84,9 @@ export function NotificationBell() {
 
 function InboxRow({ item, onOpen }: { item: InboxItem; onOpen: () => void }) {
   const Icon = LEVEL_ICON[item.level];
+  // Meldingen die naar Beheer leiden (updates, nodes, image-updates) krijgen het label van die werkruimte.
+  const adminLink = !!item.link && /^\/admin(\/|$|\?|#)/.test(item.link);
+  const tag = useT().shell.notifAdmin;
   const body = (
     <div className={cn("flex gap-3 px-3 py-2.5", !item.readAt && "bg-accent/40")}>
       <Icon className={cn("mt-0.5 size-4 shrink-0", LEVEL_COLOR[item.level])} aria-hidden />
@@ -95,6 +98,11 @@ function InboxRow({ item, onOpen }: { item: InboxItem; onOpen: () => void }) {
           </time>
         </div>
         <p className="mt-0.5 line-clamp-3 text-xs text-muted-foreground">{item.body}</p>
+        {adminLink && (
+          <span className="mt-1 inline-flex items-center rounded bg-admin/15 px-1.5 text-[10px] font-semibold uppercase tracking-wide text-admin" data-testid="inbox-admin-tag">
+            {tag}
+          </span>
+        )}
       </div>
     </div>
   );
