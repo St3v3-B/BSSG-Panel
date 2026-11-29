@@ -8,7 +8,7 @@ import { BrandMark } from "@/app/_components/branding";
 import { Button } from "@/app/_components/ui/button";
 import { Spinner } from "@/app/_components/ui/spinner";
 import { decideGate } from "@/app/_lib/auth-routing";
-import { isBlocked, isTotpPending, isUnauthorized } from "@/app/_lib/errors";
+import { isBlocked, isPasswordChangeRequired, isTotpPending, isUnauthorized } from "@/app/_lib/errors";
 import { useT } from "@/app/_lib/i18n";
 
 /**
@@ -19,11 +19,11 @@ export function AuthGate({ children }: { children: (me: Me) => ReactNode }) {
   const router = useRouter();
   const pathname = usePathname() ?? "/";
   const me = trpc.auth.me.useQuery(undefined, { retry: false, staleTime: 30_000 });
-  const ready = !!me.data && (!me.data.totpEnabled || me.data.totpVerified);
+  const ready = !!me.data && (!me.data.totpEnabled || me.data.totpVerified) && !me.data.passwordChangeRequired;
   // account.get is een user-procedure: die faalt met BLOCKED / TOTP_PENDING als de sessie niet volledig is.
   const account = trpc.account.get.useQuery(undefined, { enabled: ready, retry: false, staleTime: 30_000 });
   const accountError = account.error
-    ? { blocked: isBlocked(account.error), totpPending: isTotpPending(account.error), unauthorized: isUnauthorized(account.error) }
+    ? { blocked: isBlocked(account.error), totpPending: isTotpPending(account.error), unauthorized: isUnauthorized(account.error), passwordChange: isPasswordChangeRequired(account.error) }
     : null;
 
   const decision = decideGate({ pathname, me: me.data, meError: me.error, accountError });

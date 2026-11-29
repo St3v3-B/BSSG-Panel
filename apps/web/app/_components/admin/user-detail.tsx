@@ -8,6 +8,7 @@ import { metadataText } from "@/app/_components/admin/activity";
 import { AdminError } from "@/app/_components/admin/nodes";
 import { CopyButton } from "@/app/_components/copy-button";
 import { QuotaEditor } from "@/app/_components/quota/quota-editor";
+import { UserAccessSection } from "@/app/_components/admin/user-access";
 import { UserMailSection } from "@/app/_components/mail/user-mail";
 import { QueryError } from "@/app/_components/query-error";
 import { StatusBadge } from "@/app/_components/status-badge";
@@ -30,7 +31,6 @@ export function UserDetail({ id }: { id: number }) {
   const u2 = t.admin2.user;
   const utils = trpc.useUtils();
   const user = trpc.admin.users.get.useQuery({ id });
-  const admins = trpc.admin.admins.list.useQuery();
   const servers = trpc.admin.servers.list.useQuery({ limit: 100, ownerId: id });
   const activity = trpc.admin.activity.search.useQuery({ limit: 20, userId: id });
   const [confirm, setConfirm] = useState<Op | null>(null);
@@ -44,21 +44,23 @@ export function UserDetail({ id }: { id: number }) {
   const block = trpc.admin.users.setBlocked.useMutation({ onSuccess: refresh });
   const reset = trpc.admin.users.resetTotp.useMutation({ onSuccess: refresh });
   const revokeSessions = trpc.admin.users.revokeSessions.useMutation({ onSuccess: refresh });
-  const addAdmin = trpc.admin.admins.add.useMutation({ onSuccess: refresh });
-  const removeAdmin = trpc.admin.admins.remove.useMutation({ onSuccess: refresh });
+  // Admin-recht via users.is_admin (werkt ook zonder Discord); afnemen weigert de server bij de eigenaar en de laatste admin.
+  const setAdmin = trpc.admin.users.setAdmin.useMutation({ onSuccess: refresh });
+  const me = trpc.auth.me.useQuery(undefined, { retry: false, staleTime: 30_000 });
   const u = user.data;
-  const isOwner = !!u && !!admins.data?.some((a) => a.discordId === u.discordId && a.isOwner);
-  const busy = block.isPending || reset.isPending || revokeSessions.isPending || addAdmin.isPending || removeAdmin.isPending;
-  const error = block.error ?? reset.error ?? revokeSessions.error ?? addAdmin.error ?? removeAdmin.error;
+  const isOwner = !!u?.isOwner;
+  const busy = block.isPending || reset.isPending || revokeSessions.isPending || setAdmin.isPending;
+  const error = block.error ?? reset.error ?? revokeSessions.error ?? setAdmin.error;
+  const acc = t.accounts.detail;
 
   const run = () => {
     if (!u) return;
     if (confirm === "block") block.mutate({ id, blocked: !u.blocked });
     else if (confirm === "totp") reset.mutate({ id });
     else if (confirm === "sessions") revokeSessions.mutate({ id });
-    else if (confirm === "admin") (u.isAdmin ? removeAdmin : addAdmin).mutate({ discordId: u.discordId });
+    else if (confirm === "admin") setAdmin.mutate({ id, admin: !u.isAdmin });
   };
-  const confirmLabel = confirm === "block" ? (u?.blocked ? u2.unblock : u2.block) : confirm === "totp" ? u2.resetTotp : confirm === "sessions" ? u2.revokeSessions : u?.isAdmin ? u2.removeAdmin : u2.makeAdmin;
+  const confirmLabel = confirm === "block" ? (u?.blocked ? u2.unblock : u2.block) : confirm === "totp" ? u2.resetTotp : confirm === "sessions" ? u2.revokeSessions : u?.isAdmin ? t.accounts.detail.removeAdmin : t.accounts.detail.makeAdmin;
 
   return (
     <div className="space-y-6" data-testid="user-detail">
@@ -80,10 +82,14 @@ export function UserDetail({ id }: { id: number }) {
                 <UserAvatar user={u} className="size-14" />
                 <div className="min-w-0">
                   <div className="text-lg font-semibold">{displayName(u)}</div>
-                  <div className="flex items-center gap-0.5 font-mono text-xs text-muted-foreground">
-                    {u.discordId}
-                    <CopyButton value={u.discordId} label={t.common.copyX(u2.discordId)} className="size-6" />
-                  </div>
+                  {u.hasDiscord ? (
+                    <div className="flex items-center gap-0.5 font-mono text-xs text-muted-foreground">
+                      {u.discordId}
+                      <CopyButton value={u.discordId} label={t.common.copyX(u2.discordId)} className="size-6" />
+                    </div>
+                  ) : (
+                    u.loginUsername && <div className="font-mono text-xs text-muted-foreground">{u.loginUsername}</div>
+                  )}
                 </div>
                 <div className="ml-auto flex flex-wrap justify-end gap-1" data-testid="user-badges">
                   {u.blocked ? <Badge variant="destructive">{u2.blocked}</Badge> : <Badge variant="success">{u2.active}</Badge>}
@@ -114,8 +120,10 @@ export function UserDetail({ id }: { id: number }) {
 
               {error && <AdminError error={error} />}
               {confirm ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm text-muted-foreground">{u2.confirm}</span>
+                <div className="flex flex-wrap items-center gap-2" data-testid="user-confirm">
+                  <span className="text-sm text-muted-foreground">
+                    {confirm === "admin" ? (u.isAdmin ? (u.id === me.data?.user.id ? acc.removeSelfConfirm : acc.removeAdminConfirm) : acc.makeAdminConfirm) : u2.confirm}
+                  </span>
                   <Button variant="destructive" disabled={busy} onClick={run}>
                     {busy && <Spinner />} {confirmLabel}
                   </Button>
@@ -136,14 +144,16 @@ export function UserDetail({ id }: { id: number }) {
                   <Button variant="outline" onClick={() => setConfirm("sessions")} data-testid="user-revoke-sessions">
                     <LogOut /> {u2.revokeSessions}
                   </Button>
-                  <Button variant="outline" disabled={isOwner} onClick={() => setConfirm("admin")}>
-                    {u.isAdmin ? <ShieldMinus /> : <ShieldPlus />} {u.isAdmin ? u2.removeAdmin : u2.makeAdmin}
+                  <Button variant="outline" disabled={isOwner && u.isAdmin} onClick={() => setConfirm("admin")} data-testid="user-admin-toggle">
+                    {u.isAdmin ? <ShieldMinus /> : <ShieldPlus />} {u.isAdmin ? acc.removeAdmin : acc.makeAdmin}
                   </Button>
                 </div>
               )}
               {isOwner && <p className="text-xs text-muted-foreground">{u2.ownerLocked}</p>}
             </CardContent>
           </Card>
+
+          <UserAccessSection user={u} />
 
           <PasswordLoginSection id={id} name={u.name} />
 

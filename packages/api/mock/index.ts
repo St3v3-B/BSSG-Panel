@@ -147,6 +147,8 @@ export function createMock(): Implementation {
     invites: new Map<number, Date>(),
     /** Gebruikers met een tijdelijk wachtwoord. */
     mustChange: new Set<number>(),
+    /** users.is_admin (admins zonder Discord-ID). */
+    adminFlags: new Set<number>(),
     nextId: 1000,
   };
   const hookStatus = (url: string | null | undefined): s.WebhookStatus => (url ? { set: true, hint: `…${url.slice(-4)}` } : { set: false, hint: null });
@@ -229,7 +231,7 @@ export function createMock(): Implementation {
   const adminUser = (u: s.UserPublic): s.AdminUser => ({
     ...u,
     blocked: false,
-    isAdmin: db.admins.includes(u.discordId),
+    isAdmin: db.admins.includes(u.discordId) || db.adminFlags.has(u.id),
     totpEnabled: db.totpEnabled.get(u.id) ?? false,
     createdAt: new Date("2026-11-20T09:00:00Z"),
     lastLoginAt: u.name ? new Date("2026-11-26T08:00:00Z") : null,
@@ -1167,7 +1169,7 @@ export function createMock(): Implementation {
           const u = { id: id(), discordId: input.discordId ?? "000000000000000", name: input.displayName, avatarUrl: null };
           db.users.push(u);
           db.passwordLogins.set(u.id, { username: input.username, updatedAt: new Date(), setByAdmin: true });
-          if (input.role === "admin") db.admins.push(u.discordId === "000000000000000" ? `9${u.id}`.padEnd(17, "0") : u.discordId);
+          if (input.role === "admin") db.adminFlags.add(u.id);
           if (input.quota) db.quotas.set(u.id, input.quota);
           if (input.access === "password") {
             db.mustChange.add(u.id);
@@ -1178,8 +1180,11 @@ export function createMock(): Implementation {
         setAdmin: ({ input }) => {
           const u = user(input.id);
           if (u.discordId === "100000000000000001") throw new TRPCError({ code: "FORBIDDEN", message: "CANNOT_DEMOTE_OWNER" });
-          if (input.admin) db.admins.includes(u.discordId) || db.admins.push(u.discordId);
-          else db.admins = db.admins.filter((d) => d !== u.discordId);
+          if (input.admin) db.adminFlags.add(u.id);
+          else {
+            db.adminFlags.delete(u.id);
+            db.admins = db.admins.filter((d) => d !== u.discordId);
+          }
           return ok;
         },
         invite: ({ input }) => {
