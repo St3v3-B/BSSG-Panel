@@ -1,0 +1,47 @@
+# Teststack voor deploy/test-panel-dr.sh: alleen PostgreSQL en MariaDB zoals in deploy/docker-compose.yml, maar met
+# eigen namen (DR_PG_CONTAINER, MARIADB_CONTAINER, DR_VOLUME_PREFIX), labels panel.test=true + eigen panel.instance,
+# geen netwerk en geen poorten. Projectnaam via -p (DR_COMPOSE_PROJECT). Nooit de echte panel-*-namen.
+x-labels: &labels
+  panel.managed: "true"
+  panel.instance: "${PANEL_INSTANCE:?}"
+  panel.role: "infra"
+  panel.test: "true"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ${DR_PG_CONTAINER:?}
+    labels: *labels
+    environment:
+      POSTGRES_USER: panel
+      POSTGRES_DB: panel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      TZ: Europe/Amsterdam
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    network_mode: none
+
+  mariadb:
+    image: mariadb:11
+    container_name: ${MARIADB_CONTAINER:?}
+    labels: *labels
+    user: "999:999"
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?}
+      TZ: Europe/Amsterdam
+    command: ["--skip-name-resolve"]
+    volumes:
+      - mariadb_data:/var/lib/mysql
+    read_only: true
+    tmpfs:
+      - /tmp:uid=999,gid=999
+      - /run/mysqld:uid=999,gid=999
+    network_mode: none
+
+volumes:
+  postgres_data:
+    name: ${DR_VOLUME_PREFIX:?}postgres-data
+    labels: *labels
+  mariadb_data:
+    name: ${DR_VOLUME_PREFIX:?}mariadb-data
+    labels: *labels

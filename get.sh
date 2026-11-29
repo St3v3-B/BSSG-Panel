@@ -7,6 +7,11 @@
 #   curl -fsSL .../get.sh | sudo bash -s -- --node-only --panel-url https://panel.example.com \
 #     --node-domain node2.example.com --node-token <token> --acme-email admin@example.com --non-interactive
 #
+# Machine kapot? Een panelbackup terugzetten op een nieuwe machine (docs/disaster-recovery.md):
+#   curl -fsSL .../get.sh | sudo bash -s -- --restore /root/panel-backup-20261129-030000.tar.zst.age
+#   curl -fsSL .../get.sh | sudo DR_PASSWORD=... bash -s -- --restore sftp://backup@192.0.2.10/panel/<bestand> --key-file /root/key.txt
+# (install.sh --restore start deploy/panel-restore.sh; de herstelsleutel wordt gevraagd als --key-file ontbreekt).
+#
 # Wat het doet: controleert root en Linux, installeert ontbrekende basispakketten (git, curl, openssl) en Docker
 # (via https://get.docker.com; INSTALL_DOCKER=0 om dat te weigeren), haalt de repo op in $PANEL_DIR (een bestaande
 # checkout wordt bijgewerkt, nooit over lokale wijzigingen heen) en start deploy/install.sh. De vragen van de
