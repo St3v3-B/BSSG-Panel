@@ -70,6 +70,15 @@ write_profiles() {
   mv -f "$tmp" "$ENV_FILE"
 }
 
+# Sets KEY=VALUE in the env file (replaces the line or appends it; atomically, mode 600).
+set_envval() {
+  local tmp
+  if [ "${DNS_DRY_RUN:-0}" = 1 ]; then echo "[dry-run] $1=$2 in $ENV_FILE"; return; fi
+  tmp="$(mktemp "$(dirname "$ENV_FILE")/.panel.env.XXXXXX")"
+  if grep -q "^$1=" "$ENV_FILE"; then sed "s|^$1=.*|$1=$2|" "$ENV_FILE" > "$tmp"; else cat "$ENV_FILE" > "$tmp"; printf '%s=%s\n' "$1" "$2" >> "$tmp"; fi
+  chmod 600 "$tmp"; mv -f "$tmp" "$ENV_FILE"
+}
+
 profiles_without_dns() {
   local p out=()
   for p in ${PROFILES//,/ }; do [ "$p" = dns ] || out+=("$p"); done
@@ -97,6 +106,14 @@ case "${1:-}" in
     if [ -z "$(envval PDNS_API_KEY)" ] || [ -z "$(envval PDNS_DB_PASSWORD)" ]; then
       echo "dns-primary.sh: dns_not_configured: PDNS_API_KEY and PDNS_DB_PASSWORD must be set in $ENV_FILE" >&2
       exit 3
+    fi
+    # systemd-resolved holds 127.0.0.53:53, so 0.0.0.0:53 cannot be published: listen on the public IPv4 instead.
+    if [ -z "$(envval DNS_BIND_ADDR)" ] && port53_taken 0.0.0.0; then
+      ip4="$(envval DNS_PRIMARY_IPV4)"; ip4="${ip4:-$(envval NODE_PUBLIC_IP)}"; ip4="${ip4:-$(envval MAIL_PUBLIC_IPV4)}"
+      if [ -n "$ip4" ]; then
+        echo "dns-primary.sh: port 53 is in use on this machine (systemd-resolved?): listening on $ip4:53 only (DNS_BIND_ADDR)" >&2
+        set_envval DNS_BIND_ADDR "$ip4"
+      fi
     fi
     if port53_taken "$(envval DNS_BIND_ADDR)"; then
       echo "dns-primary.sh: port_53_in_use: another service listens on port 53 (often systemd-resolved on 127.0.0.53); set DNS_BIND_ADDR to the public IP in $ENV_FILE" >&2

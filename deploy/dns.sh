@@ -51,6 +51,15 @@ envfile_unsets() {
   done < <(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$ENV_FILE" | sort -u)
 }
 
+# Sets KEY=VALUE in the env file (replaces the line or appends it; atomically, mode 600).
+set_envval() {
+  local tmp
+  if [ "${DNS_DRY_RUN:-0}" = 1 ]; then echo "[dry-run] $1=$2 in $ENV_FILE"; return; fi
+  tmp="$(mktemp "$(dirname "$ENV_FILE")/.panel.env.XXXXXX")"
+  if grep -q "^$1=" "$ENV_FILE"; then sed "s|^$1=.*|$1=$2|" "$ENV_FILE" > "$tmp"; else cat "$ENV_FILE" > "$tmp"; printf '%s=%s\n' "$1" "$2" >> "$tmp"; fi
+  chmod 600 "$tmp"; mv -f "$tmp" "$ENV_FILE"
+}
+
 compose() {
   local unsets; mapfile -t unsets < <(envfile_unsets)
   run env "${unsets[@]}" PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES=dns DATA_DIR="$DATA_DIR" DNS_CONTAINER="$CONTAINER" \
@@ -60,6 +69,18 @@ compose() {
 case "${1:-}" in
   enable)
     [ -f "$CONF_DIR/knot.conf" ] || { echo "dns.sh: $CONF_DIR/knot.conf is missing (the daemon writes it with the settings from the panel)" >&2; exit 3; }
+    # systemd-resolved holds 127.0.0.53:53, so 0.0.0.0:53 cannot be published: listen on the public IPv4 instead.
+    if [ -z "$(envval DNS_BIND_ADDR)" ] && [ "${DNS_DRY_RUN:-0}" != 1 ] && command -v ss >/dev/null 2>&1 \
+       && ! docker ps --filter "name=^$CONTAINER$" --filter status=running -q 2>/dev/null | grep -q . \
+       && { ss -Hlnu 'sport = :53'; ss -Hlnt 'sport = :53'; } 2>/dev/null | grep -q .; then
+      ip4="$(envval NODE_PUBLIC_IP)"
+      if [ -n "$ip4" ]; then
+        echo "dns.sh: port 53 is in use on this machine (systemd-resolved?): listening on $ip4:53 only (DNS_BIND_ADDR)" >&2
+        set_envval DNS_BIND_ADDR "$ip4"
+      else
+        echo "dns.sh: port 53 is in use on this machine and NODE_PUBLIC_IP is empty: set DNS_BIND_ADDR in $ENV_FILE" >&2
+      fi
+    fi
     compose up -d --no-deps --force-recreate knot
     ;;
   disable)
