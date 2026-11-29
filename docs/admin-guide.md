@@ -27,8 +27,10 @@ sudo deploy/install.sh
 ```
 
 The installer asks for the panel and node domains and an e-mail address for Let's Encrypt. It writes `/etc/panel/panel.env`
-(mode 600, all keys generated), builds and installs the daemon with its systemd unit `panel-daemon`, starts the Compose stack
-(panel, PostgreSQL, Redis, MariaDB, phpMyAdmin, Caddy) and prints a setup code. Running it again is safe: existing values and
+(mode 600, all keys generated), installs the daemon with its systemd unit `panel-daemon`, starts the Compose stack
+(panel, PostgreSQL, Redis, MariaDB, phpMyAdmin, Caddy) and prints a setup code. On a checkout that is exactly a release it pulls the
+prebuilt images and downloads the daemon of that release instead of building them (a minute instead of 3 to 10); anything that fails
+is built locally. `PANEL_PREBUILT=0` in `panel.env` always builds. Details: [installation.md](installation.md#prebuilt-images). Running it again is safe: existing values and
 generated secrets are kept.
 
 Then open `https://panel.example.com/setup`. The **installation wizard** asks for the setup code, creates the first admin (username,
@@ -377,7 +379,9 @@ sudo deploy/upgrade.sh --ref <sha>  # a specific commit
 ```
 
 `upgrade.sh` refuses to run with local changes in the checkout, takes a lock, runs `install.sh --non-interactive` at the new commit and checks
-panel, daemon and Compose services. Logs and `status.json` are in `/var/lib/panel/upgrade`. The plain way, `git pull && sudo deploy/install.sh
+panel, daemon and Compose services. An update goes to a release commit, so it uses the prebuilt images and daemon of that release
+([installation.md](installation.md#prebuilt-images)); right after a release, before CI has published them, it builds locally. Logs and
+`status.json` are in `/var/lib/panel/upgrade`. The plain way, `git pull && sudo deploy/install.sh
 --non-interactive`, still works but has no rollback.
 
 Remote nodes are not updated by this. Use **Update daemon** on the node in **Admin, Nodes**, or run the join command again.

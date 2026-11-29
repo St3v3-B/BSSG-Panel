@@ -38,9 +38,11 @@ prebuilt `panel-daemon`). The script
    and `MAIL_MASTER_PASSWORD` are only generated if they do not exist yet. Unknown keys are preserved.
    The owner and Discord are not asked: the installation wizard (`https://$PANEL_DOMAIN/setup`) sets them up;
    `OWNER_DISCORD_ID` and `DISCORD_*` from the environment still work.
-2. builds the daemon to `/usr/local/bin/panel-daemon`,
+2. installs the daemon to `/usr/local/bin/panel-daemon` (on a release checkout downloaded from the GitHub release and
+   checked against `SHA256SUMS`, otherwise built; see "Prebuilt images" in `docs/installation.md`),
 3. installs the unit, `systemctl enable` + `restart panel-daemon`,
-4. `docker compose up -d --build`,
+4. `docker compose up -d --build` (on a release: `docker compose pull` of the `ghcr.io/st3v3-b/bssg-panel-*` images +
+   `up -d --no-build`; a failed pull builds locally),
 5. prints the setup code of the installation wizard (only while the wizard is not finished).
 
 Running it again is safe (same values; restarting the daemon leaves game servers running).
