@@ -23,7 +23,7 @@ import { quarantineAdmin, quarantineCustomer } from "./quarantine";
 import { clearMtaStsCache, normMtaStsMode } from "./mta-sts";
 import { randomBytes } from "node:crypto";
 import { securityAdmin, securityCustomer } from "./security";
-import { assertDomainAllowed, assertOwnerRoom, countsAsAlias, judgeVerification, newVerifyToken, ownerUsage, quotaOverview, SYSTEM_LOCAL_PARTS, UNVERIFIED_TTL_MS, verifyName, verifyValue } from "./quota";
+import { assertDomainAllowed, assertOwnerRoom, countsAsAlias, judgeVerification, newVerifyToken, ownerHasMailSql, ownerUsage, quotaOverview, SYSTEM_LOCAL_PARTS, UNVERIFIED_TTL_MS, verifyName, verifyValue } from "./quota";
 import { accessMap, ADMIN, ADMIN_ACCESS, assertNeed, customerScope, logMail, mailDomainAccess, visibleDomains, type Need, type Scope } from "./access";
 import { domainActivity, domainAdminsAdmin, domainAdminsCustomer, myMailAccess } from "./domain-admins";
 
@@ -81,8 +81,8 @@ export async function domainRow(id: number, tx: Tx | Db = getDb(), lock = false,
   return (await mailDomainAccess(scope, id, need, { tx, lock })).domain;
 }
 
-type Usage = { mailboxes: number; quotaMb: number; aliases: number; owner: { id: number; name: string } | null };
-const NO_USAGE: Usage = { mailboxes: 0, quotaMb: 0, aliases: 0, owner: null };
+type Usage = { mailboxes: number; quotaMb: number; aliases: number; owner: { id: number; name: string } | null; adminsPaused: boolean };
+const NO_USAGE: Usage = { mailboxes: 0, quotaMb: 0, aliases: 0, owner: null, adminsPaused: false };
 
 async function usage(domainIds: number[]): Promise<Map<number, Usage>> {
   if (!domainIds.length) return new Map<number, Usage>();
@@ -94,14 +94,20 @@ async function usage(domainIds: number[]): Promise<Map<number, Usage>> {
     .groupBy(schema.mailMailboxes.domainId);
   const al = await db.select({ id: schema.mailAliases.domainId, n: count() }).from(schema.mailAliases).where(inArray(schema.mailAliases.domainId, domainIds)).groupBy(schema.mailAliases.domainId);
   const owners = await db
-    .select({ id: schema.mailDomains.id, ownerId: schema.users.id, name: schema.users.name })
+    .select({
+      id: schema.mailDomains.id,
+      ownerId: schema.users.id,
+      name: schema.users.name,
+      // Beheerders gepauzeerd: eigenaar zonder mail en minstens één beheerder (zie access.ts).
+      paused: sql<boolean>`(not ${ownerHasMailSql(schema.mailDomains.ownerUserId)} and exists (select 1 from ${schema.mailDomainAdmins} where ${schema.mailDomainAdmins.domainId} = ${schema.mailDomains.id}))`,
+    })
     .from(schema.mailDomains)
     .innerJoin(schema.users, eq(schema.users.id, schema.mailDomains.ownerUserId))
     .where(inArray(schema.mailDomains.id, domainIds));
   const out = new Map<number, Usage>(domainIds.map((id) => [id, { ...NO_USAGE }]));
   for (const r of mb) Object.assign(out.get(r.id)!, { mailboxes: Number(r.n), quotaMb: Number(r.q ?? 0) });
   for (const r of al) out.get(r.id)!.aliases = Number(r.n);
-  for (const r of owners) out.get(r.id)!.owner = { id: r.ownerId, name: r.name ?? `#${r.ownerId}` };
+  for (const r of owners) Object.assign(out.get(r.id)!, { owner: { id: r.ownerId, name: r.name ?? `#${r.ownerId}` }, adminsPaused: !!r.paused });
   return out;
 }
 
@@ -124,6 +130,7 @@ function toDomain(d: DomainRow, u: Usage, access: MailDomainAccess = ADMIN_ACCES
     quotaAllocatedMb: u.quotaMb,
     mtaStsMode: normMtaStsMode(d.mtaStsMode),
     access,
+    adminsPaused: u.adminsPaused,
   };
 }
 
