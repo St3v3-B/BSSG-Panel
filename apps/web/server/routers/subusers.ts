@@ -9,7 +9,7 @@ import { requireServer, userPublic } from "../servers-data";
 const uniq = (p: Permission[]) => [...new Set(p)];
 
 /** Discord-ID (onbekend → leeg account) of de naam van een bestaande gebruiker. */
-async function resolveUser(who: string) {
+export async function resolveUser(who: string) {
   const db = getDb();
   const w = who.trim();
   if (DiscordId.safeParse(w).success) {

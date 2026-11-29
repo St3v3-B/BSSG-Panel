@@ -324,7 +324,7 @@ export function createMock(): Implementation {
   return {
     deploy,
     setup: sm.setup,
-    ...createMailMock({ id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null }),
+    ...createMailMock({ id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null, users: () => db.users }),
     publish,
     auth: {
       me: ({ ctx }) => (ctx.session ? me(ctx.session) : null),

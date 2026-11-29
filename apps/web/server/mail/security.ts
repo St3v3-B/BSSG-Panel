@@ -40,7 +40,7 @@ import { decrypt, encrypt } from "../lib/crypto";
 import { notify, type NotifyEvent } from "../notify";
 import { hashMailPassword } from "./core";
 import { MailDaemonClient, mailDaemon } from "./daemon";
-import { requireMyMail } from "./quota";
+import { ADMIN, assertNeed, customerScope, logMail, visibleDomains, type Scope } from "./access";
 
 type Db = ReturnType<typeof getDb>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -542,15 +542,15 @@ export async function revokeAppPassword(id: number, allowed: (mailboxId: number)
 
 // ---------- beveiliging per mailbox ----------
 
-type Scope = { userId: number | null };
-
+/** Mailbox met toegangscontrole (access.ts): klant/domeinbeheerder met het recht `security`; andermans id → NOT_FOUND. */
 async function mailbox(id: number, scope: Scope): Promise<MailboxRow & { ownerUserId: number | null }> {
   const [r] = await getDb()
     .select({ m: schema.mailMailboxes, owner: schema.mailDomains.ownerUserId })
     .from(schema.mailMailboxes)
     .innerJoin(schema.mailDomains, eq(schema.mailDomains.id, schema.mailMailboxes.domainId))
-    .where(and(eq(schema.mailMailboxes.id, id), scope.userId === null ? undefined : eq(schema.mailDomains.ownerUserId, scope.userId)));
+    .where(and(eq(schema.mailMailboxes.id, id), visibleDomains(scope, "view")));
   if (!r) err("NOT_FOUND", "MAIL_MAILBOX_NOT_FOUND");
+  await assertNeed(scope, { id: r!.m.domainId, ownerUserId: r!.owner }, "security", "MAIL_MAILBOX_NOT_FOUND");
   return { ...r!.m, ownerUserId: r!.owner };
 }
 
@@ -582,8 +582,8 @@ export async function mailboxSecurityView(m: MailboxRow & { ownerUserId: number 
   };
 }
 
-async function log(ctx: Ctx, scope: Scope, action: string, metadata: Record<string, unknown>) {
-  await logActivity({ action: `${scope.userId === null ? "admin.mail" : "mail"}.${action}`, userId: ctx.session?.userId ?? null, metadata, ip: ctx.ip, ctx });
+async function log(ctx: Ctx, scope: Scope, action: string, metadata: Record<string, unknown>, domainId?: number) {
+  await logMail(ctx, scope, action, metadata, domainId);
 }
 
 type MailImpl = Implementation["mail"];
@@ -603,7 +603,7 @@ function mailboxProcedures(scopeOf: (ctx: Ctx) => Promise<Scope>) {
       if (input.sendLimitDay !== undefined) set.sendLimitDay = input.sendLimitDay;
       if (input.webmailOnly !== undefined) set.webmailOnly = input.webmailOnly;
       if (Object.keys(set).length) await getDb().update(schema.mailMailboxes).set(set).where(eq(schema.mailMailboxes.id, m.id));
-      await log(ctx, scope, "mailbox.security", { id: m.id, address: m.address, ...set });
+      await log(ctx, scope, "mailbox.security", { id: m.id, address: m.address, ...set }, m.domainId);
       if (limits) await tryPush("ratelimits", () => pushRateLimits());
       return refresh(m.id, scope);
     },
@@ -611,38 +611,35 @@ function mailboxProcedures(scopeOf: (ctx: Ctx) => Promise<Scope>) {
       const scope = await scopeOf(ctx);
       const m = await mailbox(input.id, scope);
       await getDb().update(schema.mailMailboxes).set({ totpSecretEnc: null, totpEnabledAt: null }).where(eq(schema.mailMailboxes.id, m.id));
-      await log(ctx, scope, "mailbox.reset_totp", { id: m.id, address: m.address });
+      await log(ctx, scope, "mailbox.reset_totp", { id: m.id, address: m.address }, m.domainId);
       return refresh(m.id, scope);
     },
     createAppPassword: async ({ input, ctx }: { input: { mailboxId: number; name: string }; ctx: Ctx }) => {
       const scope = await scopeOf(ctx);
       const m = await mailbox(input.mailboxId, scope);
       const r = await createAppPassword(m.id, input.name);
-      await log(ctx, scope, "mailbox.app_password.create", { id: m.id, address: m.address, appPasswordId: r.appPassword.id, name: input.name });
+      await log(ctx, scope, "mailbox.app_password.create", { id: m.id, address: m.address, appPasswordId: r.appPassword.id, name: input.name }, m.domainId);
       return r;
     },
     revokeAppPassword: async ({ input, ctx }: { input: { id: number }; ctx: Ctx }) => {
       const scope = await scopeOf(ctx);
+      let domainId: number | undefined;
       const r = await revokeAppPassword(input.id, async (mid) => {
         try {
-          await mailbox(mid, scope);
+          domainId = (await mailbox(mid, scope)).domainId;
           return true;
         } catch {
           return false;
         }
       });
-      await log(ctx, scope, "mailbox.app_password.revoke", { id: r.mailboxId, appPasswordId: input.id, name: r.name });
+      await log(ctx, scope, "mailbox.app_password.revoke", { id: r.mailboxId, appPasswordId: input.id, name: r.name }, domainId);
       return ok;
     },
   };
 }
 
-const ADMIN_SCOPE = async (): Promise<Scope> => ({ userId: null });
-const CUSTOMER_SCOPE = async (ctx: Ctx): Promise<Scope> => {
-  const userId = ctx.session!.userId;
-  await requireMyMail(userId);
-  return { userId };
-};
+const ADMIN_SCOPE = async (): Promise<Scope> => ADMIN;
+const CUSTOMER_SCOPE = customerScope;
 
 const toBlock = (b: typeof schema.mailIpBlocks.$inferSelect, now = Date.now()): MailIpBlock => ({
   id: b.id,
@@ -768,13 +765,13 @@ export const securityAdmin: Pick<MailImpl, "security" | "mailboxSecurity" | "rel
     unblockSending: async ({ input, ctx }) => {
       const m = await mailbox(input.id, { userId: null });
       await getDb().update(schema.mailMailboxes).set({ sendBlockedAt: null, sendBlockedReason: null }).where(eq(schema.mailMailboxes.id, m.id));
-      await log(ctx, { userId: null }, "mailbox.unblock_sending", { id: m.id, address: m.address, reason: m.sendBlockedReason });
+      await log(ctx, { userId: null }, "mailbox.unblock_sending", { id: m.id, address: m.address, reason: m.sendBlockedReason }, m.domainId);
       return mailboxSecurityView(await mailbox(m.id, { userId: null }));
     },
     blockSending: async ({ input, ctx }) => {
       const m = await mailbox(input.id, { userId: null });
       await getDb().update(schema.mailMailboxes).set({ sendBlockedAt: new Date(), sendBlockedReason: input.reason ? `manual: ${input.reason}` : "manual" }).where(eq(schema.mailMailboxes.id, m.id));
-      await log(ctx, { userId: null }, "mailbox.block_sending", { id: m.id, address: m.address, reason: input.reason });
+      await log(ctx, { userId: null }, "mailbox.block_sending", { id: m.id, address: m.address, reason: input.reason }, m.domainId);
       return mailboxSecurityView(await mailbox(m.id, { userId: null }));
     },
   },

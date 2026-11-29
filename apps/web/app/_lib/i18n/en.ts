@@ -2404,6 +2404,7 @@ export const en = {
       deploy_succeeded: "Deploy succeeded",
       panel_update: "Panel update available (admin)",
       mail_security: "Mail security: limit, block, brute force (admin)",
+      mail_access: "Access to a mail domain (domain administrator)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Notifications",

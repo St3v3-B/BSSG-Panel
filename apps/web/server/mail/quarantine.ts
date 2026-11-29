@@ -10,7 +10,7 @@ import { and, arrayOverlaps, asc, count, desc, eq, gte, ilike, inArray, lte, or,
 import { logActivity } from "../activity";
 import { DaemonHttpError, toTrpcError } from "../daemon";
 import { getDb, schema } from "../db";
-import { requireMyMail } from "./quota";
+import { ADMIN, customerScope, domainsWith, logMail, mailDomainAccess, type Scope } from "./access";
 import { pushAllowlist, quarantineDaemon, quarantineSettings, saveQuarantineSettings, statsFor, syncQuarantine } from "./trace";
 
 type Mail = Implementation["mail"];
@@ -25,27 +25,28 @@ const ok = { ok: true as const };
 const domainOf = (a: string) => a.slice(a.lastIndexOf("@") + 1).toLowerCase();
 const like = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
-/** userId null = admin (alles). */
-type Scope = { userId: number | null };
-
-async function log(ctx: Ctx, scope: Scope, action: string, metadata: Record<string, unknown>) {
-  await logActivity({ action: `${scope.userId === null ? "admin.mail" : "mail"}.${action}`, userId: ctx.session?.userId ?? null, metadata, ip: ctx.ip, ctx });
+async function log(ctx: Ctx, scope: Scope, action: string, metadata: Record<string, unknown>, domainId?: number | null) {
+  await logMail(ctx, scope, action, metadata, domainId);
 }
 
+/** Domeinen (namen) waarvan de klant de quarantaine/trace mag zien: eigen domeinen en beheerde met het recht `quarantine`. */
 async function ownDomains(scope: Scope): Promise<string[] | null> {
-  if (scope.userId === null) return null;
-  const rows = await getDb().select({ d: schema.mailDomains.domain }).from(schema.mailDomains).where(eq(schema.mailDomains.ownerUserId, scope.userId));
-  return rows.map((r) => r.d);
+  const rows = await domainsWith(scope, "quarantine");
+  return rows === null ? null : rows.map((r) => r.domain);
 }
 
-/** Domeinen waartoe de aanvraag beperkt is (null = alles). Een onbekend of andermans domein → NOT_FOUND. */
+/** Id van een van deze domeinnamen (voor het activiteitenlog per domein). */
+async function domainIdOf(names: string[]): Promise<number | null> {
+  if (!names.length) return null;
+  const [d] = await getDb().select({ id: schema.mailDomains.id }).from(schema.mailDomains).where(inArray(schema.mailDomains.domain, names)).limit(1);
+  return d?.id ?? null;
+}
+
+/** Domeinen waartoe de aanvraag beperkt is (null = alles). Onbekend/andermans domein → NOT_FOUND, beheerder zonder recht → FORBIDDEN. */
 async function domainFilter(scope: Scope, domainId: number | undefined): Promise<string[] | null> {
   if (domainId === undefined) return ownDomains(scope);
-  const [d] = await getDb()
-    .select({ d: schema.mailDomains.domain })
-    .from(schema.mailDomains)
-    .where(and(eq(schema.mailDomains.id, domainId), scope.userId === null ? undefined : eq(schema.mailDomains.ownerUserId, scope.userId)));
-  return d ? [d.d] : err("NOT_FOUND", "MAIL_DOMAIN_NOT_FOUND");
+  const { domain } = await mailDomainAccess(scope, domainId, "quarantine");
+  return [domain.domain];
 }
 
 // ---------- quarantaine ----------
@@ -190,16 +191,16 @@ function quarantineProcs(scopeOf: (ctx: Ctx) => Promise<Scope>) {
           if (allowed.length) await pushAllowlist(d).catch((e) => console.warn(`[mail] allowlist: ${(e as Error).message}`));
         }
       }
-      await log(ctx, scope, "quarantine.release", { id: row.id, queueId: row.queueId, sender: row.sender, reason: row.reason, allowedFor: allowed });
+      await log(ctx, scope, "quarantine.release", { id: row.id, queueId: row.queueId, sender: row.sender, reason: row.reason, allowedFor: allowed }, await domainIdOf(row.rcptDomains.filter((x) => own === null || own.includes(x))));
       return toItem(upd!, own, (await quarantineSettings()).retentionDays);
     },
     delete: async ({ input, ctx }: { input: { id: number }; ctx: Ctx }) => {
       const scope = await scopeOf(ctx);
-      const { row } = await heldRow(scope, input.id, true);
+      const { row, own } = await heldRow(scope, input.id, true);
       const d = await quarantineDaemon();
       await qDaemon(row, () => d.deleteQuarantined(row.queueId));
       await getDb().update(schema.mailQuarantine).set({ status: "deleted", closedAt: new Date(), closedBy: ctx.session?.userId ?? null }).where(eq(schema.mailQuarantine.id, row.id));
-      await log(ctx, scope, "quarantine.delete", { id: row.id, queueId: row.queueId, sender: row.sender, reason: row.reason });
+      await log(ctx, scope, "quarantine.delete", { id: row.id, queueId: row.queueId, sender: row.sender, reason: row.reason }, await domainIdOf(row.rcptDomains.filter((x) => own === null || own.includes(x))));
       return ok;
     },
   };
@@ -228,7 +229,7 @@ function allowProcs(scopeOf: (ctx: Ctx) => Promise<Scope>) {
       const [r] = await getDb().insert(schema.mailQuarantineAllow).values({ domainId: input.domainId, sender: input.sender, createdBy: ctx.session?.userId ?? null }).onConflictDoNothing().returning();
       if (!r) err("CONFLICT", "MAIL_ALLOW_EXISTS");
       await push();
-      await log(ctx, scope, "allowlist.add", { id: r!.id, domain: dom, sender: input.sender });
+      await log(ctx, scope, "allowlist.add", { id: r!.id, domain: dom, sender: input.sender }, input.domainId);
       return { id: r!.id, domainId: r!.domainId, domain: dom!, sender: r!.sender, createdAt: r!.createdAt };
     },
     remove: async ({ input, ctx }: { input: { id: number }; ctx: Ctx }) => {
@@ -238,7 +239,7 @@ function allowProcs(scopeOf: (ctx: Ctx) => Promise<Scope>) {
       if (!e || (own !== null && !own.includes(e.domain))) err("NOT_FOUND", "MAIL_ALLOW_NOT_FOUND");
       await getDb().delete(schema.mailQuarantineAllow).where(eq(schema.mailQuarantineAllow.id, input.id));
       await push();
-      await log(ctx, scope, "allowlist.remove", { id: input.id, domain: e!.domain, sender: e!.sender });
+      await log(ctx, scope, "allowlist.remove", { id: input.id, domain: e!.domain, sender: e!.sender }, e!.domainId);
       return ok;
     },
   };
@@ -343,12 +344,7 @@ function statsProc(scopeOf: (ctx: Ctx) => Promise<Scope>) {
   };
 }
 
-const adminScope = async (): Promise<Scope> => ({ userId: null });
-const customerScope = async (ctx: Ctx): Promise<Scope> => {
-  const userId = ctx.session!.userId;
-  await requireMyMail(userId);
-  return { userId };
-};
+const adminScope = async (): Promise<Scope> => ADMIN;
 
 export const quarantineAdmin: Pick<Mail, "quarantine" | "allowlist" | "trace" | "stats"> = {
   quarantine: {

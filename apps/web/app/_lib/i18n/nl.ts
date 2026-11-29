@@ -2403,6 +2403,7 @@ export const nl: Dict = {
       deploy_succeeded: "Deploy geslaagd",
       panel_update: "Panelupdate beschikbaar (admin)",
       mail_security: "Mailbeveiliging: limiet, blokkade, brute force (admin)",
+      mail_access: "Toegang tot een maildomein (domeinbeheerder)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Meldingen",

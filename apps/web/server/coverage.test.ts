@@ -145,6 +145,13 @@ export const DMARC = [
 ];
 
 /** Uitbreidingen van de mailmodule: MTA-STS/TLS-RPT, lijsten, gedeelde mailboxen, import, backups, DAV. */
+/** Domeinbeheerders per maildomein (+ activiteitenlog per domein, myMail.access voor de navigatie). */
+export const MAIL_DOMAIN_ADMINS = [
+  "myMail.access", "myMail.domains.activity", "mail.domains.activity",
+  "myMail.domainAdmins.list", "myMail.domainAdmins.invite", "myMail.domainAdmins.update", "myMail.domainAdmins.remove",
+  "mail.domainAdmins.list", "mail.domainAdmins.invite", "mail.domainAdmins.update", "mail.domainAdmins.remove",
+];
+
 export const MAIL_FEATURES = [
   "mail.domains.setMtaSts", "myMail.domains.setMtaSts",
   "mail.mailboxes.createShared", "mail.mailboxes.members", "mail.mailboxes.setMembers",
@@ -177,7 +184,7 @@ export const MC_EXTRAS = ["bluemap.status", "bluemap.enable", "bluemap.disable",
 describe("dekking fase 1 + 2 + 3", () => {
   it("elke fase-1-procedure is geïmplementeerd en bestaat in het contract", () => {
     const contract = new Set(procedurePaths().map((p) => p.path));
-    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS];
+    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS];
     for (const p of all) expect(contract.has(p), p).toBe(true);
     expect(implementedPaths().sort()).toEqual(all.sort());
   });
