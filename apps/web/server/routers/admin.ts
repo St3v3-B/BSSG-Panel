@@ -17,7 +17,7 @@ import { assertNotInMaintenance, maintenanceOut } from "../node-maintenance";
 import { activityPage } from "../activity-query";
 import { DaemonHttpError, call, daemonFor } from "../daemon";
 import { getDb, schema, type Db } from "../db";
-import { getEnv } from "../env";
+import { getOwnerDiscordId } from "../owner";
 import { buildServerSpec, mapServerPorts, templateExtras, templatePorts, validateVariables } from "../spec";
 import { imagePolicyOf, fetchServerByUuid, fetchServers, limitsOf, sleepOf, autoRestartOf, serverVariables, toDetail, toSummary, liveViews, userPublic, type ServerBundle } from "../servers-data";
 import { adminImageRows, checkAllNodes } from "../image-updates";
@@ -674,7 +674,7 @@ export const admin = {
     setBlocked: async ({ input, ctx }) => {
       const target = await adminUser(input.id);
       if (input.blocked) {
-        if (target.discordId === getEnv().OWNER_DISCORD_ID) throw new TRPCError({ code: "FORBIDDEN", message: "CANNOT_BLOCK_OWNER" });
+        if (target.discordId && target.discordId === (await getOwnerDiscordId())) throw new TRPCError({ code: "FORBIDDEN", message: "CANNOT_BLOCK_OWNER" });
         if (target.id === uid(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "CANNOT_BLOCK_SELF" });
       }
       await getDb().transaction(async (tx) => {
@@ -710,7 +710,7 @@ export const admin = {
         .leftJoin(u, eq(u.discordId, schema.adminDiscordIds.discordId))
         .leftJoin(by, eq(by.id, schema.adminDiscordIds.addedBy))
         .orderBy(asc(schema.adminDiscordIds.addedAt));
-      const owner = getEnv().OWNER_DISCORD_ID;
+      const owner = await getOwnerDiscordId();
       return rows.map((r) => ({
         discordId: r.a.discordId,
         user: r.u ? userPublic(r.u) : null,
@@ -725,7 +725,7 @@ export const admin = {
       return ok;
     },
     remove: async ({ input, ctx }) => {
-      if (input.discordId === getEnv().OWNER_DISCORD_ID) throw new TRPCError({ code: "FORBIDDEN", message: "CANNOT_REMOVE_OWNER" });
+      if (input.discordId === (await getOwnerDiscordId())) throw new TRPCError({ code: "FORBIDDEN", message: "CANNOT_REMOVE_OWNER" });
       const r = await getDb().delete(schema.adminDiscordIds).where(eq(schema.adminDiscordIds.discordId, input.discordId)).returning();
       if (!r.length) throw notFound("ADMIN_NOT_FOUND");
       await logActivity({ action: "admin.admins.remove", userId: uid(ctx), metadata: { discordId: input.discordId }, ip: ctx.ip, ctx });

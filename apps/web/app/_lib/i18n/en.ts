@@ -1233,6 +1233,7 @@ export const en = {
       INVALID_CODE: "That code isn't right. Please try again.",
       RATE_LIMITED: "You are sending requests too fast. Wait a moment and try again.",
       INVALID_CREDENTIALS: "Wrong password or code.",
+      DISCORD_ID_TAKEN: "Another account already uses that Discord ID.",
       USERNAME_TAKEN: "That username is already taken. Choose another one.",
       INVALID_PASSKEY: "That passkey couldn't be verified. Try again.",
       NO_PASSKEYS: "You don't have any passkeys. Use your code instead.",

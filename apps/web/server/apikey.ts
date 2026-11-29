@@ -6,7 +6,7 @@ import type { Ctx, Permission, SessionCtx } from "@panel/api";
 import { TRPCError } from "@trpc/server";
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 import { getDb, schema } from "./db";
-import { getEnv } from "./env";
+import { getOwnerDiscordId } from "./owner";
 import { safeEqual, sha256 } from "./lib/crypto";
 import { getLimiter } from "./lib/ratelimit";
 
@@ -49,12 +49,13 @@ export async function loadApiKeySession(key: string, resHeaders: Headers): Promi
     .set({ lastUsedAt: now })
     .where(and(eq(schema.apiKeys.id, row.k.id), or(isNull(schema.apiKeys.lastUsedAt), lt(schema.apiKeys.lastUsedAt, new Date(now.getTime() - 60_000)))));
   byHeaders.set(resHeaders, { id: row.k.id, name: row.k.name, permissions: row.k.permissions as Permission[], serverIds: row.k.serverIds ?? [] });
+  const owner = await getOwnerDiscordId();
   return {
     sessionId: NO_SESSION_ID,
     userId: row.u.id,
     discordId: row.u.discordId ?? "",
     isAdmin: false, // nooit admin-toegang via een sleutel
-    isOwner: !!getEnv().OWNER_DISCORD_ID && row.u.discordId === getEnv().OWNER_DISCORD_ID,
+    isOwner: !!owner && row.u.discordId === owner,
     isEmergency: row.u.isEmergency,
     blocked: row.u.blocked,
     totpEnabled: row.u.totpEnabled,

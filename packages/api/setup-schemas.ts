@@ -6,7 +6,7 @@
  * (eerst de setup-code), `SETUP_REQUIRED` (panel staat in setup-modus: alleen setup.* en auth.*),
  * `FEATURE_DISABLED: <feature>` (functie staat uit); BAD_REQUEST `INVALID_SETUP_CODE`, `INVALID_CODE` (TOTP),
  * `DISCORD_SECRET_REQUIRED`, `INVALID_PANEL_ENV: <sleutel>`; PRECONDITION_FAILED `TOTP_SETUP_FIRST`, `PANEL_ENV_NOT_LOCAL`;
- * TOO_MANY_REQUESTS `TOO_MANY_ATTEMPTS`; CONFLICT `USERNAME_TAKEN`.
+ * TOO_MANY_REQUESTS `TOO_MANY_ATTEMPTS`; CONFLICT `USERNAME_TAKEN`, `DISCORD_ID_TAKEN`.
  */
 import { z } from "zod";
 
@@ -48,6 +48,9 @@ export const SetupCode = z
   .transform((v) => v.toUpperCase().replace(/[^A-Z0-9]/g, ""));
 
 // ---------- Discord ----------
+
+/** Discord-ID (snowflake, 15-21 cijfers) van de eigenaar, verplicht in de wizard. */
+export const SetupDiscordId = z.string().trim().regex(/^\d{15,21}$/, "Discord ID is 15-21 digits");
 
 export const DiscordSettings = z.object({
   clientId: z.string().nullable(),

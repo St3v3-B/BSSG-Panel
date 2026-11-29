@@ -175,6 +175,7 @@ function AdminStep({ onDone }: { onDone: () => void }) {
   const t = all.admin;
   const utils = trpc.useUtils();
   const [username, setUsername] = useState("");
+  const [discordId, setDiscordId] = useState("");
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
   const [code, setCode] = useState("");
@@ -186,6 +187,8 @@ function AdminStep({ onDone }: { onDone: () => void }) {
   });
   const u = username.trim().toLowerCase();
   const userOk = /^[a-z0-9][a-z0-9._-]{2,31}$/.test(u);
+  const owner = discordId.trim();
+  const ownerOk = /^\d{15,21}$/.test(owner);
   const pwOk = password.length >= LOGIN_PASSWORD_MIN;
   const same = password === repeat;
 
@@ -211,13 +214,18 @@ function AdminStep({ onDone }: { onDone: () => void }) {
           data-testid="setup-admin-step"
           onSubmit={(e) => {
             e.preventDefault();
-            if (userOk && pwOk && same) totp.mutate();
+            if (userOk && ownerOk && pwOk && same) totp.mutate();
           }}
         >
           <div className="space-y-1.5">
             <Label htmlFor="setup-username">{t.username}</Label>
             <Input id="setup-username" autoFocus autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} aria-invalid={(!!u && !userOk) || undefined} />
             <p className="text-xs text-muted-foreground">{t.usernameHint}</p>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="setup-owner">{t.owner}</Label>
+            <Input id="setup-owner" inputMode="numeric" autoComplete="off" spellCheck={false} value={discordId} onChange={(e) => setDiscordId(e.target.value)} aria-invalid={(!!owner && !ownerOk) || undefined} data-testid="setup-owner" />
+            <p className={cn("text-xs", owner && !ownerOk ? "text-destructive" : "text-muted-foreground")}>{owner && !ownerOk ? t.ownerInvalid : t.ownerHint}</p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -231,7 +239,7 @@ function AdminStep({ onDone }: { onDone: () => void }) {
           </div>
           <p className={cn("text-xs", repeat && !same ? "text-destructive" : "text-muted-foreground")}>{repeat && !same ? t.mismatch : t.passwordHint(LOGIN_PASSWORD_MIN)}</p>
           {totp.error && <p className="text-sm text-destructive">{errorText(totp.error)}</p>}
-          <Button type="submit" className="w-full" disabled={!userOk || !pwOk || !same || totp.isPending} data-testid="setup-admin-continue">
+          <Button type="submit" className="w-full" disabled={!userOk || !ownerOk || !pwOk || !same || totp.isPending} data-testid="setup-admin-continue">
             {totp.isPending && <Spinner />} {t.continue} <ArrowRight />
           </Button>
         </form>
@@ -246,7 +254,7 @@ function AdminStep({ onDone }: { onDone: () => void }) {
         data-testid="setup-totp-step"
         onSubmit={(e) => {
           e.preventDefault();
-          if (isTotpCode(code)) create.mutate({ username: u, password, code });
+          if (isTotpCode(code)) create.mutate({ username: u, password, code, ownerDiscordId: owner });
         }}
       >
         <QrImage url={totp.data.otpauthUrl} />

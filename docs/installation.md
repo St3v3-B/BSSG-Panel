@@ -90,7 +90,10 @@ Open `https://panel.example.com/setup` (until the wizard is finished every page 
 
 1. **Setup code**: enter the code the installer printed. It is also in the panel log
    (`docker logs panel-web 2>&1 | grep 'Setup code'`); `sudo deploy/install.sh --reset-setup-code` prints a new one.
-2. **Admin account**: a username and password, plus a mandatory authenticator app (TOTP). Save the recovery codes shown once.
+2. **Admin account**: a username and password, the **owner's Discord ID** (required) and a mandatory authenticator app (TOTP).
+   Save the recovery codes shown once. The Discord ID makes this account the owner: always an admin, never blocked or removed, and
+   Discord sign-in (once configured) opens this same account. Find it in Discord under Settings, Advanced, Developer Mode, then
+   right-click your name and choose Copy User ID.
 3. **Discord** (optional): client ID, client secret and optionally the bot token, with a test. Values set here take precedence
    over `panel.env`.
 4. **Features**: switch off what you do not need (game servers, websites, databases, backups, Git deploy, status pages, mail).
@@ -113,7 +116,7 @@ daemon's systemd unit. The commented reference is
 |---|---|
 | `PANEL_DOMAIN`, `NODE_DOMAIN` | Domains of the panel and of this node's daemon |
 | `ACME_EMAIL` | E-mail for Let's Encrypt |
-| `OWNER_DISCORD_ID` | Optional owner, always admin, can never be removed; empty means the wizard creates the first admin |
+| `OWNER_DISCORD_ID` | Optional owner, always admin, can never be removed; empty means the wizard creates the first admin and asks for the owner's Discord ID (stored in the database). A value here takes precedence |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Optional Discord OAuth2 application (fallback; values from the wizard or **Admin, Settings** take precedence) |
 | `DISCORD_BOT_TOKEN` | Optional slash-command bot; empty means off |
 | `PANEL_ENCRYPTION_KEY` | 32 bytes base64, AES-256-GCM for secrets in the database (generated) |

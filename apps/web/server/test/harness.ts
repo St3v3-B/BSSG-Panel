@@ -21,6 +21,7 @@ import { encrypt } from "../lib/crypto";
 import { resetSigningKeyCache } from "../lib/jwt";
 import { generateTotpSecret, totpNow } from "../lib/totp";
 import { createSession, SESSION_COOKIE } from "../session";
+import { setOwnerCache } from "../owner";
 import { resetFeatureCache } from "../setup/features";
 import { resetSetupCache } from "../setup/state";
 import { startPostgres, type TestPg } from "./docker-pg";
@@ -184,6 +185,7 @@ export function useHarness(opts: { env?: Record<string, string>; templates?: Rec
     resetSigningKeyCache();
     resetSetupCache();
     resetFeatureCache();
+    setOwnerCache(undefined);
     await closeDb();
     await boot();
     const [n] = await getDb().select().from(schema.nodes).where(eq(schema.nodes.isLocal, true));

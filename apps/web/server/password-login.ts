@@ -4,6 +4,7 @@
  * als het noodaccount; dat heeft nooit een login_username, zie de check-constraint).
  * Na de login geldt dezelfde TOTP-stap als bij Discord: met TOTP aan is de sessie `pending`.
  */
+import { discordLoginConfigured, getDiscordConfig } from "./setup/discord-config";
 import { hash, verify } from "@node-rs/argon2";
 import type { Ctx, Implementation, PasswordLoginStatus } from "@panel/api";
 import { TRPCError } from "@trpc/server";
@@ -82,8 +83,8 @@ async function setCredentials(u: UserRow, username: string, password: string, se
 async function clearCredentials(u: UserRow): Promise<PasswordLoginStatus> {
   // Nooit het wachtwoord van het noodaccount wissen.
   if (u.isEmergency) throw emergencyForbidden();
-  // Een admin uit de installatiewizard heeft geen Discord: dan is dit zijn enige login.
-  if (!u.discordId) throw new TRPCError({ code: "FORBIDDEN", message: "LAST_LOGIN_METHOD" });
+  // Zonder gekoppeld Discord-ID, of zolang Discord-login niet ingesteld is, is dit de enige login.
+  if (!u.discordId || !discordLoginConfigured(await getDiscordConfig())) throw new TRPCError({ code: "FORBIDDEN", message: "LAST_LOGIN_METHOD" });
   const [row] = await getDb()
     .update(schema.users)
     .set({ loginUsername: null, passwordHash: null, passwordSetAt: null, passwordSetByAdmin: false })
