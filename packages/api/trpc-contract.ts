@@ -99,8 +99,11 @@ export const contract = {
     /**
      * Maakt de eerste admin (gebruikersnaam + wachtwoord + TOTP verplicht, `is_admin`), logt hem in (geverifieerde
      * sessie) en geeft de herstelcodes. Vereist het setup-cookie en een geldige TOTP-code voor het secret uit adminTotp.
+     * `ownerDiscordId` (verplicht) wordt de eigenaar: in `admin_discord_ids`, setting `owner_discord_id` (geldt als
+     * OWNER_DISCORD_ID leeg is) en als discord_id van dit account, zodat Discord-login hetzelfde account opent.
+     * Heeft een ander account dat Discord-ID al → CONFLICT `DISCORD_ID_TAKEN`.
      */
-    createAdmin: mutation("public", z.object({ username: s.LoginUsername, password: s.LoginPassword, code: z.string().regex(/^\d{6}$/) }), s.RecoveryCodes),
+    createAdmin: mutation("public", z.object({ username: s.LoginUsername, password: s.LoginPassword, code: z.string().regex(/^\d{6}$/), ownerDiscordId: s.SetupDiscordId }), s.RecoveryCodes),
     /** Wizard afronden: setup_completed = true, setup-code vervalt, /setup wordt 404. */
     complete: mutation("admin", none, s.Ok),
   },

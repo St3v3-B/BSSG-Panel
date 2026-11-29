@@ -27,9 +27,12 @@ export const setupEn = {
   },
   admin: {
     title: "Create your admin account",
-    text: "You sign in with this username and password, plus a code from your authenticator app. You can link Discord later.",
+    text: "You sign in with this username and password, plus a code from your authenticator app. Your Discord ID makes you the owner and lets Discord login open this same account.",
     username: "Username",
     usernameHint: "3–32 characters: a–z, 0–9, dot, dash or underscore.",
+    owner: "Owner's Discord ID",
+    ownerHint: "Required. In Discord: Settings → Advanced → Developer Mode on, then right-click your name → Copy User ID. The owner can't be blocked or removed as admin.",
+    ownerInvalid: "A Discord ID is 15–21 digits.",
     password: "Password",
     passwordHint: (n: number) => `At least ${n} characters. A password manager helps.`,
     repeat: "Repeat password",

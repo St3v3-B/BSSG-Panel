@@ -62,6 +62,9 @@ describe("installatiewizard", () => {
     expect(input(bodies, "setup.verifyCode").pop()).toEqual({ code: "ABCDEFGHJKMN" });
     const cont = screen.getByTestId("setup-admin-continue");
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "Beheer" } });
+    fireEvent.change(screen.getByLabelText("Owner's Discord ID"), { target: { value: "12345" } });
+    expect(screen.getByText("A Discord ID is 15–21 digits.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Owner's Discord ID"), { target: { value: " 300000000000000001 " } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "een heel lang wachtwoord" } });
     fireEvent.change(screen.getByLabelText("Repeat password"), { target: { value: "anders" } });
     expect(screen.getByText("The passwords don't match.")).toBeTruthy();
@@ -76,7 +79,7 @@ describe("installatiewizard", () => {
     fireEvent.change(codeBoxes, { target: { value: "123456" } });
     fireEvent.click(screen.getByTestId("setup-admin-create"));
     await screen.findByTestId("recovery-codes");
-    expect(input(bodies, "setup.createAdmin").pop()).toEqual({ username: "beheer", password: "een heel lang wachtwoord", code: "123456" });
+    expect(input(bodies, "setup.createAdmin").pop()).toEqual({ username: "beheer", password: "een heel lang wachtwoord", code: "123456", ownerDiscordId: "300000000000000001" });
     fireEvent.click(screen.getByTestId("recovery-saved"));
 
     // Stap 3: Discord (optioneel) — uitleg, redirect-URI, overslaan

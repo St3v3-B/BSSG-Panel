@@ -7,6 +7,7 @@ import { buildRouter, createCallerFactory, type Ctx } from "@panel/api";
 import { NextRequest } from "next/server";
 import { describe, expect, it } from "vitest";
 import { getDb, schema } from "../db";
+import { resetEnv } from "../env";
 import { implementation } from "../index";
 import { totpNow } from "../lib/totp";
 import { useHarness } from "../test/harness";
@@ -15,6 +16,8 @@ import { SETUP_CODE_IP_MAX } from "./router";
 import { computeSetupState, formatSetupCode, generateSetupCode, initSetup, newSetupCode, normalizeSetupCode, SETUP_CODE_ALPHABET } from "./state";
 
 const h = useHarness({ env: { OWNER_DISCORD_ID: "" } });
+/** Discord-ID van de eigenaar dat de wizard verplicht vraagt. */
+const OWNER = "300000000000000009";
 const caller = createCallerFactory(buildRouter(implementation));
 
 async function anon(ip: string, cookie: string | null = null): Promise<{ ctx: Ctx; api: ReturnType<typeof caller> }> {
@@ -78,7 +81,7 @@ describe("installatiewizard (nieuwe installatie)", () => {
   it("zonder code geen TOTP-secret en geen admin", async () => {
     const { api } = await anon("203.0.113.2");
     await expect(api.setup.adminTotp()).rejects.toMatchObject({ code: "FORBIDDEN", message: "SETUP_CODE_REQUIRED" });
-    await expect(api.setup.createAdmin({ username: "beheer", password: "een heel lang wachtwoord", code: "123456" })).rejects.toMatchObject({ message: "SETUP_CODE_REQUIRED" });
+    await expect(api.setup.createAdmin({ username: "beheer", password: "een heel lang wachtwoord", code: "123456", ownerDiscordId: OWNER })).rejects.toMatchObject({ message: "SETUP_CODE_REQUIRED" });
   });
 
   it("goede code (kleine letters, zonder streepjes) → cookie panel_setup", async () => {
@@ -99,21 +102,26 @@ describe("installatiewizard (nieuwe installatie)", () => {
 
   it("admin aanmaken: TOTP verplicht (eerst adminTotp, foute code geweigerd)", async () => {
     const { api } = await anon("203.0.113.3", setupCookie);
-    await expect(api.setup.createAdmin({ username: "beheer", password: "een heel lang wachtwoord", code: "123456" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "TOTP_SETUP_FIRST" });
+    await expect(api.setup.createAdmin({ username: "beheer", password: "een heel lang wachtwoord", code: "123456", ownerDiscordId: OWNER })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "TOTP_SETUP_FIRST" });
     const t = await api.setup.adminTotp();
     expect(t.otpauthUrl).toMatch(/^otpauth:\/\/totp\//);
     totpSecret = t.secret;
     const wrong = totpNow(totpSecret) === "000000" ? "111111" : "000000";
-    await expect(api.setup.createAdmin({ username: "beheer", password: "een heel lang wachtwoord", code: wrong })).rejects.toMatchObject({ code: "BAD_REQUEST", message: "INVALID_CODE" });
-    await expect(api.setup.createAdmin({ username: "beheer", password: "kort", code: totpNow(totpSecret) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(api.setup.createAdmin({ username: "beheer", password: "een heel lang wachtwoord", code: wrong, ownerDiscordId: OWNER })).rejects.toMatchObject({ code: "BAD_REQUEST", message: "INVALID_CODE" });
+    await expect(api.setup.createAdmin({ username: "beheer", password: "kort", code: totpNow(totpSecret), ownerDiscordId: OWNER })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     const { ctx, api: a2 } = await anon("203.0.113.3", setupCookie);
-    const r = await a2.setup.createAdmin({ username: "Beheer", password: "een heel lang wachtwoord", code: totpNow(totpSecret) });
+    const r = await a2.setup.createAdmin({ username: "Beheer", password: "een heel lang wachtwoord", code: totpNow(totpSecret), ownerDiscordId: OWNER });
     expect(r.recoveryCodes).toHaveLength(10);
     adminCookie = cookieOf(ctx, "panel_session")!;
     expect(adminCookie).toBeTruthy();
     const [u] = await getDb().select().from(schema.users).where((await import("drizzle-orm")).eq(schema.users.loginUsername, "beheer"));
-    expect(u).toMatchObject({ discordId: null, isAdmin: true, totpEnabled: true });
+    expect(u).toMatchObject({ discordId: OWNER, isAdmin: true, totpEnabled: true });
     expect(u!.passwordHash).toMatch(/^\$argon2id\$/);
+    // Eigenaar: in admin_discord_ids en als setting (OWNER_DISCORD_ID is leeg).
+    const admins = await getDb().select().from(schema.adminDiscordIds);
+    expect(admins.map((a) => a.discordId)).toEqual([OWNER]);
+    const [st] = await getDb().select().from(schema.settings).where((await import("drizzle-orm")).eq(schema.settings.key, "owner_discord_id"));
+    expect(st?.value).toEqual({ discordId: OWNER });
   });
 
   it("daarna: admin volledig ingelogd (admin-niveau werkt), wizard in_progress, code en tweede admin geweigerd", async () => {
@@ -121,18 +129,31 @@ describe("installatiewizard (nieuwe installatie)", () => {
     const api = caller(ctx);
     const me = await api.auth.me();
     expect(me).toMatchObject({ isAdmin: true, totpEnabled: true, totpVerified: true });
+    // De eigenaar kan niet als admin verwijderd worden en is gemarkeerd in de lijst.
+    expect((await api.admin.admins.list()).find((a) => a.discordId === OWNER)?.isOwner).toBe(true);
+    await expect(api.admin.admins.remove({ discordId: OWNER })).rejects.toMatchObject({ message: "CANNOT_REMOVE_OWNER" });
     expect(await api.admin.nodes.list()).toHaveLength(1);
     expect((await api.setup.status()).state).toBe("in_progress");
     const { api: other } = await anon("203.0.113.4", setupCookie);
     await expect(other.setup.verifyCode({ code })).rejects.toMatchObject({ message: "SETUP_COMPLETE" });
-    await expect(other.setup.createAdmin({ username: "tweede", password: "een heel lang wachtwoord", code: totpNow(totpSecret) })).rejects.toMatchObject({ message: "SETUP_COMPLETE" });
+    await expect(other.setup.createAdmin({ username: "tweede", password: "een heel lang wachtwoord", code: totpNow(totpSecret), ownerDiscordId: OWNER })).rejects.toMatchObject({ message: "SETUP_COMPLETE" });
     // Een gewone gebruiker kan nog steeds niets; /login is open zodat de admin opnieuw kan inloggen.
     const u = await h.user({ discordId: "300000000000000002" });
     await expect(u.api.servers.list()).rejects.toMatchObject({ message: "SETUP_REQUIRED" });
     expect(await proxyAt("/login")).toBeNull();
     expect((await proxyAt("/"))?.headers.get("location")).toBe("http://panel.test/setup");
-    // De eigen backup-login uitzetten zou de enige login weghalen.
-    await expect(api.account.disablePasswordLogin()).rejects.toMatchObject({ code: "FORBIDDEN", message: "LAST_LOGIN_METHOD" });
+    // Zonder ingestelde Discord-login is de backup-login de enige login: uitzetten geweigerd (ook met gekoppeld Discord-ID).
+    const saved = { id: process.env.DISCORD_CLIENT_ID, secret: process.env.DISCORD_CLIENT_SECRET };
+    delete process.env.DISCORD_CLIENT_ID;
+    delete process.env.DISCORD_CLIENT_SECRET;
+    resetEnv();
+    try {
+      await expect(api.account.disablePasswordLogin()).rejects.toMatchObject({ code: "FORBIDDEN", message: "LAST_LOGIN_METHOD" });
+    } finally {
+      process.env.DISCORD_CLIENT_ID = saved.id;
+      process.env.DISCORD_CLIENT_SECRET = saved.secret;
+      resetEnv();
+    }
   });
 
   it("inloggen met gebruikersnaam + wachtwoord vraagt daarna de TOTP-code", async () => {

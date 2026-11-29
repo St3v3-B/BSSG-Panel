@@ -1233,6 +1233,7 @@ export const nl: Dict = {
       INVALID_CODE: "Die code klopt niet. Probeer het opnieuw.",
       RATE_LIMITED: "Je stuurt te snel verzoeken. Wacht even en probeer het opnieuw.",
       INVALID_CREDENTIALS: "Wachtwoord of code klopt niet.",
+      DISCORD_ID_TAKEN: "Een ander account gebruikt dat Discord-ID al.",
       USERNAME_TAKEN: "Die gebruikersnaam is al in gebruik. Kies een andere.",
       INVALID_PASSKEY: "Die passkey kon niet worden gecontroleerd. Probeer het opnieuw.",
       NO_PASSKEYS: "Je hebt geen passkeys. Gebruik je code.",

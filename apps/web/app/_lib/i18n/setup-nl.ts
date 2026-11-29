@@ -29,9 +29,12 @@ export const setupNl: typeof setupEn = {
   },
   admin: {
     title: "Maak je admin-account",
-    text: "Je logt in met deze gebruikersnaam en dit wachtwoord, plus een code uit je authenticator-app. Discord koppelen kan later.",
+    text: "Je logt in met deze gebruikersnaam en dit wachtwoord, plus een code uit je authenticator-app. Met je Discord-ID ben jij de eigenaar en werkt Discord-login meteen voor dit account.",
     username: "Gebruikersnaam",
     usernameHint: "3–32 tekens: a–z, 0–9, punt, streepje of underscore.",
+    owner: "Discord-ID van de eigenaar",
+    ownerHint: "Verplicht. Discord: Instellingen → Geavanceerd → Ontwikkelaarsmodus aan, dan rechtsklik op je naam → Gebruikers-ID kopiëren. De eigenaar kan niet geblokkeerd of als admin verwijderd worden.",
+    ownerInvalid: "Een Discord-ID bestaat uit 15–21 cijfers.",
     password: "Wachtwoord",
     passwordHint: (n) => `Minstens ${n} tekens. Een wachtwoordmanager helpt.`,
     repeat: "Herhaal wachtwoord",

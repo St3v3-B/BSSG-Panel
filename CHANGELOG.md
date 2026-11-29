@@ -11,6 +11,8 @@ All notable changes to this project are documented in this file. The format is b
 #### Added
 
 - **Core**: Next.js 16 and tRPC panel, Go node daemon, Caddy for automatic HTTPS, PostgreSQL, Redis and MariaDB, installed with one script (`deploy/install.sh`).
+- **One-command install**: `curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash` installs Docker when needed, clones the repo and runs the installer (or upgrades an existing install).
+- **Owner in the installation wizard**: the wizard asks for the owner's Discord ID; that account is always an admin, cannot be blocked or removed and opens with Discord sign-in too.
 - **Contracts first**: tRPC contract (zod), daemon OpenAPI, panel remote API, template schema and a Caddy router interface, with an in-memory mock for UI work.
 - **Login and access**: Discord OAuth2, TOTP two-factor authentication with recovery codes, passkeys (WebAuthn), an optional backup login with
   username and password, access levels (`public`, `pending`, `user`, `admin`) enforced centrally, API keys, subusers with per-server permissions,

@@ -32,7 +32,7 @@ The installer asks for the panel and node domains and an e-mail address for Let'
 generated secrets are kept.
 
 Then open `https://panel.example.com/setup`. The **installation wizard** asks for the setup code, creates the first admin (username,
-password and mandatory TOTP, with recovery codes), optionally connects Discord, lets you switch features off and sets the mail host name.
+password, the owner's Discord ID and mandatory TOTP, with recovery codes), optionally connects Discord, lets you switch features off and sets the mail host name.
 Until it is finished every page leads to `/setup` and only the wizard and sign-in work; afterwards `/setup` is a 404. Lost the code:
 `sudo deploy/install.sh --reset-setup-code`. With `OWNER_DISCORD_ID` in `panel.env` (or an existing admin) there is no wizard: sign in with
 Discord and enable 2FA under **Account**.
@@ -62,9 +62,11 @@ server for every admin call, not just hidden in the interface.
 
 ### Admins
 
-The owner (`OWNER_DISCORD_ID`) is always an admin and cannot be removed. Add or remove other admins by Discord ID under
-**Admin, Users**. The admin created by the installation wizard has no Discord ID; it is an admin through the `is_admin` flag on its
-user row. Both kinds need TOTP, verified in the current session, for the admin area.
+The owner is always an admin and cannot be blocked or removed. It is `OWNER_DISCORD_ID` from `panel.env` or, when that is
+empty, the Discord ID entered in the installation wizard. Add or remove other admins by Discord ID under **Admin, Users**. The
+admin created by the installation wizard carries the owner's Discord ID (so Discord sign-in opens the same account) and is also
+an admin through the `is_admin` flag on its user row. Turning off its username/password login is only allowed once Discord
+sign-in is configured. Both kinds need TOTP, verified in the current session, for the admin area.
 
 ### Dashboard
 

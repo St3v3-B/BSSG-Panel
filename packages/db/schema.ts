@@ -78,7 +78,7 @@ export const users = pgTable("users", {
   /** Kanalen per gebeurtenis: {server_crashed: {panel, discord, email}, ...}; ontbrekende sleutels = standaard */
   notificationPrefs: jsonb("notification_prefs").$type<Record<string, { panel: boolean; discord: boolean; email: boolean }>>().notNull().default({}),
   /**
-   * Admin zonder Discord-ID (aangemaakt door de installatiewizard, /setup). Admin-schap = deze vlag óf discord_id in
+   * Admin uit de installatiewizard (/setup; met het Discord-ID van de eigenaar). Admin-schap = deze vlag óf discord_id in
    * admin_discord_ids (OWNER_DISCORD_ID blijft daar werken); voor het admin-niveau blijft TOTP verplicht.
    */
   isAdmin: boolean("is_admin").notNull().default(false),

@@ -14,6 +14,7 @@ import { encrypt, decrypt, randomToken, sha256 } from "../lib/crypto";
 import { getLimiter } from "../lib/ratelimit";
 import { generateTotpSecret, otpauthUrl, verifyTotp } from "../lib/totp";
 import { replaceRecoveryCodes } from "../recovery";
+import { OWNER_SETTING, setOwnerCache } from "../owner";
 import { cookie, createSession, sessionCookie } from "../session";
 import { getSettings } from "../settings";
 import { discordLoginConfigured, discordSettingsView, getDiscordConfig, saveDiscordSettings, testDiscord } from "./discord-config";
@@ -126,10 +127,12 @@ export const setup: Implementation["setup"] = {
         if (has?.x) throw forbidden("SETUP_COMPLETE");
         const [taken] = await tx.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.loginUsername, input.username)));
         if (taken) throw new TRPCError({ code: "CONFLICT", message: "USERNAME_TAKEN" });
+        const [discordTaken] = await tx.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.discordId, input.ownerDiscordId));
+        if (discordTaken) throw new TRPCError({ code: "CONFLICT", message: "DISCORD_ID_TAKEN" });
         const [u] = await tx
           .insert(schema.users)
           .values({
-            discordId: null,
+            discordId: input.ownerDiscordId,
             name: input.username,
             loginUsername: input.username,
             passwordHash,
@@ -143,7 +146,11 @@ export const setup: Implementation["setup"] = {
         userId = u!.id;
         recoveryCodes = await replaceRecoveryCodes(userId, tx);
         await tx.insert(schema.settings).values({ key: "setup_started", value: true }).onConflictDoUpdate({ target: schema.settings.key, set: { value: true } });
+        // Eigenaar: admin via Discord-ID (niet te blokkeren of te verwijderen), ook als OWNER_DISCORD_ID leeg is.
+        await tx.insert(schema.settings).values({ key: OWNER_SETTING, value: { discordId: input.ownerDiscordId } }).onConflictDoUpdate({ target: schema.settings.key, set: { value: { discordId: input.ownerDiscordId } } });
+        await tx.insert(schema.adminDiscordIds).values({ discordId: input.ownerDiscordId, addedBy: userId }).onConflictDoNothing();
       });
+      setOwnerCache(input.ownerDiscordId);
     } catch (e) {
       if (isUniqueViolation(e)) throw new TRPCError({ code: "CONFLICT", message: "USERNAME_TAKEN" });
       throw e;
@@ -153,7 +160,7 @@ export const setup: Implementation["setup"] = {
     const { token } = await createSession(userId, { ip: ctx.ip, userAgent: ctx.userAgent, totpVerified: true });
     ctx.resHeaders.append("set-cookie", sessionCookie(token, secureFor(ctx)));
     ctx.resHeaders.append("set-cookie", setupCookie("", secureFor(ctx), 0));
-    await logActivity({ action: "setup.admin.create", userId, ip: ctx.ip, metadata: { username: input.username } });
+    await logActivity({ action: "setup.admin.create", userId, ip: ctx.ip, metadata: { username: input.username, ownerDiscordId: input.ownerDiscordId } });
     await logActivity({ action: "auth.login", userId, ip: ctx.ip, metadata: { via: "setup" } });
     return { recoveryCodes };
   },

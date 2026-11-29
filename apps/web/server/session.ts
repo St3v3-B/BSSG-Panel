@@ -5,6 +5,7 @@ import type { SessionCtx } from "@panel/api";
 import { and, eq, gt, lt, ne } from "drizzle-orm";
 import { getDb, schema } from "./db";
 import { getEnv } from "./env";
+import { getOwnerDiscordId } from "./owner";
 import { randomToken, sha256 } from "./lib/crypto";
 
 export const SESSION_COOKIE = "panel_session";
@@ -109,7 +110,7 @@ export async function loadSession(token: string): Promise<SessionCtx | null> {
       .set({ lastSeenAt: new Date() })
       .where(eq(schema.sessions.id, row.sessionId));
   }
-  const owner = getEnv().OWNER_DISCORD_ID;
+  const owner = await getOwnerDiscordId();
   return {
     sessionId: row.sessionId,
     userId: row.userId,

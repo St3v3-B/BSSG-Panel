@@ -7,15 +7,28 @@
 [![CI](https://github.com/St3v3-B/BSSG-Panel/actions/workflows/check.yml/badge.svg)](https://github.com/St3v3-B/BSSG-Panel/actions/workflows/check.yml)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](LICENSE)
 ![Status](https://img.shields.io/badge/status-active%20development-orange)
+[![Stars](https://img.shields.io/github/stars/St3v3-B/BSSG-Panel?style=flat&logo=github)](https://github.com/St3v3-B/BSSG-Panel/stargazers)
+
 ![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=next.js)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript&logoColor=white)
-![Go](https://img.shields.io/badge/Go-1.26%2B-00add8?logo=go&logoColor=white)
+![Go](https://img.shields.io/badge/Go-daemon-00add8?logo=go&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?logo=postgresql&logoColor=white)
 ![Caddy](https://img.shields.io/badge/Caddy-2-1f88c0?logo=caddy&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-required-2496ed?logo=docker&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-powered-2496ed?logo=docker&logoColor=white)
 
-**Run Minecraft servers and websites from one panel, on your own hardware.**<br>
-Templates, live console, files and SFTP, automatic HTTPS, S3 backups, multi-node, optional mail server. Discord login with 2FA.
+### Run Minecraft servers, websites and mail from one panel, on your own hardware.
+
+Templates · live console · files and SFTP · automatic HTTPS · S3 backups · multi-node · mail with webmail · 2FA and passkeys
+
+<br>
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash
+```
+
+<sub>One command on a fresh Linux server. It installs Docker if needed, sets everything up and hands you a setup code. <a href="#quick-start">Details</a></sub>
+
+<br>
 
 [Quick start](#quick-start) ·
 [Screenshots](#screenshots) ·
@@ -29,6 +42,51 @@ Templates, live console, files and SFTP, automatic HTTPS, S3 backups, multi-node
 
 ---
 
+## At a glance
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+**🎮 Game servers**<br>
+Paper, Folia, Fabric, Velocity, any Java JAR, Valheim, Palworld, Rust, CS2, Terraria. Live console, sleep mode, plugins and modpacks, player management.
+
+</td>
+<td width="33%" valign="top">
+
+**🌐 Websites**<br>
+Static, PHP 8.2–8.4, Node.js. Domains with automatic HTTPS, MariaDB with phpMyAdmin, one-click WordPress, Git deploy, cron and SSH.
+
+</td>
+<td width="33%" valign="top">
+
+**✉️ Mail**<br>
+Optional Postfix, Dovecot, Rspamd and ClamAV with webmail, DKIM, DMARC reports, quarantine and automatic mail-client setup.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**💾 Backups**<br>
+To any S3-compatible bucket, with database dumps, checksums, schedules and one-click restore.
+
+</td>
+<td valign="top">
+
+**🖥️ Multi-node**<br>
+Add a machine with one command. Move servers between nodes, maintenance mode, relay or Nginx Proxy Manager for nodes without 80/443.
+
+</td>
+<td valign="top">
+
+**🔒 Locked down**<br>
+Non-root, read-only containers with their own network and an egress filter. TOTP for admins, passkeys, domain verification, encrypted secrets.
+
+</td>
+</tr>
+</table>
+
 ## Why
 
 Running a few Minecraft servers *and* a few websites for friends or a small community usually means two panels,
@@ -38,7 +96,7 @@ two logins, two update cycles and two sets of quirks. BSSG Panel replaces both:
   files, SFTP, limits, backups and permissions work the same for both.
 - **Built for trusted communities.** No public sign-up, and billing is optional (off by default). Real isolation anyway, so one compromised
   WordPress plugin cannot reach anything else.
-- **Light to run.** One install script, one env file, one Go daemon per machine. Add a second machine with a single command.
+- **Light to run.** One command to install, one env file, one Go daemon per machine. Add a second machine with a single command.
 - **Pleasant to use.** Modern sidebar UI, light and dark themes, English and Dutch, works well on a phone.
 
 ## Screenshots
@@ -179,24 +237,51 @@ flowchart LR
 ## Quick start
 
 > [!IMPORTANT]
-> The installer targets a **dedicated Linux machine** (tested on Ubuntu 24.04) with Docker and systemd. Ports **80, 443 and 2022** must be free.
+> Use a **dedicated Linux server** (tested on Ubuntu 24.04) with systemd. Ports **80, 443 and 2022** must be free,
+> and two DNS A records must point to it, for example `panel.example.com` and `node1.example.com`.
 
-**You need:** Docker with the Compose plugin, Go 1.26+ (or a prebuilt daemon via `--daemon-bin`) and two DNS A records
-(for example `panel.example.com` and `node1.example.com`). A Discord application (redirect URI
-`https://panel.example.com/api/auth/discord/callback`) is optional and can be added later.
+### 1. Install
 
 ```bash
-git clone https://github.com/St3v3-B/BSSG-Panel.git
-cd BSSG-Panel
-sudo deploy/install.sh
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash
 ```
 
-The installer asks for your domains and an e-mail address for Let's Encrypt, writes `/etc/panel/panel.env`, builds the daemon, starts the stack and prints a
-**setup code**. Running it again is safe. Then open `https://panel.example.com/setup`: the installation wizard creates the first admin (username,
-password and an authenticator app), optionally connects Discord, lets you switch features off and sets up mail. Afterwards head to **Admin** to add
-ports and create your first server.
+That is all. The script:
 
-Non-interactive and dry-run modes, prebuilt daemon binary and everything else: [docs/installation.md](docs/installation.md).
+1. installs what is missing (git, curl, openssl and Docker with the Compose plugin),
+2. downloads BSSG Panel to `/opt/bssg-panel`,
+3. asks for your two domains and an e-mail address for Let's Encrypt,
+4. generates every secret, builds the daemon (no Go needed), starts the stack and prints a one-time **setup code**.
+
+<details>
+<summary>Prefer to look before you run? Or install without questions?</summary>
+
+```bash
+# read it first
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | less
+
+# the manual way, same result
+git clone https://github.com/St3v3-B/BSSG-Panel.git && cd BSSG-Panel && sudo deploy/install.sh
+
+# unattended
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo \
+  PANEL_DOMAIN=panel.example.com NODE_DOMAIN=node1.example.com ACME_EMAIL=you@example.com \
+  bash -s -- --non-interactive
+```
+
+Options after `bash -s --` go straight to `deploy/install.sh`. `PANEL_DIR` changes the install directory, `INSTALL_DOCKER=0`
+refuses the automatic Docker install. Everything else: [docs/installation.md](docs/installation.md).
+</details>
+
+### 2. Finish in the browser
+
+Open `https://panel.example.com/setup` and enter the setup code. The installation wizard then:
+
+- creates your admin account (username, password and an authenticator app, with recovery codes),
+- makes you the **owner** with your Discord ID, so Discord sign-in opens the same account and nobody can remove you,
+- optionally connects a Discord application, lets you switch features off and sets up mail.
+
+Then go to **Admin, Nodes**, add a port range and create your first server or website.
 
 ### Add another machine
 
@@ -211,15 +296,17 @@ See [docs/multi-node.md](docs/multi-node.md).
 
 ### Update
 
-Use **Admin, Settings, Updates** in the panel, or on the host:
+Click **Admin, Settings, Updates** in the panel, or run the same one-liner again: on an installed machine it upgrades
+(`deploy/upgrade.sh`: fetch, reinstall, health check and automatic rollback).
 
 ```bash
-cd BSSG-Panel && sudo deploy/upgrade.sh     # git pull + install.sh, with health check and automatic rollback
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash
 ```
 
 ### Uninstall
 
 ```bash
+cd /opt/bssg-panel
 sudo deploy/uninstall.sh --dry-run          # see what would be removed
 sudo deploy/uninstall.sh --backup           # dump the databases first; add --purge to delete data too
 ```
@@ -352,7 +439,8 @@ wrote the contracts first and reviewed and merged the results. The rules they fo
 Done: contracts, Minecraft end to end, files and SFTP, subusers, websites with domains and SSL, databases, sleep mode, backups and schedules, quotas, multi-node,
 Velocity and Bedrock, plugins and modpacks, one-click apps, image updates, notifications and status pages, HTTP(S) relay and Nginx Proxy Manager mode,
 player management, Git deploy, web terminal and SSH, REST API, server duplication, usage alarms, node maintenance, Pterodactyl/Pelican import, optional billing,
-Steam games and Terraria, installation wizard, passkeys, domain verification, mail server with webmail, mail client autoconfiguration and DMARC reports.
+Steam games and Terraria, installation wizard, passkeys, domain verification, mail server with webmail, mail client autoconfiguration, DMARC reports,
+mail quarantine and message trace, egress filter, one-command install.
 
 Ideas:
 
@@ -369,7 +457,8 @@ Out of scope: public sign-up, running your own nameservers.
 <details>
 <summary><b>Can I use it without Discord?</b></summary>
 
-Mostly. The first admin, created by the installation wizard, signs in with a username, password and authenticator code. Other accounts are
+Mostly. The first admin, created by the installation wizard, signs in with a username, password and authenticator code; the wizard
+also records your Discord ID as the owner, so Discord sign-in works for that account as soon as you connect a Discord application. Other accounts are
 created by their Discord ID, but every user can add passkeys or turn on a backup login with username and password. For emergencies there is a
 built-in emergency account with a password and a mandatory authenticator code.
 </details>

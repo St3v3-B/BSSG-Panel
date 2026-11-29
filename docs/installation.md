@@ -9,8 +9,8 @@ its databases, Caddy and the node daemon. You can add more machines later, see
 | What | Details |
 |---|---|
 | OS | Linux with systemd. Developed and tested on Ubuntu 24.04. |
-| Docker | Docker Engine with the Compose plugin. |
-| Go | Go 1.26 or newer, to build the daemon. Alternatively pass a prebuilt binary with `--daemon-bin`. |
+| Docker | Docker Engine with the Compose plugin. `get.sh` installs it when it is missing. |
+| Go | Not required: without Go the daemon is built in a `golang` container. A prebuilt binary works too (`--daemon-bin`). |
 | Free ports | `80`, `443` (TCP and UDP) and `2022` (SFTP). Game servers use extra ports of your choice. |
 | DNS | Two A records pointing to the machine, for example `panel.example.com` and `node1.example.com`. |
 | Discord | Optional: a Discord application (OAuth2) for Discord sign-in. You can add it in the installation wizard or later. |
@@ -34,6 +34,21 @@ Optional: for the slash-command bot (`/servers`, `/status`, `/start`, `/stop`, `
 application, invite it with the `applications.commands` scope and keep the bot token for `DISCORD_BOT_TOKEN`.
 
 ## 2. Run the installer
+
+One command on the server:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash
+```
+
+`get.sh` checks for root, Linux and systemd, installs missing git, curl and openssl, installs Docker through
+`https://get.docker.com` when it is missing (`INSTALL_DOCKER=0` to refuse), clones the repository to `/opt/bssg-panel`
+(`PANEL_DIR` to change it, `PANEL_REF` for another branch) and starts `deploy/install.sh`. The installer's questions come from
+your terminal, also through the pipe. Options after `bash -s --` are passed to `install.sh`, for example
+`curl -fsSL …/get.sh | sudo bash -s -- --non-interactive`. On a machine where the panel is already installed and without options,
+it runs `deploy/upgrade.sh` in the existing checkout instead.
+
+The manual way gives the same result:
 
 ```bash
 git clone https://github.com/St3v3-B/BSSG-Panel.git
@@ -90,7 +105,10 @@ Open `https://panel.example.com/setup` (until the wizard is finished every page 
 
 1. **Setup code**: enter the code the installer printed. It is also in the panel log
    (`docker logs panel-web 2>&1 | grep 'Setup code'`); `sudo deploy/install.sh --reset-setup-code` prints a new one.
-2. **Admin account**: a username and password, plus a mandatory authenticator app (TOTP). Save the recovery codes shown once.
+2. **Admin account**: a username and password, the **owner's Discord ID** (required) and a mandatory authenticator app (TOTP).
+   Save the recovery codes shown once. The Discord ID makes this account the owner: always an admin, never blocked or removed, and
+   Discord sign-in (once configured) opens this same account. Find it in Discord under Settings, Advanced, Developer Mode, then
+   right-click your name and choose Copy User ID.
 3. **Discord** (optional): client ID, client secret and optionally the bot token, with a test. Values set here take precedence
    over `panel.env`.
 4. **Features**: switch off what you do not need (game servers, websites, databases, backups, Git deploy, status pages, mail).
@@ -113,7 +131,7 @@ daemon's systemd unit. The commented reference is
 |---|---|
 | `PANEL_DOMAIN`, `NODE_DOMAIN` | Domains of the panel and of this node's daemon |
 | `ACME_EMAIL` | E-mail for Let's Encrypt |
-| `OWNER_DISCORD_ID` | Optional owner, always admin, can never be removed; empty means the wizard creates the first admin |
+| `OWNER_DISCORD_ID` | Optional owner, always admin, can never be removed; empty means the wizard creates the first admin and asks for the owner's Discord ID (stored in the database). A value here takes precedence |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Optional Discord OAuth2 application (fallback; values from the wizard or **Admin, Settings** take precedence) |
 | `DISCORD_BOT_TOKEN` | Optional slash-command bot; empty means off |
 | `PANEL_ENCRYPTION_KEY` | 32 bytes base64, AES-256-GCM for secrets in the database (generated) |
@@ -142,10 +160,10 @@ daemon's systemd unit. The commented reference is
 
 ## Updating
 
-Use **Admin, Settings, Updates** in the panel, or on the host:
+Use **Admin, Settings, Updates** in the panel, run the one-liner from step 2 again, or on the host:
 
 ```bash
-cd BSSG-Panel
+cd /opt/bssg-panel              # or wherever you cloned it
 sudo deploy/upgrade.sh          # fetch origin/main, run install.sh, health check, roll back on failure
 ```
 

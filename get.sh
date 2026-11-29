@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# BSSG Panel installeren met één commando:
+#
+#   curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash
+#
+# Opties na `bash -s --` gaan door naar deploy/install.sh, bv. een remote node:
+#   curl -fsSL .../get.sh | sudo bash -s -- --node-only --panel-url https://panel.example.com \
+#     --node-domain node2.example.com --node-token <token> --acme-email admin@example.com --non-interactive
+#
+# Wat het doet: controleert root en Linux, installeert ontbrekende basispakketten (git, curl, openssl) en Docker
+# (via https://get.docker.com; INSTALL_DOCKER=0 om dat te weigeren), haalt de repo op in $PANEL_DIR (een bestaande
+# checkout wordt bijgewerkt, nooit over lokale wijzigingen heen) en start deploy/install.sh. De vragen van de
+# installer komen van de terminal (/dev/tty), ook als dit script via een pipe binnenkomt. Staat het panel er al
+# (/etc/panel/panel.env) en zijn er geen opties, dan draait het deploy/upgrade.sh in de bestaande checkout.
+#
+# Omgeving: PANEL_DIR (standaard /opt/bssg-panel), PANEL_GIT_URL (standaard de GitHub-repo), PANEL_REF (standaard
+# main), INSTALL_DOCKER (1/0, standaard 1).
+set -euo pipefail
+
+PANEL_DIR="${PANEL_DIR:-/opt/bssg-panel}"
+PANEL_GIT_URL="${PANEL_GIT_URL:-https://github.com/St3v3-B/BSSG-Panel.git}"
+PANEL_REF="${PANEL_REF:-main}"
+INSTALL_DOCKER="${INSTALL_DOCKER:-1}"
+ENV_FILE=/etc/panel/panel.env
+
+if [ -t 1 ]; then B=$'\033[1m' R=$'\033[31m' N=$'\033[0m'; else B="" R="" N=""; fi
+log() { printf '%s==>%s %s\n' "$B" "$N" "$*"; }
+die() { printf '%serror:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
+
+[ "$(uname -s)" = Linux ] || die "BSSG Panel runs on Linux (Debian/Ubuntu recommended)"
+[ "$(id -u)" = 0 ] || die "run as root: curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash"
+command -v systemctl >/dev/null || die "systemd is required"
+
+pkg_install() {
+  if command -v apt-get >/dev/null; then
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null
+  elif command -v dnf >/dev/null; then dnf install -y -q "$@"
+  elif command -v yum >/dev/null; then yum install -y -q "$@"
+  elif command -v zypper >/dev/null; then zypper --non-interactive install "$@"
+  else die "install these packages first: $*"; fi
+}
+
+missing=()
+for c in git curl openssl; do command -v "$c" >/dev/null || missing+=("$c"); done
+if [ ${#missing[@]} -gt 0 ]; then
+  log "installing ${missing[*]}"
+  pkg_install "${missing[@]}"
+fi
+
+if ! command -v docker >/dev/null; then
+  [ "$INSTALL_DOCKER" = 1 ] || die "docker is missing (https://docs.docker.com/engine/install/)"
+  log "installing Docker (get.docker.com)"
+  curl -fsSL https://get.docker.com | sh >/dev/null
+  systemctl enable --now docker >/dev/null 2>&1 || true
+fi
+docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is missing (docker compose)"
+
+# Al geïnstalleerd en geen opties: upgraden in de checkout waaruit het panel geïnstalleerd is (upgrade.sh haalt zelf
+# origin/main op, test de gezondheid en rolt terug bij een fout).
+if [ -f "$ENV_FILE" ] && [ $# -eq 0 ]; then
+  repo="$(sed -n 's/^PANEL_REPO_DIR=//p' "$ENV_FILE" | tail -1)"
+  [ -n "$repo" ] && [ -d "$repo/.git" ] || repo="$PANEL_DIR"
+  [ -x "$repo/deploy/upgrade.sh" ] || die "BSSG Panel is installed ($ENV_FILE) but its checkout was not found; set PANEL_DIR"
+  log "BSSG Panel is already installed: upgrading $repo"
+  exec "$repo/deploy/upgrade.sh"
+fi
+
+if [ -d "$PANEL_DIR/.git" ]; then
+  log "updating $PANEL_DIR"
+  git -C "$PANEL_DIR" diff --quiet && git -C "$PANEL_DIR" diff --cached --quiet \
+    || die "$PANEL_DIR has local changes; commit or remove them first"
+  git -C "$PANEL_DIR" fetch -q origin "$PANEL_REF"
+  git -C "$PANEL_DIR" checkout -q "$PANEL_REF" 2>/dev/null || git -C "$PANEL_DIR" checkout -q -b "$PANEL_REF" FETCH_HEAD
+  git -C "$PANEL_DIR" merge -q --ff-only FETCH_HEAD || die "$PANEL_DIR cannot be fast-forwarded to $PANEL_REF"
+elif [ -e "$PANEL_DIR" ] && [ -n "$(ls -A "$PANEL_DIR" 2>/dev/null)" ]; then
+  die "$PANEL_DIR exists and is not a git checkout; choose another PANEL_DIR"
+else
+  log "downloading BSSG Panel to $PANEL_DIR"
+  git clone -q --branch "$PANEL_REF" "$PANEL_GIT_URL" "$PANEL_DIR"
+fi
+cd "$PANEL_DIR"
+log "version $(git rev-parse --short HEAD)"
+
+# De installer stelt vragen: lees ze van de terminal, ook als dit script via `curl | bash` binnenkomt.
+interactive=1
+for a in "$@"; do [ "$a" = --non-interactive ] && interactive=0; done
+if [ "$interactive" = 1 ] && [ ! -t 0 ]; then
+  if { : </dev/tty; } 2>/dev/null; then exec </dev/tty
+  else die "no terminal for the installer's questions: add --non-interactive and the values as variables (see docs/installation.md)"; fi
+fi
+
+exec deploy/install.sh "$@"
