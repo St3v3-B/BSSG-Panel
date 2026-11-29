@@ -12,6 +12,7 @@ import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
 import { mailFeaturesEn } from "./mail-features-en";
 import { mailAdminsEn } from "./mail-admins-en";
+import { accountsEn } from "./accounts-en";
 import { realtimeEn } from "./realtime-en";
 import { apiHubEn } from "./api-hub-en";
 import { backupSecurityEn } from "./backup-security-en";
@@ -2424,6 +2425,7 @@ export const en = {
       mail_access: "Access to a mail domain (domain administrator)",
       uptime: "Uptime check down or back up",
       error_new: "New kind of error (error overview)",
+      admin_security: "New admin account or user made admin (admin, always in the inbox)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Notifications",
@@ -3480,6 +3482,7 @@ export const en = {
   mailq: mailQuarantineEn,
   mailx: mailFeaturesEn,
   maila: mailAdminsEn,
+  accounts: accountsEn,
   mailsec: mailSecurityEn,
   shell: shellEn,
   dr: drEn,

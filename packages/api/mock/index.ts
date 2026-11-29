@@ -144,6 +144,12 @@ export function createMock(): Implementation {
     quotas: new Map<number, s.QuotaInput>([[2, { maxRamMb: 4096, maxDiskMb: 50_000, maxCpuPct: 300, maxServers: 3, maxDatabases: 2, templateIds: null, nodeIds: null, maxPortsPerServer: 2 }]]),
     webhooks: new Map<string, s.WebhookStatus>(),
     notif: new Map<string, s.ServerNotifications>(),
+    /** Open uitnodiging per gebruiker (verloopt op). */
+    invites: new Map<number, Date>(),
+    /** Gebruikers met een tijdelijk wachtwoord. */
+    mustChange: new Set<number>(),
+    /** users.is_admin (admins zonder Discord-ID). */
+    adminFlags: new Set<number>(),
     nextId: 1000,
   };
   const hookStatus = (url: string | null | undefined): s.WebhookStatus => (url ? { set: true, hint: `…${url.slice(-4)}` } : { set: false, hint: null });
@@ -210,6 +216,7 @@ export function createMock(): Implementation {
     isEmergency: false,
     totpEnabled: session.totpEnabled,
     totpVerified: session.totpVerified,
+    passwordChangeRequired: false,
   });
   const uid = (ctx: { session: SessionCtx | null }) => ctx.session!.userId;
   const fakeStats = (x: (typeof db.servers)[number]): s.Stats => ({
@@ -225,13 +232,25 @@ export function createMock(): Implementation {
   const adminUser = (u: s.UserPublic): s.AdminUser => ({
     ...u,
     blocked: false,
-    isAdmin: db.admins.includes(u.discordId),
+    isAdmin: db.admins.includes(u.discordId) || db.adminFlags.has(u.id),
     totpEnabled: db.totpEnabled.get(u.id) ?? false,
     createdAt: new Date("2026-11-20T09:00:00Z"),
     lastLoginAt: u.name ? new Date("2026-11-26T08:00:00Z") : null,
     serverCount: db.servers.filter((x) => x.ownerId === u.id).length,
-    passwordLogin: db.passwordLogins.has(u.id),
+    passwordLogin: db.passwordLogins.has(u.id) && !db.invites.has(u.id),
+    loginUsername: db.passwordLogins.get(u.id)?.username ?? null,
+    hasDiscord: !u.discordId.startsWith("000"),
+    passkeyCount: db.passkeys.get(u.id)?.length ?? 0,
+    isOwner: u.discordId === "100000000000000001",
+    email: null,
+    inviteExpiresAt: db.invites.get(u.id) ?? null,
+    passwordChangeRequired: db.mustChange.has(u.id),
   });
+  const mockInvite = (userId: number, emailed: boolean): s.InviteLink => {
+    const expiresAt = new Date(Date.now() + 72 * 3_600_000);
+    db.invites.set(userId, expiresAt);
+    return { url: `http://panel.test/invite/mock-invite-${userId}-abcdefghijklmnop`, expiresAt, emailed, emailError: null };
+  };
   const pwStatus = (userId: number): s.PasswordLoginStatus => {
     const p = db.passwordLogins.get(userId);
     return p ? { enabled: true, username: p.username, updatedAt: p.updatedAt, setByAdmin: p.setByAdmin } : { enabled: false, username: null, updatedAt: null, setByAdmin: false };
@@ -389,6 +408,19 @@ export function createMock(): Implementation {
       passkeyVerify: () => ok,
       logout: () => ok,
       verifyEmail: nm.verifyEmail,
+      inviteInfo: ({ input }) => {
+        if (!input.token.startsWith("mock-invite-")) throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_INVITE" });
+        const admin = input.token.includes("admin");
+        return { username: admin ? "nieuwe.admin" : "nieuwe.gebruiker", displayName: admin ? "Nieuwe admin" : "Nieuwe gebruiker", isAdmin: admin, totp: admin ? ("setup" as const) : ("none" as const), expiresAt: new Date(Date.now() + 48 * 3_600_000) };
+      },
+      inviteTotpSetup: () => ({ secret: "JBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Blokgenoten%20Panel:nieuwe.admin?secret=JBSWY3DPEHPK3PXP&issuer=Blokgenoten%20Panel" }),
+      acceptInvite: ({ input }) => {
+        if (!input.token.startsWith("mock-invite-")) throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_INVITE" });
+        const admin = input.token.includes("admin");
+        if (admin && input.code !== "123456") throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_CODE (mock: use 123456)" });
+        return { ok: true as const, recoveryCodes: admin ? mockRecoveryCodes() : null };
+      },
+      changeRequiredPassword: () => ok,
     },
     account: {
       get: ({ ctx }) => me(ctx.session!),
@@ -1134,6 +1166,42 @@ export function createMock(): Implementation {
           const u = { id: id(), discordId: input.discordId, name: null, avatarUrl: null };
           db.users.push(u);
           return adminUser(u);
+        },
+        createAccount: ({ input }) => {
+          if ([...db.passwordLogins.values()].some((p) => p.username === input.username)) throw new TRPCError({ code: "CONFLICT", message: "USERNAME_TAKEN" });
+          const u = { id: id(), discordId: input.discordId ?? "000000000000000", name: input.displayName, avatarUrl: null };
+          db.users.push(u);
+          db.passwordLogins.set(u.id, { username: input.username, updatedAt: new Date(), setByAdmin: true });
+          if (input.role === "admin") db.adminFlags.add(u.id);
+          if (input.quota) db.quotas.set(u.id, input.quota);
+          if (input.access === "password") {
+            db.mustChange.add(u.id);
+            return { user: adminUser(u), invite: null, temporaryPassword: { username: input.username, password: "mock-Tijdelijk-1234" } };
+          }
+          return { user: adminUser(u), invite: mockInvite(u.id, input.sendEmail && !!input.email), temporaryPassword: null };
+        },
+        setAdmin: ({ input }) => {
+          const u = user(input.id);
+          if (u.discordId === "100000000000000001") throw new TRPCError({ code: "FORBIDDEN", message: "CANNOT_DEMOTE_OWNER" });
+          if (input.admin) db.adminFlags.add(u.id);
+          else {
+            db.adminFlags.delete(u.id);
+            db.admins = db.admins.filter((d) => d !== u.discordId);
+          }
+          return ok;
+        },
+        invite: ({ input }) => {
+          user(input.id);
+          if (input.username) db.passwordLogins.set(input.id, { username: input.username, updatedAt: new Date(), setByAdmin: true });
+          return mockInvite(input.id, input.sendEmail);
+        },
+        revokeInvite: ({ input }) => ({ revoked: db.invites.delete(input.id) ? 1 : 0 }),
+        temporaryPassword: ({ input }) => {
+          user(input.id);
+          const username = input.username ?? db.passwordLogins.get(input.id)?.username ?? `user${input.id}`;
+          db.passwordLogins.set(input.id, { username, updatedAt: new Date(), setByAdmin: true });
+          db.mustChange.add(input.id);
+          return { username, password: "mock-Tijdelijk-1234" };
         },
         setBlocked: () => ok,
         resetTotp: ({ input }) => (db.totpEnabled.set(input.id, false), ok),

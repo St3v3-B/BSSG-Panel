@@ -119,7 +119,9 @@ export type NotifyEvent =
   /** Uptime-check van buitenaf: N keer op rij mislukt (`down`) of weer bereikbaar (`up`). */
   | { kind: "uptime"; state: "down" | "up"; checkKind: "http" | "tcp" | "minecraft"; target: string; failures: number; error: string | null; downMinutes: number | null }
   /** Admin: een nieuwe soort fout in het foutenoverzicht (of een opgeloste die terugkomt). */
-  | { kind: "error_new"; groupId: number; source: string; errorKind: string; cause: string; count: number; reopened: boolean };
+  | { kind: "error_new"; groupId: number; source: string; errorKind: string; cause: string; count: number; reopened: boolean }
+  /** Admin: nieuw admin-account (Beheer › Gebruikers) of een bestaande gebruiker admin gemaakt; `by` = de admin die het deed. */
+  | { kind: "admin_created"; userId: number; name: string; username: string | null; by: string; promoted: boolean };
 
 export interface Target {
   /** Voor de titel en de link; null bij node- en accountgebeurtenissen. */
@@ -150,6 +152,8 @@ export function prefKeyOf(e: NotifyEvent): NotificationEvent {
       return "mail_security";
     case "backup_verify_failed":
       return "backup_failed";
+    case "admin_created":
+      return "admin_security";
     default:
       return e.kind;
   }
@@ -162,6 +166,7 @@ export function adminPrefKeyOf(e: NotifyEvent): NotificationEvent | null {
   if (e.kind === "panel_update") return "panel_update";
   if (e.kind === "mail_send_limit" || e.kind === "mail_ip_blocked") return "mail_security";
   if (e.kind === "error_new") return "error_new";
+  if (e.kind === "admin_created") return "admin_security";
   return null;
 }
 
@@ -205,6 +210,8 @@ export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
   uptime: 60_000,
   // Per foutgroep: hooguit één bericht per uur, herhalingen als samenvatting.
   error_new: 3_600_000,
+  // Elk nieuw admin-account is een eigen bericht (dedupKey per gebruiker).
+  admin_created: 1_000,
 };
 
 // ---------- opmaak (kanaalonafhankelijk) ----------
@@ -463,6 +470,15 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
     f.push({ name: "Occurrences", value: String(e.count), inline: true });
     link = `/admin/errors?id=${e.groupId}`;
   }
+  if (e.kind === "admin_created") {
+    title = e.promoted ? "User made admin" : "New admin account created";
+    level = "warning";
+    const who = clip(e.name, 100);
+    describe = (b) => (e.promoted ? `${b(who)} was made an admin by ${b(clip(e.by, 100))}.` : `New admin ${b(who)} created by ${b(clip(e.by, 100))}.`);
+    if (e.username) f.push({ name: "Username", value: clip(e.username, 64), inline: true });
+    f.push({ name: "Did you not expect this?", value: "Check the activity log and remove the admin right under Admin › Users." });
+    link = e.userId ? `/admin/users/${e.userId}` : "/admin/users";
+  }
   if (opts.repeats && opts.repeats > 0) f.push({ name: "Repeats", value: `${opts.repeats} more since the previous message (merged)`, inline: true });
   return { title, level, describe, fields: f, link };
 }
@@ -562,6 +578,8 @@ export async function recipients(e: NotifyEvent, t: Target): Promise<Map<number,
     };
     if (t.users?.includes(r.id)) add(p[userKey]);
     if (adminKey && isAdmin) add(p[adminKey]);
+    // Een nieuw admin-account komt altijd in de inbox van elke admin (niet uit te zetten).
+    if (adminKey === "admin_security" && isAdmin) ch.panel = true;
     const key = t.users?.includes(r.id) || !adminKey ? userKey : adminKey;
     if (ch.panel || ch.discord || ch.email || ch.push) out.set(r.id, { row: r, ch, key });
   }
@@ -677,6 +695,8 @@ function dedupKey(e: NotifyEvent, t: Target): string {
                       ? `${t.server?.uuid ?? "-"}:${e.target}:${e.checkKind}:${e.state}`
                       : e.kind === "error_new"
                         ? String(e.groupId)
+                        : e.kind === "admin_created"
+                          ? String(e.userId)
                         : (t.server?.uuid ?? "-");
   return `${e.kind}:${id}`;
 }

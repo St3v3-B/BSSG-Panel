@@ -157,7 +157,7 @@ describe("gebruikerspagina", () => {
     await waitFor(() => expect(input(bodies, "admin.users.setBlocked")[0]).toEqual({ id: 2, blocked: true }));
     fireEvent.click(await screen.findByRole("button", { name: /Make admin/ }));
     fireEvent.click(screen.getAllByRole("button", { name: /Make admin/ })[0]!);
-    await waitFor(() => expect(input(bodies, "admin.admins.add")[0]).toEqual({ discordId: "100000000000000002" }));
+    await waitFor(() => expect(input(bodies, "admin.users.setAdmin")[0]).toEqual({ id: 2, admin: true }));
   });
 
   it("de eigenaar kan niet worden teruggezet", async () => {

@@ -9,6 +9,7 @@ import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
 import { mailFeaturesNl } from "./mail-features-nl";
 import { mailAdminsNl } from "./mail-admins-nl";
+import { accountsNl } from "./accounts-nl";
 import { realtimeNl } from "./realtime-nl";
 import { apiHubNl } from "./api-hub-nl";
 import { backupSecurityNl } from "./backup-security-nl";
@@ -2423,6 +2424,7 @@ export const nl: Dict = {
       mail_access: "Toegang tot een maildomein (domeinbeheerder)",
       uptime: "Uptime-check onbereikbaar of weer bereikbaar",
       error_new: "Nieuwe soort fout (foutenoverzicht)",
+      admin_security: "Nieuw admin-account of gebruiker admin gemaakt (admin, altijd in de inbox)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Meldingen",
@@ -3479,6 +3481,7 @@ export const nl: Dict = {
   mailq: mailQuarantineNl,
   mailx: mailFeaturesNl,
   maila: mailAdminsNl,
+  accounts: accountsNl,
   mailsec: mailSecurityNl,
   shell: shellNl,
   dr: drNl,

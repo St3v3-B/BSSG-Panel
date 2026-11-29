@@ -23,6 +23,11 @@ export const isTotpPending = (err: unknown) => {
   return i.code === "FORBIDDEN" && i.message === "TOTP_PENDING";
 };
 
+export const isPasswordChangeRequired = (err: unknown) => {
+  const i = errorInfo(err);
+  return i.code === "FORBIDDEN" && i.message === "PASSWORD_CHANGE_REQUIRED";
+};
+
 export const isDiskExceeded = (err: unknown) => {
   const i = errorInfo(err);
   return i.message === "DISK_EXCEEDED" || (i.code === "PRECONDITION_FAILED" && i.message.startsWith("DISK_EXCEEDED"));
@@ -42,7 +47,7 @@ export function errorText(err: unknown, t: Dict = getT()): string {
     const text = m ? t.ownDns.errorsRecord[m[1]!] : undefined;
     if (text) return m![2] !== undefined ? t.ownDns.lineError(Number(m![2]) + 1, text) : text;
   }
-  const messages = { ...(t.errors.messages as Record<string, string>), ...(t.ownDns.errors as Record<string, string>), ...(t.setup.errors as Record<string, string>), ...(t.mailq.errors as Record<string, string>), ...(t.mailsec.errors as Record<string, string>), ...(t.bsec.errors as Record<string, string>), ...t.obs.errors };
+  const messages = { ...(t.errors.messages as Record<string, string>), ...(t.ownDns.errors as Record<string, string>), ...(t.setup.errors as Record<string, string>), ...(t.mailq.errors as Record<string, string>), ...(t.mailsec.errors as Record<string, string>), ...(t.bsec.errors as Record<string, string>), ...t.obs.errors, ...t.accounts.errors };
   const codes = t.errors.codes as Record<string, string>;
   if (messages[key]) {
     if (key === "MISSING_PERMISSION") {

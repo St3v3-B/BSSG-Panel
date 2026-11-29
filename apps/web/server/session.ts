@@ -91,6 +91,7 @@ export async function loadSession(token: string): Promise<SessionCtx | null> {
       isEmergency: schema.users.isEmergency,
       totpEnabled: schema.users.totpEnabled,
       userIsAdmin: schema.users.isAdmin,
+      passwordChangeRequired: schema.users.passwordChangeRequired,
       adminId: schema.adminDiscordIds.discordId,
     })
     .from(schema.sessions)
@@ -123,6 +124,8 @@ export async function loadSession(token: string): Promise<SessionCtx | null> {
     blocked: row.blocked,
     totpEnabled: row.totpEnabled,
     totpVerified: row.totpEnabled ? row.totpVerified : true,
+    // Tijdelijk wachtwoord van een admin: eerst wijzigen (auth.changeRequiredPassword), ook na een Discord-/passkey-login.
+    passwordChangeRequired: row.passwordChangeRequired,
   };
 }
 

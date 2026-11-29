@@ -20,6 +20,8 @@ const PAGES = [
   "/admin/servers",
   "/admin/nodes",
   "/admin/users",
+  "/admin/users/new",
+  "/invite/mock-invite-admin-abcdefghijkl",
   "/admin/templates",
   "/admin/activity",
   "/admin/settings",
