@@ -13,6 +13,7 @@ import { apiHubNl } from "./api-hub-nl";
 import { backupSecurityNl } from "./backup-security-nl";
 import { mailSecurityNl } from "./mail-security-nl";
 import { drNl } from "./dr-nl";
+import { onboardingNl } from "./onboarding-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -3469,5 +3470,6 @@ export const nl: Dict = {
   mailsec: mailSecurityNl,
   shell: shellNl,
   dr: drNl,
+  onb: onboardingNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

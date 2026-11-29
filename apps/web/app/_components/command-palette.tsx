@@ -9,7 +9,7 @@
  */
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import type { Me, Permission, PowerAction, SearchHit, ServerStatus } from "@panel/api";
-import { Archive, ArrowLeft, ChevronRight, CornerDownLeft, Database, FileText, Globe, LineChart, Mail, Play, RotateCw, Search, Server, Square, Terminal, User, type LucideIcon } from "lucide-react";
+import { Archive, ArrowLeft, ChevronRight, CornerDownLeft, Database, FileText, Globe, GraduationCap, LineChart, Mail, Play, PlusCircle, RotateCw, Search, Server, Square, Terminal, User, type LucideIcon } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { trpc } from "@/lib/trpc";
@@ -23,6 +23,8 @@ import { useDebounced } from "@/app/_hooks/use-debounced";
 import { errorText } from "@/app/_lib/errors";
 import { applyOptimisticPower } from "@/app/_lib/optimistic-power";
 import { useT } from "@/app/_lib/i18n";
+import { startTour } from "@/app/_components/onboarding/tour";
+import { canCreateMinecraft } from "@/app/_components/onboarding/wizard-state";
 
 interface Item {
   id: string;
@@ -100,6 +102,7 @@ function PaletteDialog({ me, onClose }: { me: Me; onClose: () => void }) {
 
   // De server van de huidige pagina (/servers/<uuid>/…), voor de groep "Deze server".
   const currentUuid = /^\/servers\/([0-9a-f-]{36})(?:\/|$)/.exec(pathname)?.[1] ?? null;
+  const quota = trpc.account.quota.useQuery(undefined, { retry: false, staleTime: 60_000 });
   const current = trpc.servers.get.useQuery({ uuid: currentUuid ?? "" }, { enabled: !!currentUuid, retry: false, staleTime: 10_000 });
 
   const go = useCallback(
@@ -192,8 +195,15 @@ function PaletteDialog({ me, onClose }: { me: Me; onClose: () => void }) {
       out.push(...(s ? acts.filter((x) => `${x.label} ${x.keywords ?? ""}`.toLowerCase().includes(s)) : acts));
     }
     const match = (x: Item) => `${x.label} ${x.sub ?? ""} ${x.keywords ?? ""}`.toLowerCase().includes(s);
+    // Vaste acties: wizard "Nieuwe Minecraft-server" (wie servers mag maken) en de rondleiding opnieuw.
+    const o = t.onb;
+    const fixed: Item[] = [];
+    if (canCreateMinecraft(me, quota.data)) fixed.push({ id: "act:new-mc", group: p.groups.actions, label: o.wizard.open, icon: PlusCircle, run: () => go("/servers/new/minecraft"), keywords: "minecraft paper fabric folia velocity modpack server new nieuw aanmaken create wizard" });
+    fixed.push({ id: "act:tour", group: p.groups.actions, label: o.tour.palette, icon: GraduationCap, run: () => (onClose(), startTour("user")), keywords: "tour rondleiding help uitleg onboarding" });
+    if (me.isAdmin && me.totpVerified) fixed.push({ id: "act:tour-admin", group: p.groups.actions, label: o.tour.paletteAdmin, icon: GraduationCap, run: () => (onClose(), startTour("admin")), keywords: "tour rondleiding beheer admin help" });
     // Zonder zoekterm: de huidige werkruimte ruim, de andere kort; met zoekterm max. 6 per werkruimte.
     pages.forEach((list, i) => out.push(...(s ? list.filter(match) : list).slice(0, s ? 6 : i === 0 ? 10 : 4)));
+    out.push(...(s ? fixed.filter(match) : fixed));
     if (s && search.data && term === q.trim()) {
       for (const h of search.data.hits) {
         const tgt: ServerTarget | undefined = (h.kind === "server" || h.kind === "website") && h.serverUuid ? { uuid: h.serverUuid, name: h.title, status: h.status, permissions: h.permissions } : undefined;
@@ -205,7 +215,7 @@ function PaletteDialog({ me, onClose }: { me: Me; onClose: () => void }) {
     // Groepen aaneengesloten houden (volgorde van eerste voorkomen), zodat elke kop maar één keer staat.
     const order = [...new Set(out.map((x) => x.group))];
     return order.flatMap((g) => out.filter((x) => x.group === g));
-  }, [target, q, term, actionsFor, current.data, currentUuid, pages, search.data, go, p.groups, admin.length, t.shell]);
+  }, [target, q, term, actionsFor, current.data, currentUuid, pages, search.data, go, p.groups, admin.length, t.shell, t.onb, me, quota.data, onClose]);
 
   useEffect(() => setHi(0), [q, target, search.data]);
   useEffect(() => {
