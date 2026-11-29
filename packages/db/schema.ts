@@ -1125,6 +1125,18 @@ export const mailUserQuotas = mail.table("user_quotas", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
+/**
+ * Uitgaande limiet per mailbox voor alle mailboxen in de domeinen van een klant (null = de standaard uit settings
+ * `mail.security`); een eigen limiet van de mailbox gaat voor. Los van user_quotas: daar betekent een rij "eigen
+ * instelling in plaats van de pakketten".
+ */
+export const mailCustomerLimits = mail.table("customer_limits", {
+  userId: integer("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  sendLimitHour: integer("send_limit_hour"),
+  sendLimitDay: integer("send_limit_day"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
 export const mailMailboxes = mail.table("mailboxes", {
   id: pk(),
   domainId: integer("domain_id").notNull().references(() => mailDomains.id, { onDelete: "cascade" }),
@@ -1138,7 +1150,34 @@ export const mailMailboxes = mail.table("mailboxes", {
   lastLogin: ts("last_login"),
   active: boolean("active").notNull().default(true),
   createdAt: createdAt(),
+  /** Uitgaande limiet (ontvangers) per uur/dag; null = die van de klant (user_quotas) of de standaard (settings `mail.security`); 0 = geen limiet. */
+  sendLimitHour: integer("send_limit_hour"),
+  sendLimitDay: integer("send_limit_day"),
+  /** Versturen geblokkeerd (automatisch na een veelvoud van de limiet, of door een admin): Postfix weigert submission (view v_send_blocked). */
+  sendBlockedAt: ts("send_blocked_at"),
+  sendBlockedReason: text("send_blocked_reason"),
+  /** Het hoofdwachtwoord geldt alleen voor de webmail; mailprogramma's (IMAP/SMTP) alleen met een app-wachtwoord. */
+  webmailOnly: boolean("webmail_only").notNull().default(false),
+  /** TOTP voor de webmail (versleuteld); `totp_enabled_at` null = (nog) niet aan. */
+  totpSecretEnc: text("totp_secret_enc"),
+  totpEnabledAt: ts("totp_enabled_at"),
 }, (t) => [uniqueIndex("mail_mailboxes_domain_local_unique").on(t.domainId, t.localPart)]);
+
+/**
+ * App-wachtwoorden per mailbox (voor mailprogramma's). `password_hash` in Dovecot-formaat (Argon2id, zoals
+ * mailboxes.password_hash); `lookup` = eerste 16 hex-tekens van sha256(wachtwoord), zodat Dovecot (functie
+ * mail.app_password_auth) zonder alle hashes te proberen de juiste rij vindt. Intrekken = verwijderen.
+ */
+export const mailAppPasswords = mail.table("app_passwords", {
+  id: pk(),
+  mailboxId: integer("mailbox_id").notNull().references(() => mailMailboxes.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  passwordHash: text("password_hash").notNull(),
+  lookup: text("lookup").notNull(),
+  createdAt: createdAt(),
+  lastUsedAt: ts("last_used_at"),
+  lastUsedIp: text("last_used_ip"),
+}, (t) => [uniqueIndex("mail_app_passwords_lookup_unique").on(t.mailboxId, t.lookup)]);
 
 export const mailAliases = mail.table("aliases", {
   id: pk(),
@@ -1175,8 +1214,20 @@ export const mailVMailboxes = mail
     passwordHash: text("password_hash").notNull(),
     quotaMb: integer("quota_mb").notNull(),
     maildir: text("maildir").notNull(),
+    /** Hoofdwachtwoord alleen voor de webmail (Dovecot: alleen nog app-wachtwoorden en de master-login). */
+    webmailOnly: boolean("webmail_only").notNull(),
   })
-  .as(sql`select m.address, d.domain, m.local_part, m.password_hash, m.quota_mb, d.domain || '/' || m.local_part || '/' as maildir from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null`);
+  .as(sql`select m.address, d.domain, m.local_part, m.password_hash, m.quota_mb, d.domain || '/' || m.local_part || '/' as maildir, m.webmail_only from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null`);
+
+/** Mailboxen die niet mogen versturen (Postfix check_sasl_access op submission → 550). */
+export const mailVSendBlocked = mail
+  .view("v_send_blocked", { address: text("address").notNull() })
+  .as(sql`select m.address from mail.mailboxes m where m.send_blocked_at is not null`);
+
+/** IP's met een lopende blokkade (Dovecot deny-passdb, Postfix check_client_access op submission). */
+export const mailVIpBlocks = mail
+  .view("v_ip_blocks", { ip: text("ip").notNull() })
+  .as(sql`select distinct b.ip from mail.ip_blocks b where b.lifted_at is null and b.expires_at > now()`);
 
 /**
  * Weergavenaam per actieve mailbox (mail.mailboxes.name, alleen als die gezet is). Postfix voegt hem bij ingelogde
@@ -1200,6 +1251,57 @@ export const mailVSenders = mail
   .as(
     sql`select m.address as sender, m.address as login from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null union select a.address as sender, mb.address as login from mail.aliases a join mail.domains d on d.id = a.domain_id cross join lateral unnest(string_to_array(a.goto, ',')) as g(target) join mail.mailboxes mb on mb.address = lower(trim(g.target)) and mb.active join mail.domains md on md.id = mb.domain_id and md.active and md.verified_at is not null where a.active and d.active and d.verified_at is not null and a.address not like '@%'`,
   );
+
+// ---------- beveiliging (schema `mail`) ----------
+
+/**
+ * Blokkades per IP (brute force op IMAP/ManageSieve/SMTP-submission/webmail, of met de hand). Actief = niet opgeheven
+ * en `expires_at` in de toekomst. `level` = hoeveelste blokkade binnen 30 dagen (de duur loopt op).
+ */
+export const mailIpBlocks = mail.table("ip_blocks", {
+  id: pk(),
+  ip: text("ip").notNull(),
+  /** bruteforce | manual */
+  reason: text("reason").notNull(),
+  level: integer("level").notNull().default(1),
+  failures: integer("failures").notNull().default(0),
+  services: text("services").array().notNull().default(sql`'{}'::text[]`),
+  /** Laatst geprobeerde gebruikersnamen (max. 10). */
+  usernames: text("usernames").array().notNull().default(sql`'{}'::text[]`),
+  note: text("note"),
+  createdAt: createdAt(),
+  expiresAt: ts("expires_at").notNull(),
+  liftedAt: ts("lifted_at"),
+  liftedBy: integer("lifted_by").references(() => users.id, { onDelete: "set null" }),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+}, (t) => [index("mail_ip_blocks_ip_idx").on(t.ip, t.createdAt), index("mail_ip_blocks_expires_idx").on(t.expiresAt)]);
+
+/** Mislukte logins per IP (uit de logs van Dovecot/Postfix via de daemon, en van de webmail). 2 dagen bewaard. */
+export const mailAuthFailures = mail.table("auth_failures", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  ip: text("ip").notNull(),
+  at: ts("at").notNull(),
+  /** imap | pop3 | sieve | submission | submissions | webmail */
+  service: text("service").notNull(),
+  username: text("username"),
+  attempts: integer("attempts").notNull().default(1),
+}, (t) => [index("mail_auth_failures_ip_at_idx").on(t.ip, t.at), index("mail_auth_failures_at_idx").on(t.at)]);
+
+/** Overschrijdingen van de uitgaande limiet (PANEL_RATELIMIT-regels van Rspamd via de daemon). 30 dagen bewaard. */
+export const mailSendLimitHits = mail.table("send_limit_hits", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  mailboxId: integer("mailbox_id").references(() => mailMailboxes.id, { onDelete: "cascade" }),
+  address: text("address").notNull(),
+  at: ts("at").notNull(),
+  /** hour | day */
+  window: text("window").notNull(),
+  /** Al verstuurd in het venster (zonder dit bericht). */
+  sent: integer("sent").notNull(),
+  limit: integer("limit").notNull(),
+  /** Geweigerde ontvangers in het venster, dit bericht inbegrepen. */
+  refused: integer("refused").notNull(),
+  queueId: text("queue_id"),
+}, (t) => [index("mail_send_limit_hits_at_idx").on(t.at), index("mail_send_limit_hits_mailbox_idx").on(t.mailboxId, t.at)]);
 
 // ---------- DMARC-rapporten (schema `mail`) ----------
 

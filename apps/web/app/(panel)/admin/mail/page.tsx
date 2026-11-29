@@ -1,5 +1,5 @@
 "use client";
-import { BarChart3, Globe } from "lucide-react";
+import { BarChart3, Globe, Shield } from "lucide-react";
 import Link from "next/link";
 import { MailOverview } from "@/app/_components/mail/overview";
 import { PageHeader } from "@/app/_components/page-header";
@@ -18,6 +18,11 @@ export default function AdminMailPage() {
         description={t.description}
         actions={
           <>
+            <Button asChild variant="outline">
+              <Link href="/admin/mail/security">
+                <Shield /> {tt.mailsec.nav.security}
+              </Link>
+            </Button>
             <Button asChild variant="outline">
               <Link href="/admin/mail/dmarc">
                 <BarChart3 /> {tt.dmarc.adminLink}

@@ -105,7 +105,9 @@ export type NotifyEvent =
   | { kind: "server_move_failed"; nodeName: string; error: string }
   | { kind: "deploy_failed"; branch: string; commit: string | null; error: string; logTail: string[] }
   | { kind: "deploy_succeeded"; branch: string; commit: string | null }
-  | { kind: "panel_update"; version: string | null; behind: number };
+  | { kind: "panel_update"; version: string | null; behind: number }
+  | { kind: "mail_send_limit"; address: string; window: "hour" | "day"; limit: number; sent: number; refused: number; blocked: boolean }
+  | { kind: "mail_ip_blocked"; ip: string; failures: number; minutes: number; level: number; services: string[]; usernames: string[] };
 
 export interface Target {
   /** Voor de titel en de link; null bij node- en accountgebeurtenissen. */
@@ -131,6 +133,9 @@ export function prefKeyOf(e: NotifyEvent): NotificationEvent {
     case "server_moved":
     case "server_move_failed":
       return "maintenance";
+    case "mail_send_limit":
+    case "mail_ip_blocked":
+      return "mail_security";
     default:
       return e.kind;
   }
@@ -141,6 +146,7 @@ export function adminPrefKeyOf(e: NotifyEvent): NotificationEvent | null {
   if (e.kind === "node_offline" || e.kind === "node_online") return "node_offline";
   if (e.kind === "image_update") return "image_update";
   if (e.kind === "panel_update") return "panel_update";
+  if (e.kind === "mail_send_limit" || e.kind === "mail_ip_blocked") return "mail_security";
   return null;
 }
 
@@ -171,6 +177,9 @@ export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
   deploy_failed: 60_000,
   deploy_succeeded: 10_000,
   panel_update: 24 * 3_600_000,
+  // Per mailbox / per IP (dedupKey): één bericht per uur, herhalingen als samenvatting.
+  mail_send_limit: 3_600_000,
+  mail_ip_blocked: 3_600_000,
 };
 
 // ---------- opmaak (kanaalonafhankelijk) ----------
@@ -340,6 +349,24 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
       f.push({ name: "Error", value: e.error, code: true, limit: 900 });
       if (e.logTail.length) f.push({ name: "Last log lines", value: e.logTail.join("\n"), code: true, limit: 1000 });
       if (server) link = `/servers/${server.uuid}/deploy`;
+      break;
+    case "mail_send_limit":
+      title = e.blocked ? "Mailbox blocked for sending" : "Outgoing mail limit reached";
+      level = e.blocked ? "error" : "warning";
+      describe = (b, c) =>
+        e.blocked
+          ? `${c(clip(e.address, 254))} tried to send far more than its limit of ${e.limit} per ${e.window} and may no longer send. Check the mailbox (compromised password?) and unblock it in the panel.`
+          : `${c(clip(e.address, 254))} reached its limit of ${e.limit} messages per ${e.window}; further mail is refused temporarily.`;
+      f.push({ name: "Sent this " + e.window, value: String(e.sent), inline: true }, { name: "Refused", value: String(e.refused), inline: true });
+      link = "/admin/mail/security";
+      break;
+    case "mail_ip_blocked":
+      title = "IP blocked after failed logins";
+      level = "warning";
+      describe = (b, c) => `${c(clip(e.ip, 60))} was blocked for ${e.minutes >= 60 ? `${Math.round(e.minutes / 60)} h` : `${e.minutes} min`} after ${e.failures} failed logins${e.level > 1 ? ` (block #${e.level} in 30 days)` : ""}.`;
+      if (e.services.length) f.push({ name: "Services", value: e.services.join(", "), inline: true });
+      if (e.usernames.length) f.push({ name: "Tried", value: e.usernames.slice(0, 5).join(", "), limit: 300 });
+      link = "/admin/mail/security";
       break;
     case "deploy_succeeded":
       title = "Deploy succeeded";
@@ -559,7 +586,11 @@ function dedupKey(e: NotifyEvent, t: Target): string {
             ? `${t.server?.uuid ?? "-"}:${e.metric}:${e.state}`
             : e.kind === "server_cloned"
               ? `${t.server?.uuid ?? "-"}:${e.targetName}:${e.result}`
-              : (t.server?.uuid ?? "-");
+              : e.kind === "mail_send_limit"
+                ? `${e.address}:${e.blocked}`
+                : e.kind === "mail_ip_blocked"
+                  ? e.ip
+                  : (t.server?.uuid ?? "-");
   return `${e.kind}:${id}`;
 }
 

@@ -7,6 +7,7 @@
  * - mailbox: geldige webmail-sessie (anders UNAUTHORIZED). Het mailbox-adres komt uit de sessie, nooit uit invoer.
  */
 import { z } from "zod";
+import * as sec from "./mail-security-schemas";
 import * as w from "./webmail-schemas";
 
 export type WebmailAccess = "public" | "mailbox";
@@ -36,9 +37,15 @@ export const webmailContract = {
     me: query("public", none, w.WebmailMe.nullable()),
     /**
      * E-mailadres + mailboxwachtwoord → cookie `webmail_session`. UNAUTHORIZED `INVALID_CREDENTIALS`, FORBIDDEN
-     * `MAILBOX_DISABLED` (na een juist wachtwoord), TOO_MANY_REQUESTS `TOO_MANY_ATTEMPTS`, PRECONDITION_FAILED `MAIL_NOT_CONFIGURED`.
+     * `MAILBOX_DISABLED` (na een juist wachtwoord), TOO_MANY_REQUESTS `TOO_MANY_ATTEMPTS` (ook: het IP is geblokkeerd na
+     * te veel mislukte logins), PRECONDITION_FAILED `MAIL_NOT_CONFIGURED`. Met 2FA: zonder `totp` UNAUTHORIZED
+     * `TOTP_REQUIRED` (wachtwoord klopte), met een foute code UNAUTHORIZED `INVALID_TOTP` (telt als mislukte login).
      */
-    login: mutation("public", z.object({ address: z.string().trim().toLowerCase().min(3).max(254), password: z.string().min(1).max(200) }), w.WebmailLoginResult),
+    login: mutation(
+      "public",
+      z.object({ address: z.string().trim().toLowerCase().min(3).max(254), password: z.string().min(1).max(200), totp: sec.TotpCode.optional() }),
+      w.WebmailLoginResult,
+    ),
     logout: mutation("mailbox", none, w.WebmailOk),
   },
   account: {
@@ -48,6 +55,19 @@ export const webmailContract = {
       z.object({ currentPassword: z.string().min(1).max(200), newPassword: w.WebmailPassword }),
       z.object({ ok: z.literal(true), otherSessionsRevoked: z.number().int() }),
     ),
+    /** 2FA, webmail-only en app-wachtwoorden van deze mailbox. */
+    security: query("mailbox", none, sec.WebmailSecurity),
+    /** Nieuw TOTP-geheim (nog niet actief tot `totpEnable`). FORBIDDEN `INVALID_PASSWORD`. */
+    totpSetup: mutation("mailbox", z.object({ currentPassword: z.string().min(1).max(200) }), sec.WebmailTotpSetup),
+    /** Code van de app → 2FA aan. UNAUTHORIZED `INVALID_TOTP`, PRECONDITION_FAILED `TOTP_NOT_SET_UP`. */
+    totpEnable: mutation("mailbox", z.object({ code: sec.TotpCode }), sec.WebmailSecurity),
+    /** Wachtwoord + code → 2FA uit. FORBIDDEN `INVALID_PASSWORD`, UNAUTHORIZED `INVALID_TOTP`. */
+    totpDisable: mutation("mailbox", z.object({ currentPassword: z.string().min(1).max(200), code: sec.TotpCode }), sec.WebmailSecurity),
+    /** Hoofdwachtwoord alleen voor de webmail (mailprogramma's dan met een app-wachtwoord). FORBIDDEN `INVALID_PASSWORD`. */
+    setWebmailOnly: mutation("mailbox", z.object({ enabled: z.boolean(), currentPassword: z.string().min(1).max(200) }), sec.WebmailSecurity),
+    /** Het wachtwoord staat alleen in dit antwoord. FORBIDDEN `INVALID_PASSWORD`, PRECONDITION_FAILED `MAIL_APP_PASSWORD_LIMIT`. */
+    createAppPassword: mutation("mailbox", z.object({ name: sec.MailAppPasswordName, currentPassword: z.string().min(1).max(200) }), sec.MailAppPasswordCreated),
+    revokeAppPassword: mutation("mailbox", z.object({ id: z.number().int().positive() }), w.WebmailOk),
   },
   identities: {
     /** Eigen adres (eerst) + aliassen die naar deze mailbox wijzen (mail.v_senders), met handtekening. */

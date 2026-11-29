@@ -242,6 +242,8 @@ export const MailMailbox = z.object({
   lastLogin: z.date().nullable(),
   active: z.boolean(),
   createdAt: z.date(),
+  /** Versturen geblokkeerd (zie mail.mailboxSecurity); null = mag versturen. */
+  sendBlockedAt: z.date().nullable(),
 });
 export type MailMailbox = z.infer<typeof MailMailbox>;
 

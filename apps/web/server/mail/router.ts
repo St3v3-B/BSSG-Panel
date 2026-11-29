@@ -20,6 +20,7 @@ import { lastReport, reportForEnable, requireMailHostname, runChecks } from "./c
 import { buildRecords, dnsStatusOf, generateDkimKey, hashMailPassword, lookupRecords, nextSelector, splitGoto, toStored, withStoredStatus, type RecordContext } from "./core";
 import { mailDaemon } from "./daemon";
 import { quarantineAdmin, quarantineCustomer } from "./quarantine";
+import { securityAdmin, securityCustomer } from "./security";
 import { assertDomainAllowed, assertOwnerRoom, countsAsAlias, judgeVerification, newVerifyToken, ownerUsage, quotaOverview, requireMyMail, SYSTEM_LOCAL_PARTS, UNVERIFIED_TTL_MS, verifyName, verifyValue } from "./quota";
 
 type DomainRow = typeof schema.mailDomains.$inferSelect;
@@ -325,7 +326,7 @@ async function checkDomainLimits(tx: Tx, d: DomainRow, o: { addMailbox: boolean;
 const isUnique = (e: unknown) => (e as { code?: string })?.code === "23505" || (e as { cause?: { code?: string } })?.cause?.code === "23505";
 
 function toMailbox(m: MailboxRow, usedBytes: number | null = null): MailMailbox {
-  return { id: m.id, domainId: m.domainId, localPart: m.localPart, address: m.address, name: m.name, quotaMb: m.quotaMb, usedBytes, lastLogin: m.lastLogin, active: m.active, createdAt: m.createdAt };
+  return { id: m.id, domainId: m.domainId, localPart: m.localPart, address: m.address, name: m.name, quotaMb: m.quotaMb, usedBytes, lastLogin: m.lastLogin, active: m.active, createdAt: m.createdAt, sendBlockedAt: m.sendBlockedAt };
 }
 
 function toAlias(a: AliasRow): MailAlias {
@@ -585,6 +586,7 @@ const adminShared = sharedProcedures(async () => ADMIN);
 export const mail: Omit<Implementation["mail"], "dmarc"> = {
   // Quarantaine, toegestane afzenders, trace en statistieken: ./quarantine.ts.
   ...quarantineAdmin,
+  ...securityAdmin,
   status: async () => {
     const env = getEnv();
     const db = getDb();
@@ -849,6 +851,7 @@ const customerShared = sharedProcedures(customerScope);
 
 export const myMail: Omit<Implementation["myMail"], "dmarc"> = {
   ...quarantineCustomer,
+  ...securityCustomer,
   quota: async ({ ctx }) => {
     const o = await quotaOverview(ctx.session!.userId, totalUsedBytes);
     return o.enabled ? o : null;

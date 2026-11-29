@@ -1861,7 +1861,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Gebeurtenissen uit de logs van panel-postfix en panel-rspamd (Docker-logs), voor de message trace
+         * Gebeurtenissen uit de logs van panel-postfix, panel-rspamd en panel-dovecot (Docker-logs), voor de message trace en de beveiliging
          * @description Geparseerde regels met een Docker-tijdstempel strikt na `since`, op tijd gesorteerd, max `limit`.
          *     `cursor` = tijdstempel van de laatste gelezen regel (ook als die niets opleverde); `more` = er is meer, vraag
          *     opnieuw met `since=cursor`. Zonder `since`: de laatste 24 uur. Een container die niet bestaat wordt
@@ -1870,6 +1870,93 @@ export interface paths {
         get: operations["getMailEvents"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/ratelimits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Uitgaande limieten vervangen (map `<MAIL_DKIM_DIR>/ratelimit.map` in panel-rspamd)
+         * @description Regels `__default__ <uur>:<dag>` en `<adres> <uur>:<dag>` (0 = geen limiet). Rspamd (prefilter
+         *     `PANEL_RATELIMIT`) telt per ingelogde gebruiker de ontvangers per klokuur en per dag (UTC) in mail-redis en weigert
+         *     een bericht dat erover zou gaan tijdelijk (4xx); elke weigering geeft een gebeurtenis `ratelimit`. Alleen schrijven
+         *     als er iets verandert; Rspamd leest de map zelf opnieuw in.
+         */
+        put: operations["putMailRateLimits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/postscreen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Allow/deny-lijst van postscreen (poort 25) vervangen
+         * @description Schrijft `/var/spool/postfix/panel/postscreen_access.cidr` in panel-postfix (eerst `reject`-regels, dan `permit`) en
+         *     doet `postfix reload` als hij veranderde. IP's of CIDR's (IPv4/IPv6).
+         */
+        put: operations["putMailPostscreen"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/relay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Relay-host (smarthost) voor alle uitgaande mail zetten of weghalen
+         * @description Aan: `default_transport = panelrelay:[host]:poort` (STARTTLS) of `panelrelays:[host]:poort` (TLS vanaf het begin);
+         *     TLS is verplicht met certificaatcontrole op de hostnaam (`smtp_tls_security_level = secure`). Gebruiker en
+         *     wachtwoord in `/var/spool/postfix/panel/relay_passwd` (root, 0600). Uit: `postconf -X default_transport`.
+         *     Daarna `postfix reload` (alleen als er iets veranderde). Lokale aflevering verandert niet.
+         */
+        put: operations["putMailRelay"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/relay/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Proefverbinding met een relay-host vanaf deze machine (TLS, EHLO, AUTH; er wordt niets verstuurd)
+         * @description `enabled` wordt genegeerd. Een mislukte verbinding is geen fout: `ok: false` met `stage` en `error`.
+         */
+        post: operations["testMailRelay"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2522,16 +2609,19 @@ export interface components {
             /** Format: date-time */
             time: string;
             /** @enum {string} */
-            source: "postfix" | "rspamd";
+            source: "postfix" | "rspamd" | "dovecot";
             /**
              * @description postfix: `connect` (client=…, met `authenticated`), `pickup`, `message_id`, `queued` (from=, size=, nrcpt=),
              *     `delivered` / `deferred` / `bounced` (per ontvanger: to=, relay=, dsn=, status-tekst in `detail`),
              *     `expired`, `rejected` (NOQUEUE of milter-reject), `held` (milter-hold), `discarded`, `released`
              *     (postsuper -H), `deleted` (postsuper -d), `removed`, `bounce_notice` (`new_queue_id` = queue-id van de
-             *     bounce). rspamd: `scanned` (action, score, symbols, subject, recipients, authenticated, virus).
+             *     bounce). rspamd: `scanned` (action, score, symbols, subject, recipients, authenticated, virus) en `ratelimit`
+             *     (uitgaande limiet overschreden: `sender` = mailbox, `nrcpt`, `window`, `limit`, `sent`, `refused`).
+             *     `auth_failed` (dovecot: imap/pop3/sieve-login met `attempts`; postfix: SASL op submission/submissions): `ip`,
+             *     `user` (alleen Dovecot), `service`.
              * @enum {string}
              */
-            kind: "connect" | "pickup" | "message_id" | "queued" | "delivered" | "deferred" | "bounced" | "expired" | "rejected" | "held" | "discarded" | "released" | "deleted" | "removed" | "bounce_notice" | "scanned";
+            kind: "connect" | "pickup" | "message_id" | "queued" | "delivered" | "deferred" | "bounced" | "expired" | "rejected" | "held" | "discarded" | "released" | "deleted" | "removed" | "bounce_notice" | "scanned" | "ratelimit" | "auth_failed";
             queue_id?: string;
             /** @description smtpd, submission, submissions, internal, pickup, … (syslog-naam zonder postfix/) */
             service?: string;
@@ -2557,6 +2647,60 @@ export interface components {
             subject?: string;
             recipients?: string[];
             virus?: string;
+            /** @description auth_failed: IP van de client */
+            ip?: string;
+            /** @description auth_failed: geprobeerde gebruikersnaam (Dovecot) */
+            user?: string;
+            /** @description auth_failed: aantal mislukte pogingen in deze verbinding */
+            attempts?: number;
+            /**
+             * @description ratelimit: welk venster
+             * @enum {string}
+             */
+            window?: "hour" | "day";
+            /** @description ratelimit: de limiet van dat venster */
+            limit?: number;
+            /** @description ratelimit: al verstuurd in het venster (zonder dit bericht) */
+            sent?: number;
+            /** @description ratelimit: geweigerde ontvangers in het venster, dit bericht inbegrepen */
+            refused?: number;
+        };
+        MailRateLimitPair: {
+            /** @description 0 = geen limiet */
+            hour: number;
+            /** @description 0 = geen limiet */
+            day: number;
+        };
+        MailRateLimits: {
+            /** @description Standaard voor elke ingelogde gebruiker zonder eigen regel (weglaten = geen standaard) */
+            default?: components["schemas"]["MailRateLimitPair"];
+            mailboxes: {
+                address: string;
+                hour: number;
+                day: number;
+            }[];
+        };
+        MailPostscreen: {
+            allow?: string[];
+            deny?: string[];
+        };
+        MailRelay: {
+            enabled: boolean;
+            /** @description Hostnaam (geen IP; het certificaat wordt erop gecontroleerd) */
+            host?: string;
+            port?: number;
+            /** @enum {string} */
+            security?: "starttls" | "tls";
+            /** @description Leeg = zonder inloggen; geen `:` */
+            username?: string;
+            password?: string;
+        };
+        MailRelayTestResult: {
+            ok: boolean;
+            /** @enum {string} */
+            stage: "connect" | "tls" | "auth" | "done";
+            banner?: string;
+            error?: string;
         };
         MailEvents: {
             events: components["schemas"]["MailEvent"][];
@@ -6156,6 +6300,114 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MailEvents"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+        };
+    };
+    putMailRateLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailRateLimits"];
+            };
+        };
+        responses: {
+            /** @description Opgeslagen */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    putMailPostscreen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailPostscreen"];
+            };
+        };
+        responses: {
+            /** @description Opgeslagen */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    putMailRelay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailRelay"];
+            };
+        };
+        responses: {
+            /** @description Opgeslagen */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    testMailRelay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailRelay"];
+            };
+        };
+        responses: {
+            /** @description Uitkomst */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailRelayTestResult"];
                 };
             };
             400: components["responses"]["BadRequest"];

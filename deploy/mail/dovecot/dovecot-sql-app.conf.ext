@@ -1,0 +1,9 @@
+# App passwords (passdb after the main password). mail.app_password_auth (SECURITY DEFINER, EXECUTE for mail_reader)
+# finds the row of an active mailbox by a sha256 prefix of the given password (%w, plaintext mechanisms only) and
+# returns its Argon2id hash; Dovecot verifies it. It also records last_used_at/last_used_ip (%r) for the panel.
+# Rendered by the entrypoint (0600 root) with the password from MAIL_DB_PASSWORD.
+driver = pgsql
+connect = host=__MAIL_DB_HOST__ dbname=__MAIL_DB_NAME__ user=mail_reader password=__MAIL_DB_PASSWORD__
+default_pass_scheme = ARGON2ID
+
+password_query = SELECT "user", password FROM mail.app_password_auth('%Lu', '%w', '%r')

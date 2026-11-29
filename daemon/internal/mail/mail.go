@@ -125,6 +125,9 @@ type Service struct {
 
 	dkimMu sync.Mutex
 	opMu   sync.Mutex // enable/disable niet tegelijk
+	secMu  sync.Mutex // postscreen- en relaybestanden in panel-postfix
+	// RelayTest: injecteerbare dial/CA's voor TestRelay (tests).
+	RelayTest RelayTester
 
 	qMu    sync.Mutex
 	qCache map[string]qHeaders // quarantaine: kopregels per queue-id

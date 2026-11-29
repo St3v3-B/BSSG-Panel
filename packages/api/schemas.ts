@@ -1649,9 +1649,11 @@ export const NotificationEvent = z.enum([
   "deploy_succeeded",
   /** Admin: een nieuwe panelversie is beschikbaar. */
   "panel_update",
+  /** Admin: mailserver, uitgaande limiet overschreden / mailbox geblokkeerd, IP geblokkeerd na brute force. */
+  "mail_security",
 ]);
 export type NotificationEvent = z.infer<typeof NotificationEvent>;
-export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "panel_update"];
+export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "panel_update", "mail_security"];
 /** `push`: Web Push naar de browsers/apparaten van de gebruiker (account.push). */
 export const NotificationChannel = z.enum(["panel", "discord", "email", "push"]);
 export type NotificationChannel = z.infer<typeof NotificationChannel>;
@@ -1681,6 +1683,8 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   deploy_failed: { panel: true, discord: true, email: true, push: false },
   deploy_succeeded: { panel: false, discord: false, email: false, push: false },
   panel_update: { panel: true, discord: false, email: false, push: true },
+  /** Mailserver: uitgaande limiet overschreden / mailbox geblokkeerd, IP geblokkeerd na brute force (alleen admins). */
+  mail_security: { panel: true, discord: true, email: true, push: true },
 };
 
 export const EmailAddress = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -2126,6 +2130,7 @@ export * from "./hostops-schemas";
 export * from "./mail-schemas";
 export * from "./dmarc-schemas";
 export * from "./mail-quarantine-schemas";
+export * from "./mail-security-schemas";
 export * from "./setup-schemas";
 
 // ---------- Minecraft: BlueMap ----------

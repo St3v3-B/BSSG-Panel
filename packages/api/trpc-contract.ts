@@ -837,6 +837,54 @@ export const contract = {
     },
     /** Afgeleverd/spam/quarantaine/geweigerd/teruggestuurd per tijdvak. */
     stats: query("admin", s.MailStatsInput, s.MailStats),
+    /**
+     * Beveiliging (zie packages/api/mail-security-schemas.ts): standaardlimieten, automatisch blokkeren, brute force,
+     * postscreen. Wijzigingen gaan meteen naar de daemon (limieten-map, postscreen-lijst). Activiteitenlog
+     * `admin.mail.security.<settings|ip_block|ip_unblock|customer_limits>`.
+     */
+    security: {
+      settings: query("admin", none, s.MailSecuritySettings),
+      updateSettings: mutation("admin", s.MailSecuritySettings, s.MailSecuritySettings),
+      /** Overschrijdingen van de uitgaande limiet (nieuwste eerst). */
+      sendHits: query("admin", z.object({ limit: z.number().int().min(1).max(500).default(100) }).default({ limit: 100 }), z.array(s.MailSendLimitHit)),
+      /** Mailboxen die niet mogen versturen. */
+      blockedSenders: query("admin", none, z.array(s.MailBlockedSender)),
+      /** Mislukte logins per IP, laatste 24 uur. */
+      authFailures: query("admin", none, z.array(s.MailAuthFailureSummary)),
+      ipBlocks: {
+        list: query("admin", s.MailIpBlockListInput, z.array(s.MailIpBlock)),
+        /** Met de hand blokkeren; BAD_REQUEST `MAIL_INVALID_CIDR` / `MAIL_IP_PROTECTED`. */
+        add: mutation("admin", s.MailIpBlockCreateInput, s.MailIpBlock),
+        /** Opheffen (de teller begint opnieuw). */
+        lift: mutation("admin", byId, s.Ok),
+      },
+      /** Limiet per mailbox voor alle mailboxen in de domeinen van een klant (null = de standaard). */
+      customerLimits: query("admin", z.object({ userId: s.Id }), s.MailCustomerSendLimits),
+      setCustomerLimits: mutation("admin", s.MailCustomerSendLimits, s.MailCustomerSendLimits),
+    },
+    /** Beveiliging per mailbox: limieten, verzendblokkade, webmail-only, 2FA en app-wachtwoorden. Activiteitenlog `admin.mail.mailbox.<…>`. */
+    mailboxSecurity: {
+      get: query("admin", byId, s.MailMailboxSecurity),
+      update: mutation("admin", s.MailMailboxSecurityUpdateInput, s.MailMailboxSecurity),
+      /** Verzenden weer toestaan (en de melding wissen). */
+      unblockSending: mutation("admin", byId, s.MailMailboxSecurity),
+      /** Verzenden met de hand blokkeren. */
+      blockSending: mutation("admin", byId.extend({ reason: z.string().trim().max(200).nullable().default(null) }), s.MailMailboxSecurity),
+      /** Webmail-2FA uitzetten (bv. telefoon kwijt). */
+      resetTotp: mutation("admin", byId, s.MailMailboxSecurity),
+      createAppPassword: mutation("admin", z.object({ mailboxId: s.Id, name: s.MailAppPasswordName }), s.MailAppPasswordCreated),
+      revokeAppPassword: mutation("admin", byId, s.Ok),
+    },
+    /**
+     * Relay-host (smarthost) voor alle uitgaande mail, voor machines waar poort 25 uitgaand dicht zit. Het wachtwoord staat
+     * versleuteld in settings en wordt nooit teruggegeven. Activiteitenlog `admin.mail.relay.update`.
+     */
+    relay: {
+      get: query("admin", none, s.MailRelaySettings),
+      update: mutation("admin", s.MailRelayUpdateInput, s.MailRelaySettings),
+      /** Proefverbinding via de daemon (TLS + AUTH, niets versturen); `password: null` = het opgeslagen wachtwoord. */
+      test: mutation("admin", s.MailRelayUpdateInput.omit({ enabled: true }), s.MailRelayTestResult),
+    },
   },
 
   /**
@@ -904,6 +952,17 @@ export const contract = {
       get: query("user", byId, s.MailTraceDetail),
     },
     stats: query("user", s.MailStatsInput, s.MailStats),
+    /**
+     * Beveiliging van een eigen mailbox (zelfde uitvoer als `mail.mailboxSecurity`). Limieten en de verzendblokkade zijn
+     * alleen te zien (een admin wijzigt ze); `update` met `sendLimit*` → FORBIDDEN `MAIL_ADMIN_ONLY`.
+     */
+    mailboxSecurity: {
+      get: query("user", byId, s.MailMailboxSecurity),
+      update: mutation("user", s.MailMailboxSecurityUpdateInput, s.MailMailboxSecurity),
+      resetTotp: mutation("user", byId, s.MailMailboxSecurity),
+      createAppPassword: mutation("user", z.object({ mailboxId: s.Id, name: s.MailAppPasswordName }), s.MailAppPasswordCreated),
+      revokeAppPassword: mutation("user", byId, s.Ok),
+    },
   },
 
   admin: {

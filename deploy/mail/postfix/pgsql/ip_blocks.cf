@@ -1,0 +1,8 @@
+# check_client_access on submission (465/587, smtpd_delay_reject = no, so already at connect): an IP with a running
+# block in the panel (brute force or manual, view mail.v_ip_blocks) is disconnected with 421. Postfix also looks up
+# the host name and shortened networks; those never match. __PLACEHOLDERS__ are filled in by the entrypoint.
+hosts = __MAIL_DB_HOST__
+dbname = __MAIL_DB_NAME__
+user = mail_reader
+password = __MAIL_DB_PASSWORD__
+query = SELECT '421 4.7.1 Too many failed logins from your address; try again later' FROM mail.v_ip_blocks WHERE ip = '%s' LIMIT 1

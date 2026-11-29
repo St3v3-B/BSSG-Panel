@@ -25,18 +25,26 @@ export function WebmailLogin({ onLoggedIn }: { onLoggedIn?: () => void }) {
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
   const [caps, setCaps] = useState(false);
+  // 2FA: na een juist wachtwoord vraagt de server een code (TOTP_REQUIRED).
+  const [needTotp, setNeedTotp] = useState(false);
+  const [code, setCode] = useState("");
   const login = wm.auth.login.useMutation({
     onSuccess: async (r) => {
       utils.auth.me.setData(undefined, r.me);
       onLoggedIn?.();
     },
+    onError: (e) => {
+      if (errorInfo(e).message === "TOTP_REQUIRED") setNeedTotp(true);
+    },
   });
   useEffect(() => setDomain(domainFromHost(window.location.hostname)), []);
 
   const err = login.error ? errorInfo(login.error) : null;
-  const errText = !err
+  const errText = !err || err.message === "TOTP_REQUIRED"
     ? null
-    : err.message === "INVALID_CREDENTIALS" || err.code === "UNAUTHORIZED"
+    : err.message === "INVALID_TOTP"
+      ? t.login.totpInvalid
+      : err.message === "INVALID_CREDENTIALS" || err.code === "UNAUTHORIZED"
       ? t.login.invalid
       : err.message === "MAILBOX_DISABLED"
         ? t.login.disabled
@@ -90,7 +98,8 @@ export function WebmailLogin({ onLoggedIn }: { onLoggedIn?: () => void }) {
           onSubmit={(e) => {
             e.preventDefault();
             if (!fullAddress || !password || login.isPending) return;
-            login.mutate({ address: fullAddress, password });
+            if (needTotp && !/^\d{6}$/.test(code.trim())) return;
+            login.mutate(needTotp ? { address: fullAddress, password, totp: code.trim() } : { address: fullAddress, password });
           }}
           aria-describedby={errText ? `${id}-err` : undefined}
         >
@@ -155,6 +164,25 @@ export function WebmailLogin({ onLoggedIn }: { onLoggedIn?: () => void }) {
             </div>
             {caps && <p className="text-xs text-warning">{t.login.capsLock}</p>}
           </div>
+          {needTotp && (
+            <div className="space-y-1.5 animate-fade">
+              <label htmlFor={`${id}-totp`} className="text-sm font-medium">
+                {t.login.totp}
+              </label>
+              <input
+                id={`${id}-totp`}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                maxLength={6}
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                className="h-12 w-full rounded-xl border border-input bg-background/50 px-3 text-center font-mono text-lg tracking-[0.4em] outline-none focus:border-ring focus:ring-4 focus:ring-ring/15"
+                data-testid="webmail-login-totp"
+              />
+              <p className="text-xs text-muted-foreground">{t.login.totpHint}</p>
+            </div>
+          )}
 
           <div aria-live="polite">
             {errText && (
@@ -166,7 +194,7 @@ export function WebmailLogin({ onLoggedIn }: { onLoggedIn?: () => void }) {
 
           <button
             type="submit"
-            disabled={login.isPending || !fullAddress || !password}
+            disabled={login.isPending || !fullAddress || !password || (needTotp && code.length !== 6)}
             className={cn(
               "group relative flex h-12 w-full items-center justify-center gap-2 overflow-hidden rounded-xl bg-primary text-[15px] font-medium text-primary-foreground shadow-md shadow-primary/25 transition-[filter,transform,opacity] hover:brightness-110 active:scale-[0.99] disabled:opacity-60",
             )}
