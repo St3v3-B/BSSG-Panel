@@ -38,10 +38,22 @@ run() {
 
 PROFILES="$(envval COMPOSE_PROFILES)"
 
+# The daemon starts these scripts with panel.env in its own environment (systemd EnvironmentFile), loaded when the
+# daemon started. Docker Compose prefers the process environment over --env-file, so a value changed in panel.env
+# afterwards (e.g. DNS_BIND_ADDR) would silently lose to the stale copy. Drop every key of the env file from the
+# environment first; compose then reads the current values from --env-file.
+envfile_unsets() {
+  local k
+  while IFS= read -r k; do
+    printf -- '-u\n%s\n' "$k"
+  done < <(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$ENV_FILE" | sort -u)
+}
+
 compose() {
   local files=(-f "$DEPLOY/docker-compose.yml")
   [ "$(envval HTTP_MODE)" = npm ] && files+=(-f "$DEPLOY/docker-compose.npm.yml")
-  run env PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES="$PROFILES" docker compose --env-file "$ENV_FILE" "${files[@]}" "$@"
+  local unsets; mapfile -t unsets < <(envfile_unsets)
+  run env "${unsets[@]}" PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES="$PROFILES" docker compose --env-file "$ENV_FILE" "${files[@]}" "$@"
 }
 
 # 0 when the prebuilt mail images are present (compose does not fail on every pull error of a service with build:).

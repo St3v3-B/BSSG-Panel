@@ -40,8 +40,20 @@ CONF_DIR="${DNS_CONF_DIR:-$DATA_DIR/dns}"
 CONTAINER="${DNS_CONTAINER:-$(envval DNS_CONTAINER)}"; CONTAINER="${CONTAINER:-panel-knot}"
 
 # Only the dns profile: COMPOSE_PROFILES from the env file (caddy, ...) must not start or stop anything else here.
+# The daemon starts these scripts with panel.env in its own environment (systemd EnvironmentFile), loaded when the
+# daemon started. Docker Compose prefers the process environment over --env-file, so a value changed in panel.env
+# afterwards (e.g. DNS_BIND_ADDR) would silently lose to the stale copy. Drop every key of the env file from the
+# environment first; compose then reads the current values from --env-file.
+envfile_unsets() {
+  local k
+  while IFS= read -r k; do
+    printf -- '-u\n%s\n' "$k"
+  done < <(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$ENV_FILE" | sort -u)
+}
+
 compose() {
-  run env PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES=dns DATA_DIR="$DATA_DIR" DNS_CONTAINER="$CONTAINER" \
+  local unsets; mapfile -t unsets < <(envfile_unsets)
+  run env "${unsets[@]}" PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES=dns DATA_DIR="$DATA_DIR" DNS_CONTAINER="$CONTAINER" \
     docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
 }
 
