@@ -336,7 +336,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("sftp-hostsleutel: %w", err)
 		}
-		d.sftp = &sftpd.Server{Auth: d.panel, Servers: d.mgr, Log: d.log, FailDelay: d.deps.SFTPFailDelay}
+		d.sftp = &sftpd.Server{Auth: d.panel, Servers: d.mgr, Log: d.log, Config: sftpd.Config{FailDelay: d.deps.SFTPFailDelay}}
 		if err := d.sftp.Start(addr, key); err != nil {
 			return fmt.Errorf("sftp: %w", err)
 		}
