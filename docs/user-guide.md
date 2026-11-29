@@ -351,7 +351,7 @@ servers and databases, allowed templates and nodes. Your usage is shown on the h
 
 ## Mail and webmail
 
-If your account includes mail hosting, the sidebar has a **Mail** page with your limits (domains, mailboxes, aliases, storage):
+If your account includes mail hosting (or you are a [domain manager](#domain-managers)), the sidebar has a **Mail** page with your limits (domains, mailboxes, aliases, storage):
 
 1. Add a domain you own and prove it with the TXT record `_bssg-verify.<domain>` the page shows (the same kind of record as for
    [web domains](#domains)). Unverified domains are removed after 7 days.
@@ -375,3 +375,20 @@ released or deleted by an administrator. **Message trace** shows what happened t
 (delivered, rejected, bounced, …) with every step. The **Traffic** chart (mail overview and per domain) shows how much
 mail was delivered, marked as spam, quarantined, rejected or bounced. Messages are kept for 14 days unless the
 administrator chose otherwise.
+
+### Domain managers
+
+The owner of a mail domain can let someone else manage it without making them the owner: open the domain on the
+**Mail** page, tab **Managers**, and invite a user by Discord ID or user name (like [subusers](#subusers-and-permissions)).
+Tick what they may do: mailboxes (create, password, quota, delete), aliases and lists, shared mailboxes, mailbox
+security (app passwords, reset webmail 2FA), backups, import, DNS/DKIM/MTA-STS, DMARC/TLS reports, and quarantine and
+trace. By default everything is ticked except **Manage domain managers**; with that right someone is a *full manager*
+who can add and remove other managers and see the activity log. Deleting or transferring the domain always stays with
+the owner (and administrators).
+
+A manager sees the domain on their own **Mail** page with the label **manager**, even without mail hosting of their
+own, and only the buttons and tabs their rights allow. Everything they create counts towards the owner's limits, never
+their own. They never see the owner's other domains. A manager can leave a domain at any time (**Leave domain**). The
+**Activity** tab (owner and full managers) shows who did what on the domain: the owner, managers and administrators.
+Managers get a notification when they are added, when their rights change and when they are removed (event "Access to
+a mail domain" in your notification settings).
