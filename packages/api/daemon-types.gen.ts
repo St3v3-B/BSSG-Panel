@@ -1545,6 +1545,8 @@ export interface paths {
          *     `autodiscover.<domein>`, met als upstream het panel (`panel:3000`, dial; Caddy haalt het certificaat
          *     zoals voor elke dynamische route). Weggevallen domeinen verliezen hun routes. Een eigen route (website)
          *     op dezelfde hostnaam gaat voor. Ongeldige of dubbele namen: 400 en er verandert niets. Hoogstens 10000.
+         *     Routes alleen als deze node zelf certificaten haalt (`HTTP_MODE=direct`); anders wordt de set alleen bewaard.
+         *     Wordt een eigen route op zo'n hostnaam verwijderd, dan komt de autoconfig-route terug.
          */
         put: operations["putMailAutoconfig"];
         post?: never;
