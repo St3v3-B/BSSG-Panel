@@ -13,17 +13,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4 # versie uit packageManager in package.json
+      - uses: pnpm/action-setup@v6 # versie uit packageManager in package.json
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           # make check draait als root (sudo): de pnpm-store staat dan niet waar setup-node hem verwacht; geen automatische cache.
           package-manager-cache: false
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.27"
           cache-dependency-path: daemon/go.sum
