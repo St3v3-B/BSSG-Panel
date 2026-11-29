@@ -115,6 +115,11 @@ Voor de mailserver zelf (eenmalig; voorbeeld `mail.voorbeeld.nl` op `203.0.113.1
 | AAAA | `mail.voorbeeld.nl` | je IPv6-adres (alleen als je IPv6 hebt, en dan ook PTR voor IPv6) |
 | PTR | `10.113.0.203.in-addr.arpa` | `mail.voorbeeld.nl` (bij de provider van het IP) |
 
+Staat het maildomein in een zone op de eigen DNS van het panel ([dns.md](dns.md)), dan zet het panel de records hieronder
+(MX, SPF, DKIM, DMARC, MTA-STS, TLS-RPT, autoconfig/autodiscover en de SRV-records, ook CalDAV/CardDAV als die aan staan)
+zelf in de zone en houdt ze bij, ook na een DKIM-rotatie of een andere MTA-STS-modus. Domeinbeheerders met het recht `dns`
+mogen daar de mailrecords bewerken.
+
 Per maildomein (het panel toont ze met een kopieerknop en controleert ze live):
 
 | Record | Naam | Waarde |
