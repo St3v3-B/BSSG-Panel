@@ -4,6 +4,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAIL_DOMAIN_PERMISSIONS, type Implementation, type MailDomainAccess } from "@panel/api";
 import { MailDomainDetailView } from "@/app/_components/mail/domain-detail";
+import { MailDomainList } from "@/app/_components/mail/domains";
 import { MyMailPage } from "@/app/_components/mail/my-mail";
 import { MailScopeProvider } from "@/app/_components/mail/scope";
 import { renderWithTrpc, sessionFor } from "./utils";
@@ -164,5 +165,50 @@ describe("tab Beheerders (eigenaar)", () => {
     expect(rows[1]!.textContent).toContain("Beheerder toegevoegd");
     expect(rows[1]!.textContent).toContain("eigenaar");
     expect(rows[2]!.textContent).toContain("admin");
+  });
+});
+
+describe("gepauzeerde beheerders en domeinen van het panel", () => {
+  const asAdmin = (ui: React.ReactElement, o: Parameters<typeof renderWithTrpc>[1]) => renderWithTrpc(<MailScopeProvider scope="admin">{ui}</MailScopeProvider>, o);
+  /** Eigenaar van blokgenoot.test (id 4) zonder mail: adminsPaused in lijst en detail (admin-kant). */
+  const paused = (m: Implementation) => {
+    const domains = m.mail.domains as Mut<typeof m.mail.domains>;
+    const list = domains.list;
+    const get = domains.get;
+    domains.list = async (o) => (await list(o)).map((d) => (d.id === 4 ? { ...d, adminsPaused: true } : d));
+    domains.get = async (o) => ({ ...(await get(o)), adminsPaused: o.input.id === 4 });
+  };
+  const admin = (patch?: (m: Implementation) => void, locale: "nl" | "en" = "nl") => ({ session: sessionFor("admin"), locale, patch });
+
+  it("admin: label en melding in de tab Beheerders als de eigenaar geen mail meer heeft", async () => {
+    asAdmin(<MailDomainDetailView id={4} />, admin(paused));
+    expect((await screen.findByTestId("domain-admins-paused-badge")).textContent).toContain("beheerders gepauzeerd");
+    expect(screen.queryByTestId("domain-panel-badge")).toBeNull();
+    fireEvent.click(await screen.findByRole("tab", { name: /Beheerders/ }));
+    const alert = await screen.findByTestId("domain-admins-paused");
+    expect(alert.textContent).toContain("Beheerders zijn gepauzeerd");
+    expect(await screen.findAllByTestId("domain-admin-row")).toHaveLength(1);
+  });
+
+  it("niet gepauzeerd: geen label of melding", async () => {
+    asAdmin(<MailDomainDetailView id={4} />, admin());
+    await screen.findByTestId("mail-domain-header");
+    fireEvent.click(await screen.findByRole("tab", { name: /Beheerders/ }));
+    await screen.findByTestId("domain-admins-panel");
+    expect(screen.queryByTestId("domain-admins-paused-badge")).toBeNull();
+    expect(screen.queryByTestId("domain-admins-paused")).toBeNull();
+  });
+
+  it("domein zonder eigenaar: label 'domein van het panel' en uitleg in de tab Beheerders", async () => {
+    asAdmin(<MailDomainDetailView id={1} />, admin());
+    expect((await screen.findByTestId("domain-panel-badge")).textContent).toContain("domein van het panel");
+    fireEvent.click(await screen.findByRole("tab", { name: /Beheerders/ }));
+    expect((await screen.findByTestId("domain-admins-panel-domain")).textContent).toContain("nooit gepauzeerd");
+  });
+
+  it("Engels, op de domeinkaarten", async () => {
+    asAdmin(<MailDomainList />, admin(paused, "en"));
+    expect((await screen.findByTestId("domain-admins-paused-badge")).textContent).toContain("managers paused");
+    expect((await screen.findAllByTestId("domain-panel-badge"))[0]!.textContent).toContain("panel domain");
   });
 });

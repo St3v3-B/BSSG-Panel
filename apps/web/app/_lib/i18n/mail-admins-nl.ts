@@ -5,6 +5,15 @@ export const mailAdminsNl: MailAdminsDict = {
   badge: "beheerder",
   badgeTitle: (owner) => (owner ? `Je beheert dit domein voor ${owner}` : "Je beheert dit domein"),
   tabs: { admins: "Beheerders", activity: "Activiteit" },
+  paused: {
+    badge: "beheerders gepauzeerd",
+    title: "Beheerders zijn gepauzeerd",
+    text: "De eigenaar van dit domein heeft geen mailhosting meer (geen pakket of mailquota). Tot dat terug is hebben de beheerders hieronder geen toegang tot dit domein. Ze blijven bewaard en krijgen hun toegang vanzelf terug.",
+  },
+  panelDomain: {
+    badge: "domein van het panel",
+    text: "Dit domein is van het panel zelf (geen eigenaar). Alleen admins wijzen hier beheerders toe; er gelden alleen de limieten van het domein en de beheerders worden nooit gepauzeerd.",
+  },
   my: {
     managedTitle: "Domeinen die je beheert",
     managedOnly: "Je hebt zelf geen mailhosting, maar je beheert de domeinen hieronder voor iemand anders. Wat je aanmaakt telt voor de limieten van de eigenaar.",

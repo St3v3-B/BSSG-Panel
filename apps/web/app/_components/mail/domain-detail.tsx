@@ -29,7 +29,7 @@ import { OwnerDialog } from "./owner";
 import { CopyPill, CopyValue, QuotaBar, RelativeTime, Switch, TabPanel, Tabs } from "./primitives";
 import { useDomainAccess, useMailScope } from "./scope";
 import { DomainActivityPanel, DomainAdminsPanel, LeaveDomainButton } from "./domain-admins";
-import { ManagerBadge } from "./domains";
+import { AdminsPausedBadge, ManagerBadge, PanelDomainBadge } from "./domains";
 import { MailStatsCard } from "@/app/_components/mail-quarantine/mail-stats";
 import { BackupsPanel, ImportsPanel, ListsPanel, MtaStsCard, TlsRptPanel } from "./features";
 
@@ -250,7 +250,9 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
                   <UserRound /> {d.owner.name}
                 </Badge>
               )}
+              {isAdmin && !d.owner && <PanelDomainBadge />}
               {access.isManager && <ManagerBadge owner={d.owner?.name ?? null} />}
+              {d.adminsPaused && <AdminsPausedBadge />}
               {d.description && <span className="text-sm text-muted-foreground">{d.description}</span>}
             </div>
           </div>

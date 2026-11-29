@@ -361,8 +361,22 @@ maar wel het domein verlaten.
 - **Limieten**: alles wat een beheerder aanmaakt telt voor de mailquota van de **eigenaar** (een domein zonder eigenaar:
   alleen de limieten van het domein), nooit voor die van de beheerder. Een beheerder heeft geen eigen mailhosting nodig;
   domeinen toevoegen kan hij alleen met een eigen quota.
+- **Beheer vervalt met de eigenaar**: heeft de eigenaar geen mail meer (geen eigen instelling met *aan* en geen lopend
+  abonnement met mail in het pakket, dus `myMail.quota` is null), dan zijn de beheerders van zijn domeinen
+  **gepauzeerd**: ze hebben geen toegang meer, met dezelfde fouten als een vreemde (NOT_FOUND, of FORBIDDEN
+  `MAIL_NOT_ENABLED` als ze verder niets meer beheren). Dat geldt in de centrale controle (`visibleDomains`,
+  `mailDomainAccess`, `assertNeed`), in `myMail.access` (`managedDomains` telt alleen niet-gepauzeerde domeinen), in de
+  lijsten en in de zoekfunctie. De rijen in `mail.domain_admins` blijven staan; krijgt de eigenaar zijn mail terug, dan
+  werken ze meteen weer met dezelfde rechten. `MailDomain.adminsPaused` is true als het domein een eigenaar zonder
+  mail heeft en er beheerders zijn; de admin ziet dan het label "beheerders gepauzeerd" op de kaart en in de kop, en een
+  uitleg in de tab **Beheerders** (een eigenaar zonder mail ziet zijn domeinen zelf niet meer). De SQL-regel staat in
+  `ownerHasMailSql` (`apps/web/server/mail/quota.ts`) en volgt `effectiveQuota`.
+- **Domeinen van het panel** (zonder eigenaar): alleen admins wijzen er beheerders toe (`mail.domainAdmins.*`; een klant
+  krijgt NOT_FOUND). Er gelden alleen de limieten van het domein zelf (`maxMailboxes`, `maxQuotaMb`), de beheerder heeft
+  geen eigen mail nodig en zo'n domein pauzeert nooit. In de admin-UI staat bij het domein het label "domein van het
+  panel", met uitleg in de tab **Beheerders**.
 - **Navigatie**: `myMail.access` geeft `{ enabled, ownMail, ownedDomains, managedDomains }`; de pagina Mail is er als
-  `enabled` (eigen quota of minstens één beheerd domein). `myMail.domains.list` geeft eigen plus beheerde domeinen, met per
+  `enabled` (eigen quota of minstens één beheerd, niet-gepauzeerd domein). `myMail.domains.list` geeft eigen plus beheerde domeinen, met per
   domein `access` (`role` owner/manager/admin, `permissions`, `canDelete`); de UI verbergt daarmee knoppen en tabbladen.
 - **Afdwingen**: alle `myMail.*`-procedures gaan via `apps/web/server/mail/access.ts` (`visibleDomains`,
   `mailDomainAccess(scope, domainId, recht)`, `assertNeed`), ook quarantaine, trace, DMARC, TLS-RPT, import, backups en
