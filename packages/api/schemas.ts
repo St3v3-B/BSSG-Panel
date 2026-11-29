@@ -1580,34 +1580,40 @@ export const NotificationEvent = z.enum([
   "maintenance",
   "deploy_failed",
   "deploy_succeeded",
+  /** Admin: een nieuwe panelversie is beschikbaar. */
+  "panel_update",
 ]);
 export type NotificationEvent = z.infer<typeof NotificationEvent>;
-export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update"];
-export const NotificationChannel = z.enum(["panel", "discord", "email"]);
+export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "panel_update"];
+/** `push`: Web Push naar de browsers/apparaten van de gebruiker (account.push). */
+export const NotificationChannel = z.enum(["panel", "discord", "email", "push"]);
 export type NotificationChannel = z.infer<typeof NotificationChannel>;
-export const ChannelPrefs = z.object({ panel: z.boolean(), discord: z.boolean(), email: z.boolean() });
+/** `push` ontbreekt bij oudere clients en opgeslagen voorkeuren: dan uit. */
+export const ChannelPrefs = z.object({ panel: z.boolean(), discord: z.boolean(), email: z.boolean(), push: z.boolean().default(false) });
 export type ChannelPrefs = z.infer<typeof ChannelPrefs>;
 /** Volledige tabel: elke gebeurtenis heeft een rij. */
 export const NotificationPrefs = z.record(NotificationEvent, ChannelPrefs);
 export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
 
 /** Standaard: overal het panel en Discord; e-mail voor wat echt aandacht vraagt. */
+/** Push staat standaard aan voor crash, onbereikbaar, volle schijf, mislukte backup, offline node en updates (alleen als er een apparaat is aangemeld). */
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
-  server_crashed: { panel: true, discord: true, email: true },
-  server_unreachable: { panel: true, discord: true, email: true },
-  disk: { panel: true, discord: true, email: true },
-  backup_failed: { panel: true, discord: true, email: true },
-  backup_completed: { panel: false, discord: false, email: false },
-  install_failed: { panel: true, discord: true, email: false },
-  ssl_failed: { panel: true, discord: true, email: true },
-  login_new_ip: { panel: true, discord: false, email: true },
-  node_offline: { panel: true, discord: true, email: true },
-  image_update: { panel: true, discord: false, email: false },
-  usage_alarm: { panel: true, discord: true, email: false },
-  server_cloned: { panel: true, discord: false, email: false },
-  maintenance: { panel: true, discord: true, email: true },
-  deploy_failed: { panel: true, discord: true, email: true },
-  deploy_succeeded: { panel: false, discord: false, email: false },
+  server_crashed: { panel: true, discord: true, email: true, push: true },
+  server_unreachable: { panel: true, discord: true, email: true, push: true },
+  disk: { panel: true, discord: true, email: true, push: true },
+  backup_failed: { panel: true, discord: true, email: true, push: true },
+  backup_completed: { panel: false, discord: false, email: false, push: false },
+  install_failed: { panel: true, discord: true, email: false, push: false },
+  ssl_failed: { panel: true, discord: true, email: true, push: false },
+  login_new_ip: { panel: true, discord: false, email: true, push: false },
+  node_offline: { panel: true, discord: true, email: true, push: true },
+  image_update: { panel: true, discord: false, email: false, push: true },
+  usage_alarm: { panel: true, discord: true, email: false, push: false },
+  server_cloned: { panel: true, discord: false, email: false, push: false },
+  maintenance: { panel: true, discord: true, email: true, push: false },
+  deploy_failed: { panel: true, discord: true, email: true, push: false },
+  deploy_succeeded: { panel: false, discord: false, email: false, push: false },
+  panel_update: { panel: true, discord: false, email: false, push: true },
 };
 
 export const EmailAddress = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -1919,6 +1925,133 @@ export const ServerAlarms = z.object({
   active: z.array(ActiveAlarm.omit({ server: true, owner: true })),
 });
 export type ServerAlarms = z.infer<typeof ServerAlarms>;
+
+// ---------- Web Push (PWA) ----------
+
+/** Base64url zonder opvulling (zoals PushSubscription.toJSON() de sleutels geeft). */
+const B64Url = z.string().regex(/^[A-Za-z0-9_-]+$/);
+/** Abonnement uit de browser (PushSubscription.toJSON()). Alleen https-eindpunten van bekende pushdiensten (anders BAD_REQUEST `PUSH_ENDPOINT_NOT_ALLOWED`). */
+export const PushSubscriptionInput = z.object({
+  endpoint: z.string().url().max(2000).startsWith("https://"),
+  keys: z.object({ p256dh: B64Url.min(80).max(100), auth: B64Url.min(16).max(32) }),
+  /** Naam van het apparaat (bv. "Firefox op Linux"); standaard afgeleid van de user-agent. */
+  name: z.string().trim().max(100).optional(),
+});
+export type PushSubscriptionInput = z.infer<typeof PushSubscriptionInput>;
+export const PushDevice = z.object({
+  id: Id,
+  name: z.string(),
+  /** Host van de pushdienst (bv. fcm.googleapis.com), nooit het volledige eindpunt. */
+  service: z.string(),
+  createdAt: z.date(),
+  lastUsedAt: z.date().nullable(),
+  /** Laatste fout bij bezorgen (null = goed). Na herhaalde fouten of 404/410 ruimt het panel het abonnement op. */
+  lastError: z.string().nullable(),
+});
+export type PushDevice = z.infer<typeof PushDevice>;
+export const PushConfig = z.object({
+  /** Publieke VAPID-sleutel (base64url, applicationServerKey). Het panel maakt het sleutelpaar zelf. */
+  publicKey: z.string(),
+  devices: z.array(PushDevice),
+});
+export type PushConfig = z.infer<typeof PushConfig>;
+export const PushTestResult = z.object({ sent: z.number().int(), failed: z.number().int() });
+export type PushTestResult = z.infer<typeof PushTestResult>;
+
+// ---------- zoeken (commandopalet) ----------
+
+export const SearchKind = z.enum(["server", "website", "database", "domain", "mailbox", "user"]);
+export type SearchKind = z.infer<typeof SearchKind>;
+export const SearchInput = z.object({
+  q: z.string().trim().min(1).max(100),
+  /** Per soort. */
+  limit: z.number().int().min(1).max(20).default(6),
+});
+export const SearchHit = z.object({
+  kind: SearchKind,
+  /** Uniek binnen de soort (uuid of id als tekst). */
+  id: z.string(),
+  title: z.string(),
+  subtitle: z.string().nullable(),
+  /** Pad in het panel. */
+  href: z.string().startsWith("/"),
+  /** Server waar de hit bij hoort (servers, websites, databases, domeinen). */
+  serverUuid: Uuid.nullable(),
+  status: ServerStatus.nullable(),
+  /** Rechten van de zoekende gebruiker op die server (voor acties in het palet); leeg bij andere soorten. */
+  permissions: z.array(Permission),
+});
+export type SearchHit = z.infer<typeof SearchHit>;
+export const SearchResults = z.object({ hits: z.array(SearchHit) });
+export type SearchResults = z.infer<typeof SearchResults>;
+
+// ---------- verbruik per gebruiker ----------
+
+export const UsageRange = z.enum(["24h", "7d", "30d"]);
+export type UsageRange = z.infer<typeof UsageRange>;
+/** Eén stap: som over alle servers van de gebruiker (null = geen enkele meting). */
+export const UsagePoint = z.object({
+  t: z.date(),
+  cpuPct: z.number().nullable(),
+  memoryBytes: z.number().nullable(),
+  diskBytes: z.number().nullable(),
+});
+export type UsagePoint = z.infer<typeof UsagePoint>;
+/** Backupopslag per dag (dagelijkse momentopname, 90 dagen bewaard). */
+export const UsageBackupPoint = z.object({ t: z.date(), bytes: z.number() });
+export const UsageServer = z.object({
+  uuid: Uuid,
+  name: z.string(),
+  type: ServerType,
+  status: ServerStatus,
+  /** Gemiddelde en piek over de periode; null = geen metingen. */
+  cpuAvgPct: z.number().nullable(),
+  cpuMaxPct: z.number().nullable(),
+  memoryAvgBytes: z.number().nullable(),
+  memoryMaxBytes: z.number().nullable(),
+  /** Laatste meting. */
+  diskBytes: z.number().nullable(),
+  backupBytes: z.number(),
+  backupCount: z.number().int(),
+  cpuLimitPct: z.number(),
+  memoryLimitBytes: z.number(),
+  diskLimitBytes: z.number(),
+});
+export type UsageServer = z.infer<typeof UsageServer>;
+export const UsageTotals = z.object({
+  servers: z.number().int(),
+  cpuAvgPct: z.number().nullable(),
+  memoryAvgBytes: z.number().nullable(),
+  diskBytes: z.number().nullable(),
+  backupBytes: z.number(),
+  cpuLimitPct: z.number(),
+  memoryLimitBytes: z.number(),
+  diskLimitBytes: z.number(),
+});
+export type UsageTotals = z.infer<typeof UsageTotals>;
+export const UsageReport = z.object({
+  range: UsageRange,
+  stepSeconds: z.number().int(),
+  from: z.date(),
+  to: z.date(),
+  user: UserPublic,
+  totals: UsageTotals,
+  points: z.array(UsagePoint),
+  backupPoints: z.array(UsageBackupPoint),
+  /** Alleen servers waarvan de gebruiker eigenaar is. */
+  servers: z.array(UsageServer),
+});
+export type UsageReport = z.infer<typeof UsageReport>;
+export const UsageSort = z.enum(["cpu", "memory", "disk", "backup", "servers"]);
+export const UserUsageRow = z.object({
+  user: UserPublic,
+  servers: z.number().int(),
+  cpuAvgPct: z.number().nullable(),
+  memoryAvgBytes: z.number().nullable(),
+  diskBytes: z.number().nullable(),
+  backupBytes: z.number(),
+});
+export type UserUsageRow = z.infer<typeof UserUsageRow>;
 
 // ---------- pakketten en facturatie ----------
 export * from "./billing-schemas";

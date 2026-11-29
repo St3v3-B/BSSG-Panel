@@ -76,7 +76,7 @@ export const users = pgTable("users", {
   email: text("email"),
   emailVerifiedAt: ts("email_verified_at"),
   /** Kanalen per gebeurtenis: {server_crashed: {panel, discord, email}, ...}; ontbrekende sleutels = standaard */
-  notificationPrefs: jsonb("notification_prefs").$type<Record<string, { panel: boolean; discord: boolean; email: boolean }>>().notNull().default({}),
+  notificationPrefs: jsonb("notification_prefs").$type<Record<string, { panel: boolean; discord: boolean; email: boolean; push?: boolean }>>().notNull().default({}),
   /**
    * Admin uit de installatiewizard (/setup; met het Discord-ID van de eigenaar). Admin-schap = deze vlag óf discord_id in
    * admin_discord_ids (OWNER_DISCORD_ID blijft daar werken); voor het admin-niveau blijft TOTP verplicht.
@@ -705,6 +705,34 @@ export const notifications = pgTable("notifications", {
   readAt: ts("read_at"),
   createdAt: createdAt(),
 }, (t) => [index("notifications_user_idx").on(t.userId, t.createdAt)]);
+
+/**
+ * Web Push-abonnementen (PWA) per apparaat. Het eindpunt is een geheime capability-URL van de pushdienst: versleuteld
+ * (`endpoint_enc`), met de SHA-256 voor het opzoeken. `p256dh`/`auth` zijn de sleutels van de browser (base64url).
+ * Na 404/410 of herhaalde fouten ruimt het panel de rij op (zie apps/web/server/push.ts).
+ */
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  endpointEnc: text("endpoint_enc").notNull(),
+  endpointHash: text("endpoint_hash").notNull(),
+  /** Host van de pushdienst, voor de weergave. */
+  service: text("service").notNull(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  name: text("name").notNull(),
+  failures: integer("failures").notNull().default(0),
+  lastError: text("last_error"),
+  lastUsedAt: ts("last_used_at"),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("push_subscriptions_endpoint_idx").on(t.endpointHash), index("push_subscriptions_user_idx").on(t.userId)]);
+
+/** Dagelijkse momentopname van de backupopslag per gebruiker (eigen servers), voor de trend in het verbruiksoverzicht. 90 dagen bewaard. */
+export const usageDaily = pgTable("usage_daily", {
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  day: ts("day").notNull(),
+  backupBytes: bigint("backup_bytes", { mode: "number" }).notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.day] })]);
 
 /**
  * Wachtrij voor uitgaande meldingen (e-mail, Discord) met retries. `target_enc` is het adres of de

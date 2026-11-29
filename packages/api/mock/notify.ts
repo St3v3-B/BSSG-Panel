@@ -33,7 +33,7 @@ export function createNotifyMock(d: Deps) {
   const mine = (ctx: Parameters<Deps["uid"]>[0]) => inbox.filter((x) => x.userId === d.uid(ctx));
   const settings = (ctx: Parameters<Deps["uid"]>[0], isAdmin: boolean): s.NotificationSettings => {
     const p = structuredClone(prefs);
-    if (!isAdmin) for (const e of ADMIN_NOTIFICATION_EVENTS) p[e] = { panel: false, discord: false, email: false };
+    if (!isAdmin) for (const e of ADMIN_NOTIFICATION_EVENTS) p[e] = { panel: false, discord: false, email: false, push: false };
     void ctx;
     return { prefs: p, email, discordSet: false, emailAvailable: !!smtp.host };
   };

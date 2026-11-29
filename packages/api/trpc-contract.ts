@@ -177,6 +177,33 @@ export const contract = {
     resendEmailVerification: mutation("user", none, s.Ok),
     /** Testmail naar het geverifieerde adres; PRECONDITION_FAILED `EMAIL_NOT_VERIFIED`, BAD_REQUEST `EMAIL_FAILED`. */
     testEmail: mutation("user", none, s.Ok),
+    /**
+     * Web Push (PWA): apparaten van de gebruiker. Het kanaal `push` in de voorkeuren gaat naar al deze apparaten.
+     * Geen API-sleutels (FORBIDDEN `API_KEY_NOT_ALLOWED`).
+     */
+    push: {
+      /** Publieke VAPID-sleutel en de aangemelde apparaten. */
+      config: query("user", none, s.PushConfig),
+      /** Aanmelden (of bijwerken, zelfde eindpunt). Max 20 per gebruiker (CONFLICT `TOO_MANY_DEVICES`). Een eindpunt van een andere gebruiker wordt overgenomen. */
+      subscribe: mutation("user", s.PushSubscriptionInput, s.PushDevice),
+      /** Afmelden op id of eindpunt (eigen apparaten; onbekend = ok). */
+      unsubscribe: mutation("user", z.object({ id: s.Id.optional(), endpoint: z.string().max(2000).optional() }), s.Ok),
+      /** Testmelding naar alle eigen apparaten. PRECONDITION_FAILED `NO_PUSH_DEVICES`. */
+      test: mutation("user", none, s.PushTestResult),
+    },
+  },
+
+  /**
+   * Zoeken voor het commandopalet (Ctrl/Cmd+K): servers, websites, databases, domeinen, mailboxen en (admins) gebruikers,
+   * alleen wat de gebruiker mag zien; elke hit met zijn rechten op de server. Pagina's en acties zitten in de UI.
+   */
+  search: {
+    global: query("user", s.SearchInput, s.SearchResults),
+  },
+
+  /** Verbruiksoverzicht (CPU, RAM, schijf, backupopslag) van de eigen servers, met trends uit de verbruiksgeschiedenis. */
+  usage: {
+    mine: query("user", z.object({ range: s.UsageRange.default("7d") }), s.UsageReport),
   },
 
   /** Meldingen in het panel (bel in de kopbalk). Alleen eigen meldingen. */
@@ -1150,6 +1177,13 @@ export const contract = {
     billing: {
       get: query("admin", none, s.BillingSettings),
       update: mutation("admin", s.BillingSettingsInput, s.BillingSettings),
+    },
+
+    /** Verbruik per gebruiker (alleen servers waarvan de gebruiker eigenaar is). */
+    usage: {
+      users: query("admin", s.PageInput.extend({ range: s.UsageRange.default("7d"), sort: s.UsageSort.default("disk"), search: z.string().trim().max(100).optional() }), s.page(s.UserUsageRow)),
+      /** NOT_FOUND als de gebruiker niet bestaat. */
+      user: query("admin", z.object({ userId: s.Id, range: s.UsageRange.default("7d") }), s.UsageReport),
     },
 
     /** Verbruiksalarmen: standaard voor servers zonder eigen instelling, en wat er nu actief is. */
