@@ -9,6 +9,7 @@ import { domainVerifyEn } from "./domain-verify-en";
 import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
 import { mailFeaturesEn } from "./mail-features-en";
+import { mailAdminsEn } from "./mail-admins-en";
 import { realtimeEn } from "./realtime-en";
 import { mailSecurityEn } from "./mail-security-en";
 
@@ -1289,6 +1290,12 @@ export const en = {
       MAIL_QUEUE_ITEM_NOT_FOUND: "This message is no longer in the queue.",
       DMARC_REPORT_NOT_FOUND: "This DMARC report doesn't exist (anymore).",
       MAIL_NOT_ENABLED: "Mail hosting isn't enabled for your account. Ask an administrator.",
+      MAIL_DOMAIN_PERMISSION: "As a domain manager you don't have the right for this action. Ask the owner of the domain.",
+      MAIL_OWNER_ONLY: "Only the owner of the domain (or an admin) can do this.",
+      MAIL_DOMAIN_ADMIN_EXISTS: "This user already manages this domain.",
+      MAIL_DOMAIN_ADMIN_IS_OWNER: "This is the owner of the domain; they already have all rights.",
+      MAIL_DOMAIN_ADMIN_SELF: "You can't change your own rights.",
+      MAIL_DOMAIN_ADMIN_NOT_FOUND: "This domain manager doesn't exist (anymore).",
       MAIL_QUOTA_DOMAINS: "The maximum number of mail domains has been reached.",
       MAIL_QUOTA_MAILBOXES: "The maximum number of mailboxes has been reached.",
       MAIL_QUOTA_ALIASES: "The maximum number of aliases has been reached.",
@@ -3451,6 +3458,7 @@ export const en = {
   dmarc: dmarcEn,
   mailq: mailQuarantineEn,
   mailx: mailFeaturesEn,
+  maila: mailAdminsEn,
   mailsec: mailSecurityEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };

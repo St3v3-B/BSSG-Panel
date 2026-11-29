@@ -66,7 +66,14 @@ describe("pagina Mail (klant)", () => {
       <MailScopeProvider scope="user">
         <MyMailPage />
       </MailScopeProvider>,
-      { ...user, patch: (m) => void ((m.myMail as { -readonly [K in keyof typeof m.myMail]: (typeof m.myMail)[K] }).quota = () => null) },
+      {
+        ...user,
+        patch: (m) => {
+          const my = m.myMail as { -readonly [K in keyof typeof m.myMail]: (typeof m.myMail)[K] };
+          my.quota = () => null;
+          my.access = () => ({ enabled: false, ownMail: false, ownedDomains: 0, managedDomains: 0 });
+        },
+      },
     );
     expect(await screen.findByTestId("my-mail-disabled")).toBeTruthy();
     expect(screen.getByText("Mailhosting staat niet aan")).toBeTruthy();
