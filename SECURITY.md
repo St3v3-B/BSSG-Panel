@@ -13,7 +13,33 @@ You can expect an acknowledgement within a few days. This is a community project
 
 ## Supported versions
 
-The project is in active development and has no tagged releases yet. Fixes land on `main`.
+The project is in active development. Fixes land on `main` and ship with the next release (tag `v<version>`); only the
+latest release is supported.
+
+## Verifying releases
+
+Releases are signed with cosign keyless signing by the release workflow on `main` (identity
+`https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main`, issuer
+`https://token.actions.githubusercontent.com`): the daemon binaries, `SHA256SUMS`, the list of image digests (`IMAGES`) and every
+image in `ghcr.io/st3v3-b/bssg-panel-*`, with an SBOM per image as a signed attestation. `deploy/install.sh` verifies the signature
+and the digests before it uses a prebuilt daemon or image (`PANEL_VERIFY`, default: stop for the daemon, build the images locally),
+and the panel only offers an update when the release is signed. Every image is scanned with Trivy before a release; a fixable
+CRITICAL vulnerability stops it.
+
+Check a release yourself:
+
+```bash
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+sha256sum -c SHA256SUMS
+cosign verify --certificate-identity https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/st3v3-b/bssg-panel-web:<version>
+```
+
+The full procedure (images against `IMAGES`, SBOM attestations, PHP images) is in
+[docs/development.md](docs/development.md#verifying-a-release). A signature that does not verify is a security issue: please
+report it as below.
 
 ## Design notes
 
