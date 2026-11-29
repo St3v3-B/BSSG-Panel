@@ -2,6 +2,7 @@
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
+import { dmarcNl } from "./dmarc-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -1278,6 +1279,7 @@ export const nl: Dict = {
       MAIL_MAILBOX_NOT_FOUND: "Deze mailbox bestaat niet (meer).",
       MAIL_ALIAS_NOT_FOUND: "Deze alias bestaat niet (meer).",
       MAIL_QUEUE_ITEM_NOT_FOUND: "Dit bericht staat niet meer in de wachtrij.",
+      DMARC_REPORT_NOT_FOUND: "Dit DMARC-rapport bestaat niet (meer).",
       MAIL_NOT_ENABLED: "Mailhosting staat niet aan voor je account. Vraag het een beheerder.",
       MAIL_QUOTA_DOMAINS: "Het maximale aantal maildomeinen is bereikt.",
       MAIL_QUOTA_MAILBOXES: "Het maximale aantal mailboxen is bereikt.",
@@ -3161,7 +3163,7 @@ export const nl: Dict = {
     },
     detail: {
       back: "Alle domeinen",
-      tabs: { mailboxes: "Mailboxen", aliases: "Aliassen", dns: "DNS", dkim: "DKIM", apps: "Mailprogramma's" },
+      tabs: { mailboxes: "Mailboxen", aliases: "Aliassen", dns: "DNS", dkim: "DKIM", apps: "Mailprogramma's", dmarc: "DMARC" },
       tabsLabel: "Onderdelen van het domein",
       active: "Domein actief",
       activeHint: "Inactief: mail voor dit domein wordt geweigerd.",
@@ -3408,5 +3410,6 @@ export const nl: Dict = {
   webmail: webmailNl,
   setup: setupNl,
   domainVerify: domainVerifyNl,
+  dmarc: dmarcNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

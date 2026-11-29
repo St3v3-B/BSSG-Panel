@@ -1878,4 +1878,5 @@ export type ServerAlarms = z.infer<typeof ServerAlarms>;
 export * from "./billing-schemas";
 export * from "./hostops-schemas";
 export * from "./mail-schemas";
+export * from "./dmarc-schemas";
 export * from "./setup-schemas";

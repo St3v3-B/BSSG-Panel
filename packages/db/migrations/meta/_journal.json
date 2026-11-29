@@ -281,6 +281,13 @@
       "when": 1795909725700,
       "tag": "0039_minor_snowbird",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1795911708571,
+      "tag": "0040_complete_satana",
+      "breakpoints": true
     }
   ]
 }

@@ -1125,6 +1125,57 @@ export const mailVSenders = mail
     sql`select m.address as sender, m.address as login from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null union select a.address as sender, mb.address as login from mail.aliases a join mail.domains d on d.id = a.domain_id cross join lateral unnest(string_to_array(a.goto, ',')) as g(target) join mail.mailboxes mb on mb.address = lower(trim(g.target)) and mb.active join mail.domains md on md.id = mb.domain_id and md.active and md.verified_at is not null where a.active and d.active and d.verified_at is not null and a.address not like '@%'`,
   );
 
+// ---------- DMARC-rapporten (schema `mail`) ----------
+
+/**
+ * Ontvangen DMARC-aggregaterapporten (RFC 7489 `rua`, adres dmarc-reports@MAIL_HOSTNAME). Alleen voor bekende
+ * maildomeinen; uniek per rapporteur (`org_name`) + `report_id` (dedup). Bewaartermijn 180 dagen (op `end_at`).
+ * De tellers zijn de som over de records (pass = DKIM- of SPF-alignment geslaagd).
+ */
+export const mailDmarcReports = mail.table("dmarc_reports", {
+  id: pk(),
+  domainId: integer("domain_id").notNull().references(() => mailDomains.id, { onDelete: "cascade" }),
+  /** policy_published/domain */
+  domain: text("domain").notNull(),
+  orgName: text("org_name").notNull(),
+  orgEmail: text("org_email"),
+  reportId: text("report_id").notNull(),
+  beginAt: ts("begin_at").notNull(),
+  endAt: ts("end_at").notNull(),
+  /** Gepubliceerd beleid zoals de rapporteur het zag: p, sp, adkim, aspf, pct */
+  policyP: text("policy_p").notNull(),
+  policySp: text("policy_sp"),
+  policyAdkim: text("policy_adkim"),
+  policyAspf: text("policy_aspf"),
+  policyPct: integer("policy_pct"),
+  errors: jsonb("errors").$type<string[]>().notNull().default([]),
+  messages: bigint("messages", { mode: "number" }).notNull().default(0),
+  passed: bigint("passed", { mode: "number" }).notNull().default(0),
+  dkimAligned: bigint("dkim_aligned", { mode: "number" }).notNull().default(0),
+  spfAligned: bigint("spf_aligned", { mode: "number" }).notNull().default(0),
+  receivedAt: ts("received_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("mail_dmarc_reports_org_report_unique").on(t.orgName, t.reportId), index("mail_dmarc_reports_domain_begin_idx").on(t.domainId, t.beginAt), index("mail_dmarc_reports_end_idx").on(t.endAt)]);
+
+/** Eén `<record>` van een DMARC-rapport (bron-IP met aantal en uitkomst). */
+export const mailDmarcRecords = mail.table("dmarc_records", {
+  id: pk(),
+  dmarcReportId: integer("dmarc_report_id").notNull().references(() => mailDmarcReports.id, { onDelete: "cascade" }),
+  sourceIp: text("source_ip").notNull(),
+  count: bigint("count", { mode: "number" }).notNull(),
+  /** none | quarantine | reject */
+  disposition: text("disposition").notNull(),
+  dkimAligned: boolean("dkim_aligned").notNull(),
+  spfAligned: boolean("spf_aligned").notNull(),
+  headerFrom: text("header_from").notNull(),
+  envelopeFrom: text("envelope_from"),
+  dkimDomain: text("dkim_domain"),
+  dkimSelector: text("dkim_selector"),
+  dkimResult: text("dkim_result"),
+  spfDomain: text("spf_domain"),
+  spfResult: text("spf_result"),
+  reasons: jsonb("reasons").$type<string[]>().notNull().default([]),
+}, (t) => [index("mail_dmarc_records_report_idx").on(t.dmarcReportId)]);
+
 // ---------- webmail (schema `mail`) ----------
 
 /** Webmail-sessies (cookie `webmail_session`, alleen de SHA-256). Idle 14 dagen, max. 30. */

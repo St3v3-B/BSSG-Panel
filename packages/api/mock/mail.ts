@@ -8,6 +8,8 @@
 import { TRPCError } from "@trpc/server";
 import type * as s from "../schemas";
 import type { Implementation } from "../trpc-builder";
+import { dmarcRecordValue } from "../dmarc-util";
+import { createDmarcMock } from "./dmarc";
 
 const ok = { ok: true as const };
 const H = 3600_000;
@@ -178,7 +180,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
       { id: "mx", type: "MX", name: x.domain, value: MAIL_HOSTNAME, priority: 10, required: true, where: "dns", ...st("mx", true, [`10 ${MAIL_HOSTNAME}`], ["10 mx.oldhost.example"]) },
       { id: "spf", type: "TXT", name: x.domain, value: "v=spf1 mx -all", priority: null, required: true, where: "dns", ...st("spf", true, ["v=spf1 mx -all"], x.id === 3 ? ["v=spf1 include:_spf.example.com ~all"] : []) },
       { id: "dkim", type: "TXT", name: `${x.dkim?.selector ?? "dkim"}._domainkey.${x.domain}`, value: dkimValue, priority: null, required: true, where: "dns", ...st("dkim", true, [dkimValue], []) },
-      { id: "dmarc", type: "TXT", name: `_dmarc.${x.domain}`, value: `v=DMARC1; p=none; rua=mailto:dmarc@${x.domain}`, priority: null, required: true, where: "dns", ...st("dmarc", true, [`v=DMARC1; p=none; rua=mailto:dmarc@${x.domain}`], []) },
+      { id: "dmarc", type: "TXT", name: `_dmarc.${x.domain}`, value: dmarcRecordValue(x.domain, MAIL_HOSTNAME), priority: null, required: true, where: "dns", ...st("dmarc", true, [dmarcRecordValue(x.domain, MAIL_HOSTNAME)], []) },
       { id: "ptr", type: "PTR", name: IPV4, value: MAIL_HOSTNAME, priority: null, required: false, where: "hosting", status: ptrOk ? "ok" : "wrong", actual: [ptrOk ? MAIL_HOSTNAME : "static.10.113.0.203.example.net"] },
       // Aanbevolen (mailprogramma's): in de mock goed bij domeinen waarvan de DNS klopt (behalve _submissions).
       ...(
@@ -368,7 +370,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     return uid;
   });
 
-  const myMail: Implementation["myMail"] = {
+  const myMail: Omit<Implementation["myMail"], "dmarc"> = {
     quota: ({ ctx }) => {
       const o = overview(ctx.session!.userId);
       return o.enabled ? o : null;
@@ -400,7 +402,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     aliases: customer.aliases,
   };
 
-  const mail: Implementation["mail"] = {
+  const mail: Omit<Implementation["mail"], "dmarc"> = {
     status: () => {
       const containers: s.MailContainer[] = enabled
         ? [
@@ -529,5 +531,6 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
       },
     },
   };
-  return { mail, myMail };
+  const dmarc = createDmarcMock({ id: d.id, domains: () => domains });
+  return { mail: { ...mail, dmarc: dmarc.mail }, myMail: { ...myMail, dmarc: dmarc.myMail } };
 }

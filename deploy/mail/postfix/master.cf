@@ -63,3 +63,7 @@ lmtp      unix  -       -       n       -       -       lmtp
 anvil     unix  -       -       n       -       1       anvil
 scache    unix  -       -       n       -       1       scache
 postlog   unix-dgram n  -       n       -       1       postlogd
+# DMARC aggregate reports (RFC 7489) for dmarc-reports@$MAIL_HOSTNAME (transport_maps, set by the entrypoint):
+# one file per message in /var/spool/postfix/dmarc-reports/new; the daemon parses them for the panel.
+dmarc     unix  -       n       n       -       4       pipe
+  flags=q user=dmarc argv=/usr/local/bin/dmarc-store ${queue_id}

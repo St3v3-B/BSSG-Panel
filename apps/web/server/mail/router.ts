@@ -581,7 +581,7 @@ function sharedProcedures(scopeOf: ScopeOf): Shared {
 
 const adminShared = sharedProcedures(async () => ADMIN);
 
-export const mail: Implementation["mail"] = {
+export const mail: Omit<Implementation["mail"], "dmarc"> = {
   status: async () => {
     const env = getEnv();
     const db = getDb();
@@ -844,7 +844,7 @@ const customerScope: ScopeOf = async (ctx) => {
 };
 const customerShared = sharedProcedures(customerScope);
 
-export const myMail: Implementation["myMail"] = {
+export const myMail: Omit<Implementation["myMail"], "dmarc"> = {
   quota: async ({ ctx }) => {
     const o = await quotaOverview(ctx.session!.userId, totalUsedBytes);
     return o.enabled ? o : null;

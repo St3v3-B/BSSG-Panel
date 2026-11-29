@@ -48,7 +48,7 @@ describe("DNS-records", () => {
       ["mx", "MX", "panel.test", "mail.panel.test", true],
       ["spf", "TXT", "panel.test", "v=spf1 mx -all", true],
       ["dkim", "TXT", "dkim._domainkey.panel.test", "v=DKIM1; k=rsa; p=QUJD", true],
-      ["dmarc", "TXT", "_dmarc.panel.test", "v=DMARC1; p=none; rua=mailto:dmarc@panel.test", true],
+      ["dmarc", "TXT", "_dmarc.panel.test", "v=DMARC1; p=none; rua=mailto:dmarc-reports@mail.panel.test", true],
       ["ptr", "PTR", "203.0.113.10", "mail.panel.test", false],
       ["autoconfig", "CNAME", "autoconfig.panel.test", "mail.panel.test", false],
       ["autodiscover", "CNAME", "autodiscover.panel.test", "mail.panel.test", false],

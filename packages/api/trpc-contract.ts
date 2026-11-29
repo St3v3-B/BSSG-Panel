@@ -735,6 +735,18 @@ export const contract = {
       flush: mutation("admin", none, s.Ok),
       delete: mutation("admin", z.object({ queueId: s.MailQueueId }), s.Ok),
     },
+    /**
+     * DMARC-aggregaterapporten (zie packages/api/dmarc-schemas.ts). Het panel haalt ze elke 5 minuten via de daemon op
+     * (`fetchNow` = meteen) en bewaart ze 180 dagen.
+     */
+    dmarc: {
+      overview: query("admin", s.DmarcAdminQuery, s.DmarcOverview),
+      reports: query("admin", s.DmarcReportsAdminInput, s.DmarcReportPage),
+      report: query("admin", byId, s.DmarcReportDetail),
+      /** Records `<domein>._report._dmarc.<MAIL_HOSTNAME>` per geverifieerd domein, live gecontroleerd. Leeg zonder MAIL_HOSTNAME. */
+      authorizations: query("admin", none, z.array(s.DmarcAuthorization)),
+      fetchNow: mutation("admin", none, s.DmarcFetchResult),
+    },
   },
 
   /**
@@ -772,6 +784,12 @@ export const contract = {
       create: mutation("user", s.MailAliasCreateInput, s.MailAlias),
       update: mutation("user", s.MailAliasUpdateInput, s.MailAlias),
       delete: mutation("user", byId, s.Ok),
+    },
+    /** DMARC-rapporten van een eigen domein (andermans domein of rapport → NOT_FOUND). */
+    dmarc: {
+      overview: query("user", s.DmarcDomainQuery, s.DmarcOverview),
+      reports: query("user", s.DmarcReportsDomainInput, s.DmarcReportPage),
+      report: query("user", byId, s.DmarcReportDetail),
     },
   },
 

@@ -1556,6 +1556,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mail/dmarc/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ontvangen DMARC-aggregaterapporten ophalen (RFC 7489), geparst
+         * @description Postfix levert `dmarc-reports@<MAIL_HOSTNAME>` af via de pipe-dienst `dmarc` aan `dmarc-store`, dat elk
+         *     bericht als los bestand in `/var/spool/postfix/dmarc-reports/new` zet (volume `panel-postfix-spool`). Dit
+         *     endpoint leest de oudste `limit` berichten (`docker exec panel-postfix ls/cat`) en parst ze met strikte
+         *     limieten: `.xml`, `.xml.gz` en `.zip` (max. 16 entries), bericht en bijlage max. 8 MiB, uitgepakt max. 20 MiB,
+         *     max. 20 000 records, geen DOCTYPE/ENTITY. Berichten zonder geldig rapport komen terug met `error`. Het panel
+         *     slaat de rapporten op en bevestigt daarna **alle** teruggegeven ids met `POST /api/mail/dmarc/reports/ack`
+         *     (pas dan verdwijnen de bestanden). Ontbreekt de map (oud image), dan is de lijst leeg.
+         */
+        get: operations["getMailDmarcReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/dmarc/reports/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verwerkte DMARC-berichten verwijderen */
+        post: operations["ackMailDmarcReports"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/webmail/folders": {
         parameters: {
             query?: never;
@@ -2084,6 +2127,58 @@ export interface components {
         };
         MailQuota: {
             items: components["schemas"]["MailQuotaItem"][];
+        };
+        MailDmarcRecord: {
+            /** @description IPv4 of IPv6 (IPv4-mapped wordt IPv4) */
+            source_ip: string;
+            /** Format: int64 */
+            count: number;
+            /** @description none, quarantine of reject (policy_evaluated) */
+            disposition: string;
+            /** @description policy_evaluated/dkim = pass */
+            dkim_aligned: boolean;
+            /** @description policy_evaluated/spf = pass */
+            spf_aligned: boolean;
+            header_from: string;
+            envelope_from?: string;
+            envelope_to?: string;
+            /** @description Eerste geslaagde DKIM-handtekening, anders de eerste */
+            dkim_domain?: string;
+            dkim_selector?: string;
+            dkim_result?: string;
+            spf_domain?: string;
+            spf_result?: string;
+            reasons: string[];
+        };
+        MailDmarcReport: {
+            org_name: string;
+            org_email?: string;
+            report_id: string;
+            /** Format: date-time */
+            begin: string;
+            /** Format: date-time */
+            end: string;
+            /** @description policy_published/domain (lowercase) */
+            domain: string;
+            adkim?: string;
+            aspf?: string;
+            p: string;
+            sp?: string;
+            pct?: number;
+            errors: string[];
+            records: components["schemas"]["MailDmarcRecord"][];
+        };
+        MailDmarcMessage: {
+            /** @description Bestandsnaam (voor ack) */
+            id: string;
+            reports: components["schemas"]["MailDmarcReport"][];
+            /** @description Gezet als het bericht geen geldig rapport bevatte */
+            error?: string;
+        };
+        MailDmarcBatch: {
+            messages: components["schemas"]["MailDmarcMessage"][];
+            /** @description Aantal berichten dat nog wacht */
+            remaining: number;
         };
         WebmailAddress: {
             name?: string;
@@ -5380,6 +5475,60 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["MailNotLocal"];
+        };
+    };
+    getMailDmarcReports: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Berichten met hun rapporten */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailDmarcBatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+        };
+    };
+    ackMailDmarcReports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Verwijderd (of bestond al niet) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
         };
     };
     webmailFolders: {
