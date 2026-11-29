@@ -555,7 +555,7 @@ func unixTime(s string) (time.Time, error) {
 	return t, nil
 }
 
-func charsetReader(label string, in io.Reader) (io.Reader, error) {
+func dmarcCharsetReader(label string, in io.Reader) (io.Reader, error) {
 	switch strings.ToLower(strings.TrimSpace(label)) {
 	case "utf-8", "utf8", "us-ascii", "ascii", "":
 		return in, nil
@@ -576,7 +576,7 @@ func charsetReader(label string, in io.Reader) (io.Reader, error) {
 func xmlDecoder(data []byte) *xml.Decoder {
 	d := xml.NewDecoder(bytes.NewReader(data))
 	d.Strict = true
-	d.CharsetReader = charsetReader
+	d.CharsetReader = dmarcCharsetReader
 	return d
 }
 
