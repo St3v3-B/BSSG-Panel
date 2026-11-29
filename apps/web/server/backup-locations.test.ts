@@ -3,6 +3,7 @@
  * daemon met het vastleggen van de SFTP-host-sleutel, backups (volledig en incrementeel) met de juiste gegevens
  * naar de daemon, en verwijderen en downloaden via de daemon.
  */
+import { setSetting } from "./test/settings";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { GET as downloadRoute } from "@/app/api/backups/[id]/download/route";
@@ -15,6 +16,8 @@ let uuid = "";
 const HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEQl99UNXmNv1cvCvM2T09m0Iz7zkGj06pkC2FurhgbT";
 
 beforeAll(async () => {
+  // Deze tests dekken onversleutelde backups (zoals van voor de versleuteling); versleuteld: backup-encryption.test.ts.
+  await setSetting("backup_encryption_enabled", false);
   admin = await h.user({ discordId: OWNER, admin: true, totp: true });
   owner = await h.user({ discordId: "281000000000000001", name: "eigenaar" });
   stranger = await h.user({ discordId: "281000000000000002", name: "vreemde" });

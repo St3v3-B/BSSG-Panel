@@ -8,6 +8,8 @@ import { DaemonHttpError, call, daemonFor, toTrpcError } from "../daemon";
 import { getDb, schema } from "../db";
 import { decrypt, encrypt } from "../lib/crypto";
 import { isS3, presignGet, s3Credentials, testTarget, supportsIncremental } from "../lib/s3";
+import { backupIdentity, backupSecurityStatus, createRecoveryKey, updateBackupSecurity } from "../backup-security";
+import { pickBackupToVerify, recentVerifications, startVerification } from "../backup-verify";
 import { backupLocationMissing } from "@panel/api";
 import { createHash } from "node:crypto";
 import { isFullAdmin, requireServer, type ServerAccess } from "../servers-data";
@@ -65,7 +67,11 @@ export const backups: Implementation["backups"] = {
     await getDb().update(schema.backups).set({ status: "restoring", error: null }).where(eq(schema.backups.id, b.id));
     try {
       if (repo) await call(() => daemonFor(a.bundle.node).restoreResticBackup(uuid, b.id, { ...repoCredentials(repo), snapshot_id: b.snapshotId!, databases }));
-      else await call(() => daemonFor(a.bundle.node).restoreBackup(uuid, b.id, { s3: s3Credentials(target), key: b.s3Key, sha256: b.sha256!, databases }));
+      else {
+        // Versleuteld: de privésleutel alleen voor dit verzoek (en alleen dan); oude backups zonder.
+        const enc = b.encryption === "age" ? { encrypted: true, identity: await backupIdentity() } : {};
+        await call(() => daemonFor(a.bundle.node).restoreBackup(uuid, b.id, { s3: s3Credentials(target), key: b.s3Key, sha256: b.sha256!, databases, ...enc }));
+      }
     } catch (e) {
       await getDb().update(schema.backups).set({ status: "completed" }).where(eq(schema.backups.id, b.id));
       throw e;
@@ -86,12 +92,17 @@ export const backups: Implementation["backups"] = {
     const { b, uuid } = await backupFor(ctx, input.id, "backup.restore");
     if (b.status !== "completed" && b.status !== "restoring") throw new TRPCError({ code: "CONFLICT", message: "BACKUP_NOT_COMPLETED" });
     if (b.kind === "incremental") throw new TRPCError({ code: "CONFLICT", message: "NOT_DOWNLOADABLE" });
+    const encrypted = b.encryption === "age";
+    // De versleutelde bytes (age) alleen voor een admin; de gebruiker krijgt een ontsleutelde tar.zst via het panel.
+    const raw = encrypted && input.encrypted;
+    if (raw && !isFullAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "NOT_ADMIN" });
     const target = await targetOf(b);
     const seconds = 600;
-    const filename = `${uuid.slice(0, 8)}-backup-${b.id}.tar.zst`;
-    // S3: presigned URL rechtstreeks naar de bucket; SFTP/FTP/SMB: het panel streamt via de lokale daemon (sessie-cookie).
-    const url = isS3(target) ? await presignGet(target, b.s3Key, seconds, filename) : `/api/backups/${b.id}/download`;
-    await logActivity({ action: "server.backup.download", userId: uid(ctx), serverId: b.serverId, metadata: { id: b.id }, ip: ctx.ip, ctx });
+    const filename = `${uuid.slice(0, 8)}-backup-${b.id}.tar.zst${raw ? ".age" : ""}`;
+    // S3 onversleuteld (of de versleutelde variant): presigned URL rechtstreeks naar de bucket. Versleuteld, en SFTP/FTP/SMB:
+    // het panel streamt via de lokale daemon (sessie-cookie), die bij een versleutelde backup onderweg ontsleutelt.
+    const url = isS3(target) && (!encrypted || raw) ? await presignGet(target, b.s3Key, seconds, filename) : `/api/backups/${b.id}/download${raw ? "?encrypted=1" : ""}`;
+    await logActivity({ action: "server.backup.download", userId: uid(ctx), serverId: b.serverId, metadata: { id: b.id, ...(encrypted ? { decrypted: !raw } : {}) }, ip: ctx.ip, ctx });
     return { url, expiresAt: new Date(Date.now() + seconds * 1000) };
   },
 
@@ -218,6 +229,10 @@ const out = (t: S3Row) => ({
   ftpTls: t.ftpTls,
   hostKeyFingerprint: hostKeyFingerprint(t.hostKey),
   supportsIncremental: supportsIncremental(t),
+  objectLockMode: t.objectLockMode === "governance" || t.objectLockMode === "compliance" ? (t.objectLockMode as "governance" | "compliance") : null,
+  objectLockDays: t.objectLockDays,
+  verifyIntervalDays: t.verifyIntervalDays,
+  lastVerifyAt: t.lastVerifyAt,
 });
 
 async function targetById(id: number): Promise<S3Row> {
@@ -257,6 +272,8 @@ export const s3Targets: Implementation["admin"]["s3Targets"] = {
               domain: input.kind === "smb" ? input.domain || null : null,
               ftpTls: input.kind === "ftp" && input.ftpTls,
             }),
+        ...(s3 && input.objectLockMode ? { objectLockMode: input.objectLockMode, objectLockDays: input.objectLockDays! } : {}),
+        ...(input.verifyIntervalDays !== undefined ? { verifyIntervalDays: input.verifyIntervalDays } : {}),
       })
       .returning();
     await logActivity({ action: "admin.s3_target.create", userId: uid(ctx), metadata: { id: t!.id, name: t!.name, kind: t!.kind }, ip: ctx.ip, ctx });
@@ -275,7 +292,14 @@ export const s3Targets: Implementation["admin"]["s3Targets"] = {
     if (path !== undefined) set.path = cleanPathField(path);
     // Andere server of soort: de vastgelegde SFTP-host-sleutel geldt niet meer (opnieuw testen).
     if ((set.host !== undefined && set.host !== cur.host) || (set.port !== undefined && set.port !== cur.port) || (kind && kind !== cur.kind)) set.hostKey = null;
+    // Object lock uitzetten: retentie op 0 (al geüploade backups houden hun eigen vergrendeling).
+    if (set.objectLockMode === null) set.objectLockDays = 0;
     const merged = { ...cur, ...set };
+    // Een vergrendelde bucket kan geen restic-repository dragen: niet aanzetten als die er al is.
+    if (merged.objectLockMode && !cur.objectLockMode) {
+      const [repo] = await getDb().select({ n: count() }).from(schema.serverBackupSettings).where(eq(schema.serverBackupSettings.resticS3TargetId, id));
+      if (Number(repo?.n ?? 0) > 0) throw new TRPCError({ code: "CONFLICT", message: "LOCATION_HAS_INCREMENTAL" });
+    }
     const need = backupLocationMissing({
       kind: merged.kind as "s3" | "sftp" | "ftp" | "smb",
       endpoint: merged.endpoint,
@@ -286,6 +310,8 @@ export const s3Targets: Implementation["admin"]["s3Targets"] = {
       username: merged.username,
       password: merged.passwordEnc ? "set" : null,
       share: merged.share,
+      objectLockMode: merged.objectLockMode as "governance" | "compliance" | null,
+      objectLockDays: merged.objectLockDays,
     });
     if (need.length) throw missing(need);
     const [t] = Object.keys(set).length ? await getDb().update(schema.s3Targets).set(set).where(eq(schema.s3Targets.id, id)).returning() : [cur];
@@ -310,7 +336,43 @@ export const s3Targets: Implementation["admin"]["s3Targets"] = {
       await getDb().update(schema.s3Targets).set({ hostKey: r.hostKey }).where(eq(schema.s3Targets.id, t.id));
       await logActivity({ action: "admin.s3_target.host_key", userId: uid(ctx), metadata: { id: t.id, fingerprint: r.hostKeyFingerprint }, ip: ctx.ip, ctx });
     }
-    return { ok: r.ok, error: r.error, hostKeyFingerprint: r.hostKeyFingerprint ?? hostKeyFingerprint(t.hostKey) };
+    return { ok: r.ok, error: r.error, hostKeyFingerprint: r.hostKeyFingerprint ?? hostKeyFingerprint(t.hostKey), objectLock: r.objectLock ?? null };
+  },
+};
+
+// ---------- admin.backupSecurity (versleuteling, herstelsleutel, hersteltests) ----------
+
+export const backupSecurity: Implementation["admin"]["backupSecurity"] = {
+  get: async () => backupSecurityStatus(await recentVerifications()),
+
+  update: async ({ input, ctx }) => {
+    await updateBackupSecurity(input);
+    await logActivity({ action: "admin.backup_security.update", userId: uid(ctx), metadata: { ...input }, ip: ctx.ip, ctx });
+    return backupSecurityStatus(await recentVerifications());
+  },
+
+  createRecoveryKey: async ({ input, ctx }) => {
+    const k = await createRecoveryKey(input.replace);
+    // Alleen de publieke helft in het log.
+    await logActivity({ action: "admin.backup_security.recovery_key", userId: uid(ctx), metadata: { publicKey: k.publicKey, replaced: input.replace }, ip: ctx.ip, ctx });
+    return k;
+  },
+
+  verifyNow: async ({ input, ctx }) => {
+    let b: BackupRow | null = null;
+    if (input.backupId) {
+      const [row] = await getDb().select().from(schema.backups).where(eq(schema.backups.id, input.backupId));
+      b = row ?? null;
+      if (!b) throw new TRPCError({ code: "NOT_FOUND", message: "BACKUP_NOT_FOUND" });
+    } else if (input.s3TargetId) {
+      b = await pickBackupToVerify(input.s3TargetId);
+    } else {
+      const ids = (await getDb().select({ id: schema.s3Targets.id }).from(schema.s3Targets)).map((r) => r.id);
+      for (const id of ids.sort(() => Math.random() - 0.5)) if ((b = await pickBackupToVerify(id))) break;
+    }
+    if (!b || b.kind !== "full" || b.status !== "completed" || !b.sha256) throw new TRPCError({ code: "CONFLICT", message: "NO_BACKUP_TO_VERIFY" });
+    await startVerification(b, { userId: uid(ctx), reason: "manual" });
+    return { backupId: b.id };
   },
 };
 
@@ -319,8 +381,9 @@ export const s3Targets: Implementation["admin"]["s3Targets"] = {
 const HTTP_OF: Record<string, number> = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, PRECONDITION_FAILED: 412, TOO_MANY_REQUESTS: 429 };
 
 /**
- * Streamt een backup van een niet-S3-locatie via de lokale daemon. Zelfde controles als backups.downloadUrl
- * (sessie, recht backup.restore, voltooid, geen incrementele backup); S3-backups gaan via de presigned URL.
+ * Streamt een backup via de lokale daemon. Zelfde controles als backups.downloadUrl (sessie, recht backup.restore,
+ * voltooid, geen incrementele backup). Een versleutelde backup komt ontsleuteld (de daemon krijgt de sleutel voor dit
+ * verzoek), ook van S3; `?encrypted=1` geeft de versleutelde bytes (alleen admins). Onversleuteld van S3: presigned URL.
  */
 export async function streamBackupDownload(req: Request, id: number, ctxFor: (req: Request) => Promise<Ctx>): Promise<Response> {
   try {
@@ -330,17 +393,22 @@ export async function streamBackupDownload(req: Request, id: number, ctxFor: (re
     if (b.status !== "completed" && b.status !== "restoring") throw new TRPCError({ code: "CONFLICT", message: "BACKUP_NOT_COMPLETED" });
     if (b.kind === "incremental") throw new TRPCError({ code: "CONFLICT", message: "NOT_DOWNLOADABLE" });
     const target = await targetOf(b);
-    if (isS3(target)) throw new TRPCError({ code: "CONFLICT", message: "USE_PRESIGNED_URL" });
-    const res = await (await localLocationDaemon()).downloadBackupObject(s3Credentials(target), b.s3Key, req.signal);
-    await logActivity({ action: "server.backup.download", userId: uid(ctx), serverId: b.serverId, metadata: { id: b.id }, ip: ctx.ip, ctx });
+    const encrypted = b.encryption === "age";
+    const raw = encrypted && new URL(req.url).searchParams.get("encrypted") === "1";
+    if (raw && !isFullAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "NOT_ADMIN" });
+    if (isS3(target) && (!encrypted || raw)) throw new TRPCError({ code: "CONFLICT", message: "USE_PRESIGNED_URL" });
+    const decrypt = encrypted && !raw ? { identity: await backupIdentity(), encrypted: true } : undefined;
+    const res = await (await localLocationDaemon()).downloadBackupObject(s3Credentials(target), b.s3Key, req.signal, decrypt);
+    await logActivity({ action: "server.backup.download", userId: uid(ctx), serverId: b.serverId, metadata: { id: b.id, ...(encrypted ? { decrypted: !raw } : {}) }, ip: ctx.ip, ctx });
     const headers = new Headers({
-      "content-type": "application/zstd",
-      "content-disposition": `attachment; filename="${uuid.slice(0, 8)}-backup-${b.id}.tar.zst"`,
+      "content-type": raw ? "application/octet-stream" : "application/zstd",
+      "content-disposition": `attachment; filename="${uuid.slice(0, 8)}-backup-${b.id}.tar.zst${raw ? ".age" : ""}"`,
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
     });
+    // Ontsleuteld is de lengte vooraf onbekend (de daemon stuurt dan geen Content-Length).
     const len = res.headers.get("content-length");
-    if (len) headers.set("content-length", len);
+    if (len && !decrypt) headers.set("content-length", len);
     return new Response(res.body, { status: 200, headers });
   } catch (e) {
     const err: TRPCError = e instanceof TRPCError ? e : (toTrpcError(e) as TRPCError);

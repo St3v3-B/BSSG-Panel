@@ -13,7 +13,7 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 const ALL = ["backup.create", "backup.restore"] as const;
 const INC: Backup = {
   id: 21, serverUuid: SMP, name: "elk uur 12:00", sizeBytes: 4 * 1024 ** 3, sha256: null, status: "completed", includesDatabases: false, error: null,
-  createdAt: new Date("2026-11-27T12:00:00Z"), completedAt: new Date("2026-11-27T12:01:00Z"), kind: "incremental", snapshotId: "c".repeat(64), addedBytes: 12 * 1024 ** 2,
+  createdAt: new Date("2026-11-27T12:00:00Z"), completedAt: new Date("2026-11-27T12:01:00Z"), kind: "incremental", snapshotId: "c".repeat(64), addedBytes: 12 * 1024 ** 2, encrypted: false, lockedUntil: null, verification: null,
 };
 
 describe("BackupManager: incrementeel", () => {

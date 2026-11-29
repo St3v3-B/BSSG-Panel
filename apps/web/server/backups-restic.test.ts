@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { setSetting } from "./test/settings";
 import { beforeAll, describe, expect, it } from "vitest";
 import { POST as reportBackupRoute } from "@/app/api/remote/backups/[backup_id]/route";
 import { POST as reportRestoreRoute } from "@/app/api/remote/backups/[backup_id]/restore/route";
@@ -28,6 +29,8 @@ const accept = () => {
 };
 
 beforeAll(async () => {
+  // Deze tests dekken onversleutelde backups (zoals van voor de versleuteling); versleuteld: backup-encryption.test.ts.
+  await setSetting("backup_encryption_enabled", false);
   admin = await h.user({ discordId: OWNER, admin: true, totp: true });
   owner = await h.user({ discordId: "290000000000000001", name: "eigenaar" });
   creator = await h.user({ discordId: "290000000000000002", name: "maker" });

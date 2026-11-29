@@ -92,6 +92,8 @@ export type NotifyEvent =
   | { kind: "disk_exceeded"; usedBytes: number; limitBytes: number }
   | { kind: "backup_failed"; name: string; error: string }
   | { kind: "backup_completed"; name: string; sizeBytes: number | null }
+  /** Hersteltest mislukt (voorkeur: backup_failed). */
+  | { kind: "backup_verify_failed"; name: string; error: string }
   | { kind: "install_failed"; error: string }
   | { kind: "ssl_failed"; hostname: string }
   | { kind: "node_offline"; nodeName: string; error: string | null }
@@ -136,6 +138,8 @@ export function prefKeyOf(e: NotifyEvent): NotificationEvent {
     case "mail_send_limit":
     case "mail_ip_blocked":
       return "mail_security";
+    case "backup_verify_failed":
+      return "backup_failed";
     default:
       return e.kind;
   }
@@ -162,6 +166,7 @@ export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
   disk_exceeded: 3_600_000,
   backup_failed: 5 * 60_000,
   backup_completed: 60_000,
+  backup_verify_failed: 5 * 60_000,
   install_failed: 5 * 60_000,
   ssl_failed: 3_600_000,
   node_offline: 30 * 60_000,
@@ -238,6 +243,12 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
     case "backup_failed":
       title = "Backup failed";
       describe = (b) => `Backup "${clip(e.name, 100)}" of ${b(sname)} failed.`;
+      f.push({ name: "Error", value: e.error, code: true, limit: 900 });
+      if (server) link = `/servers/${server.uuid}/backups`;
+      break;
+    case "backup_verify_failed":
+      title = "Backup restore test failed";
+      describe = (b) => `The automatic restore test of backup "${clip(e.name, 100)}" of ${b(sname)} failed. This backup may not be restorable; check the location and make a new backup.`;
       f.push({ name: "Error", value: e.error, code: true, limit: 900 });
       if (server) link = `/servers/${server.uuid}/backups`;
       break;

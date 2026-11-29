@@ -8,6 +8,7 @@
 import { and, asc, eq, isNull, lte, or } from "drizzle-orm";
 import { logActivity } from "./activity";
 import { failStaleBackups, startBackup } from "./backups";
+import { verifyTick } from "./backup-verify";
 import { countdownWatch, startCountdown } from "./countdown";
 import { getDb, schema } from "./db";
 import { call, daemonFor } from "./daemon";
@@ -150,6 +151,7 @@ export async function tick(now: Date = new Date()): Promise<number> {
   if (!process.env.VITEST) await mailFeaturesTick(now).catch((e) => console.error("[scheduler] mail features:", e));
   if (!process.env.VITEST) await usageTick(now).catch((e) => console.error("[scheduler] usage:", e));
   if (!process.env.VITEST) await updatesTick(now.getTime()).catch((e) => console.error("[scheduler] updates:", e));
+  if (!process.env.VITEST) await verifyTick(now).catch((e) => console.error("[scheduler] backup restore tests:", e));
   if (!process.env.VITEST) {
     // Meldingen die nog (opnieuw) verstuurd moeten worden.
     await deliverDue().catch((e) => console.error("[scheduler] outbox:", e));

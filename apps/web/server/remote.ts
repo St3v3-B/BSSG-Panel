@@ -4,6 +4,7 @@
  */
 import { limitPerIp, REMOTE_BAD_TOKEN_PER_IP } from "./http-limits";
 import { publish } from "./realtime/bus";
+import { handleVerifyReport } from "./backup-verify";
 import { crashTarget } from "./alarms";
 import { randomBytes } from "node:crypto";
 import { hash as argonHash, verify as argonVerify } from "@node-rs/argon2";
@@ -299,6 +300,32 @@ export const reportRestore = remoteHandler<{ backup_id: string }>(async (req, no
     metadata: b.successful ? { id: r.b.id } : { id: r.b.id, error: b.error?.slice(0, 2000) ?? null },
   });
   publish({ type: "backup.changed", uuid: r.s.uuid }, { kind: "server", uuid: r.s.uuid, need: "backup" });
+  return noContent();
+});
+
+/** Resultaat van een hersteltest (panel-remote.yaml, reportBackupVerify). */
+export const reportBackupVerify = remoteHandler<{ backup_id: string }>(async (req, node, { backup_id }) => {
+  const b = await body(
+    req,
+    z.object({
+      successful: z.boolean(),
+      error: z.string().max(5000).nullish(),
+      encrypted: z.boolean().optional(),
+      object_bytes: z.number().int().min(0).optional(),
+      files: z.number().int().min(0).optional(),
+      dirs: z.number().int().min(0).optional(),
+      symlinks: z.number().int().min(0).optional(),
+      bytes: z.number().int().min(0).optional(),
+      databases: z
+        .array(z.object({ name: z.string().max(64), ok: z.boolean(), bytes: z.number().int().min(0).optional(), loaded: z.boolean().optional(), tables: z.number().int().min(0).optional(), error: z.string().max(2000).optional() }))
+        .max(1000)
+        .nullish(),
+      duration_ms: z.number().int().min(0).optional(),
+    }),
+  );
+  if (!b) return error(400, "bad_request");
+  const n = Number(backup_id);
+  if (!Number.isInteger(n) || n < 1 || !(await handleVerifyReport(n, node, b))) return error(404, "not_found");
   return noContent();
 });
 

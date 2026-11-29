@@ -3,6 +3,8 @@
  * routes), TLS-RPT (ophalen, opslaan, overzicht), lijsten, gedeelde mailboxen, mail importeren, mailbackups met herstel,
  * DAV (beheer, forward_auth, webmail-lezen) en rechten (andermans id → NOT_FOUND).
  */
+import { setSetting } from "../test/settings";
+import { backupIdentity, backupRecipients } from "../backup-security";
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -89,6 +91,8 @@ const zone: Record<string, { txt?: string[]; cname?: string[] }> = {};
 const fakeDns: DnsLookup = { a: async () => [], aaaa: async () => [], cname: async (n) => zone[n]?.cname ?? [], ns: async () => [], srv: async () => [], mx: async () => [], txt: async (n) => zone[n]?.txt ?? [], ptr: async () => [] };
 
 beforeAll(async () => {
+  // Deze tests dekken onversleutelde backups (zoals van voor de versleuteling); versleuteld: backup-encryption.test.ts.
+  await setSetting("backup_encryption_enabled", false);
   h.daemon.override = override;
   setDnsLookup(fakeDns);
   admin = await h.user({ discordId: OWNER, name: "eigenaar", admin: true, totp: true });
@@ -391,6 +395,29 @@ describe("mailbackups", () => {
     expect(fake.removed.some((k) => k.startsWith("mail/owner-"))).toBe(true);
     expect((await admin.api.mail.backups.policies()).find((x) => x.id === p.id)!.lastResult).toBe("completed");
     await admin.api.mail.backups.deletePolicy({ id: p.id });
+  });
+
+  it("versleuteld (standaard aan): recipients naar de daemon, .tar.zst.age, herstel met de sleutel", async () => {
+    await setSetting("backup_encryption_enabled", true);
+    try {
+      const b = await admin.api.mail.backups.create({ domainId: dKlant, ownerUserId: null, s3TargetId: null, name: null });
+      const body = fake.started.find((s) => s.path === `backups/${b.id}`)!.body as { recipients?: string[]; items: Array<{ address: string; key: string }> };
+      expect(body.recipients).toEqual(await backupRecipients());
+      expect(JSON.stringify(body)).not.toContain("AGE-SECRET-KEY");
+      expect(body.items.every((x) => x.key.endsWith(".tar.zst.age"))).toBe(true);
+      Object.assign(fake.jobs.get(`backups/${b.id}`)!, { state: "completed", finished_at: new Date().toISOString(), items: body.items.map((x) => ({ address: x.address, status: "completed", sha256: "ef".repeat(32), size: 50 })) });
+      const d = await admin.api.mail.backups.get({ id: b.id });
+      const item = d.items.find((x) => x.address === "bob@klant.test")!;
+      const [row] = await getDb().select().from(schema.mailBackupItems).where(eq(schema.mailBackupItems.id, item.id));
+      expect(row!.encryption).toBe("age");
+      await klant.api.myMail.backups.restore({ itemId: item.id, folder: null });
+      const rb = fake.started.find((s) => s.path === `restores/${item.id}`)!.body as { encrypted?: boolean; identity?: string };
+      expect(rb).toMatchObject({ encrypted: true, identity: await backupIdentity() });
+      Object.assign(fake.jobs.get(`restores/${item.id}`)!, { state: "completed" });
+      await mailBackupTick();
+    } finally {
+      await setSetting("backup_encryption_enabled", false);
+    }
   });
 });
 
