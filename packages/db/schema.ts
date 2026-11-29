@@ -475,39 +475,6 @@ export const dnsManagedRecords = pgTable("dns_managed_records", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.zoneId, t.name, t.type, t.content] })]);
 
-/**
- * Contract met agent/dns-secondary (docs/dns.md, "Contract met de secundaires"): de nameservers van alle zones.
- * Eén rij `primary` (de panelmachine, door het panel bij de start gezet uit DNS_PRIMARY_*), plus één rij per secundaire
- * node (door dns-secondary). Na een wijziging roept wie schreef `nameserversChanged()` aan (server/dns/nameservers.ts):
- * NS-records van alle zones, TSIG/ALLOW-AXFR/ALSO-NOTIFY en een NOTIFY.
- */
-export const dnsNameservers = pgTable("dns_nameservers", {
-  id: pk(),
-  /** Hostnaam van de nameserver, kleine letters zonder punt (ns1.example.test). */
-  hostname: text("hostname").notNull().unique(),
-  ipv4: text("ipv4"),
-  ipv6: text("ipv6"),
-  /** primary | secondary */
-  role: text("role").notNull(),
-  /** Secundaire node; null voor de primaire. */
-  nodeId: integer("node_id").unique().references(() => nodes.id, { onDelete: "cascade" }),
-  /** Uit: geen NS-record en geen AXFR-recht (bv. tijdens onderhoud of als hij nog niet klaar is). */
-  enabled: boolean("enabled").notNull().default(true),
-  /** Naam van de TSIG-sleutel in PowerDNS (panel-<id>); null voor de primaire. */
-  tsigKeyName: text("tsig_key_name"),
-  tsigAlgorithm: text("tsig_algorithm").notNull().default("hmac-sha256"),
-  /** Het TSIG-geheim (base64), versleuteld; het panel maakt het (ensureTsigKey). */
-  tsigKeyEnc: text("tsig_key_enc"),
-  /** Laatst gemelde SOA-serials per zone ({"example.test": 2026112901}), door dns-secondary bijgehouden. */
-  lastSerials: jsonb("last_serials").$type<Record<string, number>>().notNull().default({}),
-  /** unknown | ok | lagging | down (dns-secondary) */
-  health: text("health").notNull().default("unknown"),
-  healthDetail: text("health_detail"),
-  lastSeenAt: ts("last_seen_at"),
-  createdAt: createdAt(),
-  updatedAt: ts("updated_at").notNull().defaultNow(),
-}, (t) => [check("dns_nameservers_role", sql`${t.role} in ('primary', 'secondary')`), uniqueIndex("dns_nameservers_one_primary").on(t.role).where(sql`${t.role} = 'primary'`)]);
-
 /** BlueMap per server: welk domein bij de kaart hoort (de jar staat in server_content). */
 export const serverBluemap = pgTable("server_bluemap", {
   serverId: integer("server_id").primaryKey().references(() => servers.id, { onDelete: "cascade" }),
