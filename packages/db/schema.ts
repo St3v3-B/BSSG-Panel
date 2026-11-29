@@ -426,6 +426,88 @@ export const domains = pgTable("domains", {
   readOnly: boolean("read_only").notNull().default(false),
 }, (t) => [index("domains_server_idx").on(t.serverId)]);
 
+// ---------- eigen DNS (PowerDNS, zie docs/dns.md) ----------
+
+/**
+ * Zones op de eigen nameservers. De records zelf staan in PowerDNS (database `pdns`, eigen gebruiker); hier alleen wat
+ * het panel nodig heeft. Een zone staat pas in PowerDNS als het eigendom bewezen is (`verified_at`): een ongeverifieerde
+ * claim mag geen antwoorden geven (anders kan een ander het TXT-bewijs zelf serveren).
+ */
+export const dnsZones = pgTable("dns_zones", {
+  id: pk(),
+  /** Kleine letters, zonder punt aan het eind (example.test). */
+  name: text("name").notNull().unique(),
+  ownerUserId: integer("owner_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  /** Standaard-TTL voor nieuwe records (seconden; standaard 60 zodat een wijziging vrijwel meteen werkt). */
+  defaultTtl: integer("default_ttl").notNull().default(60),
+  dnssec: boolean("dnssec").notNull().default(true),
+  verifiedAt: ts("verified_at"),
+  /** Laatste TXT-controle van `_bssg-verify.*` (zoals domains.verify_check). */
+  verifyCheck: jsonb("verify_check"),
+  /** Conflicten tussen panelrecords en eigen records van de gebruiker (laatste synchronisatie). */
+  conflicts: jsonb("conflicts").$type<Array<{ name: string; type: string; wanted: string[]; found: string[]; source: string }>>().notNull().default([]),
+  /** Laatste controle (NS bij de registrar, serials, DS bij de parent): DnsZoneCheck uit het contract. */
+  lastCheck: jsonb("last_check"),
+  lastCheckedAt: ts("last_checked_at"),
+  syncedAt: ts("synced_at"),
+  syncError: text("sync_error"),
+  createdAt: createdAt(),
+}, (t) => [index("dns_zones_owner_idx").on(t.ownerUserId)]);
+
+/**
+ * Records die het panel zelf in een zone zet en bijhoudt (sites, gameservers, mail, verificatie, CAA, NS). Per waarde,
+ * zodat eigen waarden van de gebruiker in dezelfde RRset (bv. een extra TXT op de apex) blijven staan.
+ * `adopted`: de gebruiker had precies deze waarde al; bij weghalen door het panel blijft hij dan staan.
+ */
+export const dnsManagedRecords = pgTable("dns_managed_records", {
+  zoneId: integer("zone_id").notNull().references(() => dnsZones.id, { onDelete: "cascade" }),
+  /** Volledige naam met punt (www.example.test.). */
+  name: text("name").notNull(),
+  type: text("type").notNull(),
+  /** Inhoud in PowerDNS-notatie (zoals in de API). */
+  content: text("content").notNull(),
+  /** site | game | mail | verify | caa | ns */
+  source: text("source").notNull(),
+  /** Uitleg voor het scherm, bv. de hostnaam van het domein of de mailrecord-id. */
+  ref: text("ref"),
+  ttl: integer("ttl").notNull().default(60),
+  adopted: boolean("adopted").notNull().default(false),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.zoneId, t.name, t.type, t.content] })]);
+
+/**
+ * Contract met agent/dns-secondary (docs/dns.md, "Contract met de secundaires"): de nameservers van alle zones.
+ * Eén rij `primary` (de panelmachine, door het panel bij de start gezet uit DNS_PRIMARY_*), plus één rij per secundaire
+ * node (door dns-secondary). Na een wijziging roept wie schreef `nameserversChanged()` aan (server/dns/nameservers.ts):
+ * NS-records van alle zones, TSIG/ALLOW-AXFR/ALSO-NOTIFY en een NOTIFY.
+ */
+export const dnsNameservers = pgTable("dns_nameservers", {
+  id: pk(),
+  /** Hostnaam van de nameserver, kleine letters zonder punt (ns1.example.test). */
+  hostname: text("hostname").notNull().unique(),
+  ipv4: text("ipv4"),
+  ipv6: text("ipv6"),
+  /** primary | secondary */
+  role: text("role").notNull(),
+  /** Secundaire node; null voor de primaire. */
+  nodeId: integer("node_id").unique().references(() => nodes.id, { onDelete: "cascade" }),
+  /** Uit: geen NS-record en geen AXFR-recht (bv. tijdens onderhoud of als hij nog niet klaar is). */
+  enabled: boolean("enabled").notNull().default(true),
+  /** Naam van de TSIG-sleutel in PowerDNS (panel-<id>); null voor de primaire. */
+  tsigKeyName: text("tsig_key_name"),
+  tsigAlgorithm: text("tsig_algorithm").notNull().default("hmac-sha256"),
+  /** Het TSIG-geheim (base64), versleuteld; het panel maakt het (ensureTsigKey). */
+  tsigKeyEnc: text("tsig_key_enc"),
+  /** Laatst gemelde SOA-serials per zone ({"example.test": 2026112901}), door dns-secondary bijgehouden. */
+  lastSerials: jsonb("last_serials").$type<Record<string, number>>().notNull().default({}),
+  /** unknown | ok | lagging | down (dns-secondary) */
+  health: text("health").notNull().default("unknown"),
+  healthDetail: text("health_detail"),
+  lastSeenAt: ts("last_seen_at"),
+  createdAt: createdAt(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [check("dns_nameservers_role", sql`${t.role} in ('primary', 'secondary')`), uniqueIndex("dns_nameservers_one_primary").on(t.role).where(sql`${t.role} = 'primary'`)]);
+
 /** BlueMap per server: welk domein bij de kaart hoort (de jar staat in server_content). */
 export const serverBluemap = pgTable("server_bluemap", {
   serverId: integer("server_id").primaryKey().references(() => servers.id, { onDelete: "cascade" }),
@@ -923,6 +1005,8 @@ export const activityLog = pgTable("activity_log", {
    * zonder foreign key: ook de regel "domein verwijderd" (na het verwijderen geschreven) houdt zijn id; ids worden niet hergebruikt.
    */
   mailDomainId: integer("mail_domain_id"),
+  /** DNS-zone (activiteitenlog per zone); zonder foreign key, zoals mail_domain_id. */
+  dnsZoneId: integer("dns_zone_id"),
   action: text("action").notNull(),
   metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
   ip: text("ip"),
@@ -936,6 +1020,7 @@ export const activityLog = pgTable("activity_log", {
   index("activity_user_idx").on(t.userId, t.id),
   index("activity_server_idx").on(t.serverId, t.id),
   index("activity_mail_domain_idx").on(t.mailDomainId, t.id).where(sql`${t.mailDomainId} is not null`),
+  index("activity_dns_zone_idx").on(t.dnsZoneId, t.id).where(sql`${t.dnsZoneId} is not null`),
   /** text_pattern_ops: ook voor het voorvoegsel-filter `action like 'server.power.%'` (admin.activity.search). */
   index("activity_action_idx").on(t.action.op("text_pattern_ops")),
   /**

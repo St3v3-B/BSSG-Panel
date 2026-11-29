@@ -567,6 +567,52 @@ export const contract = {
     verificationValue: query("user", server, z.object({ value: z.string() })),
   },
 
+  /**
+   * Eigen DNS (docs/dns.md): zones en records op de eigen nameservers (PowerDNS op de panelmachine plus de secundaires).
+   * Alles behalve `status` geeft PRECONDITION_FAILED `DNS_DISABLED` als de DNS-server uit staat. Rechten per zone: zie
+   * DnsZoneRole in dns-schemas.ts (eigenaar, subuser met domain.manage, maildomeinbeheerder met `dns`, admin). Elke
+   * mutatie komt in het activiteitenlog (`dns.zone.<actie>`, `dns.record.<actie>`, met dns_zone_id).
+   */
+  dns: {
+    status: query("user", none, s.DnsServiceStatus),
+    zones: {
+      /** Zones waar de aanroeper een rol op heeft (admin: alle). */
+      list: query("user", none, z.array(s.DnsZone)),
+      /**
+       * Nieuwe zone. Eigendom: admin (ook voor een ander met `ownerUserId`), al gedekt door een geverifieerd domein of
+       * maildomein van de eigenaar, of het TXT-record `_bssg-verify.<zone>` staat er al; anders `pending_verification`
+       * (nog niet op de nameservers) tot `verify`. CONFLICT `DNS_ZONE_TAKEN` als een ander hem geverifieerd heeft; een
+       * ongeverifieerde claim van een ander wijkt voor wie het bewijs levert (zoals bij domeinen). FORBIDDEN
+       * `DNS_ZONE_RESERVED` voor het panel-/nodedomein (behalve admin).
+       */
+      create: mutation("user", z.object({ name: s.DnsZoneName, ownerUserId: s.Id.nullable().default(null) }), s.DnsZoneDetail),
+      get: query("user", byId, s.DnsZoneDetail),
+      /** TXT-controle; klopt het, dan komt de zone op de nameservers. `force`: alleen volledige admin. */
+      verify: mutation("user", byId.extend({ force: z.boolean().default(false) }), s.DnsZoneDetail),
+      /** Eigenaar of admin. De zone verdwijnt van alle nameservers. */
+      delete: mutation("user", byId, s.Ok),
+      /** Eigenaar of admin: DNSSEC aan/uit (aan = ECDSAP256SHA256, één CSK) en de standaard-TTL. */
+      update: mutation("user", byId.extend({ dnssec: z.boolean().optional(), defaultTtl: s.DnsTtl.optional() }), s.DnsZoneDetail),
+      /** De panelrecords nu opnieuw zetten (gebeurt ook vanzelf bij elke wijziging en elke 5 minuten). */
+      sync: mutation("user", byId, s.DnsZoneDetail),
+      /** NS bij de registrar, serial op alle nameservers, DS bij de parent. */
+      check: mutation("user", byId, s.DnsZoneCheck),
+      lastCheck: query("user", byId, s.DnsZoneCheck.nullable()),
+      /** Zonebestand (RFC 1035) van de actieve zone, zonder DNSSEC-records. */
+      export: query("user", byId, z.object({ filename: z.string(), text: z.string() })),
+      /** Zonebestand plakken of AXFR bij de oude provider. Beheerde records en de apex-NS worden nooit overschreven. */
+      import: mutation("user", s.DnsImportInput, s.DnsImportResult),
+      /** Activiteitenlog van de zone (eigenaar, admin; nieuwste eerst). */
+      activity: query("user", s.PageInput.extend({ id: s.Id }), s.page(s.ActivityEntry)),
+    },
+    records: {
+      /** Eén RRset zetten (eigen waarden; beheerde waarden blijven). CONFLICT `DNS_RECORD_MANAGED` bij een botsing met een panelrecord. */
+      set: mutation("user", s.DnsRecordSetInput, s.DnsZoneDetail),
+      /** De eigen waarden van een RRset weghalen (beheerde blijven). */
+      delete: mutation("user", s.DnsRecordDeleteInput, s.DnsZoneDetail),
+    },
+  },
+
   databases: {
     list: query("user", server, z.array(s.Database)),
     create: mutation("user", server.extend({ name: z.string().regex(/^[a-zA-Z0-9_]{1,48}$/), hostId: s.Id.nullable().default(null) }), s.Database),
@@ -1413,6 +1459,19 @@ export const contract = {
       generateKey: mutation("admin", z.object({ replace: z.boolean().default(false) }), s.RecoveryKey),
       /** Controleert of een ingevoerde herstelsleutel bij de huidige publieke sleutel hoort (de sleutel wordt niet bewaard). */
       checkKey: mutation("admin", z.object({ key: z.string().trim().min(10).max(200) }), z.object({ matches: z.boolean(), fingerprint: z.string().nullable() })),
+    },
+
+    /** De eigen DNS-server (PowerDNS, compose-profiel `dns`) op de panelmachine. Zie docs/dns.md. */
+    dnsServer: {
+      status: query("admin", none, s.DnsServerStatus),
+      /**
+       * Aan: database `pdns` klaarzetten, de daemon start het profiel (deploy/dns.sh enable), catalog zone en de primaire
+       * in dns_nameservers. Uit: de containers stoppen (zones blijven in de database). PRECONDITION_FAILED
+       * `DNS_NOT_CONFIGURED` zonder PDNS_API_KEY/PDNS_DB_PASSWORD/DNS_PRIMARY_HOSTNAME.
+       */
+      setEnabled: mutation("admin", z.object({ enabled: z.boolean() }), s.DnsServerStatus),
+      /** Alle zones opnieuw synchroniseren (panelrecords, NS-set, AXFR-rechten). */
+      syncAll: mutation("admin", none, z.object({ zones: z.number().int(), errors: z.number().int() })),
     },
 
     dnsProviders: {
