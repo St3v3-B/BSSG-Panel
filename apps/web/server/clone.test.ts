@@ -3,7 +3,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { cloneTiming } from "./clone";
 import { daemonUrlOverrides } from "./daemon";
 import { getDb, schema } from "./db";
+import { domainVerifyValue } from "./domain-verify";
 import { encrypt } from "./lib/crypto";
+import { setDnsLookup } from "./lib/dns";
 import { flushNotify, resetNotify } from "./notify";
 import { FakeDaemon } from "./test/fake-daemon";
 import { OWNER, useHarness, type TestUser } from "./test/harness";
@@ -245,7 +247,10 @@ describe("servers.clone: website met database en domein", () => {
     await db.delete(schema.databaseHosts);
     const [hst] = await db.insert(schema.databaseHosts).values({ name: "local", host: "panel-mariadb", port: 3306, adminUser: "", adminPasswordEnc: "x", nodeId: h.localNodeId, daemonManaged: true }).returning();
     host = hst!.id;
+    // Domeinverificatie: de eigenaar (friend) heeft zijn TXT-record staan; geen echte DNS.
+    setDnsLookup({ a: async () => [], aaaa: async () => [], cname: async () => [], ns: async () => [], srv: async () => [], txt: async (n) => (n.startsWith("_bssg-verify.") ? [domainVerifyValue(friend.id)] : []) });
   });
+  afterAll(() => setDnsLookup(null));
 
   it("nieuwe database + gebruiker met de inhoud, nieuw domein, waarschuwing over de config", async () => {
     const site = await admin.api.admin.servers.create({ name: "Site", ownerId: friend.id, nodeId: h.localNodeId, templateId: webId, limits, allocationIds: [], variables: {}, startOnInstall: false });
@@ -255,7 +260,7 @@ describe("servers.clone: website met database en domein", () => {
     const name = `s${site.uuid.slice(0, 8)}_wordpress`;
     await getDb().insert(schema.databases).values({ serverId: srcRow.id, hostId: host, name, username: "u_old", passwordEnc: encrypt("geheim-wachtwoord") });
     h.daemon.dbs.set(name, { username: "u_old", password: "geheim-wachtwoord", data: "-- dump\nCREATE TABLE wp_posts;" });
-    await getDb().insert(schema.domains).values({ serverId: srcRow.id, hostname: "site.panel.test", targetPort: null });
+    await getDb().insert(schema.domains).values({ serverId: srcRow.id, hostname: "site.panel.test", targetPort: null, verifiedAt: new Date() });
 
     const opts = await friend.api.servers.cloneOptions({ uuid: site.uuid });
     expect(opts.databases).toEqual([{ name, copyable: true }]);

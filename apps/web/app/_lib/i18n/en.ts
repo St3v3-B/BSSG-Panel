@@ -4,6 +4,7 @@
  */
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
+import { domainVerifyEn } from "./domain-verify-en";
 
 export const en = {
   common: {
@@ -1309,6 +1310,7 @@ export const en = {
       PHPMYADMIN_DISABLED: "phpMyAdmin isn't set up on this panel.",
       OWNER_ONLY: "Only the server owner can do this.",
       FILE_TOO_LARGE: "This file is too large to open in the editor.",
+      DOMAIN_UNVERIFIED: "Prove that this domain is yours first (TXT record _bssg-verify).",
       DOMAIN_TAKEN: "This domain is already used by another site.",
       REDIRECT_TO_SELF: "A domain can't redirect to itself.",
       WILDCARD_NEEDS_DNS_PROVIDER: "A wildcard domain needs a connected DNS provider.",
@@ -3393,6 +3395,7 @@ export const en = {
   },
   webmail: webmailEn,
   setup: setupEn,
+  domainVerify: domainVerifyEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

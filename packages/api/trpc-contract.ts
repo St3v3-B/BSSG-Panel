@@ -474,6 +474,20 @@ export const contract = {
      * gameIp: waar Minecraft-domeinen (A + SRV) naar wijzen: altijd de node zelf. relayFqdn: de relay-node, anders null.
      */
     target: query("user", server, z.object({ ip: z.string(), nodeFqdn: z.string(), gameIp: z.string().optional(), relayFqdn: z.string().nullable().optional() })),
+    // ---- domeinverificatie ----
+    /**
+     * Controleert het TXT-record (`Domain.verification`); klopt het, dan verifiedAt = nu, route via de daemon en
+     * ook de ongeverifieerde hostnamen van dezelfde eigenaar onder deze naam. Klopt het niet, dan blijft het domein
+     * ongeverifieerd met `verification.status` missing/wrong (geen fout). `force` (alleen volledige admin, anders
+     * FORBIDDEN `ADMIN_ONLY`) markeert zonder DNS-controle. Al geverifieerd → ongewijzigd terug.
+     * Zolang een domein ongeverifieerd is: `applyDns` → PRECONDITION_FAILED `DOMAIN_UNVERIFIED`.
+     */
+    verify: mutation("user", byId.extend({ force: z.boolean().default(false) }), s.Domain),
+    /**
+     * De TXT-waarde (`bssg-verify=<token>`) van de eigenaar van deze server, ook vóór het toevoegen te zetten.
+     * Zo kan de echte eigenaar een domein overnemen dat een ander ongeverifieerd heeft toegevoegd.
+     */
+    verificationValue: query("user", server, z.object({ value: z.string() })),
   },
 
   databases: {

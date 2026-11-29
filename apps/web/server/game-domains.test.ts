@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getDb, schema } from "./db";
 import { setCloudflareBase } from "./lib/cloudflare";
+import { domainVerifyValue } from "./domain-verify";
 import { setDnsLookup, type DnsLookup } from "./lib/dns";
 import { resetNodeIpCache } from "./routers/domains";
 import { OWNER, useHarness, type TestUser } from "./test/harness";
@@ -21,6 +22,8 @@ const fakeDns: DnsLookup = {
   cname: async () => [],
   ns: async () => [],
   srv: async (n) => zone[n]?.srv ?? [],
+  // Domeinverificatie: de eigenaar heeft zijn TXT-record staan.
+  txt: async (n) => (n.startsWith("_bssg-verify.") ? [domainVerifyValue(player.id)] : []),
 };
 
 const CF_TOKEN = "cf-test-token";

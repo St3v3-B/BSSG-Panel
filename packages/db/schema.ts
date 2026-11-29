@@ -370,6 +370,13 @@ export const domains = pgTable("domains", {
   lastCheck: jsonb("last_check"),
   lastCheckedAt: ts("last_checked_at"),
   createdAt: createdAt(),
+  /**
+   * Domeinverificatie: null = eigendom nog niet bewezen (geen route/certificaat/relay/applyDns). Een admin of een
+   * geverifieerde bovenliggende naam van dezelfde eigenaar zet hem meteen; bestaande rijen bij de migratie = created_at.
+   */
+  verifiedAt: ts("verified_at"),
+  /** Laatste TXT-controle van `_bssg-verify.*`: { status, actual, checkedAt } */
+  verifyCheck: jsonb("verify_check"),
 }, (t) => [index("domains_server_idx").on(t.serverId)]);
 
 /** Backend-servers achter een proxy (Minecraft-netwerk). Een backend hoort bij hooguit één proxy; positie 0 = standaardserver. */

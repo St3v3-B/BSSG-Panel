@@ -173,7 +173,7 @@ export const transfer: Implementation["admin"]["servers"]["transfer"] = async ({
 
     // Routes (web en game-domeinen) op de doelnode zetten voordat de database verandert.
     const domains = await db.select().from(schema.domains).where(eq(schema.domains.serverId, b.server.id));
-    for (const d of domains.filter((d) => !isMc(d))) await call(async () => dst.putRoute(await routeFor(d, uuid)));
+    for (const d of domains.filter((d) => !isMc(d) && d.verifiedAt)) await call(async () => dst.putRoute(await routeFor(d, uuid)));
 
     await db.transaction(async (tx) => {
       await checkAllocations(tx, allIds, target.id, null);

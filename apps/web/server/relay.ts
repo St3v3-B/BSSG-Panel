@@ -95,7 +95,7 @@ export async function relayHosts(nodeId: number): Promise<RelayHost[]> {
     .select({ d: schema.domains })
     .from(schema.domains)
     .innerJoin(schema.servers, eq(schema.servers.id, schema.domains.serverId))
-    .where(and(eq(schema.servers.nodeId, nodeId), ne(schema.domains.protocol, "minecraft")))
+    .where(and(eq(schema.servers.nodeId, nodeId), ne(schema.domains.protocol, "minecraft"), isNotNull(schema.domains.verifiedAt))) // ongeverifieerd: niet doorsturen
     .orderBy(asc(schema.domains.id));
   const providers = new Map((await db.select().from(schema.dnsProviders)).map((p) => [p.id, p]));
   // Nooit doorsturen: het panel-domein en de domeinen van nodes (die horen bij hun eigen node of route).
@@ -199,7 +199,7 @@ async function httpNames(n: NodeRow): Promise<{ name: string; providerId: number
     .select({ d: schema.domains })
     .from(schema.domains)
     .innerJoin(schema.servers, eq(schema.servers.id, schema.domains.serverId))
-    .where(and(eq(schema.servers.nodeId, n.id), ne(schema.domains.protocol, "minecraft")))
+    .where(and(eq(schema.servers.nodeId, n.id), ne(schema.domains.protocol, "minecraft"), isNotNull(schema.domains.verifiedAt)))
     .orderBy(asc(schema.domains.id));
   for (const { d } of rows) {
     out.push({ name: d.hostname, providerId: d.dnsProviderId });
