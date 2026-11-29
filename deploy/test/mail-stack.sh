@@ -323,7 +323,7 @@ SMTP_PORT="$P25" SUBMISSION_PORT="$P587" SUBMISSIONS_PORT="$P465" IMAPS_PORT="$P
   CA_FILE="$CERTDIR/$MAIL_HOSTNAME.crt" ALICE_PW="$ALICE_PW" BOB_PW="$BOB_PW" MASTER_PW="$MASTER_PW" \
   python3 -I "$REPO/deploy/test/mail-client.py" webmail || fail "webmail checks"
 plog="$(docker logs "$INSTANCE-postfix" 2>&1)"
-grep -q 'postfix/submission/smtpd\[[0-9]*\]: [0-9A-F]*: client=.*sasl_method=PLAIN, sasl_username=alice@panel.test$' <<<"$plog" \
+grep -q 'postfix/submission/smtpd\[[0-9]*\]: [0-9A-Za-z]*: client=.*sasl_method=PLAIN, sasl_username=alice@panel.test$' <<<"$plog" \
   || fail "postfix did not log sasl_username=alice@panel.test for the master login"
 grep -q 'sasl_username=alice@panel.test\*panel-webmail' <<<"$plog" && fail "postfix sees the master login name as SASL user"
 grep -q 'postfix/internal/smtpd' <<<"$plog" || fail "the vacation reply did not come in via port 10025"
