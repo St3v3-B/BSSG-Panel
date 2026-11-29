@@ -26,7 +26,7 @@ function WizardPage({ me, choiceKey }: { me: Me; choiceKey: string }) {
   return (
     <>
       <PageHeader title={title} description={x.wizardDescription} />
-      <ServerWizard me={me} choiceKey={choiceKey} />
+      <ServerWizard key={choiceKey} me={me} choiceKey={choiceKey} />
     </>
   );
 }
