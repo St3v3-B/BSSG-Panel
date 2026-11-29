@@ -22,8 +22,32 @@ const NS: s.DnsNameserver[] = [
   { hostname: "ns2.panel.test", ipv4: "198.51.100.20", ipv6: null, role: "secondary", health: "ok" },
 ];
 
-export function createDnsMock(d: { id: () => number; userName: (id: number) => string | null }): { dns: Implementation["dns"]; dnsServer: Implementation["admin"]["dnsServer"] } {
+export interface DnsMockUsers {
+  getDnsAccess: Implementation["admin"]["users"]["getDnsAccess"];
+  setDnsZones: Implementation["admin"]["users"]["setDnsZones"];
+  /** Voor AdminUser.dns. */
+  summary: (userId: number) => { allowed: boolean; limit: number | null; zones: number };
+}
+
+export function createDnsMock(d: { id: () => number; userName: (id: number) => string | null; isAdmin: (id: number) => boolean }): { dns: Implementation["dns"]; dnsServer: Implementation["admin"]["dnsServer"]; users: DnsMockUsers } {
   let enabled = true;
+  // Toegang (zie dns/quota.ts op de server): gebruiker 2 heeft een eigen limiet van 3 zones.
+  let access: s.DnsAccessSettings = { mode: "granted", defaultLimit: 5 };
+  const ownLimit = new Map<number, number | null>([[2, 3]]);
+  const accessOf = (uid: number): s.DnsUserAccess => {
+    const n = zones.filter((z) => z.ownerUserId === uid).length;
+    const o = ownLimit.get(uid) ?? null;
+    const [limit, source]: [number | null, s.DnsUserAccess["source"]] = d.isAdmin(uid)
+      ? [null, "admin"]
+      : access.mode === "admins"
+        ? [0, "admins_only"]
+        : o !== null
+          ? [o, "override"]
+          : access.mode === "everyone"
+            ? [access.defaultLimit, "default"]
+            : [0, "none"];
+    return { allowed: limit === null || limit > 0, limit, zones: n, source };
+  };
   const z1: MockZone = {
     id: 1,
     name: "blokgenoten.test",
@@ -57,6 +81,7 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
     throw new TRPCError({ code, message });
   };
   const find = (id: number) => zones.find((z) => z.id === id) ?? err("NOT_FOUND", "DNS_ZONE_NOT_FOUND");
+  const readOnlyOf = (z: MockZone) => !accessOf(z.ownerUserId).allowed;
   const list = (z: MockZone): s.DnsZone => ({
     id: z.id,
     name: z.name,
@@ -71,6 +96,7 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
     lastCheckedAt: z.check?.checkedAt ?? null,
     lastCheckStatus: z.check?.status ?? null,
     createdAt: z.createdAt,
+    readOnly: readOnlyOf(z),
   });
   const detail = (z: MockZone): s.DnsZoneDetail => ({
     ...list(z),
@@ -83,7 +109,7 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
         type: r.type,
         ttl: r.ttl,
         values: r.values.map((v) => ({ value: contentToValue(r.type, v.content), managed: v.managed })),
-        editable: !(r.type === "NS" && r.fqdn === `${z.name}.`),
+        editable: !readOnlyOf(z) && !(r.type === "NS" && r.fqdn === `${z.name}.`),
       })),
     conflictList: [],
     nameservers: NS,
@@ -93,18 +119,26 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
     verification: z.verified ? null : { name: `_bssg-verify.${z.name}`, value: "bssg-verify=mocktoken", status: "unchecked", actual: [], checkedAt: null },
     serial: z.verified ? 2026112901 : null,
     negativeTtl: DNS_NEGATIVE_TTL,
-    permissions: { records: true, mailRecords: true, manage: true },
+    permissions: { records: !readOnlyOf(z), mailRecords: !readOnlyOf(z), manage: !readOnlyOf(z), delete: true },
   });
   const needOn = () => {
     if (!enabled) err("PRECONDITION_FAILED", "DNS_DISABLED");
   };
 
   const dns: Implementation["dns"] = {
-    status: () => ({ enabled, nameservers: NS }),
+    status: ({ ctx }) => {
+      const uid = ctx.session?.userId ?? 2;
+      return { enabled, nameservers: enabled ? NS : [], access: enabled ? { ...accessOf(uid), hasZones: zones.some((z) => z.ownerUserId === uid) } : null };
+    },
     zones: {
       list: () => (needOn(), zones.map(list)),
       create: ({ input, ctx }) => {
         needOn();
+        if (!input.ownerUserId) {
+          const a = accessOf(ctx.session?.userId ?? 2);
+          if (!a.allowed) throw new TRPCError({ code: "FORBIDDEN", message: "DNS_NOT_ALLOWED" });
+          if (a.limit !== null && a.zones >= a.limit) err("PRECONDITION_FAILED", "DNS_ZONE_LIMIT");
+        }
         if (zones.some((z) => z.name === input.name)) err("CONFLICT", "DNS_ZONE_TAKEN");
         const z: MockZone = { id: d.id(), name: normZone(input.name), ownerUserId: input.ownerUserId ?? ctx.session?.userId ?? 2, dnssec: true, defaultTtl: 60, verified: false, createdAt: new Date(), rr: [], check: null };
         zones.push(z);
@@ -200,6 +234,7 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
     primaryHostname: "ns1.panel.test",
     nameservers: NS.map((n, i) => ({ ...n, enabled: true, nodeId: i === 0 ? null : 2, lastSeenAt: new Date() })),
     error: null,
+    access,
   });
   // Nameservers (Beheer › Instellingen › DNS-server › Nameservers): de primaire, een secundaire en een uitgezette.
   type MockNs = { id: number; role: "primary" | "secondary"; hostname: string; ipv4: string | null; ipv6: string | null; enabled: boolean; nodeId: number | null; nodeName: string | null; nodeIp: string | null };
@@ -248,6 +283,7 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
   const dnsServer: Implementation["admin"]["dnsServer"] = {
     status,
     setEnabled: ({ input }) => ((enabled = input.enabled), status()),
+    setAccess: ({ input }) => ((access = input), status()),
     syncAll: () => ({ zones: zones.length, errors: 0 }),
     nameservers: () => overview(),
     saveNameservers: ({ input }) => {
@@ -267,5 +303,13 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
       return overview();
     },
   };
-  return { dns, dnsServer };
+  const users: DnsMockUsers = {
+    getDnsAccess: ({ input }) => ({ override: ownLimit.get(input.id) ?? null, plan: 0, settings: access, isAdmin: d.isAdmin(input.id), effective: accessOf(input.id) }),
+    setDnsZones: ({ input }) => (ownLimit.set(input.id, input.maxZones), ok),
+    summary: (uid) => {
+      const a = accessOf(uid);
+      return { allowed: a.allowed, limit: a.limit, zones: a.zones };
+    },
+  };
+  return { dns, dnsServer, users };
 }

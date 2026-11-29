@@ -14,6 +14,12 @@
  * DNS_ZONE_NOT_FOUND, DNS_ZONE_TAKEN, DNS_ZONE_INVALID, DNS_ZONE_RESERVED, DNS_ZONE_UNVERIFIED, DNS_RECORD_INVALID: <code>
  * (code uit dns-util.ts), DNS_RECORD_MANAGED (de naam/het type is van het panel), DNS_RECORD_NOT_ALLOWED (rol mag dit
  * record niet), DNS_IMPORT_TOO_LARGE, DNS_AXFR_REFUSED, DNS_AXFR_FAILED, ADMIN_ONLY.
+ *
+ * Toegang (wie mag zones hebben, zie DnsAccessSettings en DnsUserAccess): FORBIDDEN `DNS_NOT_ALLOWED` bij
+ * `dns.zones.create` zonder toegang, en bij elke wijziging (records, import, verify, DNSSEC/TTL) op een zone waarvan de
+ * eigenaar geen toegang (meer) heeft: die zone is alleen-lezen (`readOnly`), maar blijft beantwoord en kan nog worden
+ * bekeken, gecontroleerd, geëxporteerd, gesynchroniseerd (panelrecords) en verwijderd. PRECONDITION_FAILED
+ * `DNS_ZONE_LIMIT` als de eigenaar zijn limiet heeft bereikt.
  */
 import { z } from "zod";
 import { DNS_MAX_TTL, DNS_MIN_TTL, DNS_RECORD_TYPES, isZoneName, normZone } from "./dns-util";
@@ -103,6 +109,11 @@ export const DnsZone = z.object({
   /** Uitslag van de laatste controle in één woord (null = nog niet gecontroleerd). */
   lastCheckStatus: z.enum(["ok", "warning", "error"]).nullable(),
   createdAt: z.date(),
+  /**
+   * De eigenaar heeft geen toegang (meer) tot eigen DNS: de zone blijft beantwoord, de panelrecords blijven bijgewerkt,
+   * maar niemand behalve een admin kan hem nog wijzigen (wel bekijken en, als eigenaar, verwijderen).
+   */
+  readOnly: z.boolean().default(false),
 });
 export type DnsZone = z.infer<typeof DnsZone>;
 
@@ -121,8 +132,10 @@ export const DnsZonePermissions = z.object({
   records: z.boolean(),
   /** Mailrecords bewerken. */
   mailRecords: z.boolean(),
-  /** Zone verwijderen, DNSSEC en standaard-TTL. */
+  /** DNSSEC en standaard-TTL (en verwijderen). */
   manage: z.boolean(),
+  /** Zone verwijderen (ook als hij alleen-lezen is). */
+  delete: z.boolean().default(false),
 });
 
 /** Verificatie van een nog niet geverifieerde zone (zelfde soort TXT-record als bij domeinen). */
@@ -222,11 +235,62 @@ export const DnsRecordSetInput = z.object({
 
 export const DnsRecordDeleteInput = z.object({ zoneId: Id, name: z.string().trim().max(253), type: z.string() });
 
-/** Voor iedereen: staat eigen DNS aan, en welke nameservers. */
+/**
+ * Wie mag zones aanmaken (Beheer › Instellingen › DNS-server, setting `dns_access`):
+ * - `admins`: alleen admins;
+ * - `granted` (standaard): admins, en gebruikers met een limiet > 0 (eigen limiet van een admin, of een pakket);
+ * - `everyone`: iedereen, met `defaultLimit` zones als de gebruiker geen eigen limiet of pakket met zones heeft.
+ */
+export const DnsAccessMode = z.enum(["admins", "granted", "everyone"]);
+export type DnsAccessMode = z.infer<typeof DnsAccessMode>;
+export const DnsAccessSettings = z.object({
+  mode: DnsAccessMode,
+  /** Alleen bij `everyone`: zones per gebruiker zonder eigen limiet of pakket (minstens 1). */
+  defaultLimit: z.number().int().min(1).max(10_000),
+});
+export type DnsAccessSettings = z.infer<typeof DnsAccessSettings>;
+export const DNS_ACCESS_DEFAULTS: DnsAccessSettings = { mode: "granted", defaultLimit: 5 };
+
+/**
+ * Toegang van één gebruiker. `limit` null = onbeperkt (admin). Volgorde (behalve bij `admins`, waar alleen admins
+ * mogen): eigen limiet (users.max_dns_zones) > som van de pakketten (lopende abonnementen) > `defaultLimit` bij
+ * `everyone` (het grootste van pakket en standaard) > geen.
+ */
+export const DnsUserAccess = z.object({
+  /** Mag zones aanmaken en eigen zones wijzigen (limiet > 0 of admin). */
+  allowed: z.boolean(),
+  limit: z.number().int().nullable(),
+  /** Zones waarvan de gebruiker eigenaar is. */
+  zones: z.number().int(),
+  source: z.enum(["admin", "override", "plan", "default", "none", "admins_only"]),
+});
+export type DnsUserAccess = z.infer<typeof DnsUserAccess>;
+
+/** Voor iedereen: staat eigen DNS aan, welke nameservers, en de toegang van de aanroeper. */
 export const DnsServiceStatus = z.object({
   enabled: z.boolean(),
   nameservers: z.array(DnsNameserver),
+  /** null als eigen DNS uit staat. */
+  access: DnsUserAccess.extend({
+    /** De aanroeper heeft een rol op minstens één zone (eigenaar, subuser of domeinbeheerder): het menu-item blijft. */
+    hasZones: z.boolean(),
+  })
+    .nullable()
+    .default(null),
 });
+
+/** Beheer › Gebruikers › gebruiker › Eigen DNS. */
+export const DnsUserAccessAdmin = z.object({
+  /** Eigen limiet (null = geen; dan de pakketten en de globale instelling). */
+  override: z.number().int().nullable(),
+  /** Som van de zones in de lopende pakketten. */
+  plan: z.number().int(),
+  settings: DnsAccessSettings,
+  /** Het account is admin (altijd toegang). */
+  isAdmin: z.boolean(),
+  effective: DnsUserAccess,
+});
+export type DnsUserAccessAdmin = z.infer<typeof DnsUserAccessAdmin>;
 
 /** Beheer › Instellingen › DNS-server. */
 export const DnsServerStatus = z.object({
@@ -240,6 +304,8 @@ export const DnsServerStatus = z.object({
   primaryHostname: z.string().nullable(),
   nameservers: z.array(DnsNameserver.extend({ enabled: z.boolean(), nodeId: Id.nullable(), lastSeenAt: z.date().nullable() })),
   error: z.string().nullable(),
+  /** Wie mag zones aanmaken. */
+  access: DnsAccessSettings.default(DNS_ACCESS_DEFAULTS),
 });
 export type DnsServerStatus = z.infer<typeof DnsServerStatus>;
 

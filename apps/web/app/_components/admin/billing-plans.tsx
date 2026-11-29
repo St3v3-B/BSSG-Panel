@@ -36,6 +36,7 @@ const empty = (): Form => ({
   mailMailboxes: 0,
   mailAliases: 0,
   mailStorageMb: 0,
+  maxDnsZones: 0,
   mailSendLimitHour: null,
   mailSendLimitDay: null,
   allocations: 1,
@@ -59,6 +60,7 @@ export function parsePrice(s: string): number | null {
 
 function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; onDone: () => void }) {
   const all = useT();
+  const dt = all.ownDns.plan;
   const t = all.billing.admin;
   const utils = trpc.useUtils();
   const templates = trpc.admin.templates.list.useQuery();
@@ -75,7 +77,7 @@ function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; o
   const price = parsePrice(f.price);
   const tpls = (templates.data ?? []).filter((x) => x.type === f.type);
   const valid = !!f.name.trim() && f.templateIds.length > 0 && price !== null;
-  const num = (k: "ramMb" | "cpuPct" | "diskMb" | "maxDatabases" | "maxBackups" | "mailDomains" | "mailMailboxes" | "mailAliases" | "mailStorageMb" | "allocations" | "sortOrder", label: string) => (
+  const num = (k: "ramMb" | "cpuPct" | "diskMb" | "maxDatabases" | "maxBackups" | "mailDomains" | "mailMailboxes" | "mailAliases" | "mailStorageMb" | "maxDnsZones" | "allocations" | "sortOrder", label: string) => (
     <Field id={`plan-${k}`} label={label}>
       <Input id={`plan-${k}`} type="number" value={Number.isNaN(f[k]) ? "" : f[k]} onChange={(e) => set(k, e.target.value === "" ? NaN : Number(e.target.value))} />
     </Field>
@@ -150,6 +152,7 @@ function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; o
             {num("diskMb", t.diskMb)}
             {num("maxDatabases", t.maxDatabases)}
             {num("maxBackups", t.maxBackups)}
+            {num("maxDnsZones", dt.maxDnsZones)}
             {f.type === "game" && num("allocations", t.allocations)}
           </div>
           <fieldset className="space-y-2" data-testid="plan-mail">

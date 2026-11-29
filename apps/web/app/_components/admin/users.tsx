@@ -138,6 +138,12 @@ function UserRow({ user }: { user: AdminUser }) {
       </td>
       <td className="px-4 py-3" data-testid="user-role">
         {user.isOwner ? <Badge variant="warning">{l.owner}</Badge> : user.isAdmin ? <Badge variant="warning">{l.admin}</Badge> : <span className="text-muted-foreground">{l.user}</span>}
+        {/* Eigen DNS: alleen tonen bij toegang of zones (admins hebben altijd toegang). */}
+        {user.dns && !user.isAdmin && (user.dns.allowed || user.dns.zones > 0) && (
+          <Badge variant={user.dns.allowed ? "info" : "outline"} className="ml-1" title={t.ownDns.user.title} data-testid="user-dns-badge">
+            {t.ownDns.user.badge(user.dns.zones, user.dns.allowed ? user.dns.limit : 0)}
+          </Badge>
+        )}
       </td>
       <td className="px-4 py-3">
         <div className="flex flex-wrap gap-1" data-testid="user-login-methods">
