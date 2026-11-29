@@ -270,6 +270,13 @@ describe("Domeindetail", () => {
     const tab = await screen.findByRole("tab", { name: /Mailboxen/ });
     tab.focus();
     fireEvent.keyDown(tab, { key: "End" });
+    // Admin: na Verkeer komen Beheerders en Activiteit (domeinbeheerders).
+    const activity = screen.getByRole("tab", { name: /^Activiteit/ });
+    expect(activity.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(activity, { key: "ArrowLeft" });
+    const admins = screen.getByRole("tab", { name: /^Beheerders/ });
+    expect(admins.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(admins, { key: "ArrowLeft" });
     const traffic = screen.getByRole("tab", { name: /Verkeer/ });
     expect(traffic.getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(traffic, { key: "ArrowLeft" });

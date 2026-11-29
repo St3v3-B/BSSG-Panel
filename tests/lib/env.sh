@@ -76,6 +76,8 @@ export DOCKER_EXTRA_LABELS="panel.test=true"
 # Eigen subnetpool voor testnetwerken (niet die van de echte daemon).
 export DOCKER_NETWORK_POOL="10.253.0.0/16"
 export PANEL_INSECURE_TEST_LOGIN=1
+# De e2e-suite logt vaak in vanaf één IP: ruimere limiet voor de test-login (alleen .test + vlag).
+export PANEL_TEST_LOGIN_IP_MAX=600
 
 echo "== PHP-image"
 # De PHP-templates draaien op ghcr.io/st3v3-b/bssg-php:<versie>; staat die (nog) niet op GHCR,
