@@ -1297,15 +1297,18 @@ export const TemplateSummary = z.object({
   serverCount: z.number().int(),
 });
 export type TemplateSummary = z.infer<typeof TemplateSummary>;
+/** Een poort uit `ports` van de template (zie templates/SCHEMA.md). */
+export const TemplatePortInfo = z.object({ env: z.string(), name: z.string().nullable(), protocol: z.enum(["tcp", "udp", "both"]), offset: z.number().int().nullable(), exact: z.boolean(), required: z.boolean() });
+export type TemplatePortInfo = z.infer<typeof TemplatePortInfo>;
+/** Aanbevolen limieten uit de template. */
+export const TemplateRecommended = z.object({ ramMb: z.number().int().nullable(), diskMb: z.number().int().nullable() });
 export const TemplateDetail = TemplateSummary.extend({
   yaml: z.string(), // bron, zie templates/SCHEMA.md
   variables: z.array(TemplateVariable),
   /** `ports` uit de template (leeg = elke allocation tcp + udp); zie templates/SCHEMA.md. */
-  ports: z
-    .array(z.object({ env: z.string(), name: z.string().nullable(), protocol: z.enum(["tcp", "udp", "both"]), offset: z.number().int().nullable(), exact: z.boolean(), required: z.boolean() }))
-    .default([]),
+  ports: z.array(TemplatePortInfo).default([]),
   /** Aanbevolen limieten uit de template. */
-  recommended: z.object({ ramMb: z.number().int().nullable(), diskMb: z.number().int().nullable() }).nullable().default(null),
+  recommended: TemplateRecommended.nullable().default(null),
 });
 export type TemplateDetail = z.infer<typeof TemplateDetail>;
 
@@ -1711,7 +1714,20 @@ export const QuotaOverview = z.object({
   quota: QuotaInput,
   usage: QuotaUsage,
   /** Templates en nodes waaruit de gebruiker mag kiezen (al gefilterd op het quotum). `slug` herkent de wizard (paper, fabric, …). */
-  templates: z.array(z.object({ id: Id, slug: z.string(), name: z.string(), type: ServerType })),
+  templates: z.array(
+    z.object({
+      id: Id,
+      slug: z.string(),
+      name: z.string(),
+      type: ServerType,
+      /** Voor de wizard "Nieuwe server" (optioneel, zodat oudere implementaties geldig blijven). */
+      description: z.string().nullable().optional(),
+      /** Alleen de variabelen die de gebruiker zelf mag invullen (`user_editable`), met hun patroon. */
+      variables: z.array(TemplateVariable).optional(),
+      ports: z.array(TemplatePortInfo).optional(),
+      recommended: TemplateRecommended.nullable().optional(),
+    }),
+  ),
   nodes: z.array(z.object({ id: Id, name: z.string(), supportsDomains: z.boolean() })),
 });
 export type QuotaOverview = z.infer<typeof QuotaOverview>;

@@ -51,6 +51,10 @@ describe("quotum", () => {
     const o = (await friend.api.account.quota())!;
     expect(o.usage).toEqual({ ramMb: 512, diskMb: 1024, cpuPct: 100, servers: 1, databases: 0 });
     expect(o.templates.map((t) => t.id).sort()).toEqual([gameId, webId].sort());
+    // Voor de wizard: alleen de variabelen die de gebruiker mag invullen, met patroon; poorten en aanbevolen limieten.
+    const game = o.templates.find((t) => t.id === gameId)!;
+    expect(game.variables).toEqual([{ key: "JAR_FILE", name: "JAR-bestand", description: null, default: "server.jar", userEditable: true, pattern: "^[A-Za-z0-9._-]+\\.jar$" }]);
+    expect(game).toMatchObject({ description: "Template voor tests", ports: [], recommended: null });
     const log = await admin.api.admin.activity.search({ action: "server.create" });
     expect(log.items[0]).toMatchObject({ action: "server.create", user: expect.objectContaining({ id: friend.id }) });
   });

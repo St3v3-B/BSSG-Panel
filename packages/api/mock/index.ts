@@ -258,7 +258,7 @@ export function createMock(): Implementation {
     return {
       quota: q,
       usage: usageOf(uid),
-      templates: db.templates.filter((t) => !q.templateIds || q.templateIds.includes(t.id)).map((t) => ({ id: t.id, slug: t.slug, name: t.name, type: t.type })),
+      templates: db.templates.filter((t) => !q.templateIds || q.templateIds.includes(t.id)).map((t) => ({ id: t.id, slug: t.slug, name: t.name, type: t.type, description: t.description, variables: t.variables.filter((v) => v.userEditable), ports: t.ports, recommended: t.recommended })),
       nodes: db.nodes.filter((n) => !q.nodeIds || q.nodeIds.includes(n.id)).map((n) => ({ id: n.id, name: n.name, supportsDomains: n.supportsDomains })),
     };
   };
