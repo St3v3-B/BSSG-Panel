@@ -97,15 +97,20 @@ GitHub Actions publishes ready-made images and daemon binaries:
 
 - `ghcr.io/st3v3-b/bssg-panel-<name>:<version>` (and `:latest`) for `web`, `phpmyadmin`, `caddy`, `postfix`, `dovecot`,
   `rspamd`, `unbound` and `radicale` (calendars/contacts, profile `mail-dav`), for `linux/amd64` and `linux/arm64`;
-- `panel-daemon-linux-amd64`, `panel-daemon-linux-arm64` and `SHA256SUMS` as assets of the GitHub release.
+- `panel-daemon-linux-amd64`, `panel-daemon-linux-arm64`, `IMAGES` (the digest of every image), SBOMs and `SHA256SUMS` as
+  assets of the GitHub release, all signed with cosign by the release workflow (see
+  [Verifying a release](development.md#verifying-a-release)).
 
 `install.sh` (also through `get.sh`, `upgrade.sh`, **Update panel** and `--node-only`) uses them when the checkout is **exactly
 a release**: the tag `v<version from VERSION.md>` points to `HEAD` (looked up on `origin` when the tag was not fetched) and no
 tracked file has local changes. It then writes `PANEL_IMAGE_PREFIX`/`PANEL_IMAGE_TAG` to `panel.env`, runs `docker compose pull`
 for the images it would otherwise build and starts with `up -d --no-build`, and downloads the daemon binary for this
-architecture, checked against `SHA256SUMS`. Each part falls back on its own and says so: a failed pull (images not published
-yet, package private, no network) builds the images locally as before (and clears the two variables again); a failed download
-or a checksum mismatch builds the daemon. On any other checkout (a development commit, local changes) everything is built
+architecture, checked against `SHA256SUMS`. Before using anything it verifies the signature of `SHA256SUMS` (cosign, keyless:
+only the release workflow of this repository on `main` can have made it) and compares the digests of the pulled images with the
+signed `IMAGES`. Each part falls back on its own and says so: a failed pull (images not published yet, package private, no network)
+builds the images locally as before (and clears the two variables again); a release without downloadable assets builds the
+daemon. A failed **check** (bad or missing signature, checksum or digest mismatch) never uses the artifact; what happens then is
+`PANEL_VERIFY` (below): by default the installation stops for the daemon and the images are built locally. On any other checkout (a development commit, local changes) everything is built
 locally exactly as before. `--dry-run` prints the chosen route (`route: prebuilt release ...` or `route: build locally (...)`).
 
 A remote node that joins through the panel (`join`) gets the daemon from the panel as before; when the panel itself runs a
@@ -118,8 +123,13 @@ Right after a release the images take a few minutes to build; an update in that 
 | `PANEL_PREBUILT` | Empty (default) or `auto`/`1`: use prebuilt images and daemon on a release checkout. `0`: always build locally |
 | `PANEL_IMAGE_REGISTRY` | Registry and namespace of the images, default `ghcr.io/st3v3-b` (images `<registry>/bssg-panel-<name>:<version>`) |
 | `PANEL_IMAGE_PREFIX`, `PANEL_IMAGE_TAG` | Written by `install.sh`, do not edit: empty means locally built `panel-<name>:local` |
+| `PANEL_VERIFY` | Signature checks: `require` (a failed check stops `install.sh`; an upgrade rolls back), `warn` (a failed check builds that part locally, with a warning) or `off` (no signature check; the daemon is still checked against `SHA256SUMS`). Empty (default): `require` for the daemon, `warn` for the images |
 
 `PANEL_RELEASE_BASE_URL` (environment only, for tests) replaces `https://github.com/St3v3-B/BSSG-Panel/releases/download`.
+To check signatures `install.sh` downloads one pinned cosign version (checksum in `install.sh`, cached in `/var/lib/panel/tools`)
+unless `PANEL_COSIGN` points to a cosign binary (for example on a machine without access to GitHub); `PANEL_COSIGN_BASE_URL`
+replaces the download location (the pinned checksum still applies). Verification also needs the Sigstore trust root
+(`tuf-repo-cdn.sigstore.dev`) once.
 
 ### Non-interactive install
 

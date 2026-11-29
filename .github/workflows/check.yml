@@ -38,3 +38,25 @@ jobs:
 
       - if: failure()
         run: sudo docker ps -a --filter label=panel.test=true --format '{{.Names}} {{.Status}}' | head -50
+
+  # Bekende kwetsbaarheden in de afhankelijkheden (make audit): govulncheck voor de daemon (alleen code die de
+  # kwetsbare functie echt aanroept), pnpm audit voor de productie-dependencies van het panel (high en critical;
+  # bewuste uitzonderingen met reden in pnpm-workspace.yaml, auditConfig.ignoreGhsas).
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+          cache-dependency-path: daemon/go.sum
+      - run: pnpm install --frozen-lockfile --reporter=silent
+      - run: make audit

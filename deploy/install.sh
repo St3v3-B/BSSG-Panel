@@ -22,10 +22,12 @@
 # Kant-en-klaar (release) of zelf bouwen: staat de checkout precies op een release (tag v<versie uit VERSION.md>
 # wijst naar HEAD, geen lokale wijzigingen aan getrackte bestanden) en is PANEL_PREBUILT niet 0, dan haalt het script
 # de images <PANEL_IMAGE_REGISTRY>/bssg-panel-<naam>:<versie> (docker compose pull, daarna up --no-build) en de
-# daemon-binary van de GitHub-release (gecontroleerd met SHA256SUMS). Mislukt een van beide, dan valt alleen dat
-# onderdeel terug op zelf bouwen (met een waarschuwing). Anders: alles lokaal bouwen zoals voorheen. --dry-run toont de
+# daemon-binary van de GitHub-release (gecontroleerd met SHA256SUMS, waarvan de cosign-handtekening van de
+# release-workflow wordt geverifieerd; de images tegen de ondertekende digests in IMAGES, zie PANEL_VERIFY). Mislukt een
+# download of pull, dan valt alleen dat onderdeel terug op zelf bouwen (met een waarschuwing). Anders: alles lokaal bouwen zoals voorheen. --dry-run toont de
 # gekozen route. Alleen voor tests: PANEL_RELEASE_BASE_URL (in plaats van de GitHub-downloads) en, alleen bij
-# --dry-run, PANEL_TEST_PULL_FAIL=1 (doet alsof de pull mislukt).
+# --dry-run, PANEL_TEST_PULL_FAIL=1 (doet alsof de pull mislukt), PANEL_VERIFY_TEST_KEY (cosign-sleutel in plaats van
+# keyless) en PANEL_TEST_IMAGE_DIGESTS (digests van de "gepullde" images).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -100,6 +102,8 @@ Usage: install.sh [options]
 Prebuilt: on a checkout that is exactly a release (tag v<VERSION.md> on HEAD, no local changes) the images
   (PANEL_IMAGE_REGISTRY, default ghcr.io/st3v3-b) and the daemon of that release are downloaded instead of built;
   whatever fails is built locally. PANEL_PREBUILT=0 always builds. --dry-run prints the chosen route.
+  Signatures (cosign, keyless): PANEL_VERIFY=require|warn|off; empty = require for the daemon (a failed check stops),
+  warn for the images (a failed check builds them locally). Unverified release artifacts are never used, except with off.
 EOF
 }
 
@@ -204,12 +208,14 @@ choose_route() {
   reg="${PANEL_IMAGE_REGISTRY:-${OLD[PANEL_IMAGE_REGISTRY]:-$(example_default PANEL_IMAGE_REGISTRY)}}"
   err=$(validate PANEL_PREBUILT "$pre") || die "PANEL_PREBUILT: $err"
   err=$(validate PANEL_IMAGE_REGISTRY "$reg") || die "PANEL_IMAGE_REGISTRY: $err"
+  choose_verify
   ROUTE=build
   if [ "$pre" = 0 ]; then ROUTE_WHY="PANEL_PREBUILT=0"
   elif ROUTE_WHY="$(release_check)"; then ROUTE=prebuilt RELEASE="$PANEL_VERSION" IMAGE_PREFIX="${reg%/}/bssg-panel-"
   fi
   if [ "$ROUTE" = prebuilt ]; then
     log "route: prebuilt release $RELEASE (images ${IMAGE_PREFIX}<name>:$RELEASE, daemon from $RELEASE_BASE_URL/v$RELEASE)"
+    log "signature check (PANEL_VERIFY): daemon $VERIFY_DAEMON, images $VERIFY_IMAGES"
   else
     log "route: build locally ($ROUTE_WHY)"
   fi
@@ -221,19 +227,155 @@ apply_route() {
   else VAL[PANEL_IMAGE_PREFIX]="" VAL[PANEL_IMAGE_TAG]=""; fi
 }
 
-# Downloads panel-daemon-linux-<arch> of release $RELEASE to $1 and checks it against SHA256SUMS; prints why on failure.
+host_arch() { case "$(uname -m)" in x86_64|amd64) echo amd64 ;; aarch64|arm64) echo arm64 ;; *) return 1 ;; esac; }
+sha256_of() { sha256sum "$1" | awk '{print $1}'; }
+
+# ---------------------------------------------------------------- signatures (cosign, docs/development.md)
+# The release workflow signs SHA256SUMS keyless (GitHub OIDC, Sigstore) as SHA256SUMS.sigstore.json. SHA256SUMS lists the
+# daemon binaries and IMAGES (the digest of every image of the release), so one verified signature covers all of them.
+# PANEL_VERIFY (environment > panel.env): require | warn | off for both; empty = require for the daemon, warn for the
+# images. require: a failed check stops the installation; warn: the release artifact is not used, it is built locally with
+# a warning; off: no signature check (the daemon is still checked against SHA256SUMS).
+COSIGN_VERSION=v3.1.4
+COSIGN_SHA256_AMD64=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
+COSIGN_SHA256_ARM64=ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2
+COSIGN_BASE_URL="${PANEL_COSIGN_BASE_URL:-https://github.com/sigstore/cosign/releases/download}"
+SIGNER_IDENTITY="https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main"
+SIGNER_ISSUER="https://token.actions.githubusercontent.com"
+VERIFY_DAEMON=require
+VERIFY_IMAGES=warn
+COSIGN=""        # path of the cosign binary once found
+COSIGN_WHY=""
+REL_STATE=""     # "" (not checked yet) | ok | unsigned (only with PANEL_VERIFY=off) | unavailable | failed
+REL_WHY=""       # why not ok
+REL_SUMS=""      # content of SHA256SUMS (after the checks)
+REL_IMAGES=""    # content of IMAGES when it matches SHA256SUMS
+REL_IMAGES_WHY=""
+
+# PANEL_VERIFY: environment > panel.env. Only for tests and only with --dry-run: PANEL_VERIFY_TEST_KEY (a cosign public
+# key instead of the keyless identity of the release workflow).
+choose_verify() {
+  local v="${PANEL_VERIFY:-${OLD[PANEL_VERIFY]:-}}" err
+  err=$(validate PANEL_VERIFY "$v") || die "PANEL_VERIFY: $err"
+  if [ -n "$v" ]; then VERIFY_DAEMON="$v" VERIFY_IMAGES="$v"; fi
+  if [ -n "${PANEL_VERIFY_TEST_KEY:-}" ] && [ "$DRY_RUN" = 0 ]; then die "PANEL_VERIFY_TEST_KEY is only for tests (--dry-run)"; fi
+}
+
+# Puts a usable cosign $COSIGN_VERSION in COSIGN: PANEL_COSIGN (an explicit binary, e.g. offline), else the cached copy in
+# $DATA_DIR/tools or a cosign on PATH with exactly the pinned checksum, else a download of the pinned version (checked
+# against the pinned checksum). Sets COSIGN_WHY on failure (main shell, not in $(...)).
+get_cosign() {
+  [ -n "$COSIGN" ] && return 0
+  local arch want dir f tmp p got
+  if [ -n "${PANEL_COSIGN:-}" ]; then
+    [ -x "$PANEL_COSIGN" ] || { COSIGN_WHY="PANEL_COSIGN=$PANEL_COSIGN is not an executable file"; return 1; }
+    COSIGN="$PANEL_COSIGN"; return 0
+  fi
+  arch="$(host_arch)" || { COSIGN_WHY="no cosign for $(uname -m)"; return 1; }
+  if [ "$arch" = amd64 ]; then want="$COSIGN_SHA256_AMD64"; else want="$COSIGN_SHA256_ARM64"; fi
+  dir="$ROOT${VAL[DATA_DIR]:-${OLD[DATA_DIR]:-/var/lib/panel}}/tools"
+  f="$dir/cosign-$COSIGN_VERSION"
+  if [ -f "$f" ] && [ "$(sha256_of "$f")" = "$want" ]; then COSIGN="$f"; return 0; fi
+  p="$(command -v cosign 2>/dev/null || true)"
+  if [ -n "$p" ] && [ "$(sha256_of "$p")" = "$want" ]; then COSIGN="$p"; return 0; fi
+  if ! mkdir -p "$dir" || ! chmod 700 "$dir"; then COSIGN_WHY="cannot create $dir"; return 1; fi
+  tmp="$(mktemp "$dir/.cosign.XXXXXX")"
+  log "downloading cosign $COSIGN_VERSION ($COSIGN_BASE_URL, pinned checksum) to check the signatures"
+  if ! curl -fsSL -m 600 -o "$tmp" "$COSIGN_BASE_URL/$COSIGN_VERSION/cosign-linux-$arch" 2>/dev/null; then
+    rm -f "$tmp"; COSIGN_WHY="could not download cosign $COSIGN_VERSION from $COSIGN_BASE_URL"; return 1
+  fi
+  got="$(sha256_of "$tmp")"
+  [ "$got" = "$want" ] || { rm -f "$tmp"; COSIGN_WHY="checksum mismatch for cosign $COSIGN_VERSION (pinned: $want, downloaded: $got)"; return 1; }
+  chmod 755 "$tmp"; mv -f "$tmp" "$f"; COSIGN="$f"
+}
+
+# Downloads and checks SHA256SUMS of release $RELEASE (once; results in REL_*). Must run in the main shell, not in $(...).
+verify_release() {
+  [ -n "$REL_STATE" ] && return 0
+  local url="$RELEASE_BASE_URL/v$RELEASE" d want args=()
+  command -v curl >/dev/null || { REL_STATE=unavailable REL_WHY="curl is missing"; return 0; }
+  command -v sha256sum >/dev/null || { REL_STATE=unavailable REL_WHY="sha256sum is missing"; return 0; }
+  d="$(mktemp -d -t panel-release-XXXXXX)"
+  if ! curl -fsSL -m 30 -o "$d/SHA256SUMS" "$url/SHA256SUMS" 2>/dev/null; then
+    rm -rf "$d"; REL_STATE=unavailable REL_WHY="could not download $url/SHA256SUMS"; return 0
+  fi
+  if [ "$VERIFY_DAEMON" = off ] && [ "$VERIFY_IMAGES" = off ]; then
+    REL_STATE=unsigned REL_WHY="PANEL_VERIFY=off"
+  elif ! curl -fsSL -m 30 -o "$d/SHA256SUMS.sigstore.json" "$url/SHA256SUMS.sigstore.json" 2>/dev/null; then
+    REL_STATE=failed REL_WHY="release v$RELEASE has no signature ($url/SHA256SUMS.sigstore.json is missing)"
+  elif ! get_cosign; then
+    REL_STATE=failed REL_WHY="cannot check the signature: $COSIGN_WHY"
+  else
+    if [ -n "${PANEL_VERIFY_TEST_KEY:-}" ]; then args=(--key "$PANEL_VERIFY_TEST_KEY" --insecure-ignore-tlog=true)
+    else args=(--certificate-identity "$SIGNER_IDENTITY" --certificate-oidc-issuer "$SIGNER_ISSUER"); fi
+    if "$COSIGN" verify-blob "${args[@]}" --bundle "$d/SHA256SUMS.sigstore.json" "$d/SHA256SUMS" >"$d/cosign.log" 2>&1; then
+      REL_STATE=ok
+      if [ -n "${PANEL_VERIFY_TEST_KEY:-}" ]; then log "signature of SHA256SUMS OK (test key)"
+      else log "signature of SHA256SUMS OK (keyless, $SIGNER_IDENTITY)"; fi
+    else
+      REL_STATE=failed REL_WHY="the signature of SHA256SUMS of release v$RELEASE is not valid ($(grep -v '^WARNING' "$d/cosign.log" | tail -1))"
+    fi
+  fi
+  REL_SUMS="$(cat "$d/SHA256SUMS")"
+  # IMAGES: "<name> <registry>/bssg-panel-<name>@sha256:<digest>" per line, itself listed in SHA256SUMS.
+  want="$(awk '$2 == "IMAGES" || $2 == "*IMAGES" {print $1; exit}' <<<"$REL_SUMS")"
+  if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then REL_IMAGES_WHY="SHA256SUMS of release v$RELEASE lists no IMAGES"
+  elif ! curl -fsSL -m 30 -o "$d/IMAGES" "$url/IMAGES" 2>/dev/null; then REL_IMAGES_WHY="could not download $url/IMAGES"
+  elif [ "$(sha256_of "$d/IMAGES")" != "$want" ]; then REL_IMAGES_WHY="IMAGES of release v$RELEASE does not match SHA256SUMS"
+  else REL_IMAGES="$(cat "$d/IMAGES")"; fi
+  rm -rf "$d"
+}
+
+# Downloads panel-daemon-linux-<arch> of release $RELEASE to $1 and checks it against SHA256SUMS (after verify_release).
+# Prints why on failure; 1 = not available (build it), 2 = failed a check (PANEL_VERIFY decides).
 download_daemon() {
-  local dst="$1" arch url sums want got
-  case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) echo "no prebuilt daemon for $(uname -m)"; return 1 ;; esac
-  command -v curl >/dev/null || { echo "curl is missing"; return 1; }
-  command -v sha256sum >/dev/null || { echo "sha256sum is missing"; return 1; }
+  local dst="$1" arch url want got
+  arch="$(host_arch)" || { echo "no prebuilt daemon for $(uname -m)"; return 1; }
   url="$RELEASE_BASE_URL/v$RELEASE"
-  sums="$(curl -fsSL -m 30 "$url/SHA256SUMS" 2>/dev/null)" || { echo "could not download $url/SHA256SUMS"; return 1; }
-  want="$(awk -v f="panel-daemon-linux-$arch" '$2 == f || $2 == "*" f {print $1; exit}' <<<"$sums")"
+  case "$REL_STATE" in
+    unavailable) echo "$REL_WHY"; return 1 ;;
+    failed) [ "$VERIFY_DAEMON" = off ] || { echo "$REL_WHY"; return 2; } ;;
+  esac
+  want="$(awk -v f="panel-daemon-linux-$arch" '$2 == f || $2 == "*" f {print $1; exit}' <<<"$REL_SUMS")"
   [[ "$want" =~ ^[0-9a-f]{64}$ ]] || { echo "no checksum for panel-daemon-linux-$arch in SHA256SUMS"; return 1; }
   curl -fsSL -m 600 -o "$dst" "$url/panel-daemon-linux-$arch" 2>/dev/null || { echo "could not download $url/panel-daemon-linux-$arch"; return 1; }
-  got="$(sha256sum "$dst" | awk '{print $1}')"
-  [ "$got" = "$want" ] || { echo "checksum mismatch for panel-daemon-linux-$arch (SHA256SUMS: $want, downloaded: $got)"; return 1; }
+  got="$(sha256_of "$dst")"
+  if [ "$got" != "$want" ]; then
+    : > "$dst"
+    echo "checksum mismatch for panel-daemon-linux-$arch (SHA256SUMS: $want, downloaded: $got)"
+    [ "$VERIFY_DAEMON" = off ] && return 1
+    return 2
+  fi
+}
+
+# Digest (sha256:...) under which image $1:$2 was pulled (RepoDigests); empty when unknown. Only for tests and only with
+# --dry-run: PANEL_TEST_IMAGE_DIGESTS (a file with "<name> sha256:<digest>" lines) stands in for the pulled images.
+local_digest() {
+  local repo="$1" tag="$2" name="${1##*bssg-panel-}"
+  if [ "$DRY_RUN" = 1 ]; then
+    [ -n "${PANEL_TEST_IMAGE_DIGESTS:-}" ] && awk -v n="$name" '$1 == n {print $2; exit}' "$PANEL_TEST_IMAGE_DIGESTS"
+    return 0
+  fi
+  docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$repo:$tag" 2>/dev/null | sed -n "s|^$repo@||p" | head -1
+}
+
+# Checks the pulled images against the signed IMAGES of the release (after verify_release); prints why on failure.
+# The digest is compared, not the registry: a mirror (PANEL_IMAGE_REGISTRY) that copied the images by digest also passes.
+verify_images() {
+  local svcs=() s want got
+  [ "$VERIFY_IMAGES" = off ] && return 0
+  [ "$REL_STATE" = ok ] || { echo "${REL_WHY:-SHA256SUMS of release v$RELEASE not checked}"; return 1; }
+  [ -n "$REL_IMAGES" ] || { echo "$REL_IMAGES_WHY"; return 1; }
+  read -ra svcs <<<"$(own_services | tr '\n' ' ')"
+  for s in "${svcs[@]}"; do
+    [ "$s" = panel ] && s=web
+    want="$(awk -v n="$s" '$1 == n {print $2; exit}' <<<"$REL_IMAGES")"; want="${want##*@}"
+    [[ "$want" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "IMAGES of release v$RELEASE has no digest for $s"; return 1; }
+    if [ "$DRY_RUN" = 1 ] && [ -z "${PANEL_TEST_IMAGE_DIGESTS:-}" ]; then continue; fi
+    got="$(local_digest "$IMAGE_PREFIX$s" "$RELEASE")"
+    [ "$got" = "$want" ] || { echo "image $IMAGE_PREFIX$s:$RELEASE has digest ${got:-unknown}, the release signed $want"; return 1; }
+  done
+  return 0
 }
 
 # Services with a build: section that run with the current profiles (only those are pulled; postgres, redis, mariadb and
@@ -269,10 +411,17 @@ pull_images() {
   done
 }
 
-# Pull failed: back to locally built images (panel.env rewritten, so later compose calls agree).
+# Pull or check failed: back to locally built images (panel.env rewritten, so later compose calls agree).
+# $1 = "pull" or the reason the check failed.
 fallback_to_build() {
-  warn "could not pull the prebuilt images ${IMAGE_PREFIX}*:$RELEASE (not published yet, package not public, or no network): building them locally instead"
-  ROUTE=build ROUTE_WHY="pull failed"
+  if [ "${1:-}" = pull ]; then
+    warn "could not pull the prebuilt images ${IMAGE_PREFIX}*:$RELEASE (not published yet, package not public, or no network): building them locally instead"
+    ROUTE_WHY="pull failed"
+  else
+    warn "the prebuilt images ${IMAGE_PREFIX}*:$RELEASE failed verification: $1. NOT using them (PANEL_VERIFY=$VERIFY_IMAGES); building them locally instead"
+    ROUTE_WHY="verification failed"
+  fi
+  ROUTE=build
   apply_route
   if [ "$NODE_ONLY" = 1 ]; then write_node_env; else write_env; fi
 }
@@ -285,7 +434,22 @@ route_summary() {
 compose_up() {
   local args=(up -d --build)
   if [ "$ROUTE" = prebuilt ]; then
-    if pull_images; then args=(up -d --no-build); else fallback_to_build; fi
+    local why
+    if ! pull_images; then fallback_to_build pull
+    else
+      verify_release
+      if why="$(verify_images)"; then
+        if [ "$VERIFY_IMAGES" = off ]; then warn "image signatures not checked (PANEL_VERIFY=off)"
+        elif [ "$DRY_RUN" = 1 ] && [ -z "${PANEL_TEST_IMAGE_DIGESTS:-}" ]; then
+          printf '[dry-run] IMAGES of release %s signed and complete; compare the digests of the pulled images with it\n' "$RELEASE"
+        else log "images of release $RELEASE match the signed IMAGES (digest)"; fi
+        args=(up -d --no-build)
+      elif [ "$VERIFY_IMAGES" = require ]; then
+        die "the prebuilt images of release $RELEASE failed verification: $why. They are not started (PANEL_VERIFY=require); PANEL_VERIFY=warn builds them locally instead."
+      else
+        fallback_to_build "$why"
+      fi
+    fi
   fi
   if [ "$DRY_RUN" = 1 ]; then
     compose config -q && log "docker compose config: OK"
@@ -437,6 +601,8 @@ validate() {
       [ -z "$v" ] || [[ "$v" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || { echo "a URL like http://127.0.0.1:81 (no path)"; return 1; } ;;
     PANEL_PREBUILT)
       [ -z "$v" ] || [ "$v" = 0 ] || [ "$v" = 1 ] || [ "$v" = auto ] || { echo "empty (auto), auto, 1 or 0"; return 1; } ;;
+    PANEL_VERIFY)
+      [ -z "$v" ] || [ "$v" = require ] || [ "$v" = warn ] || [ "$v" = off ] || { echo "empty (require for the daemon, warn for the images), require, warn or off"; return 1; } ;;
     PANEL_IMAGE_REGISTRY)
       [[ "$v" =~ ^[a-z0-9.-]+(:[0-9]{1,5})?(/[a-z0-9._-]+)*$ ]] || { echo "a registry with namespace, e.g. ghcr.io/st3v3-b (lowercase)"; return 1; } ;;
     PANEL_IMAGE_PREFIX)
@@ -634,14 +800,26 @@ install_daemon() {
   local tmp
   mkdir -p "$(dirname "$BIN_DST")"
   tmp="$(mktemp "$(dirname "$BIN_DST")/.panel-daemon.XXXXXX")"
-  local why="" downloaded=0
+  local why="" downloaded=0 rc
   if [ -z "$DAEMON_BIN_SRC" ] && [ "$ROUTE" = prebuilt ]; then
-    log "downloading daemon of release $RELEASE ($RELEASE_BASE_URL/v$RELEASE, checked against SHA256SUMS)"
+    log "downloading daemon of release $RELEASE ($RELEASE_BASE_URL/v$RELEASE, checked against the signed SHA256SUMS)"
+    verify_release
     if why="$(download_daemon "$tmp")"; then downloaded=1
-    else warn "prebuilt daemon not usable: $why; building the daemon instead"; fi
+    else
+      rc=$?
+      if [ "$rc" = 2 ] && [ "$VERIFY_DAEMON" = require ]; then
+        rm -f "$tmp"
+        die "the daemon of release $RELEASE failed verification: $why. It is not installed and nothing was (re)started. Check the release by hand (docs/development.md, \"Verifying a release\"); PANEL_VERIFY=warn builds the daemon from this checkout instead, PANEL_PREBUILT=0 builds everything."
+      elif [ "$rc" = 2 ]; then
+        warn "the daemon of release $RELEASE failed verification: $why. NOT using it (PANEL_VERIFY=$VERIFY_DAEMON); building the daemon from this checkout instead"
+      else
+        warn "prebuilt daemon not usable: $why; building the daemon instead"
+      fi
+    fi
   fi
   if [ "$downloaded" = 1 ]; then
-    log "daemon of release $RELEASE downloaded, checksum OK"
+    if [ "$REL_STATE" = ok ]; then log "daemon of release $RELEASE downloaded, checksum OK, SHA256SUMS signed by the release workflow"
+    else warn "daemon of release $RELEASE downloaded, checksum OK, signature NOT checked ($REL_WHY)"; fi
   elif [ -n "$DAEMON_BIN_SRC" ]; then
     log "copying daemon from $DAEMON_BIN_SRC"
     cp "$DAEMON_BIN_SRC" "$tmp"
@@ -785,7 +963,7 @@ main() {
 # ---------------------------------------------------------------- node-only
 NODE_KEYS=(PANEL_URL NODE_DOMAIN NODE_TOKEN ACME_EMAIL DAEMON_PORT SFTP_PORT DAEMON_SOCKET DATA_DIR
   CADDY_ADMIN_URL CADDY_TLS_ADDR CADDY_CONTAINER HTTP_MODE NPM_CADDY_ADDR PANEL_INSTANCE DOCKER_EXTRA_LABELS MARIADB_CONTAINER MARIADB_ROOT_PASSWORD
-  PANEL_PREBUILT PANEL_IMAGE_REGISTRY PANEL_IMAGE_PREFIX PANEL_IMAGE_TAG)
+  PANEL_PREBUILT PANEL_VERIFY PANEL_IMAGE_REGISTRY PANEL_IMAGE_PREFIX PANEL_IMAGE_TAG)
 
 collect_node_values() {
   log "values for the node (panel.env without panel secrets)"
@@ -795,7 +973,7 @@ collect_node_values() {
   ask ACME_EMAIL "Email address for Let's Encrypt"
   local key
   for key in DAEMON_PORT SFTP_PORT DAEMON_SOCKET DATA_DIR CADDY_ADMIN_URL CADDY_TLS_ADDR CADDY_CONTAINER HTTP_MODE NPM_CADDY_ADDR PANEL_INSTANCE DOCKER_EXTRA_LABELS MARIADB_CONTAINER \
-             PANEL_PREBUILT PANEL_IMAGE_REGISTRY PANEL_IMAGE_PREFIX PANEL_IMAGE_TAG; do
+             PANEL_PREBUILT PANEL_VERIFY PANEL_IMAGE_REGISTRY PANEL_IMAGE_PREFIX PANEL_IMAGE_TAG; do
     keep_or_default "$key"
   done
   # Eigen MariaDB van de node: het rootwachtwoord wordt hier gegenereerd en blijft in dit bestand
