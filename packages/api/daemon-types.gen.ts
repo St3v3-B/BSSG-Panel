@@ -2665,12 +2665,18 @@ export interface components {
             log_tail: string;
             daemon_version: string;
             daemon_commit?: string;
-            /** @description git rev-list --count HEAD (versienummer = 0.1.<n>); null = onbekend */
+            /** @description git rev-list --count HEAD (alleen nog als fallback zonder VERSION.md); null = onbekend */
             current_number?: number | null;
-            /** @description git rev-list --count origin/main; null = onbekend */
+            /** @description git rev-list --count van het doel (release of origin/main); null = onbekend */
             latest_number?: number | null;
-            /** @description Exact aantal commits in HEAD..origin/main (commits is begrensd op 50); null = onbekend */
+            /** @description Aantal commits tot de volgende versie (HEAD..release, zonder VERSION.md HEAD..origin/main); 0 = geen hogere versie; null = onbekend */
             behind?: number | null;
+            /** @description Versie uit VERSION.md in de checkout (MAJOR.MINOR.PATCH); null = geen */
+            current_version?: string | null;
+            /** @description Versie uit VERSION.md op origin/main; null = geen */
+            latest_version?: string | null;
+            /** @description Laatste commit op origin/main die VERSION.md wijzigde: het doel van een upgrade naar origin/main; null = geen VERSION.md */
+            release?: string | null;
             /**
              * Format: date-time
              * @description Laatste geslaagde git fetch (mtime van FETCH_HEAD); null = nooit

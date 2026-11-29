@@ -40,6 +40,7 @@ services:
         PANEL_COMMIT_DATE: ${PANEL_COMMIT_DATE:-}
         PANEL_COMMIT_MESSAGE: ${PANEL_COMMIT_MESSAGE:-}
         PANEL_COMMIT_NUMBER: ${PANEL_COMMIT_NUMBER:-}
+        PANEL_VERSION: ${PANEL_VERSION:-}
     image: panel/web:local
     container_name: panel-web
     restart: unless-stopped

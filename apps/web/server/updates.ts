@@ -78,7 +78,25 @@ export function runningVersion(): PanelCommit | null {
   return { sha, date: process.env.PANEL_COMMIT_DATE?.trim() || null, message: process.env.PANEL_COMMIT_MESSAGE?.trim() ?? "" };
 }
 
-/** Versienummer (git rev-list --count) dat install.sh in de image bakt; null = onbekend. */
+/** Versie uit VERSION.md die install.sh in de image bakt (PANEL_VERSION); null = onbekend. */
+export function runningRelease(): string | null {
+  const v = process.env.PANEL_VERSION?.trim();
+  return v && VERSION_RE.test(v) ? v : null;
+}
+
+const VERSION_RE = /^\d+\.\d+\.\d+$/;
+/** Vergelijkt twee MAJOR.MINOR.PATCH-versies numeriek: -1, 0 of 1. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return d < 0 ? -1 : 1;
+  }
+  return 0;
+}
+
+/** Oud versienummer (git rev-list --count), alleen nog als fallback zonder VERSION.md; null = onbekend. */
 export function runningNumber(): number | null {
   const n = Number(process.env.PANEL_COMMIT_NUMBER?.trim());
   return Number.isInteger(n) && n > 0 ? n : null;
@@ -93,17 +111,29 @@ interface DaemonVersionFields {
   latest_number?: number | null;
   behind?: number | null;
   last_fetch?: string | null;
+  current_version?: string | null;
+  latest_version?: string | null;
 }
 
 export type VersionInfo = Pick<UpdatesStatus, "currentVersion" | "latestVersion" | "behind" | "upToDate" | "checkedAt">;
 
 /**
- * Versies en achterstand uit de daemonstatus. De daemon telt de checkout (HEAD); draait het panel uit een
- * andere commit (bv. na een teruggedraaide upgrade), dan geldt het ingebakken nummer en het verschil met origin/main.
+ * Versies en achterstand uit de daemonstatus. Met VERSION.md: alleen een hogere versie op origin/main is een update
+ * (pushes zonder nieuw versienummer niet). De versie die draait is de ingebakken PANEL_VERSION, anders die van de
+ * checkout. Zonder VERSION.md (oude checkouts) geldt het oude commit-getal.
  */
 export function versionInfo(st: DaemonVersionFields | null, fallbackCheckedAt: number | null = null): VersionInfo {
   const running = runningVersion();
   const checkoutIsRunning = !running || sameSha(running.sha, st?.current.sha ?? "");
+  const checkedAtV = st?.last_fetch ? new Date(st.last_fetch) : fallbackCheckedAt !== null ? new Date(fallbackCheckedAt) : null;
+  const checkedAtOk = checkedAtV && !Number.isNaN(checkedAtV.getTime()) ? checkedAtV : null;
+  const curRel = runningRelease() ?? (checkoutIsRunning && st?.current_version && VERSION_RE.test(st.current_version) ? st.current_version : null);
+  const latRel = st?.latest_version && VERSION_RE.test(st.latest_version) ? st.latest_version : null;
+  if (latRel) {
+    const newer = curRel === null || compareVersions(latRel, curRel) > 0;
+    const behind = !newer ? 0 : checkoutIsRunning && typeof st?.behind === "number" && st.behind > 0 ? st.behind : Math.max(1, st?.commits?.length ?? 1);
+    return { currentVersion: curRel, latestVersion: latRel, behind, upToDate: !newer, checkedAt: checkedAtOk };
+  }
   const current = runningNumber() ?? (checkoutIsRunning ? (st?.current_number ?? null) : null);
   const latest = st?.latest_number ?? null;
   let behind: number | null = null;
@@ -243,7 +273,7 @@ export const resetSummaryCache = () => {
 
 async function panelUpdates(now: number): Promise<PanelPart> {
   if (panelCache && now - panelCache.at < SUMMARY_TTL_MS) return panelCache.value;
-  let value: PanelPart = { panelUpdates: null, latest: null, currentVersion: panelVersionLabel(runningNumber()), latestVersion: null, checkedAt: lastFetchAt === null ? null : new Date(lastFetchAt) };
+  let value: PanelPart = { panelUpdates: null, latest: null, currentVersion: runningRelease() ?? panelVersionLabel(runningNumber()), latestVersion: null, checkedAt: lastFetchAt === null ? null : new Date(lastFetchAt) };
   const node = await localNode();
   if (node) {
     const fetch = lastFetchAt === null || now - lastFetchAt >= FETCH_EVERY_MS;
@@ -252,7 +282,9 @@ async function panelUpdates(now: number): Promise<PanelPart> {
       if (fetch) lastFetchAt = now;
       const c = st.commits?.[0];
       const v = versionInfo(st, lastFetchAt);
-      value = { panelUpdates: v.behind ?? st.commits?.length ?? 0, latest: c ? { sha: c.sha, date: c.date ?? null, message: c.message } : null, currentVersion: v.currentVersion, latestVersion: v.latestVersion, checkedAt: v.checkedAt };
+      // Met versies telt één nieuwe versie als één update (niet het aantal commits).
+      const releases = v.latestVersion !== null && /^\d+\.\d+\.\d+$/.test(v.latestVersion);
+      value = { panelUpdates: releases ? (v.upToDate === false ? 1 : 0) : (v.behind ?? st.commits?.length ?? 0), latest: c ? { sha: c.sha, date: c.date ?? null, message: c.message } : null, currentVersion: v.currentVersion, latestVersion: v.latestVersion, checkedAt: v.checkedAt };
     } catch {
       /* geen checkout (NOT_LOCAL) of daemon onbereikbaar: onbekend */
     }

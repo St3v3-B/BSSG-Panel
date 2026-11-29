@@ -126,9 +126,10 @@ export_version() {
   PANEL_COMMIT="$(git -C "$REPO" -c safe.directory="$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
   PANEL_COMMIT_DATE="$(git -C "$REPO" -c safe.directory="$REPO" log -1 --format=%cI 2>/dev/null || true)"
   PANEL_COMMIT_MESSAGE="$(git -C "$REPO" -c safe.directory="$REPO" log -1 --format=%s 2>/dev/null | head -c 200 || true)"
-  # Versienummer: 0.1.<aantal commits> (Admin > Settings > Updates).
   PANEL_COMMIT_NUMBER="$(git -C "$REPO" -c safe.directory="$REPO" rev-list --count HEAD 2>/dev/null || true)"
-  export PANEL_COMMIT PANEL_COMMIT_DATE PANEL_COMMIT_MESSAGE PANEL_COMMIT_NUMBER
+  # Versie: de eerste regel van VERSION.md met alleen MAJOR.MINOR.PATCH (Admin > Settings > Updates).
+  PANEL_VERSION="$(sed -n 's/^[[:space:]]*v\{0,1\}\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)[[:space:]]*$/\1/p' "$REPO/VERSION.md" 2>/dev/null | head -1 || true)"
+  export PANEL_COMMIT PANEL_COMMIT_DATE PANEL_COMMIT_MESSAGE PANEL_COMMIT_NUMBER PANEL_VERSION
 }
 export_version
 

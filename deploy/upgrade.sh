@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Upgrades the installed panel to a newer commit of the repo and rolls back when it fails.
 #
-#   sudo deploy/upgrade.sh                  # to origin/main
-#   sudo deploy/upgrade.sh --ref <sha>      # to a specific commit (hex sha) or origin/main
-#   deploy/upgrade.sh --check               # only report available updates
+#   sudo deploy/upgrade.sh                  # to the latest release on origin/main (see VERSION.md)
+#   sudo deploy/upgrade.sh --ref <sha>      # to a specific commit (hex sha) or origin/main (= latest release)
+#   deploy/upgrade.sh --check               # only report whether a newer version is available
+#
+# Versions: VERSION.md holds the version (MAJOR.MINOR.PATCH). An update exists only when that number on origin/main is
+# higher than the installed one; the target is then the last commit on origin/main that changed VERSION.md (the
+# release), not the tip of the branch. Without VERSION.md on origin/main the tip is used, as before.
 #   deploy/upgrade.sh --dry-run             # show what would happen, change nothing
 #
 # Steps: lock -> refuse local changes -> git fetch -> record previous commit -> move to target ->
@@ -101,8 +105,16 @@ step() { S_STEP="$1"; say "== $1"; write_status; }
 current_sha() { git_ rev-parse HEAD; }
 fetch() { say "git fetch origin"; git_ fetch --quiet --tags origin; }
 
+# Version in VERSION.md at <rev>: the first line that is only MAJOR.MINOR.PATCH (an optional leading v); empty = none.
+version_at() { git_ show "$1:VERSION.md" 2>/dev/null | sed -n 's/^[[:space:]]*v\{0,1\}\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)[[:space:]]*$/\1/p' | head -1 || true; }
+# 0 when version $1 is higher than $2.
+version_gt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+# Release on origin/main: the last commit that changed VERSION.md (empty without VERSION.md).
+release_commit() { git_ log -1 --format=%H origin/main -- VERSION.md 2>/dev/null || true; }
+
 resolve_target() {
-  local t
+  local t r
+  if [ "$REF" = "origin/main" ] && r="$(release_commit)" && [ -n "$r" ]; then echo "$r"; return 0; fi
   t="$(git_ rev-parse --verify --quiet "$REF^{commit}")" || die "unknown commit: $REF (not found after fetch)"
   if [ "$REF" != "origin/main" ]; then
     # A sha must be on origin/main (not an arbitrary object).
@@ -157,11 +169,20 @@ CUR="$(current_sha)"
 if [ "$CHECK" = 1 ]; then
   fetch
   T="$(git_ rev-parse --verify --quiet "origin/main^{commit}")" || die "origin/main not found"
-  n="$(git_ rev-list --count "HEAD..$T")"
-  echo "current: $(short "$CUR") $(git_ log -1 --format=%s HEAD)"
-  if [ "$n" = 0 ]; then echo "up to date"; else
-    echo "$n update(s) available on origin/main:"
-    git_ log --format='  %h %s' "HEAD..$T"
+  cv="$(version_at HEAD)" lv="$(version_at origin/main)"
+  echo "current: ${cv:-unknown version} ($(short "$CUR") $(git_ log -1 --format=%s HEAD))"
+  if [ -n "$lv" ]; then
+    if [ -n "$cv" ] && ! version_gt "$lv" "$cv"; then echo "up to date"; else
+      R="$(release_commit)"
+      echo "version $lv available ($(short "$R")):"
+      git_ log --format='  %h %s' "HEAD..$R" | head -30
+    fi
+  else
+    n="$(git_ rev-list --count "HEAD..$T")"
+    if [ "$n" = 0 ]; then echo "up to date"; else
+      echo "$n update(s) available on origin/main:"
+      git_ log --format='  %h %s' "HEAD..$T"
+    fi
   fi
   exit 0
 fi
@@ -173,6 +194,11 @@ fi
 
 fetch
 TARGET="$(resolve_target)"
+# Never go back to an older version: the latest release can be an ancestor of what is installed.
+if [ "$REF" = "origin/main" ]; then
+  cv="$(version_at HEAD)" tv="$(version_at "$TARGET")"
+  if [ -n "$tv" ] && [ -n "$cv" ] && ! version_gt "$tv" "$cv"; then TARGET="$CUR"; fi
+fi
 if on_branch && [ "$ALLOW_DIVERGE" = 0 ] && ! git_ merge-base --is-ancestor "$CUR" "$TARGET"; then
   die "the current commit $(short "$CUR") is not an ancestor of $(short "$TARGET") (local commits?); use --allow-diverge to override"
 fi

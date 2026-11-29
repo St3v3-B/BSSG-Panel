@@ -1,0 +1,30 @@
+# Nieuwe versie in VERSION.md op main → tag v<versie> + GitHub-release. Panels bieden die commit als update aan.
+name: release
+on:
+  push:
+    branches: [main]
+    paths: [VERSION.md]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Version from VERSION.md
+        id: v
+        run: |
+          v="$(sed -n 's/^[[:space:]]*v\{0,1\}\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)[[:space:]]*$/\1/p' VERSION.md | head -1)"
+          [ -n "$v" ] || { echo "no MAJOR.MINOR.PATCH line in VERSION.md"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then echo "exists=1" >> "$GITHUB_OUTPUT"; else echo "exists=0" >> "$GITHUB_OUTPUT"; fi
+      - name: Tag and release
+        if: steps.v.outputs.exists == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          prev="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
+          gh release create "v$V" --target "$GITHUB_SHA" --title "BSSG Panel $V" --generate-notes ${prev:+--notes-start-tag "$prev"}

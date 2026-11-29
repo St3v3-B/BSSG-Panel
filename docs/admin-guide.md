@@ -352,9 +352,16 @@ ones set in the panel. After changing that file: `systemctl restart panel-daemon
 
 ## Updates and upgrades
 
+### Versions
+
+The panel has a normal version number, `MAJOR.MINOR.PATCH`, kept in [`VERSION.md`](../VERSION.md). An update exists only when that number on
+`main` is higher than the installed one; ordinary pushes in between are not offered. An update installs exactly the commit that raised the
+number (the release), never an unfinished commit after it, and never goes back to a lower version. Each new number on `main` also becomes a git
+tag `v<version>` with a GitHub release.
+
 ### From the panel
 
-**Admin, Settings, Updates** shows the current version, new commits on `origin/main` with their CI status and an **Update panel** button
+**Admin, Settings, Updates** shows the installed and the newest version, the changes in the new version with their CI status and an **Update panel** button
 (optionally only when CI is green). The update runs `deploy/upgrade.sh` detached on the host: the panel is unavailable for a minute or two,
 game servers keep running, and if the health check fails the previous version is restored automatically. The page shows the steps, the result and
 the last log lines. Turn **Allow panel updates** off on a machine where you develop.
@@ -363,9 +370,9 @@ the last log lines. Turn **Allow panel updates** off on a machine where you deve
 
 ```bash
 cd BSSG-Panel
-sudo deploy/upgrade.sh --check      # list available updates
+sudo deploy/upgrade.sh --check      # is there a newer version?
 sudo deploy/upgrade.sh --dry-run    # show what would happen
-sudo deploy/upgrade.sh              # update to origin/main, roll back on failure
+sudo deploy/upgrade.sh              # update to the newest version, roll back on failure
 sudo deploy/upgrade.sh --ref <sha>  # a specific commit
 ```
 
