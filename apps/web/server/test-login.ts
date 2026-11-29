@@ -13,7 +13,8 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
 export async function testLogin(req: Request): Promise<Response> {
   if (!testLoginEnabled()) return new Response("Not Found", { status: 404 });
   await ensureBooted();
-  if (!(await allowPerIp(req, "test-login"))) return json(429, { error: "too_many_requests" }, { "retry-after": "60" });
+  // Alleen op .test met PANEL_INSECURE_TEST_LOGIN=1: ruimere limiet, zodat de e2e-suite (veel logins vanaf één IP) niet tegen 429 aanloopt.
+  if (!(await allowPerIp(req, "test-login", 600))) return json(429, { error: "too_many_requests" }, { "retry-after": "60" });
   let input: z.output<typeof Body>;
   try {
     const r = Body.safeParse(await req.json());
