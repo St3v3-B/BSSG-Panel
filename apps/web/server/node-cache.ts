@@ -16,6 +16,7 @@ import { Redis } from "ioredis";
 import { DaemonHttpError, daemonFor } from "./daemon";
 import { getDb, schema } from "./db";
 import { getEnv } from "./env";
+import { publish } from "./realtime/bus";
 
 type NodeRow = typeof schema.nodes.$inferSelect;
 
@@ -216,9 +217,20 @@ export function resolveStatus(live: NodeLive | null, uuid: string, dbStatus: Ser
 
 async function put(live: NodeLive): Promise<void> {
   const s = st();
+  const prev = s.mem.get(live.nodeId);
   s.mem.set(live.nodeId, live);
   s.readAt.set(live.nodeId, Date.now());
   await getStore().set(live.nodeId, live);
+  if (prev) announce(prev, live);
+}
+
+/** Veranderingen naar het realtime-kanaal: status per server (wie toegang heeft) en node on/offline (admins). */
+function announce(prev: NodeLive, live: NodeLive): void {
+  for (const [uuid, sv] of Object.entries(live.servers)) {
+    if (prev.servers[uuid]?.state !== sv.state) publish({ type: "server.status", uuid, status: sv.state }, { kind: "server", uuid, need: "any" });
+  }
+  if (prev.online !== live.online) publish({ type: "node.status", nodeId: live.nodeId, online: live.online }, { kind: "admins" });
+  if (prev.system?.version !== live.system?.version && prev.system && live.system) publish({ type: "updates.changed" }, { kind: "admins" });
 }
 
 /** Push van de daemon: werkt één server in de cache direct bij. Zonder cache voor de node: niets te doen. */

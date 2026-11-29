@@ -91,7 +91,7 @@ export const notifyAccount: Pick<Implementation["account"], "notificationSetting
     forbidApiKey(ctx);
     const u = await userRow(ctx.session!.userId);
     const next = { ...(u.notificationPrefs ?? {}) };
-    for (const [k, v] of Object.entries(input.prefs)) if (v) next[k] = { panel: v.panel, discord: v.discord, email: v.email };
+    for (const [k, v] of Object.entries(input.prefs)) if (v) next[k] = { panel: v.panel, discord: v.discord, email: v.email, ...(v.push !== undefined ? { push: v.push } : next[k]?.push !== undefined ? { push: next[k].push } : {}) };
     await getDb().update(schema.users).set({ notificationPrefs: next }).where(eq(schema.users.id, u.id));
     return settingsFor(u.id, ctx.session!.isAdmin);
   },

@@ -167,8 +167,8 @@ export const contract = {
     testWebhook: mutation("user", none, s.Ok),
     /** Kanalen per gebeurtenis, e-mailstatus en wat er beschikbaar is. */
     notificationSettings: query("user", none, s.NotificationSettings),
-    /** Alleen de meegegeven gebeurtenissen veranderen. Admin-gebeurtenissen voor niet-admins worden genegeerd. */
-    setNotificationPrefs: mutation("user", z.object({ prefs: z.partialRecord(s.NotificationEvent, s.ChannelPrefs) }), s.NotificationSettings),
+    /** Alleen de meegegeven gebeurtenissen veranderen. Admin-gebeurtenissen voor niet-admins worden genegeerd. `push` weggelaten = ongewijzigd. */
+    setNotificationPrefs: mutation("user", z.object({ prefs: z.partialRecord(s.NotificationEvent, s.ChannelPrefs.extend({ push: z.boolean().optional() })) }), s.NotificationSettings),
     /**
      * E-mailadres zetten: stuurt een verificatielink (24 uur geldig); het adres wordt pas gebruikt na de klik.
      * `email: null` verwijdert het adres. PRECONDITION_FAILED `SMTP_NOT_CONFIGURED`, TOO_MANY_REQUESTS `RATE_LIMITED`.
@@ -179,7 +179,7 @@ export const contract = {
     testEmail: mutation("user", none, s.Ok),
     /**
      * Web Push (PWA): apparaten van de gebruiker. Het kanaal `push` in de voorkeuren gaat naar al deze apparaten.
-     * Geen API-sleutels (FORBIDDEN `API_KEY_NOT_ALLOWED`).
+     * Geen API-sleutels (FORBIDDEN `NOT_WITH_API_KEY`).
      */
     push: {
       /** Publieke VAPID-sleutel en de aangemelde apparaten. */

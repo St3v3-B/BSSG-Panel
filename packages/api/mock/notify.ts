@@ -52,7 +52,7 @@ export function createNotifyMock(d: Deps) {
   const account: Pick<I["account"], "notificationSettings" | "setNotificationPrefs" | "setEmail" | "resendEmailVerification" | "testEmail"> = {
     notificationSettings: ({ ctx }) => settings(ctx, !!ctx.session?.isAdmin),
     setNotificationPrefs: ({ input, ctx }) => {
-      prefs = { ...prefs, ...(input.prefs as Partial<s.NotificationPrefs>) };
+      for (const [k, v] of Object.entries(input.prefs)) if (v) prefs[k as s.NotificationEvent] = { ...v, push: v.push ?? prefs[k as s.NotificationEvent].push };
       return settings(ctx, !!ctx.session?.isAdmin);
     },
     setEmail: ({ input }) => {
