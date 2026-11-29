@@ -70,6 +70,8 @@ describe("installatiewizard (nieuwe installatie)", () => {
     expect(await proxyAt("/api/auth/discord/login")).toBeNull();
     expect(await proxyAt("/logo.png")).toBeNull();
     expect(await proxyAt("/_next/static/x.js")).toBeNull();
+    // Uitnodigingslinks: geen omleiding naar /setup (de pagina meldt zelf "ongeldig").
+    expect(await proxyAt("/invite/abcdefghijklmnopqrstuvwxyz")).toBeNull();
   });
 
   it("foute code → INVALID_SETUP_CODE; te vaak → TOO_MANY_REQUESTS (ook met de goede code)", async () => {

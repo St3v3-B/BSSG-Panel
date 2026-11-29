@@ -51,7 +51,7 @@ async function branding() {
 }
 
 /** Maakt een verificatielink en mailt hem. Gooit TOO_MANY_REQUESTS / PRECONDITION_FAILED / BAD_REQUEST. */
-async function sendVerification(userId: number, email: string): Promise<void> {
+export async function sendVerification(userId: number, email: string): Promise<void> {
   const db = getDb();
   const cfg = await getSmtpConfig();
   if (!cfg) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "SMTP_NOT_CONFIGURED" });

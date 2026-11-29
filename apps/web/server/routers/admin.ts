@@ -18,6 +18,8 @@ import { activityPage } from "../activity-query";
 import { DaemonHttpError, call, daemonFor } from "../daemon";
 import { getDb, schema, type Db } from "../db";
 import { getOwnerDiscordId } from "../owner";
+import { accountsAdmin } from "../accounts";
+import { notify } from "../notify";
 import { buildServerSpec, mapServerPorts, templateExtras, templatePorts, validateVariables } from "../spec";
 import { imagePolicyOf, fetchServerByUuid, fetchServers, limitsOf, sleepOf, autoRestartOf, serverVariables, toDetail, toSummary, liveViews, userPublic, type ServerBundle } from "../servers-data";
 import { adminImageRows, checkAllNodes } from "../image-updates";
@@ -201,16 +203,31 @@ async function adminUsers(where: SQL | undefined, opts: { cursor?: number | null
     .from(schema.servers)
     .groupBy(schema.servers.ownerId)
     .as("sc");
+  const passkeyCount = getDb()
+    .select({ userId: schema.passkeys.userId, n: count().as("pk_n") })
+    .from(schema.passkeys)
+    .groupBy(schema.passkeys.userId)
+    .as("pkc");
+  // Open uitnodiging: niet gebruikt, niet ingetrokken, niet verlopen (de laatste telt).
+  const openInvite = getDb()
+    .select({ userId: schema.userInvites.userId, expiresAt: sql<Date>`max(${schema.userInvites.expiresAt})`.mapWith(schema.userInvites.expiresAt).as("inv_exp") })
+    .from(schema.userInvites)
+    .where(and(isNull(schema.userInvites.usedAt), isNull(schema.userInvites.revokedAt), gt(schema.userInvites.expiresAt, sql`now()`)))
+    .groupBy(schema.userInvites.userId)
+    .as("inv");
   let q = getDb()
-    .select({ u: schema.users, admin: adminIds.discordId, servers: serverCount.n })
+    .select({ u: schema.users, admin: adminIds.discordId, servers: serverCount.n, passkeys: passkeyCount.n, inviteExpiresAt: openInvite.expiresAt })
     .from(schema.users)
     .leftJoin(adminIds, eq(adminIds.discordId, schema.users.discordId))
     .leftJoin(serverCount, eq(serverCount.ownerId, schema.users.id))
+    .leftJoin(passkeyCount, eq(passkeyCount.userId, schema.users.id))
+    .leftJoin(openInvite, eq(openInvite.userId, schema.users.id))
     .where(and(where, eq(schema.users.isEmergency, false), opts.cursor ? gt(schema.users.id, opts.cursor) : undefined))
     .orderBy(asc(schema.users.id))
     .$dynamic();
   if (opts.limit) q = q.limit(opts.limit);
   const rows = await q;
+  const owner = await getOwnerDiscordId();
   return rows.map((r) => ({
     ...userPublic(r.u),
     blocked: r.u.blocked,
@@ -220,6 +237,13 @@ async function adminUsers(where: SQL | undefined, opts: { cursor?: number | null
     lastLoginAt: r.u.lastLoginAt,
     serverCount: Number(r.servers ?? 0),
     passwordLogin: r.u.loginUsername !== null && r.u.passwordHash !== null,
+    loginUsername: r.u.loginUsername,
+    hasDiscord: r.u.discordId !== null,
+    passkeyCount: Number(r.passkeys ?? 0),
+    isOwner: !!owner && r.u.discordId === owner,
+    email: r.u.email && r.u.emailVerifiedAt ? r.u.email : null,
+    inviteExpiresAt: r.inviteExpiresAt ?? null,
+    passwordChangeRequired: r.u.passwordChangeRequired,
   }));
 }
 
@@ -657,7 +681,7 @@ export const admin = {
   users: {
     list: async ({ input }) => {
       const s = input.search?.trim();
-      const rows = await adminUsers(s ? or(ilike(schema.users.name, `%${s}%`), ilike(schema.users.discordId, `${s}%`)) : undefined, {
+      const rows = await adminUsers(s ? or(ilike(schema.users.name, `%${s}%`), ilike(schema.users.discordId, `${s}%`), ilike(schema.users.loginUsername, `%${s}%`)) : undefined, {
         cursor: cursorNum(input.cursor),
         limit: input.limit + 1,
       });
@@ -691,6 +715,8 @@ export const admin = {
       return { revoked };
     },
 
+    ...accountsAdmin(adminUser),
+
     resetTotp: async ({ input, ctx }) => {
       await adminUser(input.id);
       await getDb().update(schema.users).set({ totpEnabled: false, totpSecretEnc: null }).where(eq(schema.users.id, input.id));
@@ -721,7 +747,15 @@ export const admin = {
     },
     add: async ({ input, ctx }) => {
       const r = await getDb().insert(schema.adminDiscordIds).values({ discordId: input.discordId, addedBy: uid(ctx) }).onConflictDoNothing().returning();
-      if (r.length) await logActivity({ action: "admin.admins.add", userId: uid(ctx), metadata: { discordId: input.discordId }, ip: ctx.ip, ctx });
+      if (r.length) {
+        await logActivity({ action: "admin.admins.add", userId: uid(ctx), metadata: { discordId: input.discordId }, ip: ctx.ip, ctx });
+        const [u] = await getDb().select().from(schema.users).where(eq(schema.users.discordId, input.discordId));
+        const by = await viewer(ctx);
+        await notify(
+          { kind: "admin_created", userId: u?.id ?? 0, name: u?.name ?? u?.loginUsername ?? input.discordId, username: u?.loginUsername ?? null, by: by.name ?? by.discordId ?? `user ${by.id}`, promoted: true },
+          { server: null, hooks: [], admin: true },
+        );
+      }
       return ok;
     },
     remove: async ({ input, ctx }) => {

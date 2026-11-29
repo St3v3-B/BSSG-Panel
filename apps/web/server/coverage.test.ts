@@ -70,6 +70,9 @@ export const AUTH_HARDENING = [
   "auth.passkeyLoginOptions", "auth.passkeyLogin", "auth.passkeyVerifyOptions", "auth.passkeyVerify",
   "account.passkeys.list", "account.passkeys.registerOptions", "account.passkeys.register", "account.passkeys.rename", "account.passkeys.delete",
   "admin.users.passkeys", "admin.users.deletePasskeys",
+  // Accounts aanmaken (Beheer › Gebruikers › Nieuwe gebruiker), uitnodigingen, tijdelijk wachtwoord, admin-rol.
+  "admin.users.createAccount", "admin.users.setAdmin", "admin.users.invite", "admin.users.revokeInvite", "admin.users.temporaryPassword",
+  "auth.inviteInfo", "auth.inviteTotpSetup", "auth.acceptInvite", "auth.changeRequiredPassword",
 ];
 
 /** Admin-beheer (opschorten, template wisselen, instellingen). */
