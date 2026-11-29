@@ -173,15 +173,20 @@ export const MyMailDomainCreateInput = z.object({
 
 // ---------- DNS-records ----------
 
-export const MailDnsRecordId = z.enum(["a", "aaaa", "mx", "spf", "dkim", "dmarc", "ptr"]);
+export const MailDnsRecordId = z.enum([
+  "a", "aaaa", "mx", "spf", "dkim", "dmarc", "ptr",
+  // Automatische instellingen voor mailprogramma's (section "autoconfig", altijd required: false):
+  // CNAME autoconfig./autodiscover. → MAIL_HOSTNAME, SRV _autodiscover._tcp (Outlook) en RFC 6186 (_imaps/_submissions).
+  "autoconfig", "autodiscover", "srv_autodiscover", "srv_imaps", "srv_submissions",
+]);
 export const MailDnsRecordStatus = z.enum(["ok", "missing", "wrong", "unchecked"]);
 
 export const MailDnsRecord = z.object({
   id: MailDnsRecordId,
-  type: z.enum(["A", "AAAA", "MX", "TXT", "PTR"]),
+  type: z.enum(["A", "AAAA", "MX", "TXT", "PTR", "CNAME", "SRV"]),
   /** Volledige naam (fqdn, zonder punt aan het eind); bij PTR het IP. */
   name: z.string(),
-  /** Te zetten waarde (bij MX zonder prioriteit). */
+  /** Te zetten waarde (bij MX zonder prioriteit; bij SRV `<gewicht> <poort> <doel>`, prioriteit in `priority`). */
   value: z.string(),
   priority: z.number().int().nullable(),
   /** false = alleen informatie/advies (A/AAAA van de mailhost, PTR); telt niet mee voor dns_status. */
@@ -191,6 +196,11 @@ export const MailDnsRecord = z.object({
   actual: z.array(z.string()),
   /** Waar het record gezet moet worden: dns = bij de DNS-provider, hosting = PTR bij de provider van het IP. */
   where: z.enum(["dns", "hosting"]),
+  /**
+   * Groep in het scherm. Ontbreekt = "mail" (bezorging/afzender). "autoconfig" = aanbevolen records waarmee
+   * mailprogramma's de instellingen zelf vinden; tellen nooit mee voor dns_status of de verificatie.
+   */
+  section: z.enum(["mail", "autoconfig"]).optional(),
 });
 export type MailDnsRecord = z.infer<typeof MailDnsRecord>;
 

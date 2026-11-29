@@ -26,6 +26,7 @@ export type DaemonMailCheck = D["schemas"]["MailCheck"];
 export type DaemonMailStatus = D["schemas"]["MailStatus"];
 export type DaemonMailQueueItem = D["schemas"]["MailQueueItem"];
 export type DaemonMailQuotaItem = D["schemas"]["MailQuotaItem"];
+export type DaemonMailAutoconfig = D["schemas"]["MailAutoconfig"];
 export type DaemonWebmailFolder = D["schemas"]["WebmailFolder"];
 export type DaemonWebmailAddress = D["schemas"]["WebmailAddress"];
 export type DaemonMessageSummary = D["schemas"]["MessageSummary"];

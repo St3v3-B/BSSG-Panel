@@ -1529,6 +1529,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mail/autoconfig": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Maildomeinen met autoconfig-/autodiscover-routes */
+        get: operations["getMailAutoconfig"];
+        /**
+         * Set maildomeinen voor autoconfig/autodiscover vervangen
+         * @description Het panel geeft de volledige set **geverifieerde, actieve** maildomeinen. De daemon bewaart hem
+         *     (`$DATA_DIR/state/mail-autoconfig.json`) en zet per domein twee dynamische routes, `autoconfig.<domein>` en
+         *     `autodiscover.<domein>`, met als upstream het panel (`panel:3000`, dial; Caddy haalt het certificaat
+         *     zoals voor elke dynamische route). Weggevallen domeinen verliezen hun routes. Een eigen route (website)
+         *     op dezelfde hostnaam gaat voor. Ongeldige of dubbele namen: 400 en er verandert niets. Hoogstens 10000.
+         */
+        put: operations["putMailAutoconfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/webmail/folders": {
         parameters: {
             query?: never;
@@ -2035,6 +2060,10 @@ export interface components {
             /** @example dkim */
             selector: string;
             private_key_pem: string;
+        };
+        MailAutoconfig: {
+            /** @description Maildomeinen (lowercase, zonder punt aan het eind) */
+            domains: string[];
         };
         MailQuotaRequest: {
             addresses: string[];
@@ -5302,6 +5331,53 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["MailNotLocal"];
             409: components["responses"]["MailNotRunning"];
+        };
+    };
+    getMailAutoconfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description De huidige set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailAutoconfig"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+        };
+    };
+    putMailAutoconfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailAutoconfig"];
+            };
+        };
+        responses: {
+            /** @description Gezet */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
         };
     };
     webmailFolders: {

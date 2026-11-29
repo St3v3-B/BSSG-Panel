@@ -180,6 +180,20 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
       { id: "dkim", type: "TXT", name: `${x.dkim?.selector ?? "dkim"}._domainkey.${x.domain}`, value: dkimValue, priority: null, required: true, where: "dns", ...st("dkim", true, [dkimValue], []) },
       { id: "dmarc", type: "TXT", name: `_dmarc.${x.domain}`, value: `v=DMARC1; p=none; rua=mailto:dmarc@${x.domain}`, priority: null, required: true, where: "dns", ...st("dmarc", true, [`v=DMARC1; p=none; rua=mailto:dmarc@${x.domain}`], []) },
       { id: "ptr", type: "PTR", name: IPV4, value: MAIL_HOSTNAME, priority: null, required: false, where: "hosting", status: ptrOk ? "ok" : "wrong", actual: [ptrOk ? MAIL_HOSTNAME : "static.10.113.0.203.example.net"] },
+      // Aanbevolen (mailprogramma's): in de mock goed bij domeinen waarvan de DNS klopt (behalve _submissions).
+      ...(
+        [
+          ["autoconfig", "CNAME", `autoconfig.${x.domain}`, MAIL_HOSTNAME, null],
+          ["autodiscover", "CNAME", `autodiscover.${x.domain}`, MAIL_HOSTNAME, null],
+          ["srv_autodiscover", "SRV", `_autodiscover._tcp.${x.domain}`, `1 443 ${MAIL_HOSTNAME}`, 0],
+          ["srv_imaps", "SRV", `_imaps._tcp.${x.domain}`, `1 993 ${MAIL_HOSTNAME}`, 0],
+          ["srv_submissions", "SRV", `_submissions._tcp.${x.domain}`, `1 465 ${MAIL_HOSTNAME}`, 0],
+        ] as const
+      ).map(([id, type, name, value, priority]): s.MailDnsRecord => {
+        const good = x.dnsCheckedAt !== null && x.dnsStatus === "ok" && id !== "srv_submissions";
+        const actual = good ? [type === "SRV" ? `${priority} ${value}` : value] : [];
+        return { id, type, name, value, priority, required: false, where: "dns", section: "autoconfig", status: x.dnsCheckedAt === null ? "unchecked" : good ? "ok" : "missing", actual };
+      }),
     ];
     const verification: s.MailVerification | null =
       x.verifiedAt || !x.verifyToken
