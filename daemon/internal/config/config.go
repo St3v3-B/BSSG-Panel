@@ -69,6 +69,22 @@ type Config struct {
 	ImageCheckInterval time.Duration
 	// Mail: de mailmodule (alleen op de lokale node, zie internal/mail).
 	Mail MailConfig
+	// DNS: secundaire nameserver op deze node (internal/dnsnode).
+	DNS DNSConfig
+}
+
+// DNSConfig: waar de daemon de secundaire nameserver (Knot, compose-profiel dns) beheert. Wat hij doet (aan/uit,
+// primaire, TSIG) komt van het panel; hier staan alleen de paden op deze machine.
+type DNSConfig struct {
+	// ComposeDir (NODE_COMPOSE_DIR): map met docker-compose.node.yml en dns.sh (join.sh: /opt/panel-node;
+	// install.sh --node-only: <checkout>/deploy). Leeg = zoeken in /opt/panel-node en PANEL_REPO_DIR/deploy.
+	ComposeDir string
+	// Container (DNS_CONTAINER, standaard panel-knot).
+	Container string
+	// Enroll (DNS_SECONDARY=1, gezet door install.sh/join.sh --dns-secondary): bij de start aanmelden.
+	Enroll     bool
+	PublicIPv4 string // NODE_PUBLIC_IP
+	PublicIPv6 string // NODE_PUBLIC_IPV6
 }
 
 // EgressConfig: verkeer uit de netwerkpool naar de host zelf en naar privé-bereiken weigeren
@@ -143,6 +159,10 @@ func Load(getenv func(string) string) (Config, error) {
 		MasterPassword: get("MAIL_MASTER_PASSWORD", ""), IMAPAddr: get("MAIL_IMAP_ADDR", "127.0.0.1:993"),
 		SubmissionAddr: get("MAIL_SUBMISSION_ADDR", "127.0.0.1:587"), IMAPInsecure: get("MAIL_IMAP_INSECURE", "") == "1",
 		ImportImage: get("MAIL_IMPORT_IMAGE", ""),
+	}
+	c.DNS = DNSConfig{
+		ComposeDir: get("NODE_COMPOSE_DIR", ""), Container: get("DNS_CONTAINER", "panel-knot"),
+		Enroll: get("DNS_SECONDARY", "") == "1", PublicIPv4: get("NODE_PUBLIC_IP", ""), PublicIPv6: get("NODE_PUBLIC_IPV6", ""),
 	}
 	sockDir := "/run/panel"
 	if c.DaemonSocket != "" {

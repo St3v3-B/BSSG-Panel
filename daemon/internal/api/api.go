@@ -74,6 +74,7 @@ type API struct {
 	panelBak PanelBackups
 	relay    Relay
 	npm      NPM
+	dns      DNS
 	mail     Mail
 	webmail  *webmail.Service
 	panelEnv PanelEnv
@@ -217,6 +218,8 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /api/relay", p(a.relayState))
 	mux.Handle("POST /api/relay/refresh", p(a.relayRefresh))
 	mux.HandleFunc("GET /api/relay/tunnel", a.relayTunnel)
+	mux.Handle("GET /api/dns", p(a.dnsState))
+	mux.Handle("POST /api/dns/refresh", p(a.dnsRefresh))
 	mux.Handle("GET /api/npm", p(a.npmState))
 	mux.Handle("POST /api/npm/refresh", p(a.npmRefresh))
 	mux.Handle("POST /api/npm/test", p(a.npmTest))

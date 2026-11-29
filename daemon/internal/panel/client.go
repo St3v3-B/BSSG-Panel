@@ -432,6 +432,37 @@ func (c *Client) ReportNPM(st any) {
 	}()
 }
 
+// DNSConfig haalt de configuratie van de secundaire nameserver op (GET /api/remote/dns). found=false bij een panel
+// zonder deze route (404), zodat een nieuwe daemon tegen een ouder panel blijft werken.
+func (c *Client) DNSConfig(ctx context.Context, out any) (found bool, err error) {
+	return c.getOptional(ctx, "/api/remote/dns", out)
+}
+
+// DNSEnroll meldt dat deze node als secundaire nameserver wil meedoen (POST /api/remote/dns/enroll).
+func (c *Client) DNSEnroll(ctx context.Context, body, out any) error {
+	return c.do(ctx, http.MethodPost, "/api/remote/dns/enroll", body, out)
+}
+
+// ReportDNS meldt de toestand van de secundaire nameserver (POST /api/remote/dns/status); synchroon.
+func (c *Client) ReportDNS(ctx context.Context, st any) error {
+	return c.do(ctx, http.MethodPost, "/api/remote/dns/status", st, nil)
+}
+
+func (c *Client) getOptional(ctx context.Context, path string, out any) (bool, error) {
+	var raw json.RawMessage
+	err := c.do(ctx, http.MethodGet, path, nil, &raw)
+	if se, ok := err.(*StatusError); ok && se.Code == http.StatusNotFound {
+		return false, nil
+	}
+	if err == io.EOF || (err == nil && len(raw) == 0) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, json.Unmarshal(raw, out)
+}
+
 // ReportErrors geeft gegroepeerde fouten van de daemon door (POST /api/remote/node/errors). entries is een
 // []metrics.ErrorEntry; synchroon, zodat de aanroeper ze bij een fout kan bewaren.
 func (c *Client) ReportErrors(ctx context.Context, entries any) error {

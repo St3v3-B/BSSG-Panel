@@ -27,6 +27,7 @@ import (
 	"panel/daemon/internal/config"
 	"panel/daemon/internal/dbadmin"
 	"panel/daemon/internal/deploy"
+	"panel/daemon/internal/dnsnode"
 	"panel/daemon/internal/egress"
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/mail"
@@ -91,6 +92,12 @@ type Deps struct {
 	// (standaard 1 min), en opties van proxy.NPM (Interval, CertRetry).
 	NPMHTTPClient *http.Client
 	NPMInterval   time.Duration
+	// DNS (secundaire nameserver, tests): pad naar dns.sh, de runner ervan, de groep van knot.conf (nil = 53,
+	// -1 = niet chownen) en hoe vaak de configuratie gehaald wordt (standaard 1 min).
+	DNSScriptPath string
+	DNSScript     dnsnode.ScriptRunner
+	DNSConfGID    *int
+	DNSInterval   time.Duration
 	NPMOptions    proxy.NPMOptions
 	// DeployGitImage vervangt deploy.DefaultGitImage; DeployAllowHTTP staat http://-repo's toe (alleen tests).
 	DeployGitImage  string
@@ -122,6 +129,7 @@ type Daemon struct {
 	sftp   *sftpd.Server
 	relay  *relaySvc
 	npm    *npmSvc
+	dns    *dnsSvc
 	egress *egress.Firewall
 	cpu    metrics.CPUSampler
 
@@ -238,6 +246,11 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 	d.routes.SetRelayed(d.relay.client.Active)
 	d.npm = newNPMSvc(d, npmRouter)
 	d.api.SetNPM(d.npm)
+	// Secundaire nameserver: niet op de panelmachine zelf (daar draait de primaire).
+	if cfg.PanelRepoDir == "" || d.deps.DNSScriptPath != "" {
+		d.dns = newDNSSvc(d)
+		d.api.SetDNS(d.dns)
+	}
 	if cfg.PanelRepoDir != "" {
 		d.api.SetUpgrade(&upgrade.Service{RepoDir: cfg.PanelRepoDir, UpgradeDir: filepath.Join(cfg.DataDir, "upgrade")})
 		d.api.SetPanelBackups(&paneldr.Service{RepoDir: cfg.PanelRepoDir, EnvFile: cfg.Mail.EnvFile, TmpDir: filepath.Join(cfg.DataDir, "tmp")})
@@ -404,6 +417,10 @@ func (d *Daemon) Start(ctx context.Context) error {
 	if d.npm.router != nil {
 		d.wg.Add(1)
 		go d.npm.loop()
+	}
+	if d.dns != nil {
+		d.wg.Add(1)
+		go d.dnsLoop()
 	}
 	return nil
 }
