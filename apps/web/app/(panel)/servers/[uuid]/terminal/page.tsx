@@ -47,7 +47,7 @@ export default function TerminalPage() {
           </div>
           <p className="text-xs text-muted-foreground">
             {tt.sshKeysHint}{" "}
-            <Link href="/account#api-keys" className="text-primary underline-offset-4 hover:underline">
+            <Link href="/developers#keys" className="text-primary underline-offset-4 hover:underline">
               {t.devaccess.apiKeys.title}
             </Link>
           </p>
