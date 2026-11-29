@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Tests for get.sh (install with one command) in a bare Debian container with fake systemctl, docker and apt-get on
+# PATH. The repo comes from a snapshot of this working tree (PANEL_GIT_URL = local path in the container); get.sh is
+# piped in as with `curl … | sudo bash` and passes `--dry-run --non-interactive` on to deploy/install.sh.
+# Touches nothing on the host: everything happens in one container with panel.test=true + its own panel.instance.
+#
+#   deploy/test-get.sh          # GET_TEST_IMAGE=debian:stable-slim (default)
+set -uo pipefail
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+INSTANCE="ci-housekeeping-$$"
+IMAGE="${GET_TEST_IMAGE:-debian:stable-slim}"
+W="$(mktemp -d -t panel-get-test-XXXXXX)"
+C="panel-get-test-$$"
+FAILS=0
+ok()   { printf '  ok   %s\n' "$*"; }
+bad()  { printf '  FAIL %s\n' "$*" >&2; FAILS=$((FAILS + 1)); }
+check() { local name="$1"; shift; if "$@"; then ok "$name"; else bad "$name"; fi; }
+cleanup() {
+  local ids
+  ids="$(docker ps -aq --filter label=panel.test=true --filter "label=panel.instance=$INSTANCE")"
+  # shellcheck disable=SC2086 # several ids
+  [ -z "$ids" ] || docker rm -f $ids >/dev/null
+  rm -rf "$W"
+}
+trap cleanup EXIT
+
+# ---------------------------------------------------------------- snapshot of the working tree (committed + modified + new)
+echo "== shellcheck"
+check "get.sh and deploy/test-get.sh" docker run --rm --label panel.test=true --label "panel.instance=$INSTANCE" \
+  -v "$SRC:/r:ro" koalaman/shellcheck:stable -x /r/get.sh /r/deploy/test-get.sh
+
+mkdir -p "$W/snap"
+# Files deleted in the working tree are still listed by ls-files; skip them.
+(cd "$SRC" && git ls-files -co --exclude-standard -z | while IFS= read -r -d '' f; do [ ! -e "$f" ] || printf '%s\0' "$f"; done \
+  | tar --null -T - -cf - | tar -xf - -C "$W/snap")
+mkdir -p "$W/stubs"
+cat > "$W/stubs/systemctl" <<'STUB'
+#!/bin/sh
+echo "systemctl $*" >> /tmp/stub.log
+STUB
+cat > "$W/stubs/docker" <<'STUB'
+#!/bin/sh
+# Fake docker: logs every call; nothing exists (volume/container inspect fails, ps lists nothing).
+echo "docker $*" >> /tmp/stub.log
+case "$1 ${2:-}" in
+  "volume inspect"|"inspect "*|"info "*) exit 1 ;;
+esac
+exit 0
+STUB
+cat > "$W/stubs/apt-get" <<'STUB'
+#!/bin/sh
+echo "apt-get $*" >> /tmp/stub.log
+STUB
+chmod +x "$W/stubs/"*
+
+# ---------------------------------------------------------------- container
+echo "== container ($IMAGE)"
+docker run -d --name "$C" --label panel.test=true --label "panel.instance=$INSTANCE" \
+  -v "$W/snap:/mnt/snap:ro" -v "$W/stubs:/mnt/stubs:ro" -v "$SRC/get.sh:/mnt/get.sh:ro" \
+  "$IMAGE" sleep infinity >/dev/null || { echo "docker run failed" >&2; exit 1; }
+# Real git (get.sh clones with it); curl and openssl stay missing so get.sh installs them through the fake apt-get.
+if ! docker exec "$C" sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git >/dev/null' >"$W/apt.out" 2>&1; then
+  cat "$W/apt.out" >&2; echo "installing git in the container failed" >&2; exit 1
+fi
+# Origin repo owned by root (as on a server), one commit with the snapshot.
+docker exec "$C" sh -ec '
+  git config --global user.name t; git config --global user.email t@panel.test; git config --global init.defaultBranch main
+  cp -r /mnt/snap /srv/work && cd /srv/work && git init -q && git add -A && git commit -q -m v1
+  git clone -q --bare /srv/work /srv/origin.git' || { echo "creating the origin repo failed" >&2; exit 1; }
+
+# get <user> [VAR=value ...]: runs get.sh like `curl … | sudo bash -s -- --dry-run --non-interactive`.
+ENVV=(PATH=/mnt/stubs:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin PANEL_GIT_URL=/srv/origin.git
+      PANEL_DOMAIN=panel.test NODE_DOMAIN=node1.test ACME_EMAIL=admin@panel.test)
+get() { # out-file [VAR=value ...] [get.sh arguments ...]
+  local out="$1" extra=(); shift
+  while [ $# -gt 0 ] && [[ "$1" == *=* && "$1" != -* ]]; do extra+=("$1"); shift; done
+  docker exec -i "$C" env -i "${ENVV[@]}" HOME=/root "${extra[@]}" bash -s -- "$@" < "$SRC/get.sh" >"$out" 2>&1
+}
+head_in() { docker exec "$C" git -C "${1:-/opt/bssg-panel}" rev-parse HEAD 2>/dev/null; }
+
+echo "== first run: clone + install.sh --dry-run"
+docker exec "$C" sh -c ': > /tmp/stub.log'
+get "$W/run1" --dry-run --non-interactive; rc=$?
+check "exit 0" test "$rc" = 0
+check "clone into /opt/bssg-panel" grep -q "downloading BSSG Panel to /opt/bssg-panel" "$W/run1"
+check "checkout at the origin commit" test "$(head_in)" = "$(head_in /srv/origin.git)"
+check "missing curl/openssl installed via apt-get" docker exec "$C" grep -q "apt-get install .*curl openssl" /tmp/stub.log
+check "install.sh ran (dry-run)" grep -q "dry-run: everything is under" "$W/run1"
+check "install.sh wrote panel.env under its dry-run root" grep -q "PANEL_DOMAIN=panel.test" <(docker exec "$C" sh -c 'cat /tmp/panel-install-*/etc/panel/panel.env')
+check "nothing written to /etc/panel" docker exec "$C" test ! -e /etc/panel
+check "no docker/systemctl run for real (only stubs, no compose up)" bash -c "! docker exec '$C' grep -q 'compose .* up' /tmp/stub.log"
+[ "$FAILS" = 0 ] || { echo "--- output of the first run"; cat "$W/run1"; }
+
+echo "== second run: update the existing checkout"
+docker exec "$C" sh -ec 'cd /srv/work && echo update >> VERSION.md && git commit -q -am v2 && git push -q /srv/origin.git HEAD:main'
+before="$(head_in)"
+get "$W/run2" --dry-run --non-interactive; rc=$?
+check "exit 0" test "$rc" = 0
+check "log: updating" grep -q "updating /opt/bssg-panel" "$W/run2"
+check "fast-forwarded to v2" test "$(head_in)" = "$(head_in /srv/origin.git)" -a "$(head_in)" != "$before"
+check "install.sh ran again" grep -q "dry-run: everything is under" "$W/run2"
+check "still on branch main" test "$(docker exec "$C" git -C /opt/bssg-panel symbolic-ref --short HEAD)" = main
+
+echo "== refuses without root"
+docker exec "$C" sh -c 'useradd -m u 2>/dev/null || true'
+docker exec -i -u u "$C" env -i "${ENVV[@]}" HOME=/home/u bash -s -- --dry-run --non-interactive < "$SRC/get.sh" >"$W/run3" 2>&1; rc=$?
+check "exit 1" test "$rc" = 1
+check "message: run as root" grep -q "run as root" "$W/run3"
+
+echo "== refuses local changes in PANEL_DIR"
+docker exec "$C" sh -c 'echo local >> /opt/bssg-panel/README.md'
+before="$(head_in)"
+get "$W/run4" --dry-run --non-interactive; rc=$?
+check "exit 1" test "$rc" = 1
+check "message: local changes" grep -q "has local changes" "$W/run4"
+check "checkout not moved, change kept" test "$(head_in)" = "$before" -a -n "$(docker exec "$C" git -C /opt/bssg-panel status --porcelain)"
+docker exec "$C" sh -c 'echo staged > /opt/bssg-panel/README.md && git -C /opt/bssg-panel add README.md'
+get "$W/run4b" --dry-run --non-interactive; rc=$?
+check "staged change: also refused" test "$rc" = 1 -a -n "$(grep "has local changes" "$W/run4b")"
+docker exec "$C" git -C /opt/bssg-panel reset -q --hard
+
+echo "== refuses a non-empty PANEL_DIR that is no checkout"
+docker exec "$C" sh -c 'mkdir -p /srv/other && touch /srv/other/x'
+get "$W/run5" PANEL_DIR=/srv/other --dry-run --non-interactive; rc=$?
+check "exit 1 with message" test "$rc" = 1 -a -n "$(grep "is not a git checkout" "$W/run5")"
+
+echo "== already installed and no options: upgrade route"
+# Fake upgrade.sh in the checkout named in panel.env (only inside the container).
+docker exec "$C" sh -ec '
+  mkdir -p /etc/panel /srv/inst/deploy && git init -q /srv/inst
+  printf "#!/bin/sh\necho fake-upgrade \$0 \$#\n" > /srv/inst/deploy/upgrade.sh && chmod +x /srv/inst/deploy/upgrade.sh
+  printf "PANEL_DOMAIN=panel.test\nPANEL_REPO_DIR=/srv/inst\n" > /etc/panel/panel.env'
+get "$W/run6"; rc=$?
+check "exit 0" test "$rc" = 0
+check "log: upgrading the checkout from panel.env" grep -q "already installed: upgrading /srv/inst" "$W/run6"
+check "upgrade.sh ran without arguments" grep -q "^fake-upgrade .* 0$" "$W/run6"
+check "install.sh not run" bash -c "! grep -q 'dry-run: everything is under' '$W/run6'"
+get "$W/run7" --dry-run --non-interactive; rc=$?
+check "with options: install route instead" test "$rc" = 0 -a -n "$(grep "dry-run: everything is under" "$W/run7")" -a -z "$(grep fake-upgrade "$W/run7")"
+docker exec "$C" sh -c 'sed -i "s#^PANEL_REPO_DIR=.*#PANEL_REPO_DIR=/nope#" /etc/panel/panel.env'
+get "$W/run8" PANEL_DIR=/srv/none; rc=$?
+check "PANEL_REPO_DIR gone, no checkout in PANEL_DIR: refused" test "$rc" = 1 -a -n "$(grep "its checkout was not found" "$W/run8")"
+docker exec "$C" sh -c 'sed -i "s#^PANEL_REPO_DIR=.*#PANEL_REPO_DIR=#" /etc/panel/panel.env'
+get "$W/run9" PANEL_DIR=/srv/inst; rc=$?
+check "no PANEL_REPO_DIR: upgrade.sh in PANEL_DIR" test "$rc" = 0 -a -n "$(grep "^fake-upgrade /srv/inst" "$W/run9")"
+
+echo
+if [ "$FAILS" = 0 ]; then echo "get.sh: all ok"; else echo "get.sh: $FAILS failed" >&2; exit 1; fi
