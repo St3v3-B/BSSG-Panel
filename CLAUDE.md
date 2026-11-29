@@ -165,6 +165,6 @@ Er draait al productie-achtig spul op deze machine (o.a. containers `ntp-pool*`)
   tijdelijke map.
 - Caddy-tests op een eigen admin-poort; ACME alleen tegen Let's Encrypt **staging** of
   `tls internal`.
-- Het geheugen is beperkt (8 GB, gedeeld door vijf agents): Minecraft-tests met max 1 GB heap,
+- De machine heeft 45 GB RAM en 32 cores, gedeeld door meerdere agents: Minecraft-tests met max 1 GB heap,
   één tegelijk, en alleen als laatste stap.
 - Alleen de orchestrator draait de mijlpaaltest op de echte installatie.
