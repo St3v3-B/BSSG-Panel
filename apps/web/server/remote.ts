@@ -237,6 +237,8 @@ export const reportBackup = remoteHandler<{ backup_id: string }>(async (req, nod
     z.object({
       successful: z.boolean(),
       sha256: z.string().regex(/^[a-f0-9]{64}$/).nullish(),
+      // MD5 over dezelfde bytes (oudere daemons sturen hem niet).
+      md5: z.string().regex(/^[a-f0-9]{32}$/).nullish(),
       size_bytes: z.number().int().min(0).nullish(),
       error: z.string().nullish(),
       // incrementeel (restic)
@@ -258,7 +260,7 @@ export const reportBackup = remoteHandler<{ backup_id: string }>(async (req, nod
         ? { status: "failed", error: b.error?.slice(0, 2000) ?? "unknown error", completedAt: new Date() }
         : incremental
           ? { status: "completed", snapshotId: b.snapshot_id, sizeBytes: b.size_bytes ?? null, addedBytes: b.added_bytes ?? null, error: null, completedAt: new Date() }
-          : { status: "completed", sha256: b.sha256, sizeBytes: b.size_bytes ?? null, error: null, completedAt: new Date() },
+          : { status: "completed", sha256: b.sha256, md5: b.md5 ?? null, sizeBytes: b.size_bytes ?? null, error: null, completedAt: new Date() },
     )
     .where(eq(schema.backups.id, r.b.id));
   if (b.successful && incremental) {
@@ -310,8 +312,16 @@ export const reportBackupVerify = remoteHandler<{ backup_id: string }>(async (re
     z.object({
       successful: z.boolean(),
       error: z.string().max(5000).nullish(),
+      kind: z.enum(["full", "restic"]).optional(),
       encrypted: z.boolean().optional(),
       object_bytes: z.number().int().min(0).optional(),
+      md5_checked: z.boolean().optional(),
+      // restic check + proefherstel
+      snapshot_id: z.string().regex(/^[a-f0-9]{8,64}$/).optional(),
+      read_data_percent: z.number().int().min(0).max(100).optional(),
+      sample_file: z.string().max(4096).optional(),
+      sample_bytes: z.number().int().min(0).optional(),
+      cancelled: z.boolean().optional(),
       files: z.number().int().min(0).optional(),
       dirs: z.number().int().min(0).optional(),
       symlinks: z.number().int().min(0).optional(),

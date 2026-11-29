@@ -26,6 +26,7 @@ export const toBackup = (b: BackupRow, serverUuid: string): Backup => ({
   name: b.name,
   sizeBytes: b.sizeBytes,
   sha256: b.sha256,
+  md5: b.md5,
   status: b.status,
   includesDatabases: b.includesDatabases,
   error: b.error,
@@ -276,6 +277,6 @@ export async function localLocationDaemon(): Promise<LocationDaemon> {
   return {
     testBackupLocation: (s3) => call(() => d.testBackupLocation(s3)),
     removeBackupObject: (s3, key) => call(() => d.removeBackupObject(s3, key)),
-    downloadBackupObject: (s3, key, signal, decrypt) => d.downloadBackupObject(s3, key, signal, decrypt),
+    downloadBackupObject: (s3, key, signal, decrypt, check) => d.downloadBackupObject(s3, key, signal, decrypt, check),
   };
 }

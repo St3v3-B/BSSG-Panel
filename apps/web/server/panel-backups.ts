@@ -6,7 +6,7 @@
  * - Maken: de lokale daemon draait deploy/panel-backup.sh --stream en versleutelt + uploadt naar een backuplocatie
  *   (PUT /api/panel-backups/{id}). Het panel vraagt de status op (list, overview en elke scheduler-tik).
  * - Schema en bewaren: settings `panel_dr_settings` (cron in Europe/Amsterdam, locatie, `keep`); na een voltooide
- *   backup gaan de oudste voltooide boven `keep` van de locatie (archief + .sha256) en uit de tabel.
+ *   backup gaan de oudste voltooide boven `keep` van de locatie (archief + .sha256 + .md5) en uit de tabel.
  */
 import type { DaemonPanelBackupJob, DaemonPanelBackupRequest, PanelBackup, PanelBackupOverview, PanelBackupSettings } from "@panel/api";
 import { TRPCError } from "@trpc/server";
@@ -167,9 +167,9 @@ function locationUrl(t: S3Row, key: string): { url: string; env: string[] } {
 }
 
 /** Het herstelcommando voor een nieuwe machine (zonder geheimen). */
-export function restoreCommand(t: S3Row, key: string, sha256: string | null): string {
+export function restoreCommand(t: S3Row, key: string, sha256: string | null, md5: string | null = null): string {
   const { url, env } = locationUrl(t, key);
-  return `curl -fsSL ${GET_SH} | sudo ${env.join(" ")} bash -s -- --restore '${url}'${sha256 ? ` --sha256 ${sha256}` : ""}`;
+  return `curl -fsSL ${GET_SH} | sudo ${env.join(" ")} bash -s -- --restore '${url}'${sha256 ? ` --sha256 ${sha256}` : ""}${sha256 && md5 ? ` --md5 ${md5}` : ""}`;
 }
 
 async function toOut(rows: Row[], progress = new Map<number, number>()): Promise<PanelBackup[]> {
@@ -190,6 +190,7 @@ async function toOut(rows: Row[], progress = new Map<number, number>()): Promise
       key: r.key,
       sizeBytes: r.sizeBytes,
       sha256: r.sha256,
+      md5: r.md5,
       keyFingerprint: r.keyFingerprint,
       progressBytes: progress.get(r.id) ?? null,
       databases: strings(m.databases),
@@ -198,7 +199,7 @@ async function toOut(rows: Row[], progress = new Map<number, number>()): Promise
       error: r.error,
       createdAt: r.createdAt,
       completedAt: r.completedAt,
-      restoreCommand: r.status === "completed" && t ? restoreCommand(t, r.key, r.sha256) : null,
+      restoreCommand: r.status === "completed" && t ? restoreCommand(t, r.key, r.sha256, r.md5) : null,
     };
   });
 }
@@ -277,6 +278,7 @@ export async function syncBackup(r: Row, now = new Date()): Promise<{ row: Row; 
     .set({
       status: st.state,
       sha256: done ? (st.sha256 ?? null) : null,
+      md5: done ? (st.md5 ?? null) : null,
       sizeBytes: done ? (st.size ?? null) : null,
       manifest: done ? (st.manifest ?? null) : null,
       error: done ? null : (st.error ?? st.state),
@@ -322,7 +324,7 @@ export async function cancelBackup(id: number, userId: number | null): Promise<v
   await logActivity({ action: "admin.panel_backup.cancel", userId, metadata: { id } });
 }
 
-/** Archief en .sha256 van de locatie halen, dan de rij. Een fout gooit (rij blijft), tenzij `force`. */
+/** Archief, .sha256 en .md5 van de locatie halen, dan de rij. Een fout gooit (rij blijft), tenzij `force`. */
 export async function deleteBackup(r: Row, force: boolean, userId: number | null, action = "admin.panel_backup.delete"): Promise<void> {
   if (r.status === "running" || r.status === "pending") fail("CONFLICT", "PANEL_BACKUP_RUNNING");
   if (r.status === "completed" && r.s3TargetId) {
@@ -331,6 +333,7 @@ export async function deleteBackup(r: Row, force: boolean, userId: number | null
       try {
         await removeObject(t, r.key, localLocationDaemon);
         await removeObject(t, `${r.key}.sha256`, localLocationDaemon).catch(() => undefined);
+        await removeObject(t, `${r.key}.md5`, localLocationDaemon).catch(() => undefined);
       } catch (e) {
         if (!force) fail("INTERNAL_SERVER_ERROR", `S3_ERROR: ${errText(e)}`);
         console.error(`[panel-backups] object ${r.key} not deleted:`, e);
@@ -370,7 +373,7 @@ export async function overview(): Promise<PanelBackupOverview> {
   };
 }
 
-export async function downloadUrl(id: number): Promise<{ url: string; expiresAt: Date; filename: string; sha256: string | null; target: S3Row; row: Row }> {
+export async function downloadUrl(id: number): Promise<{ url: string; expiresAt: Date; filename: string; sha256: string | null; md5: string | null; target: S3Row; row: Row }> {
   const r = await getBackup(id);
   if (r.status !== "completed") fail("CONFLICT", "BACKUP_NOT_COMPLETED");
   const target = r.s3TargetId ? (await getDb().select().from(schema.s3Targets).where(eq(schema.s3Targets.id, r.s3TargetId)))[0] : undefined;
@@ -379,7 +382,7 @@ export async function downloadUrl(id: number): Promise<{ url: string; expiresAt:
   const filename = r.key.split("/").pop()!;
   const { presignGet } = await import("./lib/s3");
   const url = isS3(target!) ? await presignGet(target!, r.key, seconds, filename) : `/api/panel-backups/${r.id}/download`;
-  return { url, expiresAt: new Date(Date.now() + seconds * 1000), filename, sha256: r.sha256, target: target!, row: r };
+  return { url, expiresAt: new Date(Date.now() + seconds * 1000), filename, sha256: r.sha256, md5: r.md5, target: target!, row: r };
 }
 
 // ---------- schema ----------

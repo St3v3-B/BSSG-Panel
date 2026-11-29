@@ -9,7 +9,8 @@ import { getDb, schema } from "../db";
 import { decrypt, encrypt } from "../lib/crypto";
 import { isS3, presignGet, s3Credentials, testTarget, supportsIncremental } from "../lib/s3";
 import { backupIdentity, backupSecurityStatus, createRecoveryKey, updateBackupSecurity } from "../backup-security";
-import { pickBackupToVerify, recentVerifications, startVerification } from "../backup-verify";
+import { pickBackupToVerify, pickSnapshotToCheck, recentVerifications, startVerification } from "../backup-verify";
+import { pickMailItemToVerify, recentMailVerifications, startMailVerification } from "../mail/backup-verify";
 import { backupLocationMissing } from "@panel/api";
 import { createHash } from "node:crypto";
 import { isFullAdmin, requireServer, type ServerAccess } from "../servers-data";
@@ -70,7 +71,7 @@ export const backups: Implementation["backups"] = {
       else {
         // Versleuteld: de privésleutel alleen voor dit verzoek (en alleen dan); oude backups zonder.
         const enc = b.encryption === "age" ? { encrypted: true, identity: await backupIdentity() } : {};
-        await call(() => daemonFor(a.bundle.node).restoreBackup(uuid, b.id, { s3: s3Credentials(target), key: b.s3Key, sha256: b.sha256!, databases, ...enc }));
+        await call(() => daemonFor(a.bundle.node).restoreBackup(uuid, b.id, { s3: s3Credentials(target), key: b.s3Key, sha256: b.sha256!, ...(b.md5 ? { md5: b.md5 } : {}), databases, ...enc }));
       }
     } catch (e) {
       await getDb().update(schema.backups).set({ status: "completed" }).where(eq(schema.backups.id, b.id));
@@ -343,12 +344,12 @@ export const s3Targets: Implementation["admin"]["s3Targets"] = {
 // ---------- admin.backupSecurity (versleuteling, herstelsleutel, hersteltests) ----------
 
 export const backupSecurity: Implementation["admin"]["backupSecurity"] = {
-  get: async () => backupSecurityStatus(await recentVerifications()),
+  get: async () => backupSecurityStatus(await recentVerifications(), await recentMailVerifications()),
 
   update: async ({ input, ctx }) => {
     await updateBackupSecurity(input);
     await logActivity({ action: "admin.backup_security.update", userId: uid(ctx), metadata: { ...input }, ip: ctx.ip, ctx });
-    return backupSecurityStatus(await recentVerifications());
+    return backupSecurityStatus(await recentVerifications(), await recentMailVerifications());
   },
 
   createRecoveryKey: async ({ input, ctx }) => {
@@ -359,20 +360,38 @@ export const backupSecurity: Implementation["admin"]["backupSecurity"] = {
   },
 
   verifyNow: async ({ input, ctx }) => {
+    const db = getDb();
+    const shuffledTargets = async () => (await db.select({ id: schema.s3Targets.id }).from(schema.s3Targets)).map((r) => r.id).sort(() => Math.random() - 0.5);
+    if (input.kind === "mail") {
+      // Mailbackup: één mailbox-object (backupId = backup-item) of een willekeurige recente.
+      let item: typeof schema.mailBackupItems.$inferSelect | null = null;
+      if (input.backupId) {
+        const [row] = await db.select().from(schema.mailBackupItems).where(eq(schema.mailBackupItems.id, input.backupId));
+        item = row ?? null;
+        if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "BACKUP_NOT_FOUND" });
+      } else {
+        for (const id of input.s3TargetId ? [input.s3TargetId] : await shuffledTargets()) if ((item = await pickMailItemToVerify(id))) break;
+      }
+      if (!item || item.status !== "completed" || !item.sha256) throw new TRPCError({ code: "CONFLICT", message: "NO_BACKUP_TO_VERIFY" });
+      await startMailVerification(item, { userId: uid(ctx), reason: "manual" });
+      return { backupId: item.id, kind: "mail" as const };
+    }
     let b: BackupRow | null = null;
     if (input.backupId) {
-      const [row] = await getDb().select().from(schema.backups).where(eq(schema.backups.id, input.backupId));
+      const [row] = await db.select().from(schema.backups).where(eq(schema.backups.id, input.backupId));
       b = row ?? null;
       if (!b) throw new TRPCError({ code: "NOT_FOUND", message: "BACKUP_NOT_FOUND" });
+    } else if (input.kind === "incremental") {
+      b = await pickSnapshotToCheck(input.s3TargetId ? { s3TargetId: input.s3TargetId } : {});
     } else if (input.s3TargetId) {
       b = await pickBackupToVerify(input.s3TargetId);
     } else {
-      const ids = (await getDb().select({ id: schema.s3Targets.id }).from(schema.s3Targets)).map((r) => r.id);
-      for (const id of ids.sort(() => Math.random() - 0.5)) if ((b = await pickBackupToVerify(id))) break;
+      for (const id of await shuffledTargets()) if ((b = await pickBackupToVerify(id))) break;
     }
-    if (!b || b.kind !== "full" || b.status !== "completed" || !b.sha256) throw new TRPCError({ code: "CONFLICT", message: "NO_BACKUP_TO_VERIFY" });
+    const verifiable = b && b.status === "completed" && (b.kind === "incremental" ? !!b.snapshotId : b.kind === "full" && !!b.sha256);
+    if (!b || !verifiable) throw new TRPCError({ code: "CONFLICT", message: "NO_BACKUP_TO_VERIFY" });
     await startVerification(b, { userId: uid(ctx), reason: "manual" });
-    return { backupId: b.id };
+    return { backupId: b.id, kind: b.kind === "incremental" ? ("incremental" as const) : ("full" as const) };
   },
 };
 
@@ -398,7 +417,8 @@ export async function streamBackupDownload(req: Request, id: number, ctxFor: (re
     if (raw && !isFullAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "NOT_ADMIN" });
     if (isS3(target) && (!encrypted || raw)) throw new TRPCError({ code: "CONFLICT", message: "USE_PRESIGNED_URL" });
     const decrypt = encrypted && !raw ? { identity: await backupIdentity(), encrypted: true } : undefined;
-    const res = await (await localLocationDaemon()).downloadBackupObject(s3Credentials(target), b.s3Key, req.signal, decrypt);
+    // De daemon controleert SHA-256 en MD5 onderweg; klopt er iets niet, dan breekt de download af.
+    const res = await (await localLocationDaemon()).downloadBackupObject(s3Credentials(target), b.s3Key, req.signal, decrypt, { sha256: b.sha256, md5: b.md5 });
     await logActivity({ action: "server.backup.download", userId: uid(ctx), serverId: b.serverId, metadata: { id: b.id, ...(encrypted ? { decrypted: !raw } : {}) }, ip: ctx.ip, ctx });
     const headers = new Headers({
       "content-type": raw ? "application/octet-stream" : "application/zstd",

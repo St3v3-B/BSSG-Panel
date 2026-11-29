@@ -37,6 +37,7 @@ let s3Url = "";
 
 const AGE_PUB = /^age1[02-9ac-hj-np-z]{58}$/;
 const SHA = "b".repeat(64);
+const MD5 = "e".repeat(32);
 const req = (path: string, body: unknown) =>
   new Request(`http://panel.test${path}`, { method: "POST", headers: { authorization: `Bearer ${h.env.NODE_TOKEN!}`, "content-type": "application/json" }, body: JSON.stringify(body) });
 const params = <T>(p: T) => ({ params: Promise.resolve(p) });
@@ -92,7 +93,7 @@ afterAll(async () => {
 /** Backup maken en als voltooid melden. */
 async function completedBackup(name: string): Promise<number> {
   const b = await owner.api.backups.create({ uuid, name, includeDatabases: false });
-  const res = await reportBackupRoute(req(`/api/remote/backups/${b.id}`, { successful: true, sha256: SHA, size_bytes: 1234 }), params({ backup_id: String(b.id) }));
+  const res = await reportBackupRoute(req(`/api/remote/backups/${b.id}`, { successful: true, sha256: SHA, md5: MD5, size_bytes: 1234 }), params({ backup_id: String(b.id) }));
   expect(res.status).toBe(204);
   return b.id;
 }
@@ -153,7 +154,18 @@ describe("versleutelde volledige backups", () => {
     const r = await row(encId);
     expect(r).toMatchObject({ encryption: "age", s3Key: `servers/${uuid}/${encId}.tar.zst.age`, lockedUntil: null });
     const listed = (await owner.api.backups.list({ uuid })).find((b) => b.id === encId)!;
-    expect(listed).toMatchObject({ encrypted: true, lockedUntil: null, verification: null });
+    expect(listed).toMatchObject({ encrypted: true, lockedUntil: null, verification: null, sha256: SHA, md5: MD5 });
+    expect(r.md5).toBe(MD5);
+    // Een ongeldige MD5 in het rapport: 400; een oude daemon zonder MD5: alleen de SHA-256.
+    const b2 = await owner.api.backups.create({ uuid, name: "oude daemon", includeDatabases: false });
+    expect((await reportBackupRoute(req(`/api/remote/backups/${b2.id}`, { successful: true, sha256: SHA, md5: "xyz", size_bytes: 1 }), params({ backup_id: String(b2.id) }))).status).toBe(400);
+    expect((await reportBackupRoute(req(`/api/remote/backups/${b2.id}`, { successful: true, sha256: SHA, size_bytes: 1 }), params({ backup_id: String(b2.id) }))).status).toBe(204);
+    expect(await row(b2.id)).toMatchObject({ sha256: SHA, md5: null });
+    await restorer.api.backups.restore({ id: b2.id });
+    const rb = h.daemon.last("POST", `/api/servers/${uuid}/backups/${b2.id}/restore`)!.body as Record<string, unknown>;
+    expect(rb.sha256).toBe(SHA);
+    expect(rb.md5).toBeUndefined();
+    await getDb().delete(schema.backups).where(eq(schema.backups.id, b2.id));
   });
 
   it("oude (onversleutelde) backup blijft werken: geen recipients, herstel zonder sleutel", async () => {
@@ -174,7 +186,7 @@ describe("versleutelde volledige backups", () => {
   it("herstel van een versleutelde backup: de privésleutel alleen voor dat verzoek", async () => {
     await restorer.api.backups.restore({ id: encId });
     const body = h.daemon.last("POST", `/api/servers/${uuid}/backups/${encId}/restore`)!.body as Record<string, unknown>;
-    expect(body).toMatchObject({ encrypted: true, sha256: SHA, key: `servers/${uuid}/${encId}.tar.zst.age` });
+    expect(body).toMatchObject({ encrypted: true, sha256: SHA, md5: MD5, key: `servers/${uuid}/${encId}.tar.zst.age` });
     expect(body.identity).toBe(await backupIdentity());
     await getDb().update(schema.backups).set({ status: "completed" }).where(eq(schema.backups.id, encId));
   });
@@ -189,7 +201,8 @@ describe("versleutelde volledige backups", () => {
     expect(res.headers.get("content-length")).toBeNull();
     expect(await res.text()).toBe("plain-tar-zst");
     const sent = h.daemon.last("POST", "/api/backup-locations/download")!.body as Record<string, unknown>;
-    expect(sent).toMatchObject({ key: `servers/${uuid}/${encId}.tar.zst.age`, encrypted: true, identity: await backupIdentity() });
+    // De daemon controleert onderweg SHA-256 en MD5 (en breekt af als ze niet kloppen).
+    expect(sent).toMatchObject({ key: `servers/${uuid}/${encId}.tar.zst.age`, encrypted: true, identity: await backupIdentity(), sha256: SHA, md5: MD5 });
     expect((sent.s3 as Record<string, unknown>).endpoint).toBe(s3Url);
 
     // De versleutelde variant: niet voor de gebruiker.
@@ -260,9 +273,9 @@ describe("hersteltests", () => {
     id = await completedBackup("te testen");
     await expect(owner.api.admin.backupSecurity.verifyNow({ backupId: id })).rejects.toMatchObject({ code: "FORBIDDEN" });
     h.daemon.requests.length = 0;
-    expect(await admin.api.admin.backupSecurity.verifyNow({ backupId: id })).toEqual({ backupId: id });
+    expect(await admin.api.admin.backupSecurity.verifyNow({ backupId: id })).toEqual({ backupId: id, kind: "full" });
     const body = h.daemon.last("POST", `/api/servers/${uuid}/backups/${id}/verify`)!.body as Record<string, unknown>;
-    expect(body).toMatchObject({ key: `servers/${uuid}/${id}.tar.zst.age`, sha256: SHA, size_bytes: 1234, encrypted: true, identity: await backupIdentity(), load_databases: false });
+    expect(body).toMatchObject({ key: `servers/${uuid}/${id}.tar.zst.age`, sha256: SHA, md5: MD5, size_bytes: 1234, encrypted: true, identity: await backupIdentity(), load_databases: false });
     const b = (await owner.api.backups.list({ uuid })).find((x) => x.id === id)!;
     expect(b.verification).toMatchObject({ status: "running", error: null });
     const [t] = await getDb().select().from(schema.s3Targets).where(eq(schema.s3Targets.id, targetId));
@@ -271,12 +284,12 @@ describe("hersteltests", () => {
 
   it("rapport ok: resultaat bij de backup en in het admin-overzicht", async () => {
     const res = await reportVerifyRoute(
-      req(`/api/remote/backups/${id}/verify`, { successful: true, encrypted: true, object_bytes: 1234, files: 42, dirs: 3, symlinks: 0, bytes: 99_000, databases: [{ name: "site", ok: true, bytes: 500, loaded: true, tables: 4 }], duration_ms: 1500 }),
+      req(`/api/remote/backups/${id}/verify`, { successful: true, encrypted: true, object_bytes: 1234, md5_checked: true, files: 42, dirs: 3, symlinks: 0, bytes: 99_000, databases: [{ name: "site", ok: true, bytes: 500, loaded: true, tables: 4 }], duration_ms: 1500 }),
       params({ backup_id: String(id) }),
     );
     expect(res.status).toBe(204);
     const b = (await owner.api.backups.list({ uuid })).find((x) => x.id === id)!;
-    expect(b.verification).toMatchObject({ status: "ok", error: null, files: 42, bytes: 99_000, durationMs: 1500, databases: [{ name: "site", ok: true, loaded: true, tables: 4, error: null }] });
+    expect(b.verification).toMatchObject({ status: "ok", error: null, files: 42, bytes: 99_000, durationMs: 1500, kind: "full", md5Checked: true, databases: [{ name: "site", ok: true, loaded: true, tables: 4, error: null }] });
     const s = await admin.api.admin.backupSecurity.get();
     expect(s.recentVerifications[0]).toMatchObject({ backupId: id, serverUuid: uuid, locationName: "S3", verification: { status: "ok" } });
     // Vreemde backup-id of verkeerd token.

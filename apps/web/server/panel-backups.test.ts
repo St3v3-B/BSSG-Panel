@@ -103,14 +103,14 @@ describe("herstelsleutel (age X25519)", () => {
       job = (jid) => ({
         status: 200,
         body: {
-          id: jid, state: "completed", phase: "done", bytes: 5000, sha256: SHA, size: 4321, log_tail: "", started_at: new Date().toISOString(), finished_at: new Date().toISOString(),
+          id: jid, state: "completed", phase: "done", bytes: 5000, sha256: SHA, md5: "5d".repeat(16), size: 4321, log_tail: "", started_at: new Date().toISOString(), finished_at: new Date().toISOString(),
           manifest: { format: 1, databases: ["s1_shop"], volumes: ["caddy-data", "vmail"], files: [{ path: "postgres.sql", size: 10, sha256: SHA }] },
         },
       });
       const b = (await admin.api.admin.panelBackups.list()).find((x) => x.id === id)!;
-      expect(b).toMatchObject({ status: "completed", sha256: SHA, sizeBytes: 4321, databases: ["s1_shop"], volumes: ["caddy-data", "vmail"], files: [{ path: "postgres.sql", size: 10, sha256: SHA }] });
+      expect(b).toMatchObject({ status: "completed", sha256: SHA, md5: "5d".repeat(16), sizeBytes: 4321, databases: ["s1_shop"], volumes: ["caddy-data", "vmail"], files: [{ path: "postgres.sql", size: 10, sha256: SHA }] });
       expect(b.restoreCommand).toContain(`--restore 'sftp://backup@nas.panel.test:2222//srv/dr/${b.key}'`);
-      expect(b.restoreCommand).toContain(`--sha256 ${SHA}`);
+      expect(b.restoreCommand).toContain(`--sha256 ${SHA} --md5 ${"5d".repeat(16)}`);
       expect(b.restoreCommand).toContain(`DR_SFTP_HOST_KEY='${HOST_KEY}'`);
       expect(b.restoreCommand).not.toContain("geheim-nas");
       expect((await admin.api.admin.panelBackups.overview()).lastCompletedAt).not.toBeNull();
@@ -118,7 +118,7 @@ describe("herstelsleutel (age X25519)", () => {
 
     it("download: via de daemon voor SFTP, alleen admins", async () => {
       const d = await admin.api.admin.panelBackups.downloadUrl({ id });
-      expect(d).toMatchObject({ url: `/api/panel-backups/${id}/download`, sha256: SHA });
+      expect(d).toMatchObject({ url: `/api/panel-backups/${id}/download`, sha256: SHA, md5: "5d".repeat(16) });
       expect(d.filename).toMatch(/\.tar\.zst\.age$/);
       const get = (cookie: string | null) => downloadRoute(new Request(`http://panel.test/api/panel-backups/${id}/download`, { headers: cookie ? { cookie } : {} }), { params: Promise.resolve({ id: String(id) }) });
       expect((await get(null)).status).toBe(401);
@@ -126,6 +126,8 @@ describe("herstelsleutel (age X25519)", () => {
       const res = await get(admin.cookie);
       expect(res.status).toBe(200);
       expect(await res.text()).toBe("age-bytes");
+      // De daemon controleert SHA-256 en MD5 tijdens het streamen.
+      expect(h.daemon.last("POST", "/api/backup-locations/download")!.body).toMatchObject({ sha256: SHA, md5: "5d".repeat(16) });
     });
 
     it("een job die de daemon niet kent wordt mislukt; schema met bewaren ruimt oude backups op", async () => {
@@ -143,7 +145,7 @@ describe("herstelsleutel (age X25519)", () => {
       await expect(admin.api.admin.panelBackups.updateSettings({ enabled: true, cron: "nope", s3TargetId: locId, keep: 1, postfixSpool: false })).rejects.toMatchObject({ code: "BAD_REQUEST" });
       await admin.api.admin.panelBackups.updateSettings({ enabled: true, cron: "30 3 * * *", s3TargetId: locId, keep: 1, postfixSpool: true });
       const removed = h.daemon.requests.filter((r) => r.path === "/api/backup-locations/remove").map((r) => (r.body as { key: string }).key);
-      expect(removed).toEqual([old.key, `${old.key}.sha256`]);
+      expect(removed).toEqual([old.key, `${old.key}.sha256`, `${old.key}.md5`]);
       expect((await admin.api.admin.panelBackups.list()).map((x) => x.id)).toEqual([b3.id]);
       const o = await admin.api.admin.panelBackups.overview();
       expect(o.settings).toEqual({ enabled: true, cron: "30 3 * * *", s3TargetId: locId, keep: 1, postfixSpool: true });

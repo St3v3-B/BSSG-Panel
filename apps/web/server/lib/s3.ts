@@ -84,11 +84,18 @@ export function s3Client(t: S3TargetRow): Client {
   });
 }
 
+/** Verwachte checksums van een object bij een download (null = niet bekend, oude backups hebben geen MD5). */
+export interface DownloadCheck {
+  sha256: string | null;
+  md5: string | null;
+}
+
 /** Wat het panel van de lokale daemon nodig heeft voor niet-S3-locaties (te faken in tests). */
 export interface LocationDaemon {
   testBackupLocation(s3: DaemonSchemas["S3Credentials"]): Promise<DaemonSchemas["BackupLocationTest"]>;
   removeBackupObject(s3: DaemonSchemas["S3Credentials"], key: string): Promise<void>;
-  downloadBackupObject(s3: DaemonSchemas["S3Credentials"], key: string, signal?: AbortSignal, decrypt?: { identity: string; encrypted: boolean }): Promise<Response>;
+  /** `check`: de daemon controleert SHA-256 en MD5 tijdens het streamen en breekt af als er iets niet klopt. */
+  downloadBackupObject(s3: DaemonSchemas["S3Credentials"], key: string, signal?: AbortSignal, decrypt?: { identity: string; encrypted: boolean }, check?: DownloadCheck): Promise<Response>;
 }
 
 export interface TestOutcome {

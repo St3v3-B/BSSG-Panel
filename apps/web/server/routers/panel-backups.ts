@@ -37,7 +37,7 @@ export const panelBackups: Implementation["admin"]["panelBackups"] = {
   downloadUrl: async ({ input, ctx }) => {
     const d = await downloadUrl(input.id);
     await logActivity({ action: "admin.panel_backup.download", userId: uid(ctx), metadata: { id: input.id }, ip: ctx.ip, ctx });
-    return { url: d.url, expiresAt: d.expiresAt, filename: d.filename, sha256: d.sha256 };
+    return { url: d.url, expiresAt: d.expiresAt, filename: d.filename, sha256: d.sha256, md5: d.md5 };
   },
   updateSettings: ({ input, ctx }) => updateSettings(input, uid(ctx)),
   generateKey: ({ input, ctx }) => generateKey(input.replace, uid(ctx)),
@@ -53,7 +53,7 @@ export async function streamPanelBackupDownload(req: Request, id: number, ctxFor
     checkAccess("admin", ctx);
     const d = await downloadUrl(id);
     if (isS3(d.target)) throw new TRPCError({ code: "CONFLICT", message: "USE_PRESIGNED_URL" });
-    const res = await (await localLocationDaemon()).downloadBackupObject(s3Credentials(d.target), d.row.key, req.signal);
+    const res = await (await localLocationDaemon()).downloadBackupObject(s3Credentials(d.target), d.row.key, req.signal, undefined, { sha256: d.sha256, md5: d.md5 });
     await logActivity({ action: "admin.panel_backup.download", userId: uid(ctx), metadata: { id }, ip: ctx.ip, ctx });
     const headers = new Headers({
       "content-type": "application/octet-stream",
