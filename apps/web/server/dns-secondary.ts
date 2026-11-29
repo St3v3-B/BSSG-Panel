@@ -51,6 +51,25 @@ export async function suggestHostname(): Promise<string> {
   return `ns-${Date.now()}.${dom}`;
 }
 
+/**
+ * Kan een secundaire nu zijn configuratie krijgen? Alleen als eigen DNS aan staat (PowerDNS draait) en de primaire een
+ * IP-adres heeft; anders is de health van de secundaires `waiting_primary` in plaats van `unreachable`.
+ */
+export async function primaryReadiness(): Promise<{ dnsOn: boolean; hasIp: boolean; ready: boolean }> {
+  const a = dnsPrimary();
+  const [dnsOn, p] = await Promise.all([a.isEnabled ? a.isEnabled() : true, ensurePrimary()]);
+  const hasIp = !!(p?.ipv4 || p?.ipv6);
+  return { dnsOn, hasIp, ready: dnsOn && hasIp };
+}
+
+/** Waarschuwingen over de primaire (Nameservers-overzicht, DNS-kaart van een node, dashboard). */
+export function primaryWarnings(r: { dnsOn: boolean; hasIp: boolean }, secondariesOn: number): { kind: "primary_off" | "primary_no_ip"; message: string }[] {
+  const w: { kind: "primary_off" | "primary_no_ip"; message: string }[] = [];
+  if (!r.dnsOn && secondariesOn > 0) w.push({ kind: "primary_off", message: "The primary DNS server is switched off (Admin › Settings › DNS server): the secondary nameservers wait for it and do not answer for your zones." });
+  if (!r.hasIp && (r.dnsOn || secondariesOn > 0)) w.push({ kind: "primary_no_ip", message: "The primary nameserver has no IP address: the secondaries get no configuration and Knot DNS does not start. Set its IPv4 under Admin › Settings › DNS server › Nameservers." });
+  return w;
+}
+
 /** Adressen van de primaire voor de secundaires (IPv4 eerst). */
 async function primaryAddresses(): Promise<string[]> {
   const p = await ensurePrimary();
@@ -255,14 +274,17 @@ export async function storeDnsReport(n: NodeRow, b: DnsReport, now = new Date())
   });
   const status: Status = { running: b.running, error: b.error?.slice(0, 500) ?? null, zones: out, errors: (b.errors ?? []).slice(-20).map((e) => e.slice(0, 300)), reportedAt: now.toISOString() };
   const serials = out.map((z) => z.serial).filter((s): s is number => s !== null);
+  const { ready } = await primaryReadiness();
   await getDb()
     .update(schema.dnsNameservers)
-    .set({ status, health: healthOf(r, status, now), lastSerial: serials.length ? Math.min(...serials) : null })
+    .set({ status, health: healthOf(r, status, now, ready), lastSerial: serials.length ? Math.min(...serials) : null })
     .where(eq(schema.dnsNameservers.id, r.id));
 }
 
-export function healthOf(r: Pick<NameserverRow, "enabled">, st: Status | null, now: Date): NodeDnsStatus["health"] {
+/** `primaryReady` = primaryReadiness().ready: zonder primaire (uit of geen IP) wacht een secundaire (`waiting_primary`). */
+export function healthOf(r: Pick<NameserverRow, "enabled">, st: Status | null, now: Date, primaryReady = true): NodeDnsStatus["health"] {
   if (!r.enabled) return "disabled";
+  if (!primaryReady) return "waiting_primary";
   if (!st) return "unknown";
   if (!st.running || now.getTime() - new Date(st.reportedAt).getTime() > REPORT_STALE_MS) return "unreachable";
   if (st.zones.some((z) => z.lagSince)) return "lagging";
@@ -282,8 +304,9 @@ export async function checkNameservers(now = new Date()): Promise<void> {
   if (rows.length === 0) return;
   const nodes = new Map((await db.select({ id: schema.nodes.id, name: schema.nodes.name }).from(schema.nodes)).map((x) => [x.id, x.name]));
   const lagMs = (await lagMinutes()) * 60_000;
+  const { ready } = await primaryReadiness();
   for (const r of rows) {
-    const health = healthOf(r, r.status, now);
+    const health = healthOf(r, r.status, now, ready);
     if (health !== r.health) await db.update(schema.dnsNameservers).set({ health }).where(eq(schema.dnsNameservers.id, r.id));
     // Alleen melden als er al eens een melding was (een net aangezette node start nog).
     if (!r.status) continue;
@@ -324,13 +347,14 @@ export function setWarnings(list: { hostname: string; ipv4: string | null; ipv6:
 export async function dnsStatus(n: NodeRow, now = new Date()): Promise<NodeDnsStatus> {
   const db = getDb();
   await ensurePrimary();
-  const [r, all, nodes, catalog, dom, lag] = await Promise.all([
+  const [r, all, nodes, catalog, dom, lag, prim] = await Promise.all([
     rowForNode(n.id),
     db.select().from(schema.dnsNameservers),
     db.select({ id: schema.nodes.id, name: schema.nodes.name }).from(schema.nodes),
     catalogZone(),
     nsDomain(),
     lagMinutes(),
+    primaryReadiness(),
   ]);
   const nodeName = new Map(nodes.map((x) => [x.id, x.name]));
   // Volgorde van de NS-set (position), zoals in Beheer › Instellingen › DNS-server › Nameservers.
@@ -344,7 +368,7 @@ export async function dnsStatus(n: NodeRow, now = new Date()): Promise<NodeDnsSt
     ipv4: x.ipv4,
     ipv6: x.ipv6,
     enabled: x.enabled,
-    health: (x.role === "primary" ? (x.enabled ? "ok" : "disabled") : healthOf(x, x.status, now)) as NodeDnsStatus["health"],
+    health: (x.role === "primary" ? (x.enabled && prim.dnsOn ? "ok" : "disabled") : healthOf(x, x.status, now, prim.ready)) as NodeDnsStatus["health"],
     reportedAt: x.status ? new Date(x.status.reportedAt) : null,
     zones: x.status?.zones.length ?? 0,
     behind: x.status?.zones.filter((z) => z.lagSince).length ?? 0,
@@ -357,8 +381,8 @@ export async function dnsStatus(n: NodeRow, now = new Date()): Promise<NodeDnsSt
       ...(x.ipv4 ? [{ hostname: x.hostname, type: "A" as const, value: x.ipv4, auto }] : []),
       ...(x.ipv6 ? [{ hostname: x.hostname, type: "AAAA" as const, value: x.ipv6, auto }] : []),
     ]);
-  const warnings = setWarnings(sorted);
-  const health = r ? healthOf(r, r.status, now) : "disabled";
+  const warnings = [...primaryWarnings(prim, sorted.filter((x) => x.role === "secondary" && x.enabled).length), ...setWarnings(sorted)];
+  const health = r ? healthOf(r, r.status, now, prim.ready) : "disabled";
   if (r?.enabled && r.portCheck && (!r.portCheck.udp || !r.portCheck.tcp)) warnings.push({ kind: "port_closed", message: `Port 53 of ${r.hostname} is not reachable from the panel (${r.portCheck.error ?? "closed"}).` });
   if (r?.enabled && health === "unreachable") warnings.push({ kind: "unreachable", message: `${r.hostname} does not report: the node is offline or Knot DNS is not running.` });
   const behind = r?.status?.zones.filter((z) => z.lagSince) ?? [];
@@ -398,6 +422,11 @@ export async function dnsStatus(n: NodeRow, now = new Date()): Promise<NodeDnsSt
 export async function dnsAlerts(now: Date): Promise<DashboardAlert[]> {
   const rows = await getDb().select().from(schema.dnsNameservers).where(and(eq(schema.dnsNameservers.role, "secondary"), eq(schema.dnsNameservers.enabled, true)));
   const out: DashboardAlert[] = [];
+  if (rows.length) {
+    const prim = await primaryReadiness();
+    for (const w of primaryWarnings(prim, rows.length)) out.push({ kind: "dns_nameserver", message: w.message, at: now, serverUuid: null, nodeId: null });
+    if (!prim.ready) return out;
+  }
   for (const r of rows) {
     const h = healthOf(r, r.status, now);
     if (h === "unreachable") out.push({ kind: "dns_nameserver", message: `Nameserver ${r.hostname} does not report (node offline or Knot DNS stopped)`, at: r.status ? new Date(r.status.reportedAt) : now, serverUuid: null, nodeId: r.nodeId });

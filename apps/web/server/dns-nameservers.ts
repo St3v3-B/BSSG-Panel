@@ -209,6 +209,8 @@ export interface DnsPrimaryAdapter {
   zoneSerials?(names: string[]): Promise<Map<string, number>>;
   /** Staat deze zone (zonder of met punt) op de eigen DNS? Voor de glue-uitleg. */
   hasZone?(name: string): Promise<boolean>;
+  /** Draait de primaire (eigen DNS aan)? Zonder deze bron gaat het panel ervan uit dat hij draait. */
+  isEnabled?(): Promise<boolean>;
 }
 let adapter: DnsPrimaryAdapter = {};
 export function registerDnsPrimary(a: DnsPrimaryAdapter): void {

@@ -1178,7 +1178,8 @@ export type NodeNpmStatus = z.infer<typeof NodeNpmStatus>;
 // ---------- secundaire nameservers op nodes (docs/dns.md) ----------
 
 /** unknown: nog geen melding; lagging: een zone heeft een oudere serial dan de primaire; disabled: uit. */
-export const DnsHealth = z.enum(["unknown", "ok", "lagging", "unreachable", "disabled"]);
+/** waiting_primary: de secundaire krijgt geen configuratie omdat de primaire DNS-server uit staat of geen IP-adres heeft. */
+export const DnsHealth = z.enum(["unknown", "ok", "lagging", "unreachable", "disabled", "waiting_primary"]);
 export type DnsHealth = z.infer<typeof DnsHealth>;
 
 /** Eén zone op een secundaire, vergeleken met de primaire. */
@@ -1216,7 +1217,7 @@ export const DnsNameserverSummary = z.object({
 export const DnsGlueRecord = z.object({ hostname: z.string(), type: z.enum(["A", "AAAA"]), value: z.string(), auto: z.boolean() });
 
 export const DnsWarning = z.object({
-  kind: z.enum(["single_nameserver", "same_machine", "same_network", "no_ip", "port_closed", "lagging", "unreachable", "listener_failed"]),
+  kind: z.enum(["single_nameserver", "same_machine", "same_network", "no_ip", "port_closed", "lagging", "unreachable", "listener_failed", "primary_off", "primary_no_ip"]),
   message: z.string(),
 });
 

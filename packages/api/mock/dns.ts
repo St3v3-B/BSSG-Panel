@@ -241,6 +241,7 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
         glue: on.filter((e) => e.ownZone).map((e) => ({ hostname: e.hostname, zone: e.ownZone!, ipv4: e.ipv4, ipv6: e.ipv6 })),
         external: on.filter((e) => !e.ownZone).map((e) => ({ hostname: e.hostname, ipv4: e.ipv4, ipv6: e.ipv6 })),
       },
+      warnings: entries.some((e) => e.role === "primary" && !e.ipv4 && !e.ipv6) ? [{ kind: "primary_no_ip" as const, message: "The primary nameserver has no IP address." }] : [],
       errors,
     };
   };

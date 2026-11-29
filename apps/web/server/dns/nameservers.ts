@@ -14,7 +14,8 @@ import type { DnsNameserver } from "@panel/api";
 import { normZone } from "@panel/api";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { getDb, schema } from "../db";
-import { catalogZone, ensurePrimary, listNameservers, onNameserversChanged, primaryEnvLocks, registerDnsPrimary, upsertNameserver, type Nameserver } from "../dns-nameservers";
+import { catalogZone, ensurePrimary, listNameservers, onNameserversChanged, primaryEnvLocks, primaryIpSuggestion, registerDnsPrimary, upsertNameserver, type Nameserver } from "../dns-nameservers";
+import { getEnv } from "../env";
 import { pdns, PdnsError } from "./pdns";
 import { isDnsEnabled } from "./state";
 
@@ -43,7 +44,16 @@ export async function ensurePrimaryRow(): Promise<boolean> {
   const row = cur ?? (await ensurePrimary());
   if (!row) return false;
   const lock = primaryEnvLocks();
-  const want = { hostname: lock.hostname ?? row.hostname, ipv4: lock.ipv4 ?? row.ipv4, ipv6: lock.ipv6 ?? row.ipv6 };
+  // Heeft de primaire helemaal geen IP (bv. NODE_PUBLIC_IP was leeg bij het aanmaken), dan gelden de startwaarden alsnog:
+  // DNS_PRIMARY_IPV4/_IPV6, anders het voorstel. Een IP dat in het panel staat, blijft staan.
+  const env = getEnv();
+  const noIp = !row.ipv4 && !row.ipv6;
+  const sug = noIp ? await primaryIpSuggestion() : { ipv4: null, ipv6: null };
+  const want = {
+    hostname: lock.hostname ?? row.hostname,
+    ipv4: lock.ipv4 ?? row.ipv4 ?? (noIp ? (env.DNS_PRIMARY_IPV4 ?? sug.ipv4) : null),
+    ipv6: lock.ipv6 ?? row.ipv6 ?? (noIp ? (env.DNS_PRIMARY_IPV6 ?? sug.ipv6) : null),
+  };
   if (want.hostname === row.hostname && want.ipv4 === row.ipv4 && want.ipv6 === row.ipv6) return !cur;
   try {
     await upsertNameserver({ nodeId: row.nodeId, role: "primary", ...want });
@@ -153,6 +163,7 @@ export function registerWithNameservers(): void {
   registered = true;
   onNameserversChanged(onListChanged);
   registerDnsPrimary({
+    isEnabled: () => isDnsEnabled(),
     zoneSerials: async (names) => ((await isDnsEnabled()) ? primarySerials(names) : new Map()),
     hasZone: async (name) => {
       if (!(await isDnsEnabled())) return false;

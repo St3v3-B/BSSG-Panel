@@ -68,7 +68,7 @@ export type DnsConflict = z.infer<typeof DnsConflict>;
 
 export const DnsNameserverRole = z.enum(["primary", "secondary"]);
 /** Zoals dns_nameservers.health (dns-secondary): disabled = uitgezet. */
-export const DnsNameserverHealth = z.enum(["unknown", "ok", "lagging", "unreachable", "disabled"]);
+export const DnsNameserverHealth = z.enum(["unknown", "ok", "lagging", "unreachable", "disabled", "waiting_primary"]);
 /** Uit de tabel dns_nameservers (contract met dns-secondary, docs/dns.md). */
 export const DnsNameserver = z.object({
   hostname: z.string(),
@@ -261,7 +261,11 @@ export const DnsNameserverEntry = z.object({
   position: z.number().int().positive(),
   nodeId: Id.nullable(),
   nodeName: z.string().nullable(),
-  /** Voorstel voor de IP's: primaire uit NODE_PUBLIC_IP/MAIL_PUBLIC_IPV4 (en MAIL_PUBLIC_IPV6), secundaire het IP van de node. */
+  /**
+   * Voorstel voor de IP's. Primaire: DNS_PRIMARY_IPV4, NODE_PUBLIC_IP, MAIL_PUBLIC_IPV4, het IP van de lokale node, anders
+   * het publieke A/AAAA-record van NODE_DOMAIN of PANEL_DOMAIN (via de resolvers van de DNS-controle). Secundaire: het IP
+   * van de node.
+   */
   suggestedIpv4: z.string().nullable(),
   suggestedIpv6: z.string().nullable(),
   health: DnsNameserverHealth,
@@ -293,6 +297,11 @@ export const DnsNameserverOverview = z.object({
     /** NS-hostnamen buiten de eigen DNS: daar zet de admin zelf een A/AAAA-record. */
     external: z.array(z.object({ hostname: z.string(), ipv4: z.string().nullable(), ipv6: z.string().nullable() })),
   }),
+  /**
+   * primary_off: eigen DNS staat uit terwijl er secundaires aan staan (die wachten dan op de primaire);
+   * primary_no_ip: de primaire heeft geen IPv4/IPv6 (de secundaires krijgen geen configuratie, Knot start niet).
+   */
+  warnings: z.array(z.object({ kind: z.enum(["primary_off", "primary_no_ip"]), message: z.string() })),
   /** Na saveNameservers: fouten bij het bijwerken van PowerDNS (de wijziging zelf is bewaard). */
   errors: z.array(z.string()),
 });

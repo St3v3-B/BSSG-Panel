@@ -24,7 +24,9 @@ import {
   setNsDomainSetting,
   setTsigForNode,
 } from "../dns-nameservers";
-import { healthOf, pokeDns } from "../dns-secondary";
+import { healthOf, pokeDns, primaryReadiness, primaryWarnings } from "../dns-secondary";
+import { dns } from "../lib/dns";
+import { isPrivateIp } from "./import";
 import { getEnv } from "../env";
 import { isDnsEnabled } from "./state";
 
@@ -33,10 +35,33 @@ type SaveInput = { nameservers: { id: number; hostname: string; ipv4: string | n
 
 const bad = (message: string) => new TRPCError({ code: "BAD_REQUEST", message });
 
+/**
+ * Publiek IP van deze machine als voorstel, zonder externe "wat is mijn IP"-dienst: het A/AAAA-record van NODE_DOMAIN of
+ * PANEL_DOMAIN via de resolvers van de DNS-controle (lib/dns), alleen publieke adressen. 10 minuten gecachet.
+ */
+let detectCache: { at: number; v: { ipv4: string | null; ipv6: string | null } } | null = null;
+export async function detectPublicIp(): Promise<{ ipv4: string | null; ipv6: string | null }> {
+  if (detectCache && Date.now() - detectCache.at < 10 * 60_000) return detectCache.v;
+  const env = getEnv();
+  const names = [...new Set([env.NODE_DOMAIN, env.PANEL_DOMAIN].filter(Boolean))];
+  const first = async (f: (n: string) => Promise<string[]>) => {
+    for (const n of names) {
+      const ip = (await f(n).catch(() => [] as string[])).find((x) => !isPrivateIp(x));
+      if (ip) return ip;
+    }
+    return null;
+  };
+  const v = { ipv4: await first((n) => dns().a(n)), ipv6: await first((n) => dns().aaaa(n)) };
+  detectCache = { at: Date.now(), v };
+  return v;
+}
+/** Alleen tests. */
+export const clearDetectCache = () => (detectCache = null);
+
 export async function nameserverOverview(errors: string[] = [], now = new Date()): Promise<DnsNameserverOverview> {
   await ensurePrimary();
   const db = getDb();
-  const [rows, nodes, zones, dom, domSet, dnsEnabled, sug] = await Promise.all([
+  const [rows, nodes, zones, dom, domSet, dnsEnabled, sug, prim] = await Promise.all([
     db.select().from(schema.dnsNameservers).orderBy(...nameserverOrder),
     db.select({ id: schema.nodes.id, name: schema.nodes.name, publicIp: schema.nodes.publicIp }).from(schema.nodes),
     db.select({ name: schema.dnsZones.name, verifiedAt: schema.dnsZones.verifiedAt }).from(schema.dnsZones).orderBy(asc(schema.dnsZones.name)),
@@ -44,7 +69,9 @@ export async function nameserverOverview(errors: string[] = [], now = new Date()
     nsDomainSetting(),
     isDnsEnabled(),
     primaryIpSuggestion(),
+    primaryReadiness(),
   ]);
+  const detected = sug.ipv4 && sug.ipv6 ? { ipv4: null, ipv6: null } : await detectPublicIp();
   const env = getEnv();
   const lock = primaryEnvLocks();
   const nodeOf = new Map(nodes.map((n) => [n.id, n]));
@@ -52,7 +79,7 @@ export async function nameserverOverview(errors: string[] = [], now = new Date()
   const entries = rows.map((r, i) => {
     const primary = r.role === "primary";
     const node = r.nodeId ? nodeOf.get(r.nodeId) : undefined;
-    const health: Health = primary ? (dnsEnabled ? "ok" : "disabled") : healthOf(r, r.status, now);
+    const health: Health = primary ? (dnsEnabled ? "ok" : "disabled") : healthOf(r, r.status, now, prim.ready);
     return {
       id: r.id,
       role: r.role as "primary" | "secondary",
@@ -63,8 +90,8 @@ export async function nameserverOverview(errors: string[] = [], now = new Date()
       position: i + 1,
       nodeId: r.nodeId,
       nodeName: node?.name ?? null,
-      suggestedIpv4: primary ? (env.DNS_PRIMARY_IPV4 ?? sug.ipv4) : (node?.publicIp ?? null),
-      suggestedIpv6: primary ? (env.DNS_PRIMARY_IPV6 ?? sug.ipv6) : null,
+      suggestedIpv4: primary ? (env.DNS_PRIMARY_IPV4 ?? sug.ipv4 ?? detected.ipv4) : (node?.publicIp ?? null),
+      suggestedIpv6: primary ? (env.DNS_PRIMARY_IPV6 ?? sug.ipv6 ?? detected.ipv6) : null,
       health,
       locked: primary ? { hostname: !!lock.hostname, ipv4: !!lock.ipv4, ipv6: !!lock.ipv6 } : { hostname: false, ipv4: false, ipv6: false },
       ownZone: zoneOfHost(r.hostname, own),
@@ -84,6 +111,7 @@ export async function nameserverOverview(errors: string[] = [], now = new Date()
       glue: on.filter((e) => e.ownZone).map((e) => ({ hostname: e.hostname, zone: e.ownZone!, ipv4: e.ipv4, ipv6: e.ipv6 })),
       external: on.filter((e) => !e.ownZone).map((e) => ({ hostname: e.hostname, ipv4: e.ipv4, ipv6: e.ipv6 })),
     },
+    warnings: primaryWarnings(prim, entries.filter((e) => e.role === "secondary" && e.enabled).length),
     errors,
   };
 }
