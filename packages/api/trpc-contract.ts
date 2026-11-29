@@ -1278,6 +1278,32 @@ export const contract = {
       test: mutation("admin", byId, z.object({ ok: z.boolean(), error: z.string().nullable(), hostKeyFingerprint: z.string().nullable().optional() })),
     },
 
+    /**
+     * Disaster recovery: panelbackups (docs/disaster-recovery.md). Eén versleuteld archief met database, panel.env,
+     * daemon-state, MariaDB, certificaten en mail (geen serverbestanden), gemaakt door de daemon op de panelmachine
+     * naar een backuplocatie. Fouten: PRECONDITION_FAILED `NO_RECOVERY_KEY` (eerst generateKey), `NO_S3_TARGET`,
+     * `PANEL_BACKUP_NOT_LOCAL` (daemon zonder panel-checkout), CONFLICT `PANEL_BACKUP_RUNNING`, `BACKUP_NOT_COMPLETED`.
+     */
+    panelBackups: {
+      overview: query("admin", none, s.PanelBackupOverview),
+      /** Nieuwste eerst; lopende backups worden bij de daemon bijgewerkt. */
+      list: query("admin", none, z.array(s.PanelBackup)),
+      create: mutation("admin", z.object({ s3TargetId: s.Id.nullable().optional(), name: z.string().trim().max(100).optional() }), s.PanelBackup),
+      cancel: mutation("admin", byId, s.Ok),
+      /** Verwijdert het archief en de .sha256 van de locatie; `force` ook als dat mislukt. */
+      delete: mutation("admin", byId.extend({ force: z.boolean().default(false) }), s.Ok),
+      /** S3: presigned URL (10 min); SFTP/FTP/SMB: /api/panel-backups/<id>/download (sessie). */
+      downloadUrl: mutation("admin", byId, z.object({ url: z.string(), expiresAt: z.date(), filename: z.string(), sha256: z.string().nullable() })),
+      updateSettings: mutation("admin", s.PanelBackupSettings, s.PanelBackupSettings),
+      /**
+       * Nieuwe herstelsleutel: alleen in dit antwoord, nergens opgeslagen (het panel bewaart de publieke sleutel). Bestaat
+       * er al een, dan `replace: true` (anders CONFLICT `RECOVERY_KEY_EXISTS`); oude backups hebben de oude sleutel nodig.
+       */
+      generateKey: mutation("admin", z.object({ replace: z.boolean().default(false) }), s.RecoveryKey),
+      /** Controleert of een ingevoerde herstelsleutel bij de huidige publieke sleutel hoort (de sleutel wordt niet bewaard). */
+      checkKey: mutation("admin", z.object({ key: z.string().trim().min(10).max(200) }), z.object({ matches: z.boolean(), fingerprint: z.string().nullable() })),
+    },
+
     dnsProviders: {
       list: query("admin", none, z.array(s.DnsProvider)),
       create: mutation("admin", z.object({ type: z.literal("cloudflare"), name: z.string().min(1), apiToken: z.string().min(1) }), s.DnsProvider),

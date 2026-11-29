@@ -25,6 +25,7 @@ import { createMailMock } from "./mail";
 import { createPublishMock } from "./publish";
 import { createSetupMock } from "./setup";
 import { createRealtimeUiMock } from "./realtime-ui";
+import { createDisasterRecoveryMock } from "./disaster-recovery";
 
 const MOCK_HITS: s.ContentHit[] = [
   { source: "modrinth", projectId: "fabric-api", name: "Fabric API", description: "Core API for Fabric mods", author: "modmuss50", downloads: 100000000, iconUrl: null, url: "https://modrinth.com/mod/fabric-api" },
@@ -1122,6 +1123,7 @@ export function createMock(): Implementation {
           },
         };
       })(),
+      panelBackups: createDisasterRecoveryMock({ targets: () => [{ id: 1, name: "Unraid" }, { id: 2, name: "NAS (SMB)" }] }),
       dnsProviders: {
         list: () => [{ id: 1, type: "cloudflare" as const, name: "Cloudflare", zones: [{ id: "z1", name: "blokgenoten.test" }] }],
         create: ({ input }) => ({ id: id(), type: input.type, name: input.name, zones: [] }),

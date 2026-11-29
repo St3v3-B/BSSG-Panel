@@ -2133,6 +2133,7 @@ export * from "./mail-quarantine-schemas";
 export * from "./mail-features-schemas";
 export * from "./mail-security-schemas";
 export * from "./setup-schemas";
+export * from "./dr-schemas";
 
 // ---------- Minecraft: BlueMap ----------
 

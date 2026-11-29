@@ -827,6 +827,31 @@ export const settings = pgTable("settings", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
+/**
+ * Panelbackups (disaster recovery, docs/disaster-recovery.md): één versleuteld archief per rij op een backuplocatie
+ * (`key`, met `<key>.sha256` ernaast). `key_fingerprint` = de herstelsleutel die nodig is. De herstelsleutel zelf staat
+ * nergens; de publieke sleutel staat in settings `panel_dr_key`, het schema in `panel_dr_settings`.
+ */
+export const panelBackups = pgTable("panel_backups", {
+  id: pk(),
+  name: text("name").notNull(),
+  /** pending | running | completed | failed | cancelled */
+  status: text("status").notNull().default("pending"),
+  /** manual | schedule */
+  trigger: text("trigger").notNull().default("manual"),
+  s3TargetId: integer("s3_target_id").references(() => s3Targets.id, { onDelete: "set null" }),
+  key: text("key").notNull(),
+  sizeBytes: bigint("size_bytes", { mode: "number" }),
+  sha256: text("sha256"),
+  keyFingerprint: text("key_fingerprint").notNull(),
+  /** manifest.json uit het archief (onderdelen met SHA-256, databases, volumes). */
+  manifest: jsonb("manifest"),
+  error: text("error"),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  completedAt: ts("completed_at"),
+}, (t) => [index("panel_backups_status_idx").on(t.status)]);
+
 export const activityLog = pgTable("activity_log", {
   id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
   userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
