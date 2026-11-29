@@ -17,11 +17,15 @@ the tested target). Windows is fine for development and for building.
 
 | Part | Source | Result |
 |---|---|---|
-| Panel (Next.js) | `apps/web/` | Docker image built from `deploy/panel.Dockerfile`, also embeds daemon binaries for remote nodes |
+| Panel (Next.js) | `apps/web/` | Docker image `panel-web:local` built from `deploy/panel.Dockerfile`, also embeds daemon binaries for remote nodes |
 | Node daemon (Go) | `daemon/` | static Linux binary `panel-daemon` (amd64 or arm64) |
 | Caddy | `deploy/caddy/` | Docker image `panel-caddy:local` |
 | phpMyAdmin | `deploy/phpmyadmin/` | Docker image `panel-phpmyadmin:local` |
 | Mail module (optional, compose profile `mail`) | `deploy/mail/` | Docker images `panel-postfix:local`, `panel-dovecot:local`, `panel-rspamd:local`, `panel-unbound:local` |
+
+These local names are what `install.sh` builds on a development checkout. For a release, `.github/workflows/release.yml` builds
+the same images (multi-arch) as `ghcr.io/st3v3-b/bssg-panel-<name>:<version>` plus the daemon binaries with `SHA256SUMS`, and
+`install.sh` uses those; see [installation.md](installation.md#prebuilt-images).
 
 ## Toolchain
 

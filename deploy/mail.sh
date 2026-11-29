@@ -2,7 +2,7 @@
 # Turns the mail stack (compose profile "mail") on or off on the panel machine. Used by the daemon
 # (POST /api/mail/enable|disable|reload) and by hand:
 #
-#   sudo deploy/mail.sh enable    # COMPOSE_PROFILES += mail in panel.env, build + start the mail containers,
+#   sudo deploy/mail.sh enable    # COMPOSE_PROFILES += mail in panel.env, build (release: pull) + start the mail containers,
 #                                 # recreate Caddy when its mail site changed (certificate for MAIL_HOSTNAME)
 #   sudo deploy/mail.sh disable   # COMPOSE_PROFILES -= mail, stop the mail containers (data stays in the volumes)
 #   sudo deploy/mail.sh reload    # new certificate/DKIM key: mail-reload in postfix, dovecot and rspamd
@@ -42,6 +42,15 @@ compose() {
   run env PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES="$PROFILES" docker compose --env-file "$ENV_FILE" "${files[@]}" "$@"
 }
 
+# 0 when the prebuilt mail images are present (compose does not fail on every pull error of a service with build:).
+prebuilt_present() {
+  [ "${MAIL_DRY_RUN:-0}" = 1 ] && return 0
+  local s
+  for s in postfix dovecot rspamd unbound; do
+    docker image inspect "$(envval PANEL_IMAGE_PREFIX)$s:$(envval PANEL_IMAGE_TAG)" >/dev/null 2>&1 || return 1
+  done
+}
+
 # Writes COMPOSE_PROFILES=<list> into the env file (atomically, mode 600; adds the line when missing).
 write_profiles() {
   local tmp
@@ -72,7 +81,14 @@ case "${1:-}" in
     fi
     PROFILES="$(profiles_without_mail)"; PROFILES="${PROFILES:+$PROFILES,}mail"
     write_profiles "$PROFILES"
-    compose up -d --build --no-deps "${MAIL_SERVICES[@]}"
+    # Release install (install.sh set PANEL_IMAGE_TAG): pull the prebuilt mail images of that release; when that
+    # fails (not published, no network) build them locally as before (they then carry the release name).
+    build=--build
+    if [ -n "$(envval PANEL_IMAGE_TAG)" ] && [ -n "$(envval PANEL_IMAGE_PREFIX)" ]; then
+      if compose pull --quiet postfix dovecot rspamd unbound && prebuilt_present; then build=--no-build
+      else echo "mail.sh: could not pull the prebuilt mail images; building them locally" >&2; fi
+    fi
+    compose up -d "$build" --no-deps "${MAIL_SERVICES[@]}"
     # Caddy gets MAIL_HOSTNAME/MAIL_CADDY from compose; only recreated when that changed.
     compose up -d --no-deps --no-build caddy
     ;;

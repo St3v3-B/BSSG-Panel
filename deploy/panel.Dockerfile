@@ -20,6 +20,20 @@ RUN set -e; mkdir -p /out; for arch in amd64 arm64; do \
       (cd /out && sha256sum panel-daemon-linux-$arch | cut -d' ' -f1 > panel-daemon-linux-$arch.sha256); \
     done
 
+# Bestanden die join.sh op een node zet (compose, Caddy-build, systemd-unit) + checksum. PANEL_RELEASE (alleen de
+# release-workflow zet hem, op een release-commit) komt als release.env mee: join.sh haalt dan de kant-en-klare
+# Caddy-image van die versie in plaats van hem op de node te bouwen.
+FROM ${NODE_IMAGE} AS nodefiles
+ARG PANEL_RELEASE=
+WORKDIR /node
+COPY deploy/docker-compose.node.yml ./
+COPY deploy/caddy ./caddy
+COPY deploy/systemd ./systemd
+RUN set -e; mkdir -p /out; files="docker-compose.node.yml caddy systemd"; \
+    if [ -n "$PANEL_RELEASE" ]; then printf 'PANEL_RELEASE=%s\n' "$PANEL_RELEASE" > release.env; files="$files release.env"; fi; \
+    tar -czf /out/node-files.tar.gz $files \
+ && sha256sum /out/node-files.tar.gz | cut -d' ' -f1 > /out/node-files.tar.gz.sha256
+
 FROM ${NODE_IMAGE} AS build
 ENV NEXT_TELEMETRY_DISABLED=1 \
     PNPM_HOME=/pnpm \
@@ -34,9 +48,6 @@ COPY . .
 RUN --mount=type=cache,id=panel-pnpm-store,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store \
  && pnpm install --frozen-lockfile --filter "@panel/web..."
-# Bestanden die join.sh op een node zet (compose, Caddy-build, systemd-unit) + checksum.
-RUN mkdir -p /out && tar -czf /out/node-files.tar.gz -C deploy docker-compose.node.yml caddy systemd \
- && sha256sum /out/node-files.tar.gz | cut -d' ' -f1 > /out/node-files.tar.gz.sha256
 RUN mkdir -p apps/web/public \
  && pnpm --filter @panel/web build \
  && pnpm --filter @panel/web build:cli
@@ -73,7 +84,7 @@ RUN mkdir -p apps/web/node_modules && ln -s /app/node_modules/.pnpm/node_modules
 COPY --from=build /repo/packages/db/migrations ./packages/db/migrations
 COPY --from=build /repo/templates ./templates
 COPY --from=daemon /out/ /app/join/
-COPY --from=build /out/node-files* /app/join/
+COPY --from=nodefiles /out/node-files* /app/join/
 COPY --from=build /repo/deploy/join/join.sh /app/join/join.sh
 RUN mkdir -p apps/web/.next/cache && chown -R 1000:1000 apps/web/.next/cache
 # De node-image heeft gebruiker "node" met uid/gid 1000.
