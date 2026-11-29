@@ -48,6 +48,14 @@ ACME_EMAIL='you@example.com' DAEMON_PORT='8080' SFTP_PORT='2022' \
 The panel monitors every node in the background and shows `unknown` for servers on a node it cannot reach. Admins can be notified when
 a node goes offline or comes back.
 
+## Nodes as secondary nameservers
+
+A node can also answer for all your DNS zones as an extra nameserver (Knot DNS on port 53, zones from the primary on the
+panel machine via a catalog zone and TSIG-signed transfers). Add `--dns-secondary` to the join command (or to
+`install.sh --node-only`), or switch it on later under **Admin, Nodes, node, DNS**, which also shows the sync per zone,
+the port check and the glue records for your registrar. Open 53/udp and 53/tcp on the node. Details:
+[DNS, secondary nameservers on nodes](dns.md#secondary-nameservers-on-nodes).
+
 ## Transfers
 
 Open a server in **Admin, Servers** and choose **Move to node**. The panel:
