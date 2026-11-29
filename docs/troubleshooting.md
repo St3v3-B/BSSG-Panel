@@ -39,6 +39,20 @@ docker compose --env-file /etc/panel/panel.env -f deploy/docker-compose.yml ps
 - Restarting `panel-daemon` does not stop game servers. Containers belong to Docker.
 - The panel only touches Docker objects with its own labels, so other containers on the machine stay untouched.
 
+## Slow panel: finding slow queries
+
+PostgreSQL's `pg_stat_statements` shows which queries take the time. It needs a preload library, so it is a one-time change to the `postgres`
+service: add `command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=top"]` (in a
+`docker-compose.override.yml` next to the compose file, so upgrades keep it), restart the service and create the extension once:
+
+```bash
+docker exec -it panel-postgres psql -U panel -d panel -c 'create extension if not exists pg_stat_statements'
+docker exec -it panel-postgres psql -U panel -d panel -c "select round(mean_exec_time::numeric, 2) ms, calls, left(query, 120) from pg_stat_statements order by total_exec_time desc limit 15"
+```
+
+The overhead is small (a few percent at most). `select pg_stat_statements_reset()` starts counting again. Include the output in an issue if a page is
+slow.
+
 ## Still stuck?
 
 Open an issue with the output of `docker compose ... ps`, the relevant log lines and the panel version (git commit). Remove domains, tokens and secrets first.
