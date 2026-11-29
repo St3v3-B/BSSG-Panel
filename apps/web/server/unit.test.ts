@@ -147,13 +147,9 @@ describe("echte templates uit de repo", () => {
 });
 
 describe("beveiligingsheaders en omgeving", () => {
-  it("CSP en vaste headers", async () => {
-    const { contentSecurityPolicy, securityHeaders } = await import("../next.config");
-    expect(contentSecurityPolicy).toContain("frame-ancestors 'none'");
-    // Monaco wordt meegeleverd (public/monaco): geen CDN in de CSP.
-    expect(contentSecurityPolicy).not.toContain("cdn.jsdelivr.net");
-    expect(contentSecurityPolicy).toMatch(/script-src 'self' 'unsafe-inline'(;| 'unsafe-eval';)/);
-    expect(securityHeaders.map((x) => x.key)).toEqual(expect.arrayContaining(["X-Content-Type-Options", "Strict-Transport-Security", "Content-Security-Policy"]));
+  it("vaste headers (de CSP met nonce staat in proxy.ts, zie proxy.test.ts)", async () => {
+    const { securityHeaders } = await import("../next.config");
+    expect(securityHeaders.map((x) => x.key)).toEqual(expect.arrayContaining(["X-Content-Type-Options", "Strict-Transport-Security"]));
   });
   it("NODE_TOKEN: minimaal 32 tekens", async () => {
     const { parseEnv } = await import("./env");

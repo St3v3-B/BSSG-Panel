@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import type { ReactNode } from "react";
 import { TRPCProvider } from "@/lib/trpc-provider";
 import { BrandingEffect } from "@/app/_components/branding";
@@ -23,10 +23,12 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: { children: ReactNode }) {
   // Taal uit de cookie panel_locale; zonder cookie Engels.
   const locale = parseLocale((await cookies()).get(LOCALE_COOKIE)?.value);
+  // Nonce van dit request (proxy.ts, CSP zonder 'unsafe-inline' voor scripts).
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang={locale} className="dark" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body className="min-h-dvh bg-background font-sans text-foreground antialiased">
         <div className="app-bg" aria-hidden>
