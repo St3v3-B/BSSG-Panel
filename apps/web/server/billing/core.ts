@@ -20,6 +20,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { logActivity } from "../activity";
 import { DaemonHttpError, call, daemonFor } from "../daemon";
 import { getDb, schema, type Db } from "../db";
+import { hostNodesOnly } from "../node-role";
 import { getEnv } from "../env";
 import { buildServerSpec, templatePorts, validateVariables } from "../spec";
 import { pickFreeAllocations } from "../port-pick";
@@ -201,6 +202,7 @@ export async function pickNode(tx: Tx, planIn: Pick<PlanRow, "type" | "nodeIds" 
   conds.push(or(isNull(schema.nodes.joinState), eq(schema.nodes.joinState, "ready"))!);
   // Nodes in onderhoud nemen geen nieuwe servers aan.
   conds.push(isNull(schema.nodes.maintenance));
+  conds.push(hostNodesOnly());
   const nodes = await tx.select().from(schema.nodes).where(and(...conds)).orderBy(asc(schema.nodes.id));
   if (!nodes.length) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "NO_CAPACITY" });
   const ids = nodes.map((n) => n.id);

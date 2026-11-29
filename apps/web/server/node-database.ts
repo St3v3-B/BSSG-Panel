@@ -10,7 +10,9 @@ import { encrypt } from "./lib/crypto";
 
 type NodeRow = typeof schema.nodes.$inferSelect;
 
-export async function registerNodeDatabaseHost(node: Pick<NodeRow, "id" | "name" | "isLocal">): Promise<void> {
+export async function registerNodeDatabaseHost(node: Pick<NodeRow, "id" | "name" | "isLocal"> & { role?: string }): Promise<void> {
+  // Een DNS-only node heeft geen MariaDB en is nooit een databasehost.
+  if (node.role === "dns") return;
   const host = getEnv().MARIADB_CONTAINER;
   await getDb().transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(4242001)`);

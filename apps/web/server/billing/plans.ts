@@ -3,6 +3,7 @@ import type { Plan, PlanInput } from "@panel/api";
 import { TRPCError } from "@trpc/server";
 import { and, count, eq, inArray, ne } from "drizzle-orm";
 import { getDb, schema, type Db } from "../db";
+import { assertHostNode } from "../node-role";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export type PlanRow = typeof schema.plans.$inferSelect;
@@ -20,8 +21,9 @@ export async function validatePlan(p: PlanInput): Promise<void> {
   if (tpls.some((t) => t.type !== p.type)) throw invalid("templateIds");
   if (p.nodeIds) {
     if (new Set(p.nodeIds).size !== p.nodeIds.length) throw invalid("nodeIds");
-    const nodes = await db.select({ id: schema.nodes.id, supportsDomains: schema.nodes.supportsDomains }).from(schema.nodes).where(inArray(schema.nodes.id, p.nodeIds));
+    const nodes = await db.select({ id: schema.nodes.id, name: schema.nodes.name, role: schema.nodes.role, supportsDomains: schema.nodes.supportsDomains }).from(schema.nodes).where(inArray(schema.nodes.id, p.nodeIds));
     if (nodes.length !== p.nodeIds.length) throw invalid("nodeIds");
+    for (const n of nodes) assertHostNode(n);
     if (p.type === "web" && !nodes.some((n) => n.supportsDomains)) throw invalid("nodeIds");
   }
 }

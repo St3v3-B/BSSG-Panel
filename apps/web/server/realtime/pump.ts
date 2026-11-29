@@ -54,7 +54,7 @@ const st = (): State =>
 /** Eén statistiekronde: alle nodes parallel. Geeft het aantal gepubliceerde servers. */
 export async function pumpStats(): Promise<number> {
   const s = st();
-  const nodes = await getDb().select().from(schema.nodes);
+  const nodes = (await getDb().select().from(schema.nodes)).filter((n) => n.role !== "dns");
   const servers = await getDb().select({ uuid: schema.servers.uuid, nodeId: schema.servers.nodeId }).from(schema.servers);
   const nodeOf = new Map(servers.map((x) => [x.uuid, x.nodeId]));
   let n = 0;

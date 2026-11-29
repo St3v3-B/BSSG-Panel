@@ -18,6 +18,7 @@ import { getDb, schema } from "./db";
 import { safeEqual, sha256 } from "./lib/crypto";
 import { jwks } from "./lib/jwt";
 import { registerNodeDatabaseHost } from "./node-database";
+import { applyReportedRole } from "./node-role";
 import { notify, targetForServer } from "./notify";
 import { getLimiter } from "./lib/ratelimit";
 import { logImageUpdate, remoteImageSettings, storeImageReport } from "./image-updates";
@@ -90,10 +91,11 @@ async function serverOnNode(uuid: string, node: NodeRow) {
 export const getJwtKey = remoteHandler(async () => json(200, await jwks()));
 
 export const nodeHello = remoteHandler(async (req, node) => {
-  const b = await body(req, z.object({ version: z.string().max(100), disk_quota_mode: z.enum(["soft", "xfs"]), has_mariadb: z.boolean().optional() }));
+  const b = await body(req, z.object({ version: z.string().max(100), disk_quota_mode: z.enum(["soft", "xfs"]), has_mariadb: z.boolean().optional(), node_role: z.enum(["full", "dns"]).optional() }));
   if (!b) return error(400, "bad_request");
   await getDb().update(schema.nodes).set({ daemonVersion: b.version, diskQuotaMode: b.disk_quota_mode, lastSeenAt: new Date() }).where(eq(schema.nodes.id, node.id));
-  if (b.has_mariadb) await registerNodeDatabaseHost(node);
+  const role = await applyReportedRole(node, b.node_role);
+  if (b.has_mariadb && role !== "dns") await registerNodeDatabaseHost(node);
   return noContent();
 });
 

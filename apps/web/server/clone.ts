@@ -25,6 +25,7 @@ import { freezeWorld, thawWorld } from "./backups";
 import { bedrockAllocation } from "./bedrock";
 import { call, DaemonHttpError, daemonFor, toTrpcError, type DaemonClient } from "./daemon";
 import { getDb, schema } from "./db";
+import { assertHostNode } from "./node-role";
 import { DEFAULT_BEDROCK_PORT, geyserConfig, geyserConfigPath } from "./lib/geyser";
 import { FORWARDING_VAR, SECRET_VAR, isBackend, isProxy } from "./network";
 import { notify } from "./notify";
@@ -243,6 +244,7 @@ export const cloneProcedures: P = {
     const node: NodeRow = admin && input.nodeId !== undefined ? await nodeById(input.nodeId).catch(() => {
       throw bad("NODE_NOT_FOUND");
     }) : src.node;
+    assertHostNode(node);
     const isWeb = src.server.type === "web";
     if (isWeb && !node.supportsDomains) throw precondition("NODE_HAS_NO_DOMAINS: the target node does not support websites");
     if (!isWeb && input.domain) throw bad("DOMAIN_WEB_ONLY");

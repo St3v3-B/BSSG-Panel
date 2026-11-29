@@ -19,6 +19,7 @@ import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { logActivity } from "../activity";
 import { getDb, schema } from "../db";
+import { assertHostNode, hostNodesOnly } from "../node-role";
 import { getNodesLive, isStale } from "../node-cache";
 import { notify, serverHookOf } from "../notify";
 import { httpIp, nodeIp } from "../relay";
@@ -52,7 +53,8 @@ interface Capacity {
 
 async function capacities(): Promise<Map<number, Capacity>> {
   const db = getDb();
-  const nodes = await db.select().from(schema.nodes).orderBy(asc(schema.nodes.id));
+  // DNS-only nodes zijn nooit een doel.
+  const nodes = await db.select().from(schema.nodes).where(hostNodesOnly()).orderBy(asc(schema.nodes.id));
   const used = await db
     .select({ nodeId: schema.servers.nodeId, ram: sql<number>`coalesce(sum(${schema.servers.ramMb}), 0)::int`, disk: sql<number>`coalesce(sum(${schema.servers.diskMb}), 0)::int` })
     .from(schema.servers)
@@ -434,6 +436,7 @@ export const maintenance: A = {
       if (it.nodeId !== null) {
         const t = await nodeById(it.nodeId).catch(() => null);
         if (!t || t.id === node.id || t.maintenance) throw bad(`TARGET_INVALID: node ${it.nodeId} for ${b.server.name}`);
+        assertHostNode(t);
       }
     }
     const seen = new Set<string>();

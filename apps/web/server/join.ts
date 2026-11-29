@@ -68,6 +68,8 @@ export interface JoinExchange {
   http_mode: "direct" | "relay" | "npm";
   /** Waar node_domain naar moet wijzen: het eigen IP of dat van de relay-node. */
   dns_ip: string;
+  /** dns: alleen DNS-server (join.sh installeert dan alleen de daemon met NODE_ROLE=dns en Knot). */
+  node_role: "full" | "dns";
 }
 
 /** IP waar het node-domein naar moet wijzen: bij een relay het IP van de relay-node, anders het gemelde IP. */
@@ -119,6 +121,7 @@ export async function exchangeJoinCode(code: string, ip: string): Promise<JoinEx
     dns_mode: mode,
     http_mode: node.httpRelayNodeId ? "relay" : node.npmSettings ? "npm" : "direct",
     dns_ip: dnsIp,
+    node_role: node.role === "dns" ? "dns" : "full",
   };
 }
 
