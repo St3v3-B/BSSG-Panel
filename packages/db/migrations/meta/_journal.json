@@ -274,6 +274,13 @@
       "when": 1795905846240,
       "tag": "0038_unique_titania",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1795909584158,
+      "tag": "0039_green_chameleon",
+      "breakpoints": true
     }
   ]
 }

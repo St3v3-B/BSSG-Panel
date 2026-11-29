@@ -8,6 +8,7 @@
 import { TRPCError } from "@trpc/server";
 import type * as s from "../schemas";
 import type { Implementation } from "../trpc-builder";
+import { createDmarcMock } from "./dmarc";
 
 const ok = { ok: true as const };
 const H = 3600_000;
@@ -354,7 +355,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     return uid;
   });
 
-  const myMail: Implementation["myMail"] = {
+  const myMail: Omit<Implementation["myMail"], "dmarc"> = {
     quota: ({ ctx }) => {
       const o = overview(ctx.session!.userId);
       return o.enabled ? o : null;
@@ -386,7 +387,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     aliases: customer.aliases,
   };
 
-  const mail: Implementation["mail"] = {
+  const mail: Omit<Implementation["mail"], "dmarc"> = {
     status: () => {
       const containers: s.MailContainer[] = enabled
         ? [
@@ -515,5 +516,6 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
       },
     },
   };
-  return { mail, myMail };
+  const dmarc = createDmarcMock({ id: d.id, domains: () => domains });
+  return { mail: { ...mail, dmarc: dmarc.mail }, myMail: { ...myMail, dmarc: dmarc.myMail } };
 }
