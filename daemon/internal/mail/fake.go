@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"panel/daemon/internal/engine"
 )
@@ -29,6 +30,8 @@ type FakeDocker struct {
 	// Handler beantwoordt een exec (handled=false: het nepbestandssysteem of exitcode 0).
 	Handler func(container string, argv []string, stdin string) (stdout, stderr string, code int, handled bool)
 	IPMap   map[string]map[string]string // container-id → netwerk → IPv4
+	// Logs per containernaam: regels "<RFC3339Nano> <tekst>" (voor LogsSince).
+	Logs    map[string][]string
 	calls   []FakeCall
 	signals []string
 }
@@ -36,6 +39,25 @@ type FakeDocker struct {
 // NewFakeDocker maakt een lege fake.
 func NewFakeDocker() *FakeDocker {
 	return &FakeDocker{Files: map[string]map[string]string{}, Modes: map[string]string{}, IPMap: map[string]map[string]string{}}
+}
+
+// LogsSince geeft de regels van Logs[naam] met tijdstempel ≥ since (zoals Docker: inclusief).
+func (f *FakeDocker) LogsSince(_ context.Context, id string, since time.Time) (io.ReadCloser, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.byID(id)
+	if !ok {
+		return nil, engine.ErrNotFound
+	}
+	var b strings.Builder
+	for _, l := range f.Logs[c.Name] {
+		ts, _, _ := strings.Cut(l, " ")
+		if t, err := time.Parse(time.RFC3339Nano, ts); err == nil && t.Before(since) {
+			continue
+		}
+		b.WriteString(l + "\n")
+	}
+	return io.NopCloser(strings.NewReader(b.String())), nil
 }
 
 // Add voegt een container toe.
