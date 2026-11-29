@@ -12,6 +12,7 @@ import { realtimeNl } from "./realtime-nl";
 import { apiHubNl } from "./api-hub-nl";
 import { backupSecurityNl } from "./backup-security-nl";
 import { mailSecurityNl } from "./mail-security-nl";
+import { drNl } from "./dr-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -1210,6 +1211,7 @@ export const nl: Dict = {
     unknown: "Onbekende fout.",
     messages: {
       ...mcExtrasNl.errors,
+      ...drNl.errors,
       DEPLOY_RUNNING: "Er loopt al een deploy voor deze website.",
       DEPLOY_NOT_RUNNING: "Deze deploy loopt niet meer.",
       NOT_CANCELLABLE: "De deploy is al aan het publiceren en kan niet meer afgebroken worden.",
@@ -3465,5 +3467,6 @@ export const nl: Dict = {
   maila: mailAdminsNl,
   mailsec: mailSecurityNl,
   shell: shellNl,
+  dr: drNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

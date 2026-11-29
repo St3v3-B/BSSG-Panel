@@ -328,6 +328,7 @@ The commented reference is [`deploy/panel.env.example`](deploy/panel.env.example
 | [Admin guide](docs/admin-guide.md) | Install, setup wizard, nodes (join), templates, settings, updates, backups and S3, network isolation, emergency login, rate limits, uninstall, troubleshooting |
 | [Multi-node](docs/multi-node.md) | Join machines, transfer servers |
 | [Backups](docs/backups.md) | Backup locations (S3, SFTP, FTP, SMB), restores, schedules |
+| [Disaster recovery](docs/disaster-recovery.md) | Encrypted panel backups, the recovery key, and restoring the whole panel on a new machine |
 | [Minecraft](docs/minecraft.md) | Sleep mode, Velocity, Bedrock, plugins and modpacks |
 | [Steam games and Terraria](docs/steam-games.md) | Valheim, Satisfactory, Palworld, Rust, CS2 and Terraria: ports (UDP), firewall, updates |
 | [Websites](docs/websites.md) | Domains and SSL, PHP, cron, apps, databases |

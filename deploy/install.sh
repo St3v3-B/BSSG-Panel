@@ -45,6 +45,26 @@ NODE_ONLY=0
 SET_EMERGENCY=0
 DISABLE_EMERGENCY=0
 RESET_SETUP_CODE=0
+DAEMON_TO=""
+
+# Herstelroute (disaster recovery): `install.sh --restore <locatie> [opties van panel-restore.sh]` zet een panelbackup
+# terug op deze machine (get.sh --restore komt hier ook langs). Zie deploy/panel-restore.sh en docs/disaster-recovery.md.
+for a in "$@"; do
+  case "$a" in
+    --restore|--restore=*)
+      args=()
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --restore) args+=(--from "${2:?--restore needs a path or URL}"); shift ;;
+          --restore=*) args+=(--from "${1#--restore=}") ;;
+          *) args+=("$1") ;;
+        esac
+        shift
+      done
+      exec "$DEPLOY/panel-restore.sh" "${args[@]}"
+      ;;
+  esac
+done
 
 usage() {
   cat <<'EOF'
@@ -61,6 +81,10 @@ Usage: install.sh [options]
                       running panel container; prints a QR code once. Changes nothing else.
   --disable-emergency turn the emergency account off (password and TOTP removed, account blocked, sessions
                       ended) in the running panel container. Changes nothing else.
+  --daemon-to PATH    only get the panel-daemon of this checkout (release download or build) and write it to PATH;
+                      changes nothing else (deploy/panel-restore.sh uses this on a new machine)
+  --restore LOCATION  restore a panel backup on this machine instead of a new installation (all other options go to
+                      deploy/panel-restore.sh, e.g. --key-file, --force); see docs/disaster-recovery.md
   --reset-setup-code  print a new setup code for the installation wizard (https://$PANEL_DOMAIN/setup); only while
                       the wizard is not finished. Changes nothing else.
   --node-only         install a remote node only: daemon + systemd unit + Caddy + its own MariaDB (docker-compose.node.yml).
@@ -92,6 +116,7 @@ while [ $# -gt 0 ]; do
     --set-emergency-password) SET_EMERGENCY=1 ;;
     --disable-emergency) DISABLE_EMERGENCY=1 ;;
     --reset-setup-code) RESET_SETUP_CODE=1 ;;
+    --daemon-to) DAEMON_TO="${2:?--daemon-to needs a path}"; shift ;;
     --panel-url) export PANEL_URL="${2:?--panel-url needs a value}"; shift ;;
     --node-domain) export NODE_DOMAIN="${2:?--node-domain needs a value}"; shift ;;
     --node-token) export NODE_TOKEN="${2:?--node-token needs a value}"; shift ;;
@@ -623,7 +648,7 @@ install_daemon() {
   elif command -v go >/dev/null; then
     log "building daemon (go build)"
     (cd "$REPO/daemon" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.commit=$PANEL_COMMIT" -o "$tmp" ./cmd/panel-daemon)
-  elif { [ "$NODE_ONLY" = 1 ] || [ "$ROUTE" = prebuilt ]; } && [ "$DRY_RUN" = 0 ]; then
+  elif { [ "$NODE_ONLY" = 1 ] || [ "$ROUTE" = prebuilt ] || [ -n "$DAEMON_TO" ]; } && [ "$DRY_RUN" = 0 ]; then
     log "building daemon in a golang container (go is not installed)"
     docker run --rm -v "$REPO/daemon":/src:ro -v "$(dirname "$tmp")":/out -w /src -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
       golang:1.26 go build -trimpath -ldflags "-s -w -X main.commit=$PANEL_COMMIT" -o "/out/$(basename "$tmp")" ./cmd/panel-daemon
@@ -886,7 +911,19 @@ disable_emergency() {
   docker exec panel-web node apps/web/emergency-cli.mjs --disable
 }
 
+# Alleen de daemon-binary (voor deploy/panel-restore.sh op een nieuwe machine): geen panel.env, unit of stack.
+daemon_to() {
+  command -v docker >/dev/null || command -v go >/dev/null || [ -n "$DAEMON_BIN_SRC" ] || die "docker or go is needed to get the daemon"
+  read_existing
+  choose_route
+  BIN_DST="$DAEMON_TO"
+  mkdir -p "$(dirname "$BIN_DST")"
+  install_daemon
+  [ -x "$BIN_DST" ] || die "the daemon could not be downloaded or built"
+}
+
 if [ "$SET_EMERGENCY" = 1 ] && [ "$DISABLE_EMERGENCY" = 1 ]; then die "use --set-emergency-password or --disable-emergency, not both"
+elif [ -n "$DAEMON_TO" ]; then [ "$DRY_RUN" = 0 ] || die "--daemon-to cannot be combined with --dry-run"; daemon_to
 elif [ "$SET_EMERGENCY" = 1 ]; then set_emergency_password
 elif [ "$DISABLE_EMERGENCY" = 1 ]; then disable_emergency
 elif [ "$RESET_SETUP_CODE" = 1 ]; then reset_setup_code

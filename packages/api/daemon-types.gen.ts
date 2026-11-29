@@ -1268,6 +1268,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/panel-backups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * Status van een panelbackup
+         * @description 404 `not_found` als de daemon de job niet kent (bv. na een herstart); het panel zet hem dan op mislukt.
+         */
+        get: operations["getPanelBackup"];
+        /**
+         * Panelbackup (disaster recovery) naar een backuplocatie maken; alleen de panelmachine
+         * @description Draait `deploy/panel-backup.sh --stream` (PostgreSQL-dump, MariaDB-dumps, panel.env, `$DATA_DIR/state`, de volumes
+         *     van Caddy, mail en Radicale; geen serverdata) en streamt de tar door zstd en age (X25519, `recipient`) naar `s3`
+         *     onder `key`, met SHA-256 tijdens het streamen; daarna `<key>.sha256` ernaast. Eén tegelijk (409 `conflict`);
+         *     een herhaald verzoek met dezelfde `id` terwijl hij loopt is 202. Zonder panel-checkout (`PANEL_REPO_DIR`) 404
+         *     `not_local`. Status via GET; de daemon rapporteert niet terug. Een mislukte backup laat geen object achter.
+         */
+        put: operations["startPanelBackup"];
+        post?: never;
+        /** Lopende panelbackup afbreken (het half geüploade object wordt verwijderd) */
+        delete: operations["cancelPanelBackup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/panel-env": {
         parameters: {
             query?: never;
@@ -3310,6 +3341,45 @@ export interface components {
             caddy_healthy?: boolean;
             /** @description Git-commit waaruit de daemon gebouwd is (leeg bij een ontwikkelbuild) */
             commit?: string;
+        };
+        PanelBackupRequest: {
+            s3: components["schemas"]["S3Credentials"];
+            /** @description objectnaam, bv. panel-backups/panel-backup-20261129-0300.tar.zst.age */
+            key: string;
+            /** @description publieke sleutel van de herstelsleutel (age1…) */
+            recipient: string;
+            /** @description ook de Postfix-wachtrij (standaard niet) */
+            postfix_spool?: boolean;
+        };
+        PanelBackupJob: {
+            id: number;
+            /** @enum {string} */
+            state: "running" | "completed" | "failed" | "cancelled";
+            /** @enum {string} */
+            phase: "collecting" | "uploading" | "done";
+            /**
+             * Format: int64
+             * @description verwerkte bytes van de (onversleutelde) tar
+             */
+            bytes: number;
+            /** @description SHA-256 van het versleutelde object (bij completed) */
+            sha256?: string;
+            /**
+             * Format: int64
+             * @description grootte van het versleutelde object
+             */
+            size?: number;
+            /** @description manifest.json uit het archief (zie docs/disaster-recovery.md) */
+            manifest?: {
+                [key: string]: unknown;
+            };
+            error?: string;
+            /** @description laatste 8 KiB van de uitvoer van panel-backup.sh (zonder geheimen) */
+            log_tail: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
         };
         PanelUpgradeStatus: {
             /** @description HEAD van de checkout */
@@ -5845,6 +5915,80 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getPanelBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanelBackupJob"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    startPanelBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelBackupRequest"];
+            };
+        };
+        responses: {
+            /** @description Gestart */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    cancelPanelBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Afgebroken (of al klaar) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     getPanelEnv: {

@@ -66,6 +66,7 @@ type API struct {
 	dbadmin  DBAdmin
 	dbHost   string
 	upgrader Upgrader
+	panelBak PanelBackups
 	relay    Relay
 	npm      NPM
 	mail     Mail
@@ -121,6 +122,9 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("POST /api/update", p(a.updateDaemon))
 	mux.Handle("GET /api/panel-upgrade/status", p(a.panelUpgradeStatus))
 	mux.Handle("POST /api/panel-upgrade", p(a.startPanelUpgrade))
+	mux.Handle("PUT /api/panel-backups/{id}", p(a.startPanelBackup))
+	mux.Handle("GET /api/panel-backups/{id}", p(a.panelBackupStatus))
+	mux.Handle("DELETE /api/panel-backups/{id}", p(a.cancelPanelBackup))
 	mux.Handle("GET /api/panel-env", p(a.getPanelEnv))
 	mux.Handle("PUT /api/panel-env", p(a.putPanelEnv))
 	mux.Handle("GET /api/servers", p(a.listServers))

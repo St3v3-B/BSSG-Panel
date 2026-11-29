@@ -19,8 +19,10 @@ except `caddy/` (web-hosting).
 | `phpmyadmin/` | phpMyAdmin image with single sign-on and the `bssg` theme |
 | `caddy/` | Caddyfile and documentation (web-hosting) |
 | `uninstall.sh` | removes a panel or node installation (labelled Docker objects, unit, optionally data) |
+| `panel-backup.sh`, `panel-restore.sh` | disaster recovery: an encrypted panel backup, and restoring it on a new machine (`install.sh --restore`, `get.sh --restore`); see [docs/disaster-recovery.md](../docs/disaster-recovery.md) |
 | `test.sh`, `test/` | tests, do not touch the real installation (`test/mail-stack.sh`: the mail stack end to end) |
 | `test-upgrade.sh`, `test-uninstall.sh` | sandbox tests for `upgrade.sh` and `uninstall.sh` (part of `make check`) |
+| `test-panel-dr.sh`, `test/panel-dr/` | panel backup → machine gone → restore, against an own test stack (part of `make check`) |
 | `test-get.sh` | runs `get.sh` (as `curl … \| sudo bash`) in a bare Debian container with fake `systemctl`/`docker`: clone, update, refusals, upgrade route (part of `make check`) |
 
 ## Installing

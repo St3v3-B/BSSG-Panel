@@ -31,6 +31,7 @@ import (
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/mail"
 	"panel/daemon/internal/panel"
+	"panel/daemon/internal/paneldr"
 	"panel/daemon/internal/selfupdate"
 	"panel/daemon/internal/server"
 	"panel/daemon/internal/setupenv"
@@ -234,6 +235,7 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 	d.api.SetNPM(d.npm)
 	if cfg.PanelRepoDir != "" {
 		d.api.SetUpgrade(&upgrade.Service{RepoDir: cfg.PanelRepoDir, UpgradeDir: filepath.Join(cfg.DataDir, "upgrade")})
+		d.api.SetPanelBackups(&paneldr.Service{RepoDir: cfg.PanelRepoDir, EnvFile: cfg.Mail.EnvFile, TmpDir: filepath.Join(cfg.DataDir, "tmp")})
 		// panel.env vanuit het panel (wizard / Admin > Instellingen). De mailmodule leest MAIL_* zelf live uit het
 		// bestand; de rest van de daemonconfig zet het apply-script zo nodig door met een herstart.
 		d.api.SetPanelEnv(&setupenv.Service{EnvFile: cfg.Mail.EnvFile, RepoDir: cfg.PanelRepoDir, OnChange: func(ch map[string]string) {
