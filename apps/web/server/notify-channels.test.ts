@@ -201,8 +201,9 @@ describe("routering gebeurtenis → kanalen", () => {
     expect(inbox.items).toHaveLength(1);
     expect(inbox.items[0]).toMatchObject({ event: "server_crashed", level: "error", title: "Server crashed", server: { uuid, name: "SMP" }, link: `/servers/${uuid}`, readAt: null });
     expect((await player.api.inbox.unreadCount()).count).toBe(1);
-    // de admin krijgt crashes van anderen niet in zijn eigen inbox (alleen de admin-webhook)
-    expect((await admin.api.inbox.unreadCount()).count).toBe(0);
+    // de admin krijgt crashes van anderen niet in zijn eigen inbox (alleen de admin-webhook); wel hooguit de
+    // melding "nieuwe soort fout" uit het foutenoverzicht
+    expect((await admin.api.inbox.list({ limit: 10 })).items.filter((i) => i.event !== "error_new")).toHaveLength(0);
     // een ander ziet het niet en kan het niet als gelezen markeren
     expect((await other.api.inbox.list({ limit: 10 })).items).toHaveLength(0);
     await other.api.inbox.markRead({ ids: [inbox.items[0]!.id] });

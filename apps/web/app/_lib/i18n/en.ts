@@ -2418,6 +2418,8 @@ export const en = {
       panel_update: "Panel update available (admin)",
       mail_security: "Mail security: limit, block, brute force (admin)",
       mail_access: "Access to a mail domain (domain administrator)",
+      uptime: "Uptime check down or back up",
+      error_new: "New kind of error (error overview)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Notifications",

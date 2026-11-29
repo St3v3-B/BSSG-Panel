@@ -1895,7 +1895,7 @@ export const PublicStatusServer = z.object({
   days: z.array(z.number().nullable()),
   address: z.string().nullable(),
   /** Uptime-checks van buitenaf (uptimebalk per dienst); leeg = geen checks. */
-  checks: z.array(PublicUptimeCheck).default([]),
+  checks: z.array(PublicUptimeCheck).optional(),
 });
 export type PublicStatusServer = z.infer<typeof PublicStatusServer>;
 export const PublicStatus = z.object({

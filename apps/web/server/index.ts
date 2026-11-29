@@ -51,8 +51,30 @@ import { pushAccount, usage, usageAdmin } from "./routers/usage-push";
 import { bluemap } from "./bluemap";
 import { curseforgeSettings } from "./curseforge-settings";
 import { restarts } from "./routers/restarts";
+import { setProcedureObserver } from "@panel/api";
+import { randomBytes } from "node:crypto";
+import { logActivity } from "./activity";
+import { sha256 } from "./lib/crypto";
+import { errorsAdmin, reportErrorLater } from "./observability/errors";
+import { monitoringAdmin } from "./observability/monitoring";
+import { isServerError, observeProcedure } from "./observability/registry";
+import { uptimeProcedures } from "./observability/uptime";
 
 export { createContext } from "./context";
+
+// Metrics per procedure en 5xx naar het foutenoverzicht (observability/). Het pad is begrensd (contract).
+setProcedureObserver(({ path, ms, error }) => {
+  observeProcedure(path, ms, error?.code ?? null);
+  if (error && isServerError(error.code)) reportErrorLater({ source: "panel_5xx", kind: path, message: error.message || error.code, link: "/admin/errors" });
+});
+
+const monitoring = monitoringAdmin({
+  logActivity: (o) => logActivity(o),
+  newToken: () => {
+    const token = `pm_${randomBytes(24).toString("base64url")}`;
+    return { token, hash: sha256(token) };
+  },
+});
 
 type Tree = { [k: string]: Tree | ((...a: never[]) => unknown) };
 
@@ -79,7 +101,7 @@ function afterAccessChange<T extends Record<string, unknown>>(procs: T, names: s
   return out as T;
 }
 
-const phase1 = { setup, mail: { ...mail, dmarc: mailDmarc, tlsrpt: mailTlsRpt, imports: mailImports, backups: mailBoxBackups, dav: mailDav }, myMail: { ...myMail, dmarc: myMailDmarc, tlsrpt: myMailTlsRpt, imports: myMailImports, backups: myMailBackups }, deploy, publish: publishProcedures, billing, inbox, statusPages, apps, auth: { ...auth, verifyEmail, ...passwordLoginAuth, ...passkeyAuth }, backups, schedules, restarts, bluemap, siteSettings, account: { ...account, ...credentials, ...quotaAccount, ...notificationsAccount, ...notifyAccount, ...passwordLoginAccount, passkeys: passkeyAccount, push: pushAccount }, search, usage, servers: { ...servers, ...stats, ...network, ...bedrock, ...quotaServers, ...notificationsServer, ...cloneProcedures, ...alarmProcedures }, files, content, players, playerActivity, subusers: afterAccessChange(subusers, ["invite", "update", "remove"]), domains, databases, admin: { ...admin, ...billingAdmin, servers: afterAccessChange(admin.servers, ["updateOwner", "delete"]), alarms: alarmAdmin, usage: usageAdmin, notifications: notificationsAdmin, smtp: smtpAdmin, users: { ...admin.users, ...quotaAdmin.users, ...passwordLoginAdmin, ...passkeyAdmin }, quotas: quotaAdmin.quotas, nodes: { ...admin.nodes, ...nodeMutations }, maintenance, importer, databaseHosts, dnsProviders, s3Targets, backupSecurity, panelBackups, settings: { ...admin.settings, ...setupSettings, ...curseforgeSettings } } };
+const phase1 = { uptime: uptimeProcedures, setup, mail: { ...mail, dmarc: mailDmarc, tlsrpt: mailTlsRpt, imports: mailImports, backups: mailBoxBackups, dav: mailDav }, myMail: { ...myMail, dmarc: myMailDmarc, tlsrpt: myMailTlsRpt, imports: myMailImports, backups: myMailBackups }, deploy, publish: publishProcedures, billing, inbox, statusPages, apps, auth: { ...auth, verifyEmail, ...passwordLoginAuth, ...passkeyAuth }, backups, schedules, restarts, bluemap, siteSettings, account: { ...account, ...credentials, ...quotaAccount, ...notificationsAccount, ...notifyAccount, ...passwordLoginAccount, passkeys: passkeyAccount, push: pushAccount }, search, usage, servers: { ...servers, ...stats, ...network, ...bedrock, ...quotaServers, ...notificationsServer, ...cloneProcedures, ...alarmProcedures }, files, content, players, playerActivity, subusers: afterAccessChange(subusers, ["invite", "update", "remove"]), domains, databases, admin: { ...admin, monitoring, errors: errorsAdmin, ...billingAdmin, servers: afterAccessChange(admin.servers, ["updateOwner", "delete"]), alarms: alarmAdmin, usage: usageAdmin, notifications: notificationsAdmin, smtp: smtpAdmin, users: { ...admin.users, ...quotaAdmin.users, ...passwordLoginAdmin, ...passkeyAdmin }, quotas: quotaAdmin.quotas, nodes: { ...admin.nodes, ...nodeMutations }, maintenance, importer, databaseHosts, dnsProviders, s3Targets, backupSecurity, panelBackups, settings: { ...admin.settings, ...setupSettings, ...curseforgeSettings } } };
 
 /** Paden die echt geïmplementeerd zijn (de rest is NOT_IMPLEMENTED). */
 export function implementedPaths(tree: Tree = phase1 as unknown as Tree, prefix = ""): string[] {

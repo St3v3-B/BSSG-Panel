@@ -75,6 +75,16 @@ export function checkAccess(access: Access, ctx: Ctx): void {
 
 // ---------- runtime ----------
 
+/**
+ * Waarnemer per procedure-aanroep (metrics en het foutenoverzicht van het panel). Krijgt het pad, de duur en bij een
+ * fout de TRPCError; mag niet gooien (fouten worden genegeerd).
+ */
+export type ProcedureObserver = (o: { path: string; ms: number; error: TRPCError | null; ctx: Ctx }) => void;
+let observer: ProcedureObserver | null = null;
+export function setProcedureObserver(fn: ProcedureObserver | null): void {
+  observer = fn;
+}
+
 /** Retry-After (seconden) bij TOO_MANY_REQUESTS als de procedure er zelf geen zette. */
 export const DEFAULT_RETRY_AFTER_SECONDS = 60;
 
@@ -92,8 +102,23 @@ function build(def: Record<string, unknown>, impl: Record<string, unknown>, path
       const access = node.access;
       const proc = t.procedure
         .use(async ({ ctx, next }) => {
-          checkAccess(access, ctx);
+          const started = performance.now();
+          try {
+            checkAccess(access, ctx);
+          } catch (e) {
+            try {
+              observer?.({ path: p, ms: performance.now() - started, error: e as TRPCError, ctx });
+            } catch {
+              /* waarnemer gooit niet door */
+            }
+            throw e;
+          }
           const r = await next();
+          try {
+            observer?.({ path: p, ms: performance.now() - started, error: r.ok ? null : r.error, ctx });
+          } catch {
+            /* waarnemer gooit niet door */
+          }
           // Rate limits: een 429 over HTTP krijgt altijd Retry-After (een procedure mag zelf een waarde zetten).
           if (!r.ok && r.error.code === "TOO_MANY_REQUESTS" && ctx.resHeaders && !ctx.resHeaders.has("retry-after")) {
             ctx.resHeaders.set("retry-after", String(DEFAULT_RETRY_AFTER_SECONDS));

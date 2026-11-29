@@ -2417,6 +2417,8 @@ export const nl: Dict = {
       panel_update: "Panelupdate beschikbaar (admin)",
       mail_security: "Mailbeveiliging: limiet, blokkade, brute force (admin)",
       mail_access: "Toegang tot een maildomein (domeinbeheerder)",
+      uptime: "Uptime-check onbereikbaar of weer bereikbaar",
+      error_new: "Nieuwe soort fout (foutenoverzicht)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Meldingen",
