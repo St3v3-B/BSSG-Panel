@@ -157,7 +157,7 @@ func (e *Edge) Routes() []proxy.Route {
 		dns := map[string]*proxy.DNSChallenge{}
 		for _, h := range c.cfg.Hosts {
 			if h.DNSChallenge != nil && h.DNSChallenge.APIToken != "" {
-				dns[normHost(h.Host)] = &proxy.DNSChallenge{Provider: h.DNSChallenge.Provider, APIToken: h.DNSChallenge.APIToken}
+				dns[normHost(h.Host)] = &proxy.DNSChallenge{Provider: h.DNSChallenge.Provider, APIToken: h.DNSChallenge.APIToken, ServerURL: h.DNSChallenge.ServerURL}
 			}
 		}
 		add := func(h string) {

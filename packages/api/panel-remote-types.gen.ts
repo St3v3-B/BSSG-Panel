@@ -488,8 +488,10 @@ export interface components {
                     wildcard: boolean;
                     dns_challenge: {
                         /** @enum {string} */
-                        provider: "cloudflare";
+                        provider: "cloudflare" | "powerdns";
                         api_token: string;
+                        /** @description Alleen powerdns: de ACME-DNS-API van het panel (docs/dns.md) */
+                        server_url?: string;
                     } | null;
                 }[];
             }[];

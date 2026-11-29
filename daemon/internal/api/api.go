@@ -75,6 +75,7 @@ type API struct {
 	relay    Relay
 	npm      NPM
 	mail     Mail
+	pdns     PDNS
 	webmail  *webmail.Service
 	panelEnv PanelEnv
 	system   func(ctx context.Context) SystemInfo
@@ -210,6 +211,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("PUT /api/db/databases/{name}/import", p(a.dbImport))
 
 	a.mailRoutes(mux)
+	a.pdnsRoutes(mux)
 	a.mailQuarantineRoutes(mux)
 	a.mailSecurityRoutes(mux)
 	a.webmailRoutes(mux)

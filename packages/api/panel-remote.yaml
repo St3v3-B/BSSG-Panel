@@ -725,8 +725,9 @@ components:
                       type: [object, "null"]
                       required: [provider, api_token]
                       properties:
-                        provider: { type: string, enum: [cloudflare] }
+                        provider: { type: string, enum: [cloudflare, powerdns] }
                         api_token: { type: string }
+                        server_url: { type: string, description: "Alleen powerdns: de ACME-DNS-API van het panel (docs/dns.md)" }
     Error:
       type: object
       required: [error]

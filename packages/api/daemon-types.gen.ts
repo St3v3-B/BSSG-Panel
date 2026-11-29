@@ -1688,6 +1688,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/pdns/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Eigen DNS-server starten (compose-profiel dns, docs/dns.md)
+         * @description `$PANEL_REPO_DIR/deploy/dns.sh enable` met `PANEL_ENV_FILE` in de omgeving: zet `dns` in `COMPOSE_PROFILES` in
+         *     panel.env en start panel-pdns en panel-dnsdist met `--no-deps` (de rest van de stack wordt niet aangeraakt).
+         *     Synchroon (los van de aanvraag, hoogstens 10 min). Het panel maakt vooraf de database pdns aan. Exitcode 3 van het
+         *     script = 409 `dns_not_configured`, exitcode 4 = 409 `port_53_in_use`.
+         */
+        post: operations["enablePdns"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pdns/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Eigen DNS-server stoppen (`deploy/dns.sh disable`; de zones blijven in de database pdns) */
+        post: operations["disablePdns"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mail/reload": {
         parameters: {
             query?: never;
@@ -4111,11 +4151,13 @@ export interface components {
              * @default false
              */
             read_only: boolean;
-            /** @description Nodig voor wildcard-certificaten */
+            /** @description Nodig voor wildcard-certificaten. `cloudflare`: API-token van Cloudflare. `powerdns`: de eigen DNS-server van het panel (docs/dns.md); `api_token` is dan een token per domein dat alleen `_acme-challenge.<host>` (TXT) mag zetten, en `server_url` de beperkte ACME-DNS-API van het panel (http(s)://.../api/remote/acme-dns) waar Caddy (caddy-dns/powerdns) naartoe praat. Nooit de echte PowerDNS-sleutel. */
             dns_challenge?: {
                 /** @enum {string} */
-                provider: "cloudflare";
+                provider: "cloudflare" | "powerdns";
                 api_token: string;
+                /** @description Alleen bij powerdns (verplicht): http(s)-URL zonder query */
+                server_url?: string;
             } | null;
         };
         RouteWithStatus: components["schemas"]["Route"] & {
@@ -6651,6 +6693,73 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["MailNotLocal"];
+        };
+    };
+    enablePdns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gestart */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            /** @description `dns_not_configured` (DNS_PRIMARY_HOSTNAME, PDNS_API_KEY of PDNS_DB_PASSWORD leeg) of `port_53_in_use` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description dns.sh faalde (`message` bevat het einde van stderr) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    disablePdns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gestopt */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            /** @description dns.sh faalde */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     reloadMail: {

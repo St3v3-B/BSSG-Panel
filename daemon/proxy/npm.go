@@ -416,7 +416,8 @@ func (n *NPM) wanted() (*NPMSettings, *npmClient, []npmWant) {
 	}
 	for h, r := range n.desired {
 		w := npmWant{host: h, cf: nodeCF}
-		if r.DNSChallenge != nil && r.DNSChallenge.APIToken != "" {
+		// NPM kent alleen Cloudflare (certbot-plugin); een powerdns-challenge (eigen DNS) valt terug op de node-instelling.
+		if r.DNSChallenge != nil && r.DNSChallenge.APIToken != "" && r.DNSChallenge.Provider == "cloudflare" {
 			w.cf = r.DNSChallenge.APIToken
 		}
 		if strings.HasPrefix(h, "*.") && w.cf == "" {

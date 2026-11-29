@@ -77,7 +77,7 @@ func (s *relaySvc) mapTokens(c *relay.Config, seal bool) bool {
 					s.d.log.Warn("relay.json: DNS token unusable, dropped", "host", h.Host)
 					h.DNSChallenge = nil
 				} else {
-					h.DNSChallenge = &relay.DNSChallenge{Provider: d.Provider, APIToken: tok}
+					h.DNSChallenge = &relay.DNSChallenge{Provider: d.Provider, APIToken: tok, ServerURL: d.ServerURL}
 				}
 			}
 			hosts[j] = h

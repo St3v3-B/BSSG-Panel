@@ -149,7 +149,7 @@ function tcp(host: string, port: number, q: Buffer, timeoutMs: number, onMessage
     const t = setTimeout(() => finish(new DnsWireError("timeout", `no answer from ${host}:${port}`)), timeoutMs);
     sock.on("error", (e) => finish(new DnsWireError((e as NodeJS.ErrnoException).code === "ECONNREFUSED" ? "refused" : "network", e.message)));
     sock.on("close", () => finish(new DnsWireError("network", "connection closed")));
-    sock.on("data", (chunk) => {
+    sock.on("data", (chunk: Buffer) => {
       total += chunk.length;
       if (total > maxBytes) return finish(new DnsWireError("format", "response too large"));
       buf = Buffer.concat([buf, chunk]);
