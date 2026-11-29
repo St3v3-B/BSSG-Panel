@@ -760,7 +760,17 @@ export const admin = {
     },
     remove: async ({ input, ctx }) => {
       if (input.discordId === (await getOwnerDiscordId())) throw new TRPCError({ code: "FORBIDDEN", message: "CANNOT_REMOVE_OWNER" });
-      const r = await getDb().delete(schema.adminDiscordIds).where(eq(schema.adminDiscordIds.discordId, input.discordId)).returning();
+      const r = await getDb().transaction(async (tx) => {
+        // Zelfde slot en regel als accounts.setAdmin: de laatste actieve admin blijft.
+        await tx.execute(sql`select pg_advisory_xact_lock(4242011)`);
+        const [c] = (await tx.execute(sql`
+          select count(*)::int as n from ${schema.users} u
+          where (u.discord_id is null or u.discord_id <> ${input.discordId}) and not u.blocked and not u.is_emergency
+            and (u.is_admin or exists (select 1 from ${schema.adminDiscordIds} a where a.discord_id = u.discord_id))
+        `)) as unknown as Array<{ n: number }>;
+        if (!c || Number(c.n) === 0) throw new TRPCError({ code: "FORBIDDEN", message: "LAST_ADMIN" });
+        return tx.delete(schema.adminDiscordIds).where(eq(schema.adminDiscordIds.discordId, input.discordId)).returning();
+      });
       if (!r.length) throw notFound("ADMIN_NOT_FOUND");
       await logActivity({ action: "admin.admins.remove", userId: uid(ctx), metadata: { discordId: input.discordId }, ip: ctx.ip, ctx });
       return ok;
