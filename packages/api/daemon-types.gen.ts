@@ -2590,7 +2590,7 @@ export interface components {
             /** @description Maildomeinen (lowercase, zonder punt aan het eind) */
             domains: string[];
             /**
-             * @description Maildomeinen met een MTA-STS-policy (deelverzameling van `domains`): de daemon zet daarvoor ook een route
+             * @description Maildomeinen met een MTA-STS-policy (eigen set, los van `domains`): de daemon zet daarvoor een route
              *     `mta-sts.<domein>` naar het panel. Weglaten = geen.
              */
             mta_sts?: string[];
