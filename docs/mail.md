@@ -386,7 +386,12 @@ maar wel het domein verlaten.
   volledige beheerders zien het log van het domein in de tab **Activiteit** (`myMail.domains.activity`), admins via
   `mail.domains.activity`. Beheer zelf: `mail.domain_admin.<invite|update|remove>`.
 - **Meldingen**: de beheerder krijgt een melding (`mail_access`: in het panel en per e-mail, instelbaar) bij toevoegen,
-  bij gewijzigde rechten en bij verwijderen door een ander.
+  bij gewijzigde rechten en bij verwijderen door een ander, en ook als zijn toegang **gepauzeerd** of **hersteld** wordt
+  omdat de eigenaar zijn mail verliest of terugkrijgt (eigen instelling door de admin, of een abonnement met mail dat
+  opgezegd, opgeschort of weer actief wordt). Het panel houdt per eigenaar met beheerders bij of hij mail had
+  (`mail.owner_access`) en vergelijkt dat elke scheduler-tik (en meteen na een wijziging van de mailquota door een
+  admin); de eerste keer is alleen het uitgangspunt. Eén melding per overgang en per domein, alleen naar de beheerders
+  van dat domein.
 
 ## DMARC-rapporten
 

@@ -142,6 +142,9 @@ export async function mailTick(now = new Date()): Promise<void> {
     await dailyReload(now).catch((e) => console.warn(`[mail] reload: ${(e as Error).message}`));
     const { quarantineTick } = await import("./trace");
     await quarantineTick(now).catch((e) => console.warn(`[mail] quarantine: ${(e as Error).message}`));
+    // Domeinbeheerders gepauzeerd of hersteld (eigenaar verloor of kreeg zijn mail via abonnement of quota): melden.
+    const { domainAdminAccessTick } = await import("./access-notify");
+    await domainAdminAccessTick().catch((e) => console.warn(`[mail] access: ${(e as Error).message}`));
   } finally {
     running = false;
   }

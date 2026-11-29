@@ -110,8 +110,11 @@ export type NotifyEvent =
   | { kind: "panel_update"; version: string | null; behind: number }
   | { kind: "mail_send_limit"; address: string; window: "hour" | "day"; limit: number; sent: number; refused: number; blocked: boolean }
   | { kind: "mail_ip_blocked"; ip: string; failures: number; minutes: number; level: number; services: string[]; usernames: string[] }
-  /** Domeinbeheerder van een maildomein: toegevoegd, rechten gewijzigd of verwijderd (alleen naar die gebruiker). */
-  | { kind: "mail_access"; change: "added" | "updated" | "removed"; domain: string; domainId: number; permissions: string[]; by: string | null };
+  /**
+   * Domeinbeheerder van een maildomein: toegevoegd, rechten gewijzigd of verwijderd, of gepauzeerd/hersteld omdat de
+   * eigenaar zijn mail verliest of terugkrijgt (alleen naar die gebruiker).
+   */
+  | { kind: "mail_access"; change: "added" | "updated" | "removed" | "paused" | "resumed"; domain: string; domainId: number; permissions: string[]; by: string | null };
 
 export interface Target {
   /** Voor de titel en de link; null bij node- en accountgebeurtenissen. */
@@ -404,6 +407,18 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
         level = "info";
         describe = (b, c) => `You can no longer manage the mail domain ${c(dom)}${by}.`;
         link = "/mail";
+      } else if (e.change === "paused") {
+        title = "Mail domain access paused";
+        level = "warning";
+        describe = (b, c) =>
+          `Your access as domain administrator of ${c(dom)} is paused: the owner's mail hosting is no longer active. Nothing was removed; your access comes back automatically when the owner has mail again.`;
+        link = "/mail";
+      } else if (e.change === "resumed") {
+        title = "Mail domain access restored";
+        level = "success";
+        describe = (b, c) => `The owner of ${c(dom)} has mail hosting again, so you can manage this mail domain again with the same rights.`;
+        f.push({ name: "Rights", value: e.permissions.length ? e.permissions.join(", ") : "view only", limit: 500 });
+        link = `/mail/domains/${e.domainId}`;
       } else {
         title = e.change === "added" ? "You can now manage a mail domain" : "Your rights on a mail domain changed";
         level = "info";

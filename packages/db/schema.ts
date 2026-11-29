@@ -1224,6 +1224,17 @@ export const mailDomainAdmins = mail.table("domain_admins", {
 }, (t) => [primaryKey({ columns: [t.domainId, t.userId] }), index("mail_domain_admins_user_idx").on(t.userId)]);
 
 /**
+ * Laatst gezien: heeft deze eigenaar (van domeinen met beheerders) mail? De scheduler vergelijkt het met nu en meldt een
+ * overgang aan de domeinbeheerders (`mail_access` paused/resumed, server/mail/access-notify.ts). Een nieuwe rij is
+ * alleen het uitgangspunt (geen melding).
+ */
+export const mailOwnerAccess = mail.table("owner_access", {
+  userId: integer("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  hasMail: boolean("has_mail").notNull(),
+  changedAt: ts("changed_at").notNull().defaultNow(),
+});
+
+/**
  * Mailhosting per klant (override): staat er een rij, dan geldt die (ook `enabled = false`); anders de som van de
  * mail-limieten van de lopende pakketten van de gebruiker; anders geen mail. Opslag = som van mailboxes.quota_mb.
  */
