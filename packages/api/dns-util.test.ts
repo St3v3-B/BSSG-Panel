@@ -101,6 +101,7 @@ outside.other.test. IN A 192.0.2.3
 x       IN DNSKEY 257 3 13 abc
 weird   IN HINFO "a" "b"
 bad     IN A 999.1.1.1
+broken  IN
 `;
     const r = parseZoneFile(zone, "example.test");
     const get = (n: string, t: string) => r.rrsets.find((x) => x.name === n && x.type === t);
@@ -118,7 +119,8 @@ bad     IN A 999.1.1.1
     expect(reasons["example.test. NS"]).toBe("apex_ns");
     expect(reasons["outside.other.test. A"]).toBe("out_of_zone");
     expect(reasons["x.example.test. DNSKEY"]).toBe("system_type");
-    expect(reasons["weird.example.test. "]).toBe("syntax");
+    expect(reasons["weird.example.test. HINFO"]).toBe("unsupported_type");
     expect(reasons["bad.example.test. A"]).toBe("invalid_value");
+    expect(reasons["broken.example.test. "]).toBe("syntax");
   });
 });

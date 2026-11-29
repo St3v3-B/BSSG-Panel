@@ -358,7 +358,7 @@ export function parseZoneFile(text: string, zone: string, defaultTtl = DNS_DEFAU
     const type = tok[i]?.toUpperCase();
     const rdata = tok.slice(i + 1);
     last = name;
-    if (!type || !isType(type) || rdata.length === 0) {
+    if (!type || rdata.length === 0 || !/^[A-Z][A-Z0-9]*$/.test(type)) {
       skipped.push({ line: no, name, type: type ?? "", reason: "syntax" });
       continue;
     }
