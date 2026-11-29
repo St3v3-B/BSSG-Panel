@@ -28,7 +28,30 @@ CREATE TABLE mail.mailboxes (
   last_login timestamptz,
   active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now(),
+  send_blocked_at timestamptz,
+  webmail_only boolean NOT NULL DEFAULT false,
   UNIQUE (domain_id, local_part)
+);
+
+CREATE TABLE mail.app_passwords (
+  id serial PRIMARY KEY,
+  mailbox_id int NOT NULL REFERENCES mail.mailboxes(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  password_hash text NOT NULL,
+  lookup text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_used_at timestamptz,
+  last_used_ip text,
+  UNIQUE (mailbox_id, lookup)
+);
+
+CREATE TABLE mail.ip_blocks (
+  id serial PRIMARY KEY,
+  ip text NOT NULL,
+  reason text NOT NULL DEFAULT 'manual',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  lifted_at timestamptz
 );
 
 CREATE TABLE mail.aliases (
@@ -45,9 +68,41 @@ CREATE VIEW mail.v_domains AS
 
 CREATE VIEW mail.v_mailboxes AS
   SELECT m.address, d.domain, m.local_part, m.password_hash, m.quota_mb,
-         d.domain || '/' || m.local_part || '/' AS maildir
+         d.domain || '/' || m.local_part || '/' AS maildir, m.webmail_only
   FROM mail.mailboxes m JOIN mail.domains d ON d.id = m.domain_id
   WHERE m.active AND d.active AND d.verified_at IS NOT NULL;
+
+CREATE VIEW mail.v_send_blocked AS
+  SELECT m.address FROM mail.mailboxes m WHERE m.send_blocked_at IS NOT NULL;
+
+CREATE VIEW mail.v_ip_blocks AS
+  SELECT DISTINCT b.ip FROM mail.ip_blocks b WHERE b.lifted_at IS NULL AND b.expires_at > now();
+
+-- Same function as in the migration (packages/db/migrations, app passwords for Dovecot).
+CREATE OR REPLACE FUNCTION mail.app_password_auth(p_address text, p_password text, p_ip text)
+RETURNS TABLE ("user" text, "password" text)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  k text := left(encode(sha256(convert_to(coalesce(p_password, ''), 'UTF8')), 'hex'), 16);
+  r record;
+BEGIN
+  SELECT a.id, v.address, a.password_hash, a.last_used_at INTO r
+    FROM mail.app_passwords a
+    JOIN mail.mailboxes m ON m.id = a.mailbox_id
+    JOIN mail.v_mailboxes v ON v.address = m.address
+   WHERE m.address = lower(p_address) AND a.lookup = k
+   LIMIT 1;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+  IF r.last_used_at IS NULL OR r.last_used_at < now() - interval '1 minute' THEN
+    UPDATE mail.app_passwords SET last_used_at = now(), last_used_ip = nullif(left(p_ip, 64), '') WHERE id = r.id;
+  END IF;
+  "user" := r.address;
+  "password" := r.password_hash;
+  RETURN NEXT;
+END $$;
+REVOKE ALL ON FUNCTION mail.app_password_auth(text, text, text) FROM PUBLIC;
 
 CREATE VIEW mail.v_aliases AS
   SELECT a.address, a.goto
@@ -69,4 +124,5 @@ CREATE VIEW mail.v_display_names AS
 
 CREATE ROLE mail_reader LOGIN PASSWORD 'replaced-by-the-test';
 GRANT USAGE ON SCHEMA mail TO mail_reader;
-GRANT SELECT ON mail.v_domains, mail.v_mailboxes, mail.v_aliases, mail.v_senders, mail.v_display_names TO mail_reader;
+GRANT SELECT ON mail.v_domains, mail.v_mailboxes, mail.v_aliases, mail.v_senders, mail.v_display_names, mail.v_send_blocked, mail.v_ip_blocks TO mail_reader;
+GRANT EXECUTE ON FUNCTION mail.app_password_auth(text, text, text) TO mail_reader;

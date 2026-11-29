@@ -2,7 +2,8 @@
 # End-to-end test of the mail stack (deploy/mail/): builds the images, starts a minimal stack with its own
 # Postgres (views from deploy/test/mail-views.sql), Redis, Unbound, Rspamd (ClamAV off), Dovecot and Postfix,
 # and checks delivery, IMAPS with an ARGON2ID password, no open relay, submission with auth, sender checks,
-# catch-all and DKIM signing.
+# catch-all and DKIM signing, and the security parts: postscreen, IP blocks, app passwords, webmail-only, send block,
+# failed-login lines, the relay host (TestRealStack, with a fake relay on the network gateway) and the outgoing limit.
 #
 #   deploy/test/mail-stack.sh          (needs Docker; uses `sg docker` itself when the socket is not accessible)
 #   KEEP=1 deploy/test/mail-stack.sh   keep containers and work dir for debugging (clean up yourself:
@@ -429,6 +430,144 @@ case "$(basename "$f")" in [0-9]*.[0-9A-Za-z]*.[0-9]*.eml) ;; *) fail "unexpecte
 docker exec "$INSTANCE-postfix" grep -q 'reporter.test!panel.test' "$f" || fail "report file does not contain the attachment"
 [ "$(docker exec "$INSTANCE-postfix" stat -c '%U %a' "$DMARC_NEW")" = "dmarc 700" ] || fail "$DMARC_NEW is not dmarc 0700"
 pass "report stored as $(basename "$f") (owner dmarc, dir 0700); other addresses at $MAIL_HOSTNAME refused"
+# ------------------------------------------------------------------ security
+step "security: postscreen on port 25, IP blocks (Dovecot + Postfix), app passwords, webmail-only, send block, failed logins"
+pg() { docker exec -i "$INSTANCE-postgres" psql -v ON_ERROR_STOP=1 -qtA -U panel -d panel "$@"; }
+pq="$(docker exec "$INSTANCE-postfix" postconf -h postscreen_access_list)"
+grep -q 'cidr:/var/spool/postfix/panel/postscreen_access.cidr' <<<"$pq" || fail "postscreen_access_list without the panel list: $pq"
+docker exec "$INSTANCE-postfix" postconf -M smtp/inet | grep -q postscreen || fail "port 25 does not run postscreen"
+docker exec "$INSTANCE-postfix" postconf -M submission/inet | grep -q postscreen && fail "postscreen on submission"
+docker exec "$INSTANCE-postfix" grep -qx "$GW/32 permit" /etc/postfix/postscreen_gateway.cidr || fail "the Docker gateway $GW is not allow-listed for postscreen"
+[ "$(docker exec "$INSTANCE-postfix" stat -c '%U %a' /var/spool/postfix/panel/relay_passwd)" = "root 600" ] || fail "relay_passwd is not root 0600"
+# A polite client on the mail network (not the gateway): waits for the final banner -> PASS NEW. A bot that talks
+# before the banner -> PREGREET (and no delivery).
+smtp_probe() { # mode: polite | pregreet
+  docker run --rm "${LABELS[@]}" --network "$INSTANCE-mail" --entrypoint bash "$INSTANCE-postfix:test" -c '
+    exec 3<>/dev/tcp/postfix/25
+    if [ "$1" = pregreet ]; then printf "EHLO bot.test\r\n" >&3; fi
+    end=$((SECONDS + 15))
+    while [ $SECONDS -lt $end ] && IFS= read -r -t 15 line <&3; do
+      printf "%s\n" "$line"
+      case "$line" in "220 "*) printf "EHLO polite.test\r\n" >&3 ;; "250 "*) printf "QUIT\r\n" >&3 ;; "221 "*|"5"*|"4"*) break ;; esac
+    done' sh "$1" 2>&1 || true
+}
+# Both at the same time: Docker reuses container IPs, and postscreen caches its verdict per IP.
+smtp_probe polite > "$WORK/probe-polite" &
+probe_pid=$!
+sleep 1
+out2="$(smtp_probe pregreet)"
+wait "$probe_pid" || true
+out="$(cat "$WORK/probe-polite")"
+grep -q '^220 ' <<<"$out" || fail "polite client got no final banner from postscreen/smtpd: $out"
+for _ in $(seq 1 10); do
+  plog="$(docker logs "$INSTANCE-postfix" 2>&1)"
+  grep -q 'postfix/postscreen\[[0-9]*\]: PASS NEW ' <<<"$plog" && grep -q 'postfix/postscreen\[[0-9]*\]: PREGREET ' <<<"$plog" && break
+  sleep 1
+done
+grep -q 'postfix/postscreen\[[0-9]*\]: PASS NEW ' <<<"$plog" || fail "postscreen did not pass the polite client: $out"
+grep -q 'postfix/postscreen\[[0-9]*\]: PREGREET ' <<<"$plog" || fail "postscreen did not see the pregreet: $out2"
+pass "postscreen on 25 only: polite client passes (PASS NEW), pregreeting bot caught (PREGREET), gateway $GW allow-listed"
+
+# IP blocks (view mail.v_ip_blocks): Dovecot deny passdb (IMAP and SMTP AUTH) and Postfix check_client_access on 587.
+echo "INSERT INTO mail.ip_blocks (ip, expires_at) VALUES ('198.51.100.77', now() + interval '1 hour');" | pg >/dev/null || fail "insert ip block"
+if out="$(docker exec "$INSTANCE-dovecot" doveadm auth test -x service=imap -x rip=198.51.100.77 alice@panel.test "$ALICE_PW" 2>&1)"; then
+  fail "login from a blocked IP succeeded: $out"
+fi
+docker exec "$INSTANCE-dovecot" doveadm auth test -x service=imap -x rip=198.51.100.78 alice@panel.test "$ALICE_PW" >/dev/null 2>&1 \
+  || fail "login from a non-blocked IP failed"
+echo "INSERT INTO mail.ip_blocks (ip, expires_at) VALUES ('$GW', now() + interval '1 hour');" | pg >/dev/null || fail "insert gateway block"
+out="$(python3 -I - "$P587" <<'PY' 2>&1
+import smtplib, sys
+try:
+    s = smtplib.SMTP("127.0.0.1", int(sys.argv[1]), local_hostname="client.panel.test", timeout=20)
+    print("ehlo", s.ehlo())
+except (smtplib.SMTPException, OSError) as e:
+    print("refused", e)
+PY
+)"
+echo "DELETE FROM mail.ip_blocks WHERE ip = '$GW';" | pg >/dev/null
+grep -q '421' <<<"$out" || fail "postfix submission did not refuse a blocked IP with 421: $out"
+pass "IP blocks: Dovecot refuses a blocked rip even with the right password; Postfix 587 disconnects a blocked client (421)"
+
+# App password (mail.app_passwords via mail.app_password_auth) and webmail-only.
+APP_PW="abcd-efgh-jkmn-pqrs"
+APP_HASH="$(hash "$APP_PW")"
+APP_KEY="$(printf '%s' "$APP_PW" | sha256sum | cut -c1-16)"
+pg -v h="$APP_HASH" -v k="$APP_KEY" >/dev/null <<'SQL' || fail "insert app password"
+INSERT INTO mail.app_passwords (mailbox_id, name, password_hash, lookup)
+  SELECT id, 'Thunderbird', :'h', :'k' FROM mail.mailboxes WHERE address = 'alice@panel.test';
+SQL
+docker exec "$INSTANCE-dovecot" doveadm auth test -x service=imap -x rip=198.51.100.78 alice@panel.test "$APP_PW" >/dev/null 2>&1 \
+  || fail "app password refused by Dovecot"
+[ "$(echo "SELECT last_used_ip FROM mail.app_passwords WHERE name = 'Thunderbird'" | pg)" = 198.51.100.78 ] || fail "app password: last_used_ip not recorded"
+echo "UPDATE mail.mailboxes SET webmail_only = true WHERE address = 'alice@panel.test';" | pg >/dev/null
+if docker exec "$INSTANCE-dovecot" doveadm auth test -x service=imap -x rip=198.51.100.78 alice@panel.test "$ALICE_PW" >/dev/null 2>&1; then
+  fail "webmail-only: the main password still works for IMAP"
+fi
+docker exec "$INSTANCE-dovecot" doveadm auth test -x service=imap -x rip=198.51.100.78 alice@panel.test "$APP_PW" >/dev/null 2>&1 \
+  || fail "webmail-only: the app password stopped working"
+docker exec "$INSTANCE-dovecot" doveadm auth test -x service=smtp -x "rip=$GW" 'alice@panel.test*panel-webmail' "$MASTER_PW" >/dev/null 2>&1 \
+  || fail "webmail-only: the master login (webmail) stopped working"
+out="$(python3 -I - "$P587" "$APP_PW" <<'PY' 2>&1
+import smtplib, ssl, sys
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+s = smtplib.SMTP("127.0.0.1", int(sys.argv[1]), local_hostname="client.panel.test", timeout=30)
+s.starttls(context=ctx)
+s.login("alice@panel.test", sys.argv[2])
+s.sendmail("alice@panel.test", ["bob@panel.test"], b"From: alice@panel.test\r\nTo: bob@panel.test\r\nSubject: app password\r\n\r\nhello\r\n")
+s.quit()
+print("sent")
+PY
+)" || fail "SMTP with the app password: $out"
+echo "UPDATE mail.mailboxes SET webmail_only = false WHERE address = 'alice@panel.test';" | pg >/dev/null
+pass "app password works for IMAP and SMTP (last_used_ip recorded); webmail-only blocks the main password for clients, not the master login"
+
+# Send block (mail.v_send_blocked): submission refuses MAIL FROM.
+echo "UPDATE mail.mailboxes SET send_blocked_at = now() WHERE address = 'bob@panel.test';" | pg >/dev/null
+out="$(python3 -I - "$P587" "$BOB_PW" <<'PY' 2>&1
+import smtplib, ssl, sys
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+s = smtplib.SMTP("127.0.0.1", int(sys.argv[1]), local_hostname="client.panel.test", timeout=30)
+s.starttls(context=ctx)
+s.login("bob@panel.test", sys.argv[2])
+try:
+    s.sendmail("bob@panel.test", ["alice@panel.test"], b"Subject: blocked\r\n\r\nx\r\n")
+    print("ACCEPTED")
+except smtplib.SMTPException as e:
+    print("refused", e)
+PY
+)"
+echo "UPDATE mail.mailboxes SET send_blocked_at = NULL WHERE address = 'bob@panel.test';" | pg >/dev/null
+grep -q '^refused.*5\.7\.1.*blocked' <<<"$out" || fail "a blocked mailbox could still send: $out"
+pass "a mailbox blocked for sending gets 5.7.1 at MAIL FROM"
+
+# Failed logins for the daemon events (TestRealStack checks auth_failed from Dovecot and Postfix).
+python3 -I - "$P993" "$P587" <<'PY' >/dev/null 2>&1 || true
+import imaplib, smtplib, ssl, sys
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+try:
+    imaplib.IMAP4_SSL("127.0.0.1", int(sys.argv[1]), ssl_context=ctx).login("alice@panel.test", "wrong-password-1")
+except Exception:
+    pass
+s = smtplib.SMTP("127.0.0.1", int(sys.argv[2]), local_hostname="client.panel.test", timeout=30)
+s.starttls(context=ctx)
+try:
+    s.login("alice@panel.test", "wrong-password-2")
+except smtplib.SMTPException:
+    pass
+PY
+for _ in $(seq 1 15); do
+  dlog="$(docker logs "$INSTANCE-dovecot" 2>&1)"; plog="$(docker logs "$INSTANCE-postfix" 2>&1)"
+  grep -q 'imap-login: .*(auth failed, [0-9]* attempts\? in [0-9]* secs\?): user=<alice@panel.test>.*rip=' <<<"$dlog" \
+    && grep -q 'postfix/submission/smtpd\[[0-9]*\]: warning: [^ ]*\[[0-9a-f.:]*\]: SASL [A-Z]* authentication failed' <<<"$plog" && break
+  sleep 1
+done
+grep -q 'imap-login: .*(auth failed, [0-9]* attempts\? in [0-9]* secs\?): user=<alice@panel.test>.*rip=' <<<"$dlog" \
+  || fail "no 'auth failed' line from imap-login: $(grep -m3 'imap-login' <<<"$dlog")"
+grep -q 'postfix/submission/smtpd\[[0-9]*\]: warning: [^ ]*\[[0-9a-f.:]*\]: SASL [A-Z]* authentication failed' <<<"$plog" \
+  || fail "no SASL authentication failed line from postfix"
+pass "failed IMAP and SMTP logins are logged in the format the daemon parses"
+
 # ------------------------------------------------------------------ quarantine and message trace
 step "quarantine (Rspamd reject score / virus pre-result -> Postfix hold queue), daemon functions against the real containers, trace log lines"
 send_spam() { # from subject
@@ -459,7 +598,7 @@ grep -q 'PANEL_TRACE {.*"auth":true' <<<"$rlog" || fail "no PANEL_TRACE line for
 pass "spam (score 20) and a virus pre-result from outside: on hold (milter-hold), long queue ids, PANEL_TRACE lines for inbound and submitted mail"
 before="$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'quarantine test A' | wc -l)"
 [ "$before" = 0 ] || fail "quarantined mail was delivered anyway"
-( cd "$REPO/daemon" && MAIL_STACK_INSTANCE="$INSTANCE" go test -count=1 -run TestRealStack -v ./internal/mail/ ) > "$WORK/stack-go.log" 2>&1 \
+( cd "$REPO/daemon" && MAIL_STACK_INSTANCE="$INSTANCE" MAIL_STACK_GATEWAY="$GW" MAIL_STACK_SUBMISSION_PORT="$P587" MAIL_STACK_ALICE_PW="$ALICE_PW" go test -count=1 -run TestRealStack -v ./internal/mail/ ) > "$WORK/stack-go.log" 2>&1 \
   || { cat "$WORK/stack-go.log" >&2; fail "daemon functions against the real stack (TestRealStack)"; }
 grep -q -- '--- PASS: TestRealStack' "$WORK/stack-go.log" || { cat "$WORK/stack-go.log" >&2; fail "TestRealStack did not run"; }
 pass "daemon: list (postqueue + postcat headers), safe preview, events from docker logs, release, delete, prune, allowlist ($(grep -m1 'held:' "$WORK/stack-go.log" | sed 's/^ *//'))"
@@ -490,5 +629,39 @@ done
 docker exec "$INSTANCE-dovecot" doveadm fetch -u alice@panel.test hdr mailbox INBOX subject smuggle | grep -qi '^X-Panel-Quarantine' \
   && fail "a smuggled X-Panel-Quarantine header was delivered"
 pass "an incoming X-Panel-Quarantine header is removed"
+
+# ------------------------------------------------------------------ outgoing limit (Rspamd PANEL_RATELIMIT)
+step "outgoing limit per mailbox (Rspamd prefilter, map from the daemon, counters in mail-redis)"
+# TestRealStack wrote ratelimit.map with carol@panel.test 3:10. Start from zero counters for carol.
+docker exec "$INSTANCE-mail-redis" sh -c 'redis-cli --scan --pattern "prl:*carol@panel.test*" | xargs -r redis-cli del' >/dev/null
+docker exec "$INSTANCE-rspamd" cat /var/lib/rspamd/dkim/ratelimit.map | grep -qx 'carol@panel.test 3:10' || fail "ratelimit.map not written"
+out="$(python3 -I - "$P587" "$CAROL_PW" <<'PY' 2>&1
+import smtplib, ssl, sys
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+res = []
+for i in range(3):
+    s = smtplib.SMTP("127.0.0.1", int(sys.argv[1]), local_hostname="client.panel.test", timeout=30)
+    s.starttls(context=ctx)
+    s.login("carol@panel.test", sys.argv[2])
+    rcpts = ["alice@panel.test", "bob@panel.test"] if i < 2 else ["alice@panel.test"]
+    try:
+        s.sendmail("carol@panel.test", rcpts, f"From: carol@panel.test\r\nTo: alice@panel.test\r\nSubject: limit {i}\r\n\r\nx\r\n".encode())
+        res.append("ok")
+    except smtplib.SMTPDataError as e:
+        res.append(f"refused {e.smtp_code} {e.smtp_error.decode(errors='replace')}")
+    s.quit()
+print("\n".join(res))
+PY
+)"
+# 2 + 2 recipients: the second message would make 4 > 3 -> refused (4xx), the third (1 recipient, 2 + 1 = 3) passes.
+[ "$(sed -n 1p <<<"$out")" = ok ] || fail "first message under the limit refused: $out"
+grep -Eq '^refused 4[0-9][0-9] ' <<<"$(sed -n 2p <<<"$out")" || fail "the message over the limit was not refused with 4xx: $out"
+[ "$(sed -n 3p <<<"$out")" = ok ] || fail "a message that fits after a refusal was refused: $out"
+for _ in $(seq 1 10); do
+  rlog="$(docker logs "$INSTANCE-rspamd" 2>&1)"
+  grep -q 'PANEL_RATELIMIT {.*"user":"carol@panel.test".*"window":"hour"' <<<"$rlog" && break; sleep 1
+done
+grep -q 'PANEL_RATELIMIT {.*"user":"carol@panel.test".*"window":"hour".*"limit":3' <<<"$rlog" || fail "no PANEL_RATELIMIT line: $(grep -m2 PANEL_RATELIMIT <<<"$rlog")"
+pass "limit 3 recipients/hour for carol: 2 sent, 2 more refused with $(sed -n 2p <<<"$out" | cut -c9-11) (PANEL_RATELIMIT logged), 1 more fits"
 
 printf '\nmail stack: all checks passed\n'

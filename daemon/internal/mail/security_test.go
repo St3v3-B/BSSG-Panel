@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"math/big"
 	"net"
@@ -203,9 +204,21 @@ type fakeRelay struct {
 	implicit bool
 	mu       sync.Mutex
 	auth     []string
+	// Afgeleverde berichten (MAIL FROM, RCPT TO, DATA), voor de echte-stacktest.
+	msgs []string
+	got  chan struct{}
+}
+
+// PEM geeft het CA-certificaat (om in de container te vertrouwen).
+func (f *fakeRelay) PEM() []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.cfg.Certificates[0].Certificate[0]})
 }
 
 func newFakeRelay(t *testing.T, host string, implicit bool) *fakeRelay {
+	return newFakeRelayAt(t, host, implicit, "127.0.0.1:0")
+}
+
+func newFakeRelayAt(t *testing.T, host string, implicit bool, listen string) *fakeRelay {
 	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: host}, DNSNames: []string{host}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign}
@@ -216,11 +229,11 @@ func newFakeRelay(t *testing.T, host string, implicit bool) *fakeRelay {
 	cert, _ := x509.ParseCertificate(der)
 	pool := x509.NewCertPool()
 	pool.AddCert(cert)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeRelay{ln: ln, pool: pool, cfg: &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}, implicit: implicit}
+	f := &fakeRelay{ln: ln, pool: pool, cfg: &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}, implicit: implicit, got: make(chan struct{}, 10)}
 	t.Cleanup(func() { ln.Close() })
 	go func() {
 		for {
@@ -241,6 +254,8 @@ func (f *fakeRelay) serve(c net.Conn) {
 	}
 	r := bufio.NewReader(c)
 	tlsOn := f.implicit
+	authed := false
+	var env []string
 	write := func(s string) { _, _ = c.Write([]byte(s + "\r\n")) }
 	write("220 relay.panel.test ESMTP")
 	for {
@@ -270,10 +285,39 @@ func (f *fakeRelay) serve(c net.Conn) {
 			f.auth = append(f.auth, strings.Join(parts[1:], ":"))
 			f.mu.Unlock()
 			if len(parts) == 3 && parts[2] == "goed" {
+				authed = true
 				write("235 ok")
 			} else {
 				write("535 5.7.8 authentication failed")
 			}
+		case strings.HasPrefix(up, "MAIL FROM:") || strings.HasPrefix(up, "RCPT TO:"):
+			if !authed || !tlsOn {
+				write("530 5.7.0 authentication required")
+				continue
+			}
+			env = append(env, cmd)
+			write("250 ok")
+		case up == "DATA":
+			write("354 go")
+			var body strings.Builder
+			for {
+				l, err := r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				if l == ".\r\n" || l == ".\n" {
+					break
+				}
+				body.WriteString(l)
+			}
+			f.mu.Lock()
+			f.msgs = append(f.msgs, strings.Join(env, "\n")+"\n\n"+body.String())
+			f.mu.Unlock()
+			env = nil
+			write("250 2.0.0 queued as FAKE")
+			f.got <- struct{}{}
+		case up == "RSET" || up == "NOOP":
+			write("250 ok")
 		case up == "QUIT":
 			write("221 bye")
 			return
