@@ -7,7 +7,7 @@
 import { ArrowDown, ArrowUp, Info, Lock, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import type { DnsNameserverEntry, DnsNameserverOverview } from "@panel/api";
-import { isZoneName, nsHostnameErrors, nsHostnamesFor, zoneOfHost } from "@panel/api";
+import { isZoneName, nsHostnameErrors, nsHostnamesFor, zoneOfHost } from "@panel/api/dns-util";
 import { trpc } from "@/lib/trpc";
 import { CopyButton } from "@/app/_components/copy-button";
 import { Alert, AlertDescription, AlertTitle } from "@/app/_components/ui/alert";
