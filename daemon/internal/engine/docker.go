@@ -130,6 +130,7 @@ func (d *Docker) Create(ctx context.Context, c ContainerConfig) (string, error) 
 		ReadonlyRootfs: c.ReadOnlyRootfs,
 		Tmpfs:          c.Tmpfs,
 		CapDrop:        c.CapDrop,
+		CapAdd:         c.CapAdd,
 		SecurityOpt:    c.SecurityOpt,
 		PortBindings:   bindings,
 		NetworkMode:    container.NetworkMode(c.NetworkMode),
