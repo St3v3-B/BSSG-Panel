@@ -19,4 +19,6 @@ echo "rspamd: DNS resolver $host ($ip)" >&2
 [ -e /var/lib/rspamd/dkim/selectors.map ] || : > /var/lib/rspamd/dkim/selectors.map
 # Allowed senders of the quarantine (the daemon writes it; PUT /api/mail/quarantine/allowlist).
 [ -e /var/lib/rspamd/dkim/quarantine-allow.map ] || : > /var/lib/rspamd/dkim/quarantine-allow.map
+# Outgoing limits per mailbox (the daemon writes it; PUT /api/mail/ratelimits).
+[ -e /var/lib/rspamd/dkim/ratelimit.map ] || : > /var/lib/rspamd/dkim/ratelimit.map
 exec "$@"

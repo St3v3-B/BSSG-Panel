@@ -1,0 +1,8 @@
+# Deny passdb (deny = yes): a row = the client IP (%r) has a running block in the panel (view mail.v_ip_blocks), so
+# the login fails whatever the password. Rendered by the entrypoint (0600 root) with the password from MAIL_DB_PASSWORD.
+driver = pgsql
+connect = host=__MAIL_DB_HOST__ dbname=__MAIL_DB_NAME__ user=mail_reader password=__MAIL_DB_PASSWORD__
+default_pass_scheme = PLAIN
+
+# The password never matches (random); a deny passdb denies as soon as the user is found.
+password_query = SELECT '%u' AS user, md5(random()::text) AS password FROM mail.v_ip_blocks WHERE ip = '%r' LIMIT 1
