@@ -11,6 +11,7 @@ import { mailQuarantineEn } from "./mail-quarantine-en";
 import { mailFeaturesEn } from "./mail-features-en";
 import { realtimeEn } from "./realtime-en";
 import { mailSecurityEn } from "./mail-security-en";
+import { drEn } from "./dr-en";
 
 export const en = {
   common: {
@@ -1206,6 +1207,7 @@ export const en = {
     unknown: "Unknown error.",
     messages: {
       ...mcExtrasEn.errors,
+      ...drEn.errors,
       DEPLOY_RUNNING: "A deploy is already running for this website.",
       DEPLOY_NOT_RUNNING: "This deploy is no longer running.",
       NOT_CANCELLABLE: "The deploy is already publishing and can no longer be cancelled.",
@@ -3451,6 +3453,7 @@ export const en = {
   mailq: mailQuarantineEn,
   mailx: mailFeaturesEn,
   mailsec: mailSecurityEn,
+  dr: drEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 
