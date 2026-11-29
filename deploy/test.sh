@@ -370,6 +370,22 @@ out="$(PANEL_ENV_FILE="$DE" DNS_CONF_DIR="$WORK/dnsconf" DNS_DRY_RUN=1 bash "$DE
 out="$(PANEL_ENV_FILE="$DE" DNS_DRY_RUN=1 bash "$DEPLOY/dns.sh" disable 2>&1)" && grep -q 'rm -sf knot' <<<"$out" && pass "dns.sh disable: stops and removes only knot" || { echo "$out"; fail "dns.sh disable"; }
 rc=0; PANEL_ENV_FILE="$DE" bash "$DEPLOY/dns.sh" bogus >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] && pass "dns.sh: usage exit 2" || fail "dns.sh usage"
 
+step "install.sh --node-only --dns-only (machine that is only a DNS server)"
+OROOT="$WORK/noderoot-dnsonly"
+env "${node_env[@]}" bash "$DEPLOY/install.sh" --node-only --dns-only --dry-run --non-interactive --root "$OROOT" --daemon-bin "$BIN_STUB" \
+  > "$WORK/node-dnsonly.log" 2>&1 || { cat "$WORK/node-dnsonly.log"; fail "install.sh --node-only --dns-only"; }
+OE="$OROOT/etc/panel/panel.env"
+grep -q '^NODE_ROLE=dns$' "$OE" && grep -q '^DNS_SECONDARY=1$' "$OE" && grep -q '^DAEMON_TLS_PORT=8443$' "$OE" && grep -q '^CADDY_ADMIN_URL=$' "$OE" \
+  && pass "dns-only: NODE_ROLE=dns, DNS_SECONDARY=1, https on 8443, no Caddy admin" || fail "dns-only env"
+! grep -q 'docker compose --env-file.* up -d' "$WORK/node-dnsonly.log" && grep -q 'no Caddy, no MariaDB' "$WORK/node-dnsonly.log" \
+  && pass "dns-only: no compose up (no Caddy, no MariaDB); the daemon starts Knot" || { cat "$WORK/node-dnsonly.log"; fail "dns-only started compose"; }
+grep -q 'Open 53/udp, 53/tcp and 8443/tcp' "$WORK/node-dnsonly.log" && grep -q 'run install.sh --node-only again without --dns-only' "$WORK/node-dnsonly.log" \
+  && pass "dns-only: firewall (53 + daemon port) and how to make it a full node" || fail "dns-only summary"
+bash "$DEPLOY/install.sh" --dns-only --dry-run --non-interactive --root "$WORK/noderoot-x" >/dev/null 2>&1 && fail "--dns-only without --node-only accepted" || pass "--dns-only needs --node-only"
+env "${node_env[@]}" bash "$DEPLOY/install.sh" --node-only --dry-run --non-interactive --root "$OROOT" --daemon-bin "$BIN_STUB" > "$WORK/node-dnsonly2.log" 2>&1 || fail "dns-only -> full"
+grep -q '^NODE_ROLE=full$' "$OE" && grep -q '^CADDY_ADMIN_URL=unix:///run/panel/caddy-admin.sock$' "$OE" && grep -q 'becomes a full node' "$WORK/node-dnsonly2.log" \
+  && grep -q 'docker compose config: OK' "$WORK/node-dnsonly2.log" && pass "dns-only -> full: one run without --dns-only (Caddy + MariaDB, NODE_ROLE=full)" || { cat "$WORK/node-dnsonly2.log"; fail "dns-only -> full"; }
+
 # ------------------------------------------------------------------ prebuilt release route
 step "install.sh: prebuilt images/daemon of a release and the fallbacks (deploy/test-prebuilt.sh)"
 bash "$DEPLOY/test-prebuilt.sh" > "$WORK/prebuilt.log" 2>&1 || { cat "$WORK/prebuilt.log"; fail "deploy/test-prebuilt.sh"; }

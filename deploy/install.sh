@@ -44,6 +44,7 @@ DAEMON_BIN_SRC="${PANEL_DAEMON_BIN:-}"
 unset PANEL_IMAGE_PREFIX PANEL_IMAGE_TAG
 SKIP_START=0
 NODE_ONLY=0
+DNS_ONLY=0
 SET_EMERGENCY=0
 DISABLE_EMERGENCY=0
 RESET_SETUP_CODE=0
@@ -96,6 +97,9 @@ Usage: install.sh [options]
   --dns-secondary     (--node-only) also run a secondary nameserver on this node (Knot DNS, port 53 UDP/TCP): the daemon
                       enrolls the node with the panel, which creates its TSIG key; zones come from the primary on the
                       panel machine. Can also be switched on later: Admin > Nodes > node > DNS
+  --dns-only          (--node-only) a machine that is only a DNS server: the daemon (NODE_ROLE=dns) and Knot DNS, no Caddy,
+                      MariaDB, relay/NPM or SFTP for servers. The panel never places servers on it. The daemon serves https on
+                      DAEMON_TLS_PORT (default 8443). Run install.sh --node-only again without --dns-only to make it a full node
   --ipv6 ADDR         (--node-only) public IPv6 address of this node (NODE_PUBLIC_IPV6, for its NS record)
   --http-mode M       HTTP_MODE: direct (Caddy on ports 80/443) or npm (behind Nginx Proxy Manager: Caddy HTTP-only on
                       NPM_CADDY_ADDR; set NPM itself in the panel, Admin > Nodes); with --node-only also relay
@@ -132,6 +136,7 @@ while [ $# -gt 0 ]; do
     --daemon-port) export DAEMON_PORT="${2:?--daemon-port needs a value}"; shift ;;
     --sftp-port) export SFTP_PORT="${2:?--sftp-port needs a value}"; shift ;;
     --dns-secondary) export DNS_SECONDARY=1 ;;
+    --dns-only) DNS_ONLY=1 ;;
     --ipv6) export NODE_PUBLIC_IPV6="${2:?--ipv6 needs an address}"; shift ;;
     --http-mode) export HTTP_MODE="${2:?--http-mode needs direct, relay or npm}"; shift ;;
     --npm-url) export NPM_URL="${2:?--npm-url needs a URL}"; shift ;;
@@ -144,6 +149,10 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$NODE_ONLY" = 1 ] && COMPOSE_FILE="$DEPLOY/docker-compose.node.yml"
+if [ "$DNS_ONLY" = 1 ]; then
+  [ "$NODE_ONLY" = 1 ] || { echo "error: --dns-only needs --node-only" >&2; exit 2; }
+  export DNS_SECONDARY=1
+fi
 
 log()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -580,6 +589,8 @@ validate() {
       [ "$(printf '%s' "$v" | base64 -d 2>/dev/null | wc -c)" = 32 ] || { echo "must be 32 bytes of base64"; return 1; } ;;
     NODE_TOKEN)
       [[ "$v" =~ ^[A-Za-z0-9]{32,}$ ]] || { echo "at least 32 characters [A-Za-z0-9]"; return 1; } ;;
+    DAEMON_TLS_PORT)
+      [ -z "$v" ] || { [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -ge 1 ] && [ "$v" -le 65535 ]; } || { echo "not a port number"; return 1; } ;;
     DNS_SECONDARY)
       [ "$v" = 0 ] || [ "$v" = 1 ] || { echo "0 or 1"; return 1; } ;;
     DNS_BIND_ADDR)
@@ -975,7 +986,7 @@ main() {
 # ---------------------------------------------------------------- node-only
 NODE_KEYS=(PANEL_URL NODE_DOMAIN NODE_TOKEN ACME_EMAIL DAEMON_PORT SFTP_PORT DAEMON_SOCKET DATA_DIR
   CADDY_ADMIN_URL CADDY_TLS_ADDR CADDY_CONTAINER HTTP_MODE NPM_CADDY_ADDR PANEL_INSTANCE DOCKER_EXTRA_LABELS MARIADB_CONTAINER MARIADB_ROOT_PASSWORD
-  NODE_PUBLIC_IP NODE_PUBLIC_IPV6 NODE_COMPOSE_DIR DNS_SECONDARY DNS_CONTAINER DNS_BIND_ADDR
+  NODE_PUBLIC_IP NODE_PUBLIC_IPV6 NODE_COMPOSE_DIR DNS_SECONDARY DNS_CONTAINER DNS_BIND_ADDR NODE_ROLE DAEMON_TLS_PORT
   PANEL_PREBUILT PANEL_VERIFY PANEL_IMAGE_REGISTRY PANEL_IMAGE_PREFIX PANEL_IMAGE_TAG)
 
 collect_node_values() {
@@ -999,6 +1010,22 @@ collect_node_values() {
   # Secundaire nameserver (--dns-secondary): de daemon start Knot met deploy/dns.sh uit deze checkout.
   for key in NODE_PUBLIC_IP NODE_PUBLIC_IPV6 DNS_SECONDARY DNS_CONTAINER DNS_BIND_ADDR; do keep_or_default "$key"; done
   VAL[NODE_COMPOSE_DIR]="$DEPLOY"
+  # Rol: --dns-only = alleen DNS (daemon NODE_ROLE=dns + Knot); anders een volledige node. Een DNS-only node wordt zo
+  # met een run zonder --dns-only een volledige node (Caddy, MariaDB, SFTP); het panel volgt via de hello van de daemon.
+  if [ "$DNS_ONLY" = 1 ]; then
+    VAL[NODE_ROLE]=dns
+    VAL[CADDY_ADMIN_URL]=""   # geen Caddy: de daemon serveert zelf https op DAEMON_TLS_PORT
+    VAL[HTTP_MODE]=direct
+    VAL[DAEMON_TLS_PORT]="${DAEMON_TLS_PORT:-${OLD[DAEMON_TLS_PORT]:-8443}}"
+  else
+    VAL[NODE_ROLE]=full
+    if [ "${OLD[NODE_ROLE]:-}" = dns ]; then
+      log "this DNS-only node becomes a full node (Caddy, MariaDB, SFTP)"
+      [ -n "${CADDY_ADMIN_URL:-}" ] || VAL[CADDY_ADMIN_URL]="$(example_default CADDY_ADMIN_URL)"
+    fi
+    VAL[DAEMON_TLS_PORT]="${DAEMON_TLS_PORT:-${OLD[DAEMON_TLS_PORT]:-}}"
+  fi
+  validate DAEMON_TLS_PORT "${VAL[DAEMON_TLS_PORT]}" >/dev/null || die "DAEMON_TLS_PORT: not a port number"
   if [ "${VAL[DNS_SECONDARY]}" = 1 ] && [ -z "${VAL[DNS_BIND_ADDR]}" ] && [ "$DRY_RUN" = 0 ] && command -v ss >/dev/null \
      && ss -Hlnu 'sport = :53' 2>/dev/null | grep -q .; then
     [ -n "${VAL[NODE_PUBLIC_IP]}" ] || die "port 53 is in use on this machine (systemd-resolved?): set NODE_PUBLIC_IP so the nameserver listens on that address only"
@@ -1037,6 +1064,15 @@ start_node() {
   log "(re)starting daemon"
   run systemctl enable panel-daemon.service
   run systemctl restart panel-daemon.service
+  if [ "${VAL[NODE_ROLE]}" = dns ]; then
+    # Geen Caddy en geen MariaDB; Knot start de daemon zelf (deploy/dns.sh) zodra het panel hem kent.
+    log "DNS-only node: no Caddy, no MariaDB; the daemon starts Knot DNS (deploy/dns.sh) once the panel knows the node"
+    if [ "$DRY_RUN" = 0 ] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
+      local p
+      for p in 53/udp 53/tcp "${VAL[DAEMON_TLS_PORT]}/tcp"; do run ufw allow "$p" >/dev/null; done
+    fi
+    return
+  fi
   if [ "$ROUTE" = prebuilt ]; then log "starting Caddy + MariaDB with the images of release $RELEASE (docker compose pull + up -d --no-build)"
   else log "starting Caddy + MariaDB (docker compose up -d --build)"; fi
   compose_up
@@ -1060,7 +1096,9 @@ Node installed.
   images:  $(route_summary)
   compose: PANEL_ENV_FILE=$ENV_FILE docker compose --env-file $ENV_FILE -f $COMPOSE_FILE ps
 
-$(if [ "${VAL[HTTP_MODE]}" = npm ]; then
+$(if [ "${VAL[NODE_ROLE]}" = dns ]; then
+  printf 'DNS-only node: the daemon (NODE_ROLE=dns) and Knot DNS only. The panel never places servers or sites here.\nDNS: an A record for %s pointing to this machine. Open 53/udp, 53/tcp and %s/tcp (the daemon, https for the panel).\nIn the panel the node must be a DNS-only node with port %s (Admin > Nodes > Add node > Only DNS).\nTo make it a full node later: run install.sh --node-only again without --dns-only.' "${VAL[NODE_DOMAIN]}" "${VAL[DAEMON_TLS_PORT]}" "${VAL[DAEMON_TLS_PORT]}"
+elif [ "${VAL[HTTP_MODE]}" = npm ]; then
   printf 'Behind Nginx Proxy Manager: Caddy listens without TLS on %s. Set NPM (URL, user, password) in the panel: Admin > Nodes > this node.\nDNS: an A record for %s pointing to this machine (NPM). Open %s (SFTP) and the game ports.' "${VAL[NPM_CADDY_ADDR]}" "${VAL[NODE_DOMAIN]}" "${VAL[SFTP_PORT]}"
 elif [ "${VAL[HTTP_MODE]}" = relay ]; then
   printf 'HTTP(S) via a relay node (set in the panel: Admin > Nodes > HTTP(S) entry): %s must point to the relay node.\nPorts 80/443 are not used here; open %s (SFTP) and the game ports.' "${VAL[NODE_DOMAIN]}" "${VAL[SFTP_PORT]}"

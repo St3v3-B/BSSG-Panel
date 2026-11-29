@@ -28,7 +28,7 @@
 set -euo pipefail
 
 PANEL_URL="${PANEL_URL:-__PANEL_URL__}"
-YES=0; DRY_RUN=0; ROOT=""; UFW="ask"; FORCE_IP=""; UNINSTALL=0; PURGE=0; CODE=""; NO_PUBLIC_HTTP=0; SET_MODE=""; NPM_ADDR=""; DNS_SEC=0; FORCE_IP6=""
+YES=0; DRY_RUN=0; ROOT=""; UFW="ask"; FORCE_IP=""; UNINSTALL=0; PURGE=0; CODE=""; NO_PUBLIC_HTTP=0; SET_MODE=""; NPM_ADDR=""; DNS_SEC=0; FORCE_IP6=""; DNS_ONLY=0; TO_FULL=0
 SKIP_WAIT="${JOIN_SKIP_WAIT:-0}"   # tests: no DNS/certificate waiting
 
 usage() {
@@ -48,6 +48,9 @@ Usage: join.sh [options] <join-code>
   --npm-caddy-addr HOST:PORT  (npm) where Caddy listens and NPM reaches it (default: the docker0 address, port 8081)
   --dns-secondary  also run a secondary nameserver here (Knot DNS on port 53 UDP/TCP; zones from the panel's primary).
                    Can also be switched on later in the panel: Admin > Nodes > this node > DNS
+  --dns-only       this machine is only a DNS server (the node must be "Only DNS" in the panel): the daemon in DNS-only
+                   mode (NODE_ROLE=dns) and Knot DNS; no Caddy, MariaDB, relay/NPM or SFTP. The panel never places servers here
+  --full-node      without a join code: turn an installed DNS-only node into a full node (Caddy on 80/443, MariaDB, SFTP)
   --ipv6 IPV6      (with --dns-secondary) public IPv6 address for the NS record (default: detected, may be empty)
   --uninstall      remove the daemon, the node containers and the unit (keeps /etc/panel and the data volumes unless --purge)
 USAGE
@@ -65,6 +68,8 @@ while [ $# -gt 0 ]; do
     --http-mode) SET_MODE="${2:?--http-mode needs relay, direct or npm}"; shift ;;
     --npm-caddy-addr) NPM_ADDR="${2:?--npm-caddy-addr needs host:port}"; shift ;;
     --dns-secondary) DNS_SEC=1 ;;
+    --dns-only) DNS_ONLY=1; DNS_SEC=1 ;;
+    --full-node) TO_FULL=1; SET_MODE=direct ;;
     --ipv6) FORCE_IP6="${2:?--ipv6 needs an address}"; shift ;;
     --uninstall) UNINSTALL=1 ;;
     --purge) PURGE=1 ;;
@@ -200,7 +205,10 @@ if [ -n "$SET_MODE" ]; then
   case "$SET_MODE" in relay|direct|npm) ;; *) die "--http-mode must be relay, direct or npm" ;; esac
   [ "$DRY_RUN" = 1 ] || [ "$(id -u)" = 0 ] || die "run as root (sudo)"
   { [ -f "$ENV_FILE" ] && grep -q "^$MARKER" "$ENV_FILE"; } || die "$ENV_FILE is missing or was not written by the join script"
-  grep -q '^CADDY_ADMIN_URL=' "$ENV_FILE" || die "this node has no domain support (no Caddy); enable domains in the panel and join again"
+  IS_DNS_ONLY=0; [ "$(envget NODE_ROLE)" = dns ] && IS_DNS_ONLY=1
+  [ "$IS_DNS_ONLY" = 0 ] || [ "$TO_FULL" = 1 ] || die "this is a DNS-only node (no Caddy): use --full-node to make it a full node first"
+  [ "$TO_FULL" = 0 ] || [ "$IS_DNS_ONLY" = 1 ] || die "--full-node: this node is not a DNS-only node"
+  [ "$TO_FULL" = 1 ] || grep -q '^CADDY_ADMIN_URL=' "$ENV_FILE" || die "this node has no domain support (no Caddy); enable domains in the panel and join again"
   log "switching this node to HTTP mode: $SET_MODE"
   # Eerst daemon en node-bestanden van het panel verversen: een node van vóór de relay-functie mist anders
   # het compose-profiel caddy-relay en de relay-client in de daemon.
@@ -223,7 +231,9 @@ if [ -n "$SET_MODE" ]; then
   ENV_TMP="$(mktemp "$(dirname "$ENV_FILE")/.panel.env.XXXXXX")"; chmod 600 "$ENV_TMP"
   OLD_NPM_ADDR="$(sed -n 's/^NPM_CADDY_ADDR=//p' "$ENV_FILE" | head -1)"
   NPM_ADDR="${NPM_ADDR:-${OLD_NPM_ADDR:-$(default_npm_addr)}}"
-  { grep -v '^HTTP_MODE=\|^NPM_CADDY_ADDR=\|^PANEL_PREBUILT=\|^PANEL_IMAGE_' "$ENV_FILE"; echo "HTTP_MODE=$SET_MODE"; if [ "$SET_MODE" = npm ] || [ -n "$OLD_NPM_ADDR" ]; then echo "NPM_CADDY_ADDR=$NPM_ADDR"; fi; release_image_lines; } > "$ENV_TMP"
+  { grep -v '^HTTP_MODE=\|^NPM_CADDY_ADDR=\|^PANEL_PREBUILT=\|^PANEL_IMAGE_\|^NODE_ROLE=\|^CADDY_ADMIN_URL=\|^CADDY_TLS_ADDR=\|^CADDY_CONTAINER=' "$ENV_FILE"; echo "HTTP_MODE=$SET_MODE"; if [ "$SET_MODE" = npm ] || [ -n "$OLD_NPM_ADDR" ]; then echo "NPM_CADDY_ADDR=$NPM_ADDR"; fi; release_image_lines
+    # Altijd Caddy (ook na --full-node: de DNS-only node had geen Caddy); NODE_ROLE=full.
+    echo "NODE_ROLE=full"; echo "CADDY_ADMIN_URL=unix:///run/panel/caddy-admin.sock"; echo "CADDY_TLS_ADDR=127.0.0.1:443"; echo "CADDY_CONTAINER=panel-caddy"; } > "$ENV_TMP"
   mv -f "$ENV_TMP" "$ENV_FILE"
   new="$(profile_for "$SET_MODE")"
   # De andere Caddy-services (zelfde containernaam) eerst weg, dan de juiste starten.
@@ -233,7 +243,9 @@ if [ -n "$SET_MODE" ]; then
   done
   node_up "$new"
   run systemctl restart panel-daemon.service
-  if [ "$SET_MODE" = relay ]; then
+  if [ "$TO_FULL" = 1 ]; then
+    log "done: this is now a full node (Caddy on 80/443, MariaDB, SFTP). The panel switches the node to a full node at the next hello of the daemon; enable domain support for it in Admin > Nodes if you want websites here"
+  elif [ "$SET_MODE" = relay ]; then
     log "done: ports 80/443 of this machine are free again; HTTP(S) runs through the relay node chosen in the panel"
   elif [ "$SET_MODE" = npm ]; then
     log "done: Caddy listens without TLS on $NPM_ADDR; Nginx Proxy Manager keeps ports 80/443. Set the NPM login in the panel (Admin > Nodes > this node > Nginx Proxy Manager); the daemon then creates the proxy hosts"
@@ -296,6 +308,7 @@ SUPPORTS="$(jget supports_domains "$RESP")"
 PUBLIC_PORT="$(jget public_port "$RESP")"
 DNS_MODE="$(jget dns_mode "$RESP")"
 HTTP_MODE="$(jget http_mode "$RESP")"; [ -n "$HTTP_MODE" ] || HTTP_MODE=direct   # oudere panels: altijd direct
+ROLE="$(jget node_role "$RESP")"; [ -n "$ROLE" ] || ROLE=full                     # oudere panels: altijd full
 DNS_IP="$(jget dns_ip "$RESP")"; [ -n "$DNS_IP" ] || DNS_IP="$IP"
 [[ "$TOKEN" =~ ^[A-Za-z0-9_-]{32,}$ ]] || { TOKEN=""; die "unexpected answer from the panel (token)"; }
 [[ "$NODE_DOMAIN" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || die "unexpected answer from the panel (domain)"
@@ -303,6 +316,14 @@ DNS_IP="$(jget dns_ip "$RESP")"; [ -n "$DNS_IP" ] || DNS_IP="$IP"
 [[ "$ACME_EMAIL" =~ ^[^@[:space:]\"\'\\\$\`]+@[^@[:space:]\"\'\\\$\`]+$ ]] || die "unexpected answer from the panel (email)"
 [[ "$DAEMON_PORT" =~ ^[0-9]{1,5}$ && "$SFTP_PORT" =~ ^[0-9]{1,5}$ && "$PUBLIC_PORT" =~ ^[0-9]{1,5}$ ]] || die "unexpected answer from the panel (ports)"
 [ "$SUPPORTS" = true ] || [ "$SUPPORTS" = false ] || die "unexpected answer from the panel (supports_domains)"
+[ "$ROLE" = full ] || [ "$ROLE" = dns ] || die "unexpected answer from the panel (node_role)"
+if [ "$DNS_ONLY" = 1 ] && [ "$ROLE" != dns ]; then
+  die "--dns-only: this node is a full node in the panel. Create it as \"Only DNS\" (Admin > Nodes > Add node) and use that join command"
+fi
+if [ "$ROLE" = dns ]; then
+  # Alleen DNS: geen Caddy (de daemon serveert zelf https op public_port), geen relay/NPM, geen SFTP voor servers.
+  DNS_ONLY=1; DNS_SEC=1; SUPPORTS=false; HTTP_MODE=direct; JOIN_MODE=""
+fi
 [ "$HTTP_MODE" = direct ] || [ "$HTTP_MODE" = relay ] || [ "$HTTP_MODE" = npm ] || die "unexpected answer from the panel (http_mode)"
 if [ -n "$JOIN_MODE" ] && [ "$JOIN_MODE" != "$HTTP_MODE" ]; then
   [ "$HTTP_MODE" = relay ] && die "the panel set this node to run its HTTP(S) through a relay node; --http-mode $JOIN_MODE is not possible (change it in the panel first)"
@@ -391,6 +412,7 @@ ENV_TMP="$(mktemp "$(dirname "$ENV_FILE")/.panel.env.XXXXXX")"; chmod 600 "$ENV_
   # Where docker-compose.node.yml and dns.sh are (the daemon starts the secondary nameserver with dns.sh).
   echo "NODE_COMPOSE_DIR=/opt/panel-node"
   echo "DNS_SECONDARY=$DNS_SEC"
+  if [ "$DNS_ONLY" = 1 ]; then echo "NODE_ROLE=dns"; else echo "NODE_ROLE=full"; fi
   [ -z "$DNS_BIND" ] || echo "DNS_BIND_ADDR=$DNS_BIND"
   release_image_lines
   if [ "$SUPPORTS" = true ]; then
@@ -414,18 +436,24 @@ progress daemon "starting the services"
 [ "$DRY_RUN" = 1 ] || mkdir -p /var/lib/panel
 [ "$DRY_RUN" = 1 ] && mkdir -p "$ROOT/var/lib/panel"
 PROFILE=""; [ "$SUPPORTS" = true ] && PROFILE="$(profile_for "$HTTP_MODE")"
-if [ "$DRY_RUN" = 0 ]; then
-  # Opnieuw joinen in een andere modus: de andere Caddy-services (zelfde containernaam) eerst weg.
-  if [ "$SUPPORTS" = true ]; then for p in "${ALL_PROFILES[@]}"; do [ "$p" = "$PROFILE" ] || node_compose "$p" rm -sf "$p" >/dev/null 2>&1 || true; done; fi
+if [ "$DNS_ONLY" = 1 ]; then
+  # Geen Caddy en geen MariaDB: Knot start de daemon zelf (dns.sh) zodra het panel de node als nameserver heeft.
+  log "DNS-only node: no Caddy and no MariaDB; the daemon starts Knot DNS itself"
+else
+  if [ "$DRY_RUN" = 0 ]; then
+    # Opnieuw joinen in een andere modus: de andere Caddy-services (zelfde containernaam) eerst weg.
+    if [ "$SUPPORTS" = true ]; then for p in "${ALL_PROFILES[@]}"; do [ "$p" = "$PROFILE" ] || node_compose "$p" rm -sf "$p" >/dev/null 2>&1 || true; done; fi
+  fi
+  node_up "$PROFILE"
 fi
-node_up "$PROFILE"
 run systemctl daemon-reload
 run systemctl enable panel-daemon.service
 run systemctl restart panel-daemon.service
 
 # Firewall: only when ufw is active, and only after asking (or with --yes).
 if [ "$UFW" != no ] && [ "$DRY_RUN" = 0 ] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
-  if [ "$HTTP_MODE" = relay ] || [ "$HTTP_MODE" = npm ]; then PORTS=("$SFTP_PORT/tcp")   # relay: uitgaand; npm: 80/443 zijn van NPM
+  if [ "$DNS_ONLY" = 1 ]; then PORTS=("$PUBLIC_PORT/tcp")                               # alleen de daemon (https) + 53 hieronder
+  elif [ "$HTTP_MODE" = relay ] || [ "$HTTP_MODE" = npm ]; then PORTS=("$SFTP_PORT/tcp")   # relay: uitgaand; npm: 80/443 zijn van NPM
   elif [ "$SUPPORTS" = true ]; then PORTS=(80/tcp 443/tcp 443/udp "$SFTP_PORT/tcp"); else PORTS=("$PUBLIC_PORT/tcp" "$SFTP_PORT/tcp"); fi
   [ "$DNS_SEC" = 1 ] && PORTS+=(53/udp 53/tcp)
   if confirm "ufw is active. Open ${PORTS[*]}?"; then for p in "${PORTS[@]}"; do ufw allow "$p" >/dev/null; done; else warn "ports not opened: ${PORTS[*]}"; fi
@@ -448,13 +476,13 @@ progress ready "installed"
 
 cat <<EOT
 
-Node installed.
+$([ "$DNS_ONLY" = 1 ] && echo "DNS-only node installed (the daemon and Knot DNS; the panel never places servers here)." || echo "Node installed.")
   domain:   https://$URL_HOST
   env:      $ENV_FILE
   unit:     $UNIT_DST
   daemon:   $BIN_DST
   compose:  $INSTALL_DIR/docker-compose.node.yml
-Open the game ports of this node (the allocation range from the panel) in your firewall.$([ "$HTTP_MODE" = relay ] && printf '\nHTTP(S) runs through the relay node: ports 80/443 of this machine are not used. Game ports and SFTP (%s) stay here.' "$SFTP_PORT")$([ "$HTTP_MODE" = npm ] && printf '\nBehind Nginx Proxy Manager: Caddy listens on %s without TLS. Set the NPM login in the panel (Admin > Nodes > this node > Nginx Proxy Manager).' "$(sed -n 's/^NPM_CADDY_ADDR=//p' "$ENV_FILE")")
+$([ "$DNS_ONLY" = 1 ] && printf 'Open %s/tcp (the daemon), 53/udp and 53/tcp. To make it a full node later: curl -fsSL %s/join | sudo bash -s -- --full-node' "$PUBLIC_PORT" "$P_URL" || echo "Open the game ports of this node (the allocation range from the panel) in your firewall.")$([ "$HTTP_MODE" = relay ] && printf '\nHTTP(S) runs through the relay node: ports 80/443 of this machine are not used. Game ports and SFTP (%s) stay here.' "$SFTP_PORT")$([ "$HTTP_MODE" = npm ] && printf '\nBehind Nginx Proxy Manager: Caddy listens on %s without TLS. Set the NPM login in the panel (Admin > Nodes > this node > Nginx Proxy Manager).' "$(sed -n 's/^NPM_CADDY_ADDR=//p' "$ENV_FILE")")
 Follow the progress in the panel: Admin > Nodes.
 EOT
 if [ "$DNS_SEC" = 1 ]; then
