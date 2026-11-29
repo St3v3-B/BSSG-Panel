@@ -7,6 +7,8 @@
 #   sudo deploy/mail.sh disable   # COMPOSE_PROFILES -= mail, stop the mail containers (data stays in the volumes)
 #   sudo deploy/mail.sh reload    # new certificate/DKIM key: mail-reload in postfix, dovecot and rspamd
 #   sudo deploy/mail.sh status    # docker compose ps of the mail services
+#   sudo deploy/mail.sh dav-enable   # COMPOSE_PROFILES += mail-dav, build + start Radicale (calendars/contacts)
+#   sudo deploy/mail.sh dav-disable  # COMPOSE_PROFILES -= mail-dav, stop Radicale (data stays in panel-mail-dav)
 #
 # COMPOSE_PROFILES in panel.env is the switch that survives upgrades: install.sh/upgrade.sh start "mail" again
 # only when it is listed there (and MAIL_HOSTNAME is set). Infra containers are never recreated here (--no-deps).
@@ -57,9 +59,9 @@ write_profiles() {
   mv -f "$tmp" "$ENV_FILE"
 }
 
-profiles_without_mail() {
-  local p out=()
-  for p in ${PROFILES//,/ }; do [ "$p" = mail ] || out+=("$p"); done
+profiles_without_mail() { # [profile, default mail]
+  local p out=() drop="${1:-mail}"
+  for p in ${PROFILES//,/ }; do [ "$p" = "$drop" ] || out+=("$p"); done
   local IFS=,; printf '%s' "${out[*]}"
 }
 
@@ -84,10 +86,24 @@ case "${1:-}" in
   reload)
     for c in "${RELOAD_CONTAINERS[@]}"; do run docker exec "$c" mail-reload; done
     ;;
+  dav-enable)
+    if [ -z "$(envval MAIL_HOSTNAME)" ]; then
+      echo "mail.sh: mail_not_configured: MAIL_HOSTNAME must be set in $ENV_FILE" >&2
+      exit 3
+    fi
+    PROFILES="$(profiles_without_mail mail-dav)"; PROFILES="${PROFILES:+$PROFILES,}mail-dav"
+    write_profiles "$PROFILES"
+    compose up -d --build --no-deps radicale
+    ;;
+  dav-disable)
+    PROFILES="$(profiles_without_mail mail-dav)"
+    write_profiles "$PROFILES"
+    compose --profile mail-dav stop radicale
+    ;;
   status)
     PROFILES="${PROFILES:+$PROFILES,}mail"
     compose ps -a "${MAIL_SERVICES[@]}"
     ;;
   *)
-    echo "usage: mail.sh enable|disable|reload|status" >&2; exit 2 ;;
+    echo "usage: mail.sh enable|disable|reload|status|dav-enable|dav-disable" >&2; exit 2 ;;
 esac

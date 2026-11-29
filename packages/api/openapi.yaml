@@ -3213,7 +3213,7 @@ components:
           type: array
           maxItems: 10000
           description: |
-            Maildomeinen met een MTA-STS-policy (deelverzameling van `domains`): de daemon zet daarvoor ook een route
+            Maildomeinen met een MTA-STS-policy (eigen set, los van `domains`): de daemon zet daarvoor een route
             `mta-sts.<domein>` naar het panel. Weglaten = geen.
           items: { type: string, example: klant.test }
     MailQuotaRequest:

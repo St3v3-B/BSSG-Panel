@@ -97,8 +97,10 @@ type Config struct {
 	TmpDir string
 	// ImportImage (MAIL_IMPORT_IMAGE): image met imapsync voor mailimports.
 	ImportImage string
-	// ImportUID: uid:gid waaronder imapsync draait (de image draait als nobody).
+	// ImportUser: uid:gid waaronder imapsync draait (de image draait als nobody).
 	ImportUser string
+	// ImportAllowPrivate: alleen voor tests (deploy/test/mail-stack.sh): een bron op een privé-adres toestaan.
+	ImportAllowPrivate bool
 }
 
 func (c *Config) defaults() {

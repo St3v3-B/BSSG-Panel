@@ -28,8 +28,8 @@ const MailAutoconfigUpstream = "panel:3000"
 // maxAutoconfigDomains: bovengrens van de set (openapi: maxItems 10000).
 const maxAutoconfigDomains = 10000
 
-// MailAutoconfig is het MailAutoconfig-schema. MTASTS is een deelverzameling van Domains: die krijgen ook een route
-// mta-sts.<domein> (de MTA-STS-policy, ook door het panel geserveerd).
+// MailAutoconfig is het MailAutoconfig-schema. Domains krijgen autoconfig./autodiscover.-routes, MTASTS (een eigen
+// set) een route mta-sts.<domein> (de MTA-STS-policy, ook door het panel geserveerd).
 type MailAutoconfig struct {
 	Domains []string `json:"domains"`
 	MTASTS  []string `json:"mta_sts,omitempty"`
@@ -60,7 +60,7 @@ func (r *Routes) loadMail() error {
 		}
 	}
 	for _, d := range m.MTASTS {
-		if d = normHost(d); r.mail[d] {
+		if d = normHost(d); validMailDomain(d) {
 			r.mtaSts[d] = true
 		}
 	}
@@ -86,14 +86,14 @@ func mailRoute(host string) proxy.Route {
 
 // mailHostsLocked: alle hostnamen met een mailroute (autoconfig., autodiscover. en mta-sts.), r.mu vast.
 func mailHosts(mail, sts map[string]bool) map[string]bool {
-	out := make(map[string]bool, 3*len(mail))
+	out := make(map[string]bool, 2*len(mail)+len(sts))
 	for d := range mail {
 		for _, h := range autoconfigHosts(d) {
 			out[h] = true
 		}
-		if sts[d] {
-			out["mta-sts."+d] = true
-		}
+	}
+	for d := range sts {
+		out["mta-sts."+d] = true
 	}
 	return out
 }
@@ -175,8 +175,7 @@ func (r *Routes) SetMailDomains(ctx context.Context, domains []string) error {
 }
 
 // SetMailConfig vervangt de set, bewaart hem en zet alleen de verschillen in de Router (eigen routes op dezelfde
-// hostnaam gaan voor en worden niet aangeraakt). Ongeldige of dubbele namen, of een MTA-STS-domein dat niet in de
-// set staat: fout, en er verandert niets.
+// hostnaam gaan voor en worden niet aangeraakt). Ongeldige of dubbele namen: fout, en er verandert niets.
 func (r *Routes) SetMailConfig(ctx context.Context, cfg MailAutoconfig) error {
 	if len(cfg.Domains) > maxAutoconfigDomains || len(cfg.MTASTS) > maxAutoconfigDomains {
 		return fmt.Errorf("%w: more than %d domains", errInvalidAutoconfig, maxAutoconfigDomains)
@@ -195,8 +194,8 @@ func (r *Routes) SetMailConfig(ctx context.Context, cfg MailAutoconfig) error {
 	nextSts := make(map[string]bool, len(cfg.MTASTS))
 	for _, raw := range cfg.MTASTS {
 		d := normHost(raw)
-		if !next[d] {
-			return fmt.Errorf("%w: mta_sts domain %q is not in domains", errInvalidAutoconfig, raw)
+		if !validMailDomain(d) || nextSts[d] {
+			return fmt.Errorf("%w: invalid or duplicate mta_sts domain %q", errInvalidAutoconfig, raw)
 		}
 		nextSts[d] = true
 	}

@@ -2,7 +2,8 @@
 # End-to-end test of the mail stack (deploy/mail/): builds the images, starts a minimal stack with its own
 # Postgres (views from deploy/test/mail-views.sql), Redis, Unbound, Rspamd (ClamAV off), Dovecot and Postfix,
 # and checks delivery, IMAPS with an ARGON2ID password, no open relay, submission with auth, sender checks,
-# catch-all and DKIM signing.
+# catch-all and DKIM signing; then TLS-RPT delivery, members-only lists, shared mailboxes (ACL), mailbox
+# backup/restore to an SFTP test container, an import with imapsync from a second Dovecot, and Radicale.
 #
 #   deploy/test/mail-stack.sh          (needs Docker; uses `sg docker` itself when the socket is not accessible)
 #   KEEP=1 deploy/test/mail-stack.sh   keep containers and work dir for debugging (clean up yourself:
@@ -136,7 +137,7 @@ INSERT INTO mail.aliases (domain_id, address, goto)
   SELECT id, '@node1.test', 'bob@panel.test' FROM mail.domains WHERE domain = 'node1.test';
 SQL
 docker exec -e PGPASSWORD="$DB_PASS" "$INSTANCE-postgres" psql -h 127.0.0.1 -U mail_reader -d panel -tAc \
-  "SELECT count(*) FROM mail.v_senders" | grep -qx 5 || fail "mail_reader cannot read mail.v_senders (expected 5 rows)"
+  "SELECT count(*) FROM mail.v_senders" | grep -qx 4 || fail "mail_reader cannot read mail.v_senders (expected 4 rows: 3 mailboxes + info@; a catch-all is no sender)"
 if docker exec -e PGPASSWORD="$DB_PASS" "$INSTANCE-postgres" psql -h 127.0.0.1 -U mail_reader -d panel -tAc \
   "SELECT count(*) FROM mail.mailboxes" >/dev/null 2>&1; then fail "mail_reader can read the table mail.mailboxes"; fi
 pass "domains panel.test + node1.test, mailboxes alice (50 MB) + bob, alias info@, catch-all @node1.test; mail_reader only sees the views"
@@ -490,5 +491,164 @@ done
 docker exec "$INSTANCE-dovecot" doveadm fetch -u alice@panel.test hdr mailbox INBOX subject smuggle | grep -qi '^X-Panel-Quarantine' \
   && fail "a smuggled X-Panel-Quarantine header was delivered"
 pass "an incoming X-Panel-Quarantine header is removed"
+
+# ------------------------------------------------------------------ TLS-RPT, lists, shared mailboxes, backup/restore, import
+step "TLS-RPT reports (tls-reports@$MAIL_HOSTNAME -> pipe tlsrpt -> dmarc-store tlsrpt)"
+python3 -I - "$P25" "$MAIL_HOSTNAME" <<'PY' || fail "send TLS-RPT report"
+import gzip, json, smtplib, sys
+from email.message import EmailMessage
+port, host = int(sys.argv[1]), sys.argv[2]
+rep = {"organization-name": "Reporter Test", "date-range": {"start-datetime": "2026-11-01T00:00:00Z", "end-datetime": "2026-11-01T23:59:59Z"},
+       "contact-info": "tlsrpt@reporter.test", "report-id": "stack-tls-1",
+       "policies": [{"policy": {"policy-type": "sts", "policy-domain": "panel.test", "mx-host": [host]},
+                     "summary": {"total-successful-session-count": 5, "total-failure-session-count": 1},
+                     "failure-details": [{"result-type": "certificate-expired", "sending-mta-ip": "198.51.100.7", "failed-session-count": 1}]}]}
+m = EmailMessage()
+m["From"], m["To"], m["Subject"] = "noreply-tlsrpt@reporter.test", "tls-reports@" + host, "Report Domain: panel.test"
+m.set_content("TLS report")
+m.add_attachment(gzip.compress(json.dumps(rep).encode()), maintype="application", subtype="tlsrpt+gzip", filename="reporter.test!panel.test!1!2!001.json.gz")
+with smtplib.SMTP("127.0.0.1", port, local_hostname="reporter.test", timeout=30) as s:
+    s.send_message(m)
+PY
+TLS_NEW=/var/spool/postfix/tls-reports/new
+f=""
+for _ in $(seq 1 30); do
+  f="$(docker exec "$INSTANCE-postfix" find "$TLS_NEW" -maxdepth 1 -name '*.eml' | head -1)"
+  [ -n "$f" ] && break; sleep 1
+done
+[ -n "$f" ] || fail "no TLS-RPT report file in $TLS_NEW"
+[ "$(docker exec "$INSTANCE-postfix" stat -c '%U %a' "$TLS_NEW")" = "dmarc 700" ] || fail "$TLS_NEW is not dmarc 0700"
+docker exec "$INSTANCE-postfix" find /var/spool/postfix/dmarc-reports/new -name "$(basename "$f")" | grep -q . && fail "TLS report landed in the DMARC directory"
+pass "TLS-RPT report stored as $(basename "$f") in tls-reports/new (owner dmarc), not with the DMARC reports"
+
+step "lists, shared mailbox, mailbox backup/restore (SFTP) and import (imapsync from a second Dovecot)"
+SFTP_PW="$(openssl rand -hex 12)"
+docker run -d "${LABELS[@]}" --name "$INSTANCE-sftp" -p 127.0.0.1::22 --memory 128m atmoz/sftp:alpine "backup:$SFTP_PW:::upload" >/dev/null
+SFTP_PORT="$(port_of "$INSTANCE-sftp" 22)"
+# Source IMAP server: the test Dovecot image with its own minimal config (passwd-file, Maildir in a tmpfs).
+SRC_PW="old-$(openssl rand -hex 6)"
+mkdir -p "$WORK/src"
+cat > "$WORK/src/dovecot.conf" <<CONF
+protocols = imap
+listen = *
+log_path = /dev/stderr
+ssl = required
+ssl_cert = </data/caddy/certificates/local/$MAIL_HOSTNAME/$MAIL_HOSTNAME.crt
+ssl_key = </data/caddy/certificates/local/$MAIL_HOSTNAME/$MAIL_HOSTNAME.key
+disable_plaintext_auth = yes
+auth_mechanisms = plain login
+mail_location = maildir:/srv/mail/%u
+mail_uid = 5000
+mail_gid = 5000
+first_valid_uid = 5000
+passdb {
+  driver = passwd-file
+  args = scheme=PLAIN /etc/src/passwd
+}
+userdb {
+  driver = static
+  args = uid=5000 gid=5000 home=/srv/mail/%u
+}
+service imap-login {
+  inet_listener imap {
+    port = 0
+  }
+  inet_listener imaps {
+    port = 993
+    ssl = yes
+  }
+}
+CONF
+printf 'olduser:{PLAIN}%s\n' "$SRC_PW" > "$WORK/src/passwd"
+chmod 0644 "$WORK/src/passwd" "$WORK/src/dovecot.conf"
+docker network create "${LABELS[@]}" --internal "$INSTANCE-srcnet" >/dev/null
+docker run -d "${LABELS[@]}" --name "$INSTANCE-source" --network "$INSTANCE-srcnet" --memory 128m --tmpfs /srv/mail:uid=5000,gid=5000 \
+  -v "$WORK/src:/etc/src:ro" -v "$WORK/caddy-data:/data:ro" --entrypoint dovecot "$INSTANCE-dovecot:test" -F -c /etc/src/dovecot.conf >/dev/null
+for i in 1 2 3; do
+  folder=INBOX; [ "$i" = 3 ] && folder=Archief
+  [ "$i" = 3 ] && docker exec "$INSTANCE-source" doveadm -c /etc/src/dovecot.conf mailbox create -u olduser Archief
+  printf 'From: friend@old.test\r\nTo: olduser@old.test\r\nSubject: old message %s\r\nMessage-ID: <old-%s@old.test>\r\nDate: Mon, 02 Nov 2026 10:0%s:00 +0100\r\n\r\nbody %s\r\n' "$i" "$i" "$i" "$i" \
+    | docker exec -i "$INSTANCE-source" doveadm -c /etc/src/dovecot.conf save -u olduser -m "$folder" || fail "seed source message $i"
+done
+IMPORT_TOKEN="$(openssl rand -hex 24)"
+IMPORT_SUBNET="10.252.$(( $$ % 200 + 20 )).0/24"
+IMPORT_IP="${IMPORT_SUBNET%.0/24}.10"
+docker exec -i "$INSTANCE-postgres" psql -v ON_ERROR_STOP=1 -q -U panel -d panel -v token="$IMPORT_TOKEN" >/dev/null <<'SQL' || fail "feature test data"
+INSERT INTO mail.mailboxes (domain_id, local_part, address, name, password_hash, quota_mb, shared)
+  SELECT id, 'shared', 'shared@panel.test', 'Gedeeld', '{SHA512-CRYPT}!', 0, true FROM mail.domains WHERE domain = 'panel.test';
+INSERT INTO mail.mailbox_members (mailbox_id, member_id, rights, send_as)
+  SELECT s.id, a.id, 'write', true FROM mail.mailboxes s, mail.mailboxes a WHERE s.address = 'shared@panel.test' AND a.address = 'alice@panel.test';
+INSERT INTO mail.lists (domain_id, address, name, members_only) SELECT id, 'team@panel.test', 'Team', true FROM mail.domains WHERE domain = 'panel.test';
+INSERT INTO mail.list_members (list_id, address) SELECT l.id, x FROM mail.lists l, unnest(ARRAY['alice@panel.test', 'carol@panel.test']) AS x WHERE l.address = 'team@panel.test';
+INSERT INTO mail.imports (mailbox_id, status, dest_token_hash, dest_token_expires_at)
+  SELECT id, 'running', encode(sha256(convert_to(:'token', 'UTF8')), 'hex'), now() + interval '1 hour' FROM mail.mailboxes WHERE address = 'carol@panel.test';
+SQL
+docker exec -e PGPASSWORD="$DB_PASS" "$INSTANCE-postgres" psql -h 127.0.0.1 -U mail_reader -d panel -tAc \
+  "SELECT goto FROM mail.v_aliases WHERE address = 'team@panel.test'" | grep -qx 'alice@panel.test,carol@panel.test' || fail "list not in mail.v_aliases"
+docker exec -e PGPASSWORD="$DB_PASS" "$INSTANCE-postgres" psql -h 127.0.0.1 -U mail_reader -d panel -tAc \
+  "SELECT login FROM mail.v_senders WHERE sender = 'shared@panel.test' ORDER BY 1" | grep -qx 'alice@panel.test' || fail "shared mailbox member not in mail.v_senders"
+pass "list team@ in v_aliases, alice may send as shared@ (v_senders), import token in v_import_logins"
+# Mail for the shared mailbox, and alice sends as shared@ (member with send_as).
+python3 -I - "$P25" "$P587" "$CERTDIR/$MAIL_HOSTNAME.crt" "$ALICE_PW" <<'PY' || fail "shared mailbox mail"
+import smtplib, ssl, sys
+p25, p587, ca, pw = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
+with smtplib.SMTP("127.0.0.1", p25, local_hostname="mx.outside.test", timeout=30) as s:
+    s.sendmail("someone@outside.test", ["shared@panel.test"], b"From: someone@outside.test\r\nTo: shared@panel.test\r\nSubject: for the team\r\n\r\nhello\r\n")
+ctx = ssl.create_default_context(cafile=ca); ctx.check_hostname = False
+with smtplib.SMTP("127.0.0.1", p587, timeout=30) as s:
+    s.starttls(context=ctx); s.login("alice@panel.test", pw)
+    s.sendmail("shared@panel.test", ["bob@panel.test"], b"From: shared@panel.test\r\nTo: bob@panel.test\r\nSubject: sent as shared\r\n\r\nhi\r\n")
+PY
+for _ in $(seq 1 30); do
+  [ "$(docker exec "$INSTANCE-dovecot" doveadm search -u shared@panel.test mailbox INBOX subject 'for the team' | wc -l)" = 1 ] && break; sleep 1
+done
+[ "$(docker exec "$INSTANCE-dovecot" doveadm search -u shared@panel.test mailbox INBOX subject 'for the team' | wc -l)" = 1 ] || fail "mail for shared@ not delivered"
+pass "mail for the shared mailbox delivered; alice sent as shared@panel.test (submission, sender check)"
+
+( cd "$REPO/daemon" && MAIL_STACK_INSTANCE="$INSTANCE" MAIL_STACK_FEATURES=1 MAIL_STACK_SFTP_PORT="$SFTP_PORT" MAIL_STACK_SFTP_PW="$SFTP_PW" \
+    MAIL_STACK_IMAP_PORT="$P993" MAIL_STACK_MASTER_PW="$MASTER_PW" \
+    MAIL_STACK_IMPORT_SOURCE="$INSTANCE-source" MAIL_STACK_IMPORT_SUBNET="$IMPORT_SUBNET" MAIL_STACK_IMPORT_IP="$IMPORT_IP" \
+    MAIL_STACK_IMPORT_PW="$SRC_PW" MAIL_STACK_IMPORT_TOKEN="$IMPORT_TOKEN" \
+    go test -count=1 -timeout 15m -run TestRealStackFeatures -v ./internal/mail/ ) > "$WORK/stack-features.log" 2>&1 \
+  || { cat "$WORK/stack-features.log" >&2; fail "daemon feature functions against the real stack (TestRealStackFeatures)"; }
+grep -q -- '--- PASS: TestRealStackFeatures' "$WORK/stack-features.log" || { cat "$WORK/stack-features.log" >&2; fail "TestRealStackFeatures did not run"; }
+grep -E '^\s+stack_features_test.go:[0-9]+: ' "$WORK/stack-features.log" | sed 's/^ *stack_features_test.go:[0-9]*: /  ok   daemon: /'
+
+# Members-only list: Rspamd reads lists.map (written by the daemon in the Go test above).
+docker exec "$INSTANCE-rspamd" cat /var/lib/rspamd/dkim/lists.map | grep -qx 'team@panel.test:alice@panel.test' || fail "lists.map not written"
+sleep 6 # Rspamd checks file maps for changes every few seconds
+out="$(python3 -I - "$P25" <<'PY' 2>&1
+import smtplib, sys
+port = int(sys.argv[1])
+with smtplib.SMTP("127.0.0.1", port, local_hostname="mx.outside.test", timeout=30) as s:
+    try:
+        s.sendmail("stranger@outside.test", ["team@panel.test"], b"From: stranger@outside.test\r\nTo: team@panel.test\r\nSubject: list stranger\r\n\r\nx\r\n")
+        print("STRANGER ACCEPTED")
+    except smtplib.SMTPDataError as e:
+        print("stranger refused", e.smtp_code)
+with smtplib.SMTP("127.0.0.1", port, local_hostname="mx.outside.test", timeout=30) as s:
+    s.sendmail("carol@panel.test", ["team@panel.test"], b"From: carol@panel.test\r\nTo: team@panel.test\r\nSubject: list member\r\n\r\nx\r\n")
+    print("member sent")
+PY
+)"
+grep -Eq '^stranger refused 5[0-9][0-9]' <<<"$out" || fail "a non-member could post to a members-only list: $out"
+for _ in $(seq 1 30); do
+  [ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'list member' | wc -l)" = 1 ] && break; sleep 1
+done
+[ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'list member' | wc -l)" = 1 ] || fail "list mail not delivered to alice"
+[ "$(docker exec "$INSTANCE-dovecot" doveadm search -u carol@panel.test mailbox INBOX subject 'list member' | wc -l)" = 1 ] || fail "list mail not delivered to carol"
+[ "$(held_count)" = 0 ] || fail "the refused list mail went to quarantine"
+pass "members-only list: a stranger gets 550 (not quarantined), a member's mail reaches every member"
+
+step "Radicale (calendars/contacts): only X-Remote-User, owner_only"
+docker build -q "${LABELS[@]}" -t "$INSTANCE-radicale:test" -f "$MAIL/radicale/Dockerfile" "$MAIL" >/dev/null || fail "docker build radicale"
+docker run -d "${LABELS[@]}" --name "$INSTANCE-radicale" -p 127.0.0.1::5232 --memory 128m --read-only --tmpfs /tmp \
+  --tmpfs /var/lib/radicale:uid=5232,gid=5232 -v "$MAIL/radicale/config:/etc/radicale/config:ro" "$INSTANCE-radicale:test" >/dev/null
+RAD="http://127.0.0.1:$(port_of "$INSTANCE-radicale" 5232)"
+for _ in $(seq 1 30); do curl -s -o /dev/null "$RAD/" && break; sleep 1; done
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X MKCALENDAR -H 'X-Remote-User: alice@panel.test' "$RAD/alice@panel.test/cal/")" = 201 ] || fail "radicale MKCALENDAR"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Remote-User: bob@panel.test' "$RAD/alice@panel.test/cal/")" = 403 ] || fail "radicale lets bob read alice's calendar"
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$RAD/alice@panel.test/cal/")" != 200 ] || fail "radicale without X-Remote-User"
+pass "radicale: X-Remote-User user, owner_only (bob gets 403), anonymous not allowed"
 
 printf '\nmail stack: all checks passed\n'

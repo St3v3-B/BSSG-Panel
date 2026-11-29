@@ -67,3 +67,6 @@ postlog   unix-dgram n  -       n       -       1       postlogd
 # one file per message in /var/spool/postfix/dmarc-reports/new; the daemon parses them for the panel.
 dmarc     unix  -       n       n       -       4       pipe
   flags=q user=dmarc argv=/usr/local/bin/dmarc-store ${queue_id}
+# SMTP-TLS reports (RFC 8460) for tls-reports@$MAIL_HOSTNAME: same store, directory tls-reports/new.
+tlsrpt    unix  -       n       n       -       4       pipe
+  flags=q user=dmarc argv=/usr/local/bin/dmarc-store ${queue_id} tlsrpt

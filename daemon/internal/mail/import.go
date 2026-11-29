@@ -144,7 +144,7 @@ func (s *Service) runImport(ctx context.Context, id int, j *job, req ImportReque
 		}
 	}
 	ip := ips[0].Unmap()
-	if !ip.Is4() || egress.IsBlocked(ip) || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
+	if !ip.Is4() || (egress.IsBlocked(ip) && !s.cfg.ImportAllowPrivate) || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
 		return ErrImportHostForbidden
 	}
 	logf("panel: source %s (%s) port %d, %s", req.Host, ip, req.Port, req.Security)

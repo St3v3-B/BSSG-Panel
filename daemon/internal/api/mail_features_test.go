@@ -94,8 +94,15 @@ func TestMailAutoconfigMTASTS(t *testing.T) {
 	if !hosts["mta-sts.klant.test"] || hosts["mta-sts.panel.test"] || !hosts["autoconfig.panel.test"] {
 		t.Fatalf("%v", hosts)
 	}
-	if err := r.SetMailConfig(ctx, MailAutoconfig{Domains: []string{"klant.test"}, MTASTS: []string{"other.test"}}); err == nil {
-		t.Fatal("mta_sts outside domains accepted")
+	if err := r.SetMailConfig(ctx, MailAutoconfig{Domains: []string{"klant.test"}, MTASTS: []string{"*.other.test"}}); err == nil {
+		t.Fatal("invalid mta_sts domain accepted")
+	}
+	// Alleen MTA-STS (geen autoconfig) kan ook.
+	if err := r.SetMailConfig(ctx, MailAutoconfig{Domains: []string{}, MTASTS: []string{"sts-only.test"}}); err != nil {
+		t.Fatal(err)
+	}
+	if h := hostsOf(fake.Routes()); strings.Join(h, ",") != "mta-sts.sts-only.test" {
+		t.Fatalf("%v", h)
 	}
 	if err := r.SetMailConfig(ctx, MailAutoconfig{Domains: []string{"klant.test"}}); err != nil {
 		t.Fatal(err)

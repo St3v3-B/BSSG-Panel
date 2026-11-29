@@ -9,12 +9,35 @@
 # MAIL_HOSTNAME is set. Otherwise the pattern is "-site*.caddy", which matches nothing (an empty glob is fine).
 # Mail client autoconfig (/.well-known/autoconfig/mail/config-v1.1.xml, /autodiscover/autodiscover.xml,
 # /apple/mail.mobileconfig) also goes through this site; the panel answers it before the webmail. The hosts
-# autoconfig.<domain> / autodiscover.<domain> are dynamic routes set by the daemon (PUT /api/mail/autoconfig).
-# Later: MTA-STS (/.well-known/mta-sts.txt).
+# autoconfig.<domain> / autodiscover.<domain> / mta-sts.<domain> are dynamic routes set by the daemon
+# (PUT /api/mail/autoconfig).
+#
+# Calendars and contacts (optional, compose profile mail-dav): /dav/ goes to Radicale after forward_auth to the panel
+# (/api/dav/auth checks the mailbox address + password from the Basic header and answers X-Remote-User). A client
+# cannot send its own X-Remote-User: it is removed first and only copied from the auth answer. Without Radicale
+# running, /dav/ answers 502. /.well-known/caldav and /.well-known/carddav redirect to /dav/ (RFC 6764).
 {$MAIL_HOSTNAME} {
 	# Security headers (defaults only), see ../global.d/headers/.
 	import /etc/caddy/global.d/headers/site*.caddyfile
-	reverse_proxy panel:3000 {
-		header_up X-Panel-Site webmail
+	redir /.well-known/caldav /dav/ 301
+	redir /.well-known/carddav /dav/ 301
+	redir /dav /dav/ 301
+	handle_path /dav/* {
+		request_header -X-Remote-User
+		forward_auth panel:3000 {
+			uri /api/dav/auth
+			header_up X-Panel-Site dav
+			copy_headers X-Remote-User
+		}
+		reverse_proxy radicale:5232 {
+			header_up X-Script-Name /dav
+			header_up -Authorization
+			header_up -X-Panel-Site
+		}
+	}
+	handle {
+		reverse_proxy panel:3000 {
+			header_up X-Panel-Site webmail
+		}
 	}
 }

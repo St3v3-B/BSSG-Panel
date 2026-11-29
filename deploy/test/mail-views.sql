@@ -27,8 +27,42 @@ CREATE TABLE mail.mailboxes (
   quota_mb int NOT NULL DEFAULT 1024,
   last_login timestamptz,
   active boolean NOT NULL DEFAULT true,
+  shared boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (domain_id, local_part)
+);
+
+CREATE TABLE mail.mailbox_members (
+  id serial PRIMARY KEY,
+  mailbox_id int NOT NULL REFERENCES mail.mailboxes(id) ON DELETE CASCADE,
+  member_id int NOT NULL REFERENCES mail.mailboxes(id) ON DELETE CASCADE,
+  rights text NOT NULL DEFAULT 'write',
+  send_as boolean NOT NULL DEFAULT true,
+  UNIQUE (mailbox_id, member_id)
+);
+
+CREATE TABLE mail.lists (
+  id serial PRIMARY KEY,
+  domain_id int NOT NULL REFERENCES mail.domains(id) ON DELETE CASCADE,
+  address text NOT NULL UNIQUE,
+  name text NOT NULL DEFAULT '',
+  members_only boolean NOT NULL DEFAULT false,
+  active boolean NOT NULL DEFAULT true
+);
+
+CREATE TABLE mail.list_members (
+  id serial PRIMARY KEY,
+  list_id int NOT NULL REFERENCES mail.lists(id) ON DELETE CASCADE,
+  address text NOT NULL,
+  UNIQUE (list_id, address)
+);
+
+CREATE TABLE mail.imports (
+  id serial PRIMARY KEY,
+  mailbox_id int NOT NULL REFERENCES mail.mailboxes(id) ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'pending',
+  dest_token_hash text,
+  dest_token_expires_at timestamptz
 );
 
 CREATE TABLE mail.aliases (
@@ -49,18 +83,36 @@ CREATE VIEW mail.v_mailboxes AS
   FROM mail.mailboxes m JOIN mail.domains d ON d.id = m.domain_id
   WHERE m.active AND d.active AND d.verified_at IS NOT NULL;
 
+-- Same definitions as packages/db/schema.ts (lists in v_aliases, members of shared mailboxes in v_senders).
 CREATE VIEW mail.v_aliases AS
   SELECT a.address, a.goto
   FROM mail.aliases a JOIN mail.domains d ON d.id = a.domain_id
-  WHERE a.active AND d.active AND d.verified_at IS NOT NULL;
+  WHERE a.active AND d.active AND d.verified_at IS NOT NULL
+  UNION ALL
+  SELECT l.address, string_agg(lm.address, ',' ORDER BY lm.address) AS goto
+  FROM mail.lists l JOIN mail.domains d ON d.id = l.domain_id JOIN mail.list_members lm ON lm.list_id = l.id
+  WHERE l.active AND d.active AND d.verified_at IS NOT NULL
+  GROUP BY l.address;
 
 CREATE VIEW mail.v_senders AS
   SELECT address AS sender, address AS login FROM mail.v_mailboxes
   UNION
   SELECT a.address AS sender, mb.address AS login
-  FROM mail.v_aliases a
+  FROM mail.aliases a
   CROSS JOIN LATERAL unnest(string_to_array(a.goto, ',')) AS g(target)
-  JOIN mail.v_mailboxes mb ON mb.address = lower(trim(g.target));
+  JOIN mail.v_mailboxes mb ON mb.address = lower(trim(g.target))
+  WHERE a.active AND a.address NOT LIKE '@%'
+  UNION
+  SELECT s.address AS sender, mb.address AS login
+  FROM mail.mailbox_members mm JOIN mail.v_mailboxes s ON s.address = (SELECT address FROM mail.mailboxes WHERE id = mm.mailbox_id)
+  JOIN mail.v_mailboxes mb ON mb.address = (SELECT address FROM mail.mailboxes WHERE id = mm.member_id)
+  WHERE mm.send_as;
+
+CREATE VIEW mail.v_import_logins AS
+  SELECT m.address, '{SHA256.HEX}' || i.dest_token_hash AS password
+  FROM mail.imports i JOIN mail.mailboxes m ON m.id = i.mailbox_id AND m.active
+  JOIN mail.domains d ON d.id = m.domain_id AND d.active AND d.verified_at IS NOT NULL
+  WHERE i.status = 'running' AND i.dest_token_hash IS NOT NULL AND i.dest_token_expires_at > now();
 
 CREATE VIEW mail.v_display_names AS
   SELECT m.address, btrim(m.name) AS name
@@ -69,4 +121,4 @@ CREATE VIEW mail.v_display_names AS
 
 CREATE ROLE mail_reader LOGIN PASSWORD 'replaced-by-the-test';
 GRANT USAGE ON SCHEMA mail TO mail_reader;
-GRANT SELECT ON mail.v_domains, mail.v_mailboxes, mail.v_aliases, mail.v_senders, mail.v_display_names TO mail_reader;
+GRANT SELECT ON mail.v_domains, mail.v_mailboxes, mail.v_aliases, mail.v_senders, mail.v_display_names, mail.v_import_logins TO mail_reader;

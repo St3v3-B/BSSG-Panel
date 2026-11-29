@@ -172,7 +172,8 @@ local function panel_quarantine(task)
   end
   local symbols = top_symbols(task, 12)
   local final = action
-  if inbound and (virus or action == 'reject') then
+  -- A members-only list rejection (panel-lists.lua) is a real reject, not quarantine.
+  if inbound and (virus or action == 'reject') and not task:has_symbol('PANEL_LIST_MEMBERS_ONLY') then
     if not virus and allowed(task, rcpts) then
       final = 'add header'
       task:set_pre_result({ action = 'add header', message = 'allowed sender', module = 'panel_quarantine', priority = 10 })
@@ -214,3 +215,6 @@ rspamd_config:register_symbol({
   flags = 'empty,nostat,ignore_passthrough',
   callback = panel_quarantine,
 })
+
+-- Members-only distribution lists (separate file, see panel-lists.lua).
+dofile('/etc/rspamd/panel-lists.lua')
