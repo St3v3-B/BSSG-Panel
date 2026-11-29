@@ -7,7 +7,7 @@ import { notify, targetForServer } from "./notify";
 import { getDb, schema } from "./db";
 import { call, daemonFor } from "./daemon";
 import { decrypt } from "./lib/crypto";
-import { isS3, removeObject, s3Credentials, type LocationDaemon } from "./lib/s3";
+import { removeObject, s3Credentials, supportsIncremental, type LocationDaemon } from "./lib/s3";
 import type { ServerBundle } from "./servers-data";
 import { defaultKind, ensureRepo, existingRepo, pruneDue, repoCredentials, retentionOf } from "./backups-restic";
 
@@ -114,9 +114,9 @@ export interface StartBackupOptions {
 /** Maakt de rij aan en laat de daemon beginnen. Bij een fout wordt de rij `failed` en gooit hij. */
 export async function startBackup(b: ServerBundle, o: StartBackupOptions): Promise<BackupRow> {
   const db = getDb();
-  // Standaard incrementeel maar de locatie is geen S3: dan een volledige backup (expliciet incrementeel geeft een fout).
+  // Standaard incrementeel maar de locatie kan dat niet: dan een volledige backup (expliciet incrementeel geeft een fout).
   let kind = o.kind ?? (await defaultKind(b.server.id));
-  if (!o.kind && kind === "incremental" && !isS3(await targetForNode(b.node.id).catch(() => ({ kind: "s3" })))) kind = "full";
+  if (!o.kind && kind === "incremental" && !supportsIncremental(await targetForNode(b.node.id).catch(() => ({ kind: "s3" })))) kind = "full";
   const repo = kind === "incremental" ? await ensureRepo(b.server.id, b.node.id) : null;
   const target = repo ? repo.target : await targetForNode(b.node.id);
   const databases = o.includeDatabases ? await databaseCredentials(b.server.id) : [];

@@ -1025,7 +1025,7 @@ export function createMock(): Implementation {
         const blank = { host: null, port: null, username: null, path: null, share: null, domain: null, ftpTls: false, hostKeyFingerprint: null };
         const locs: Loc[] = [
           { id: 1, name: "Unraid", kind: "s3", endpoint: "http://unraid.test:9000", bucket: "panel-backups", region: "us-east-1", pathStyle: true, accessKeyPreview: "AKIA", ...blank, supportsIncremental: true },
-          { id: 2, name: "NAS (SMB)", kind: "smb", endpoint: "", bucket: "", region: "us-east-1", pathStyle: true, accessKeyPreview: "", ...blank, host: "nas.panel.test", username: "backup", share: "backups", path: "panel", supportsIncremental: false },
+          { id: 2, name: "NAS (SMB)", kind: "smb", endpoint: "", bucket: "", region: "us-east-1", pathStyle: true, accessKeyPreview: "", ...blank, host: "nas.panel.test", username: "backup", share: "backups", path: "panel", supportsIncremental: true },
         ];
         const fromInput = (idv: number, i: Partial<Parameters<Implementation["admin"]["s3Targets"]["create"]>[0]["input"]>, prev?: Loc): Loc => {
           const kind = i.kind ?? prev?.kind ?? "s3";
@@ -1044,7 +1044,7 @@ export function createMock(): Implementation {
             share: i.share ?? prev?.share ?? null,
             domain: i.domain ?? prev?.domain ?? null,
             ftpTls: i.ftpTls ?? prev?.ftpTls ?? false,
-            supportsIncremental: kind === "s3",
+            supportsIncremental: true,
           };
         };
         return {

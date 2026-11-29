@@ -297,7 +297,7 @@ describe("S3TargetsAdmin", () => {
       session: sessionFor("admin"),
       patch: (m) => {
         const t = m.admin.s3Targets as Mutable<typeof m.admin.s3Targets>;
-        const blank = { endpoint: "", bucket: "", region: "us-east-1", pathStyle: true, accessKeyPreview: "", port: 2222, path: "/backups", share: null, domain: null, ftpTls: false, supportsIncremental: false };
+        const blank = { endpoint: "", bucket: "", region: "us-east-1", pathStyle: true, accessKeyPreview: "", port: 2222, path: "/backups", share: null, domain: null, ftpTls: false, supportsIncremental: true };
         t.list = () => [{ id: 7, name: "Offsite", kind: "sftp", host: "sftp.panel.test", username: "bk", hostKeyFingerprint: null, ...blank }];
         t.test = () => ({ ok: true, error: null, hostKeyFingerprint: "SHA256:abc" });
       },

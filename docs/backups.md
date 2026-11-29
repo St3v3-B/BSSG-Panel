@@ -12,17 +12,29 @@ back and deleted). A default location can be chosen per node. Passwords and keys
 | **FTP / FTPS** | Server, port (21), user, password, folder, TLS | Use TLS (explicit FTPS) where the server supports it; plain FTP sends the password unencrypted. Passive mode |
 | **SMB** (Windows share, Synology/QNAP/Unraid NAS) | Server, port (445), share, user, password, optional domain, folder | SMB 2/3 |
 
-For SFTP, FTP and SMB the node daemon writes each backup as `<folder>/servers/<uuid>/<id>.tar.zst`, first under a `.part` name that is renamed
-when the upload is complete, so an interrupted backup never looks like a finished one. These locations store **full backups only**:
-incremental backups (restic) need S3. A server whose default kind is incremental makes full backups there instead; asking for an
-incremental backup explicitly gives an error. Downloads stream through the panel, deletions and tests go through the daemon on the panel
-machine, so that machine must be able to reach the location too.
+For SFTP, FTP and SMB the node daemon writes each full backup as `<folder>/servers/<uuid>/<id>.tar.zst`, first under a `.part` name that is
+renamed when the upload is complete, so an interrupted backup never looks like a finished one. Incremental backups (restic) work on all four
+types; on SFTP, FTP and SMB the repository is `<folder>/restic/<uuid>` (SMB: inside the share). Downloads of full backups stream through the
+panel, deletions and tests go through the daemon on the panel machine, so that machine must be able to reach the location too.
+
+How restic reaches the location:
+
+- **SFTP**: restic's own sftp backend. ssh gets a generated config with the recorded host key only (`StrictHostKeyChecking yes`, only that key
+  type), password authentication through an askpass script that reads the password from the container environment (never from a file or an
+  argument), and no agent, key or forwarding. Without a recorded host key, or when the key changed, the backup is refused.
+- **FTP and SMB**: restic has no backend for them, so the node starts a second short-lived container next to restic, the official rclone image
+  (pinned by version and digest), running `rclone serve restic` on `127.0.0.1`. The restic container shares only that container's network
+  namespace, so nothing else (also not the server itself) can reach that REST server. The rclone configuration exists only in the environment of
+  that container (`RCLONE_CONFIG_PANEL_*`; the password is obscured inside the container) and nowhere on disk. Both containers are removed after
+  each command. FTP uses passive mode; with the egress filter on and the FTP server on the LAN, all ports of that host are allowed for the
+  duration of the command. rclone's FTP and SMB backends are mature (rclone 1.76), but they are slower than S3 for many small files: restic's
+  packs keep the number of files low (about one per 16 MiB).
 
 ## Two kinds of backup
 
 | | Full | Incremental |
 |---|---|---|
-| Format | One `tar.zst` object per backup (`servers/<uuid>/<id>.tar.zst`) | A [restic](https://restic.net) snapshot in one repository per server (`s3:<endpoint>/<bucket>/restic/<uuid>`) |
+| Format | One `tar.zst` object per backup (`servers/<uuid>/<id>.tar.zst`) | A [restic](https://restic.net) snapshot in one repository per server (`s3:<endpoint>/<bucket>/restic/<uuid>`, or `<folder>/restic/<uuid>` on SFTP, FTP and SMB) |
 | Speed and size | Reads and uploads everything every time | Only changed data is uploaded (deduplicated, compressed) |
 | Checksum | SHA-256 of the archive, checked on restore | restic checks every blob it reads |
 | Download | Yes, through a one-time link | No |
@@ -30,7 +42,7 @@ machine, so that machine must be able to reach the location too.
 | Cleanup | Maximum number of backups per server (oldest goes first) | Retention policy per server (see below) |
 
 Full is the default and works exactly as before. Incremental is meant for large worlds that should be backed up often (for example every
-hour). Both kinds can go to the same S3 location and can be mixed on one server.
+hour). Both kinds can go to the same location and can be mixed on one server.
 
 The kind is chosen per backup (the **Type** field on the Backups tab), per schedule (the backup type of a `backup` schedule) or as the
 server default under **Backup settings** (used when nothing else is chosen).
@@ -55,12 +67,12 @@ On the **Backups** tab of a server:
 
 - **Repository and password.** Every server gets its own restic repository with its own random password. The panel stores the password
   encrypted (`server_backup_settings.restic_password_enc`) and sends it to the node with each operation; it never appears in logs or error
-  messages. The S3 target is fixed at the first incremental backup, so the snapshots stay reachable when the node's default target changes.
+  messages. The location is fixed at the first incremental backup, so the snapshots stay reachable when the node's default target changes.
   Moving a server to another node (transfer) does not involve backups; the repository is keyed by the server uuid and keeps working on the
   new node.
 - **How restic runs.** The node daemon runs the official restic image (pinned by version and digest) as a short-lived container:
   uid 1000, no capabilities, read-only root filesystem, the server's files mounted read-only, on the server's own network
-  (`panel-site-<uuid>`) for S3 access. It carries the labels of a temporary container (`panel.role=install`) and is named
+  (`panel-site-<uuid>`) for access to the location (for FTP and SMB: in the network namespace of the rclone container, see above). It carries the labels of a temporary container (`panel.role=install`) and is named
   `panel-<uuid>-restic-<hex>`. A restic cache per server is kept in `$DATA_DIR/cache/restic/<uuid>`.
 - **Retention.** After each incremental backup the node runs `restic forget` with the server's policy: keep the last *N* snapshots, one per
   day for *D* days and one per week for *W* weeks (defaults 10 / 7 / 4; at least one must be above zero). Snapshots that are forgotten
