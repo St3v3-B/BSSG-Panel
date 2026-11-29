@@ -1185,6 +1185,22 @@ export const contract = {
        * de proxy hosts. Wijzigt niets. PRECONDITION_FAILED NPM_PASSWORD_REQUIRED, daemon onbereikbaar: DAEMON_UNREACHABLE.
        */
       testNpm: mutation("admin", byId.extend({ url: z.string().max(200).optional(), email: z.string().max(200).optional(), password: z.string().max(200).optional() }), s.NpmTestResult),
+      /**
+       * Secundaire nameserver op deze node (docs/dns.md): instellingen, sync per zone met de primaire, poortcontrole,
+       * het overzicht van alle nameservers, glue-records en waarschuwingen (één nameserver, alles op één machine of /24).
+       */
+      dnsStatus: query("admin", byId, s.NodeDnsStatus),
+      /**
+       * Nameserver aan/uit, NS-hostnaam en IP's. De eerste keer aan maakt een TSIG-sleutel. Werkt de lijst bij, roept de
+       * primaire bij (NS-set, allow-axfr, also-notify) en vraagt de daemon de configuratie op te halen.
+       * Fouten: BAD_REQUEST DNS_LOCAL_IS_PRIMARY (lokale node), DNS_IP_REQUIRED (geen IPv4 of IPv6),
+       * CONFLICT DNS_HOSTNAME_TAKEN.
+       */
+      setDns: mutation("admin", byId.extend(s.NodeDnsInput.shape), s.NodeDnsStatus),
+      /** Nieuwe TSIG-sleutel (de oude vervalt direct). PRECONDITION_FAILED DNS_NOT_CONFIGURED. */
+      rotateDnsTsig: mutation("admin", byId, s.NodeDnsStatus),
+      /** Poort 53 (UDP en TCP) van buitenaf controleren, vanaf het panel. PRECONDITION_FAILED DNS_NOT_CONFIGURED / DNS_IP_REQUIRED. */
+      checkDnsPort: mutation("admin", byId, s.DnsPortCheck),
     },
 
     /**

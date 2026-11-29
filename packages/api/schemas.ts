@@ -1145,6 +1145,89 @@ export const NodeNpmStatus = z.object({
 });
 export type NodeNpmStatus = z.infer<typeof NodeNpmStatus>;
 
+// ---------- secundaire nameservers op nodes (docs/dns.md) ----------
+
+/** unknown: nog geen melding; lagging: een zone heeft een oudere serial dan de primaire; disabled: uit. */
+export const DnsHealth = z.enum(["unknown", "ok", "lagging", "unreachable", "disabled"]);
+export type DnsHealth = z.infer<typeof DnsHealth>;
+
+/** Eén zone op een secundaire, vergeleken met de primaire. */
+export const DnsZoneSync = z.object({
+  name: z.string(),
+  serial: z.number().int().nullable(),
+  /** null = serial van de primaire onbekend. */
+  primarySerial: z.number().int().nullable(),
+  inSync: z.boolean(),
+  lastTransferAt: z.date().nullable(),
+  lastRefreshAt: z.date().nullable(),
+  /** Sinds wanneer de zone achterloopt (null = in sync). */
+  lagSince: z.date().nullable(),
+  error: z.string().nullable(),
+});
+
+/** Regel in het overzicht van alle nameservers. */
+export const DnsNameserverSummary = z.object({
+  id: Id,
+  hostname: z.string(),
+  role: z.enum(["primary", "secondary"]),
+  nodeId: Id.nullable(),
+  nodeName: z.string().nullable(),
+  ipv4: z.string().nullable(),
+  ipv6: z.string().nullable(),
+  enabled: z.boolean(),
+  health: DnsHealth,
+  reportedAt: z.date().nullable(),
+  zones: z.number().int(),
+  /** Zones met een oudere serial dan de primaire. */
+  behind: z.number().int(),
+});
+
+/** Een glue-record (A/AAAA voor een NS-hostnaam). auto: het panel zet hem zelf (het NS-domein staat op de eigen DNS). */
+export const DnsGlueRecord = z.object({ hostname: z.string(), type: z.enum(["A", "AAAA"]), value: z.string(), auto: z.boolean() });
+
+export const DnsWarning = z.object({
+  kind: z.enum(["single_nameserver", "same_machine", "same_network", "no_ip", "port_closed", "lagging", "unreachable", "listener_failed"]),
+  message: z.string(),
+});
+
+/** Controle van poort 53 vanaf het panel (SOA-vraag voor de catalog zone, UDP en TCP). */
+export const DnsPortCheck = z.object({ udp: z.boolean(), tcp: z.boolean(), error: z.string().nullable(), checkedAt: z.date() });
+export type DnsPortCheck = z.infer<typeof DnsPortCheck>;
+
+export const NodeDnsStatus = z.object({
+  /** false op de lokale node: daar draait de primaire. */
+  available: z.boolean(),
+  enabled: z.boolean(),
+  hostname: z.string().nullable(),
+  /** Voorstel als er nog geen hostnaam is (ns<n>.<NS-domein>). */
+  suggestedHostname: z.string(),
+  ipv4: z.string().nullable(),
+  ipv6: z.string().nullable(),
+  /** IP's die de node zelf meldt (join/hello), als voorstel. */
+  nodeIpv4: z.string().nullable(),
+  tsig: z.object({ name: z.string(), algorithm: z.string(), rotatedAt: z.date().nullable() }).nullable(),
+  health: DnsHealth,
+  report: z.object({ running: z.boolean(), error: z.string().nullable(), errors: z.array(z.string()), reportedAt: z.date() }).nullable(),
+  zones: z.array(DnsZoneSync),
+  portCheck: DnsPortCheck.nullable(),
+  nsDomain: z.string(),
+  catalog: z.string(),
+  /** Minuten achterstand voordat er een melding gaat. */
+  lagMinutes: z.number().int(),
+  nameservers: z.array(DnsNameserverSummary),
+  glue: z.array(DnsGlueRecord),
+  warnings: z.array(DnsWarning),
+});
+export type NodeDnsStatus = z.infer<typeof NodeDnsStatus>;
+
+export const NodeDnsInput = z.object({
+  enabled: z.boolean(),
+  hostname: Hostname,
+  ipv4: z.ipv4().nullable(),
+  ipv6: z.ipv6().nullable(),
+});
+export type NodeDnsInput = z.infer<typeof NodeDnsInput>;
+
 /** "Test verbinding": login bij NPM vanaf de node. */
 export const NpmTestResult = z.object({
   state: NpmState,
@@ -1549,7 +1632,7 @@ export const UpdatesSummary = z.object({
 export type UpdatesSummary = z.infer<typeof UpdatesSummary>;
 
 export const DashboardAlert = z.object({
-  kind: z.enum(["emergency_login", "node_offline", "install_failed", "backup_failed", "disk_low", "npm_error"]),
+  kind: z.enum(["emergency_login", "node_offline", "install_failed", "backup_failed", "disk_low", "npm_error", "dns_nameserver"]),
   message: z.string(),
   at: z.date(),
   serverUuid: Uuid.nullable(),
