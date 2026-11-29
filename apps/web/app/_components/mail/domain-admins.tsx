@@ -8,7 +8,8 @@
 import { History, LogOut, Pencil, ShieldCheck, Trash2, UserPlus, UserRound } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { DEFAULT_MAIL_DOMAIN_PERMISSIONS, MAIL_DOMAIN_PERMISSIONS, type MailDomain, type MailDomainAdmin, type MailDomainPermission } from "@panel/api";
+import type { MailDomain, MailDomainAdmin, MailDomainPermission } from "@panel/api";
+import { DEFAULT_MAIL_DOMAIN_PERMISSIONS, MAIL_DOMAIN_PERMISSIONS } from "@panel/api/schemas";
 import { trpc } from "@/lib/trpc";
 import { QueryError } from "@/app/_components/query-error";
 import { Alert, AlertDescription } from "@/app/_components/ui/alert";
