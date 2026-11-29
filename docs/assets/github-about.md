@@ -1,29 +1,57 @@
-# GitHub "About" settings (for the repository owner to paste)
+# GitHub "About" settings (for the repository owner)
 
-Repository, Settings (or the gear next to "About").
+Proposal for the repository's About box, topics and social preview. Everything except the social preview can be set with `gh`.
 
-**Description** (max 350 characters)
-
-```
-Self-hosted control panel for Minecraft servers and websites: templates, live console, files and SFTP, automatic HTTPS, S3 backups, Velocity and Bedrock, multi-node. Next.js + Go + Docker + Caddy.
-```
-
-**Website:** leave empty, or your docs/demo URL.
-
-**Topics**
+## Description (max 350 characters)
 
 ```
-minecraft minecraft-server control-panel hosting-panel self-hosted docker golang nextjs trpc typescript caddy velocity geyser bedrock papermc game-server-management web-hosting multi-node sftp agpl
+Self-hosted control panel for Minecraft and Steam game servers, websites and mail on your own hardware. Docker isolation, automatic HTTPS, encrypted and restore-tested backups to S3/SFTP/SMB, one-command disaster recovery, multi-node, live updates, PWA and a REST API. Next.js + Go + Caddy.
 ```
 
-(Copy as separate topics: `minecraft`, `minecraft-server`, `control-panel`, `hosting-panel`, `self-hosted`, `docker`, `golang`, `nextjs`, `trpc`, `typescript`, `caddy`, `velocity`, `geyser`, `bedrock`, `papermc`, `game-server-management`, `web-hosting`, `multi-node`, `sftp`, `agpl`. GitHub allows 20.)
+## Website
 
-**Social preview**
+```
+https://github.com/St3v3-B/BSSG-Panel/releases/latest
+```
 
-Settings, General, Social preview, upload `docs/assets/social-preview.png` (1280x640).
+(Replace with a docs or demo site once there is one.)
 
-**Other suggestions**
+## Topics (20, the GitHub maximum)
 
-- Enable Discussions (the issue template config links to it) and private vulnerability reporting (Settings, Code security).
-- Create a first release (`v0.1.0`) when you are ready; the changelog already has the notes.
-- Pin the repository on your profile.
+```
+minecraft minecraft-server game-server-panel game-server-hosting hosting-panel control-panel self-hosted pterodactyl-alternative web-hosting mailserver docker caddy nextjs golang typescript trpc velocity papermc disaster-recovery multi-node
+```
+
+## Commands
+
+```bash
+gh repo edit St3v3-B/BSSG-Panel \
+  --description "Self-hosted control panel for Minecraft and Steam game servers, websites and mail on your own hardware. Docker isolation, automatic HTTPS, encrypted and restore-tested backups to S3/SFTP/SMB, one-command disaster recovery, multi-node, live updates, PWA and a REST API. Next.js + Go + Caddy." \
+  --homepage "https://github.com/St3v3-B/BSSG-Panel/releases/latest"
+
+# replace the topics (none are set yet)
+gh repo edit St3v3-B/BSSG-Panel \
+  --add-topic minecraft,minecraft-server,game-server-panel,game-server-hosting,hosting-panel,control-panel,self-hosted \
+  --add-topic pterodactyl-alternative,web-hosting,mailserver,docker,caddy,nextjs,golang,typescript,trpc \
+  --add-topic velocity,papermc,disaster-recovery,multi-node
+```
+
+## By hand in the web interface
+
+- **Social preview**: Settings, General, Social preview, *Edit*, upload [`social-preview.png`](social-preview.png) (1280×640).
+  This cannot be set through the API.
+- **Discussions** (optional): Settings, General, Features, Discussions. Then re-enable the commented "Questions and ideas" link in
+  [`.github/ISSUE_TEMPLATE/config.yml`](../../.github/ISSUE_TEMPLATE/config.yml).
+- **Private vulnerability reporting**: Settings, Code security, *Private vulnerability reporting*, Enable (SECURITY.md and the issue
+  chooser link to it).
+- **GHCR packages public**: Packages, each `bssg-panel-*` and `bssg-php`, Package settings, Change visibility, Public (so the README
+  badge and installs without a login work). Optionally *Connect repository* so they show on the repository page.
+- Optionally pin the repository on your profile.
+
+## Assets
+
+| File | Use |
+|---|---|
+| [`banner.svg`](banner.svg) | Top of the README (1280×320, works in dark and light themes) |
+| [`social-preview.png`](social-preview.png) | Link previews (1280×640) |
+| [`../screenshots/`](../screenshots/) | README screenshots and the hero animation; regenerate with [`capture.mjs`](../screenshots/capture.mjs) against the mock |

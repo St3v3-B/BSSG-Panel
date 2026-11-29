@@ -27,14 +27,15 @@ body:
     id: area
     attributes:
       label: Area
-      options: [Panel UI, Panel API, Daemon, Caddy / domains / SSL, Templates, Installer / deploy, Backups, Multi-node, Minecraft, Websites, Docs, Other]
+      options: [Panel UI, Panel API / REST API, Daemon, Caddy / domains / SSL, Templates, Installer / updates, Backups, Disaster recovery, Mail, Multi-node, Minecraft, Other games, Websites, Docs, Other]
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Version
-      description: Output of `git rev-parse --short HEAD` in your checkout.
+      description: The version in Admin, System settings, Updates (or `cat /opt/bssg-panel/VERSION.md`), plus `git rev-parse --short HEAD` if you run an unreleased commit.
+      placeholder: 0.5.0
   - type: textarea
     id: env
     attributes:
