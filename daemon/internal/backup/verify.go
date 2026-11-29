@@ -19,7 +19,6 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -37,9 +36,11 @@ import (
 
 // VerifyRequest is BackupVerifyRequest uit openapi.yaml.
 type VerifyRequest struct {
-	S3        S3     `json:"s3"`
-	Key       string `json:"key"`
-	SHA256    string `json:"sha256"`
+	S3     S3     `json:"s3"`
+	Key    string `json:"key"`
+	SHA256 string `json:"sha256"`
+	// MD5: extra controle naast de SHA-256 (leeg bij oude backups).
+	MD5       string `json:"md5,omitempty"`
 	Size      int64  `json:"size_bytes,omitempty"`
 	Encrypted bool   `json:"encrypted,omitempty"`
 	Identity  string `json:"identity,omitempty"`
@@ -62,16 +63,18 @@ type DatabaseCheck struct {
 
 // VerifyResult is BackupVerifyReport uit panel-remote.yaml.
 type VerifyResult struct {
-	Successful  bool            `json:"successful"`
-	Error       string          `json:"error,omitempty"`
-	Encrypted   bool            `json:"encrypted"`
-	ObjectBytes int64           `json:"object_bytes"`
-	Files       int             `json:"files"`
-	Dirs        int             `json:"dirs"`
-	Symlinks    int             `json:"symlinks"`
-	Bytes       int64           `json:"bytes"`
-	Databases   []DatabaseCheck `json:"databases"`
-	DurationMS  int64           `json:"duration_ms"`
+	Successful  bool   `json:"successful"`
+	Error       string `json:"error,omitempty"`
+	Encrypted   bool   `json:"encrypted"`
+	ObjectBytes int64  `json:"object_bytes"`
+	// MD5Checked: de MD5 is naast de SHA-256 gecontroleerd (false bij oude backups zonder MD5).
+	MD5Checked bool            `json:"md5_checked"`
+	Files      int             `json:"files"`
+	Dirs       int             `json:"dirs"`
+	Symlinks   int             `json:"symlinks"`
+	Bytes      int64           `json:"bytes"`
+	Databases  []DatabaseCheck `json:"databases"`
+	DurationMS int64           `json:"duration_ms"`
 }
 
 // VerifyReporter meldt het resultaat van een hersteltest (panel.Client).
@@ -87,7 +90,7 @@ const VerifyMemory = 1 << 30
 
 // StartVerify start een hersteltest op de achtergrond. ErrBusy als er al een loopt op deze node.
 func (s *Service) StartVerify(sv *server.Server, backupID int, req VerifyRequest) error {
-	if backupID < 1 || !ValidKey(req.Key) || !reSHA.MatchString(req.SHA256) || !req.S3.Valid() || !ValidIdentity(req.Identity) || req.Size < 0 {
+	if backupID < 1 || !ValidKey(req.Key) || !reSHA.MatchString(req.SHA256) || !ValidMD5(req.MD5) || !req.S3.Valid() || !ValidIdentity(req.Identity) || req.Size < 0 {
 		return fmt.Errorf("%w: verify request", ErrInvalid)
 	}
 	if !s.verifying.CompareAndSwap(false, true) {
@@ -148,6 +151,7 @@ func (s *Service) runVerify(ctx context.Context, sv *server.Server, backupID int
 		return res, err
 	}
 	res.Encrypted = encrypted
+	res.MD5Checked = req.MD5 != ""
 	if req.Encrypted && !encrypted {
 		return res, ErrNotEncrypted
 	}
@@ -222,7 +226,7 @@ func (s *Service) runVerify(ctx context.Context, sv *server.Server, backupID int
 		}
 		return res, fmt.Errorf("verify container exit code %d: %s", code, tail)
 	}
-	got.ObjectBytes, got.Encrypted = res.ObjectBytes, res.Encrypted
+	got.ObjectBytes, got.Encrypted, got.MD5Checked = res.ObjectBytes, res.Encrypted, res.MD5Checked
 	if !got.Successful {
 		return got, errors.New(got.Error)
 	}
@@ -232,29 +236,40 @@ func (s *Service) runVerify(ctx context.Context, sv *server.Server, backupID int
 // parseToolResult zoekt de laatste resultaatregel in de uitvoer van de container.
 func parseToolResult(out string) (VerifyResult, bool) {
 	var res VerifyResult
-	found := false
+	ok := ParseResultLine(out, &res)
+	return res, ok
+}
+
+// ParseResultLine zoekt de laatste regel `PANEL-VERIFY-RESULT {json}` in out en zet die in v (ook voor de hersteltest
+// van mailbackups, MaildirResult).
+func ParseResultLine(out string, v any) bool {
+	var last string
 	sc := bufio.NewScanner(strings.NewReader(out))
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
 	for sc.Scan() {
 		line := sc.Text()
-		if i := strings.Index(line, ResultPrefix); i >= 0 {
-			var r VerifyResult
-			if json.Unmarshal([]byte(line[i+len(ResultPrefix):]), &r) == nil {
-				res, found = r, true
-			}
+		if i := strings.Index(line, ResultPrefix); i >= 0 && json.Valid([]byte(line[i+len(ResultPrefix):])) {
+			last = line[i+len(ResultPrefix):]
 		}
 	}
-	return res, found
+	return last != "" && json.Unmarshal([]byte(last), v) == nil
 }
 
-// fetchChecked downloadt het object naar path (eigenaar uid:gid, alleen-lezen) en controleert lengte en SHA-256.
+// fetchChecked downloadt het object naar path (eigenaar uid:gid, alleen-lezen) en controleert lengte, SHA-256 en MD5.
 func (s *Service) fetchChecked(ctx context.Context, req VerifyRequest, path string, uid, gid int) (int64, bool, error) {
-	st, err := newStore(req.S3)
+	return FetchChecked(ctx, req.S3, req.Key, req.SHA256, req.MD5, req.Size, path, uid, gid)
+}
+
+// FetchChecked downloadt key naar path (nieuw bestand, alleen-lezen, eigenaar uid:gid) en controleert lengte (size > 0),
+// SHA-256 en (als gegeven) MD5. Geeft het aantal bytes en of het object met de age-header begint. Ook voor de
+// hersteltest van mailbackups.
+func FetchChecked(ctx context.Context, loc S3, key, wantSHA, wantMD5 string, wantSize int64, path string, uid, gid int) (int64, bool, error) {
+	st, err := newStore(loc)
 	if err != nil {
 		return 0, false, err
 	}
 	defer st.Close()
-	body, size, err := st.get(ctx, req.Key)
+	body, size, err := st.get(ctx, key)
 	if err != nil {
 		return 0, false, fmt.Errorf("download: %w", err)
 	}
@@ -263,7 +278,7 @@ func (s *Service) fetchChecked(ctx context.Context, req VerifyRequest, path stri
 	if err != nil {
 		return 0, false, err
 	}
-	h := sha256.New()
+	h := NewChecksums()
 	head := &headWriter{n: len(AgeMagic)}
 	n, err := io.Copy(io.MultiWriter(f, h, head), ctxReader{ctx, body})
 	if cerr := f.Close(); err == nil {
@@ -275,11 +290,11 @@ func (s *Service) fetchChecked(ctx context.Context, req VerifyRequest, path stri
 	if err := os.Chown(path, uid, gid); err != nil {
 		return n, false, err
 	}
-	if (size > 0 && n != size) || (req.Size > 0 && n != req.Size) {
+	if (size > 0 && n != size) || (wantSize > 0 && n != wantSize) {
 		return n, false, fmt.Errorf("download incomplete: %d bytes", n)
 	}
-	if hex.EncodeToString(h.Sum(nil)) != req.SHA256 {
-		return n, false, errors.New("checksum mismatch: the backup is corrupt or was changed")
+	if err := h.Verify(wantSHA, wantMD5); err != nil {
+		return n, false, err
 	}
 	return n, string(head.b) == AgeMagic, nil
 }

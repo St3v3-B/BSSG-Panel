@@ -120,7 +120,7 @@ func TestServiceToLocationAndBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := waitDone(t, s, 1)
-	if st.State != "completed" || len(st.SHA256) != 64 || st.Size == 0 || st.Bytes != int64(len(src)) || string(st.Manifest) != `{"format":1,"files":[]}` || !strings.Contains(st.LogTail, "dumping postgres") {
+	if st.State != "completed" || len(st.SHA256) != 64 || len(st.MD5) != 32 || st.Size == 0 || st.Bytes != int64(len(src)) || string(st.Manifest) != `{"format":1,"files":[]}` || !strings.Contains(st.LogTail, "dumping postgres") {
 		t.Fatalf("status %+v", st)
 	}
 
@@ -136,12 +136,22 @@ func TestServiceToLocationAndBack(t *testing.T) {
 	}
 	out := filepath.Join(t.TempDir(), "a.age")
 	sc, err := Fetch(context.Background(), l, out)
-	if err != nil || sc != st.SHA256 {
-		t.Fatalf("fetch: sidecar %q (want %q) %v", sc, st.SHA256, err)
+	if err != nil || sc.SHA256 != st.SHA256 || sc.MD5 != st.MD5 {
+		t.Fatalf("fetch: sidecars %+v (want %q, %q) %v", sc, st.SHA256, st.MD5, err)
 	}
-	got, _ := fileSHA256(out)
-	if got != st.SHA256 {
+	got, gotMD5, _ := fileSums(out)
+	if got != st.SHA256 || gotMD5 != st.MD5 {
 		t.Fatal("downloaded file has a different checksum")
+	}
+	// De .md5 ernaast heeft het formaat van md5sum (`<md5>  <bestandsnaam>`).
+	if rc, _, err := backup.OpenObject(context.Background(), loc, key+".md5"); err != nil {
+		t.Fatal(err)
+	} else {
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		if string(b) != st.MD5+"  panel-backup-20261129-0300.tar.zst.age\n" {
+			t.Fatalf(".md5: %q", b)
+		}
 	}
 	f, _ := os.Open(out)
 	defer f.Close()

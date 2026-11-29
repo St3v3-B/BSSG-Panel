@@ -5,6 +5,7 @@ package backup
 //	backup-tool decrypt -i <sleutelbestand> [-o uit.tar.zst] [in.tar.zst.age]   ontsleutelen (stdin/stdout als niets gegeven)
 //	backup-tool keygen                                                           nieuw sleutelpaar (zoals age-keygen)
 //	backup-tool verify-archive --in F --out DIR [--encrypted] [--load-databases] hersteltest (in de testcontainer)
+//	backup-tool verify-maildir --in F --out DIR [--encrypted]                    hersteltest van een mailbackup
 //
 // Het sleutelbestand is een age-identity-bestand (regels met # zijn commentaar), zoals het panel de herstelsleutel
 // geeft. `age -d -i sleutel.txt` werkt net zo.
@@ -30,7 +31,7 @@ import (
 // ToolMain voert een backup-tool-subcommando uit en geeft de exitcode.
 func ToolMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: panel-daemon backup-tool decrypt|keygen|verify-archive …")
+		fmt.Fprintln(stderr, "usage: panel-daemon backup-tool decrypt|keygen|verify-archive|verify-maildir …")
 		return 2
 	}
 	switch args[0] {
@@ -46,6 +47,8 @@ func ToolMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "verify-archive":
 		return toolVerify(args[1:], stdout, stderr)
+	case "verify-maildir":
+		return toolVerifyMaildir(args[1:], stdout, stderr)
 	}
 	fmt.Fprintln(stderr, "unknown command:", args[0])
 	return 2

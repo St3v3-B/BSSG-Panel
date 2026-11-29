@@ -168,6 +168,27 @@ func TestRealDockerRestic(t *testing.T) {
 	h.expect("POST", base+"/ls", with(map[string]any{"snapshot_id": snap2, "path": "../etc"}), 400)
 	h.expect("POST", base+"/ls", with(map[string]any{"snapshot_id": "../x", "path": "/"}), 400)
 
+	// Hersteltest van de repository: restic check met 100% van de data en een proefherstel uit snapshot 2.
+	h.expect("POST", base+"/backups/2/check", with(map[string]any{"snapshot_id": snap2, "read_data_percent": 100}), 202)
+	// Eén tegelijk per node.
+	if r := h.do("POST", base+"/backups/2/check", with(map[string]any{"snapshot_id": snap2})); r.Code != 409 {
+		t.Fatalf("tweede check: %d", r.Code)
+	}
+	c1 := report("/api/remote/backups/2/verify")
+	sample, _ := c1["sample_file"].(string)
+	if c1["successful"] != true || c1["kind"] != "restic" || c1["read_data_percent"].(float64) != 100 || sample == "" || c1["sample_bytes"].(float64) <= 0 {
+		t.Fatalf("check: %v", c1)
+	}
+	if strings.HasPrefix(sample, "logs/") || strings.HasPrefix(sample, ".panel-deploy") {
+		t.Fatalf("proefbestand %q hoort niet in de snapshot", sample)
+	}
+	if h.do("POST", base+"/backups/2/check", with(map[string]any{"read_data_percent": 101})).Code != 400 {
+		t.Fatal("101% geaccepteerd")
+	}
+	if fi, _ := os.ReadDir(filepath.Join(h.cfg.DataDir, "tmp")); len(fi) != 0 {
+		t.Fatalf("tmp niet leeg na de check: %v", fi)
+	}
+
 	// Losse paden terugzetten, op hun plek.
 	write("world/level.dat", "broken")
 	_ = os.Remove(filepath.Join(vol, "we*ird [1].txt"))
@@ -210,6 +231,40 @@ func TestRealDockerRestic(t *testing.T) {
 	// Forget (ook van een snapshot die al weg is).
 	h.expect("POST", base+"/forget", with(map[string]any{"snapshot_ids": []string{snap2, snap1}}), 204)
 	h.expect("POST", base+"/ls", with(map[string]any{"snapshot_id": snap2, "path": "/"}), 500)
+
+	// Een check wijkt voor een backup: de backup begint meteen (202), de check meldt afgebroken (of was al klaar).
+	h.expect("POST", base+"/backups/8/check", with(map[string]any{"read_data_percent": 100}), 202)
+	h.expect("POST", base+"/backups", with(map[string]any{"backup_id": 9, "ignore": []string{}, "databases": []any{}}), 202)
+	if r := report("/api/remote/backups/9"); r["successful"] != true {
+		t.Fatalf("backup na check: %v", r)
+	}
+	if c := report("/api/remote/backups/8/verify"); c["successful"] != true && c["cancelled"] != true {
+		t.Fatalf("afgebroken check: %v", c)
+	}
+
+	// Beschadigde repository: één data-pack aangepast → restic check met 100% faalt.
+	var packs []string
+	_ = filepath.WalkDir(filepath.Join(h.d.backup.ResticLocalRepo, uuid, "data"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			packs = append(packs, p)
+		}
+		return nil
+	})
+	if len(packs) == 0 {
+		t.Fatal("geen packs in de repository")
+	}
+	for _, p := range packs {
+		b, _ := os.ReadFile(p)
+		b[len(b)/2] ^= 0xff
+		_ = os.Chmod(p, 0o600)
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.expect("POST", base+"/backups/10/check", with(map[string]any{"read_data_percent": 100}), 202)
+	if c := report("/api/remote/backups/10/verify"); c["successful"] != false || c["error"] == "" || strings.Contains(fmt.Sprint(c), "repo-password") {
+		t.Fatalf("beschadigde repository: %v", c)
+	}
 
 	// Geen restic-containers achtergebleven.
 	f := filters.NewArgs(filters.Arg("label", "panel.test=true"), filters.Arg("label", "panel.instance="+instance), filters.Arg("label", "panel.role=install"))

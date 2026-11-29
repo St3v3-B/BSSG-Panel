@@ -2,7 +2,7 @@
 // het panel op een nieuwe machine terug te zetten, altijd versleuteld met de herstelsleutel van de admin.
 //
 // Formaat van een panelbackup: age( zstd( tar ) ), bestandsnaam `panel-backup-<tijd>.tar.zst.age`, met ernaast
-// `<naam>.sha256` (SHA-256 van het versleutelde object). De tar maakt deploy/panel-backup.sh (manifest.json eerst).
+// `<naam>.sha256` en `<naam>.md5` (SHA-256 en MD5 van het versleutelde object, in het formaat van sha256sum/md5sum). De tar maakt deploy/panel-backup.sh (manifest.json eerst).
 //
 // Versleuteling: age (https://age-encryption.org/v1) met een X25519-sleutelpaar. Het panel bewaart alleen de publieke
 // sleutel (recipient, `age1…`) en kan daarmee zonder de admin backups maken; de herstelsleutel (identity,
@@ -119,12 +119,14 @@ func Fingerprint(recipient string) string {
 // Packed is het resultaat van Pack.
 type Packed struct {
 	SHA256 string // van het versleutelde object
+	MD5    string // idem (extra controle, zoals md5sum)
 	Size   int64
 }
 
-// Pack leest de tar uit src en schrijft age(zstd(tar)) naar dst, met SHA-256 en grootte van wat er geschreven is.
+// Pack leest de tar uit src en schrijft age(zstd(tar)) naar dst, met SHA-256, MD5 (één pass) en grootte van wat er
+// geschreven is.
 func Pack(s Sealer, dst io.Writer, src io.Reader, recipient string) (Packed, error) {
-	h := sha256.New()
+	h := backup.NewChecksums()
 	cw := &countWriter{w: io.MultiWriter(dst, h)}
 	enc, err := s.Seal(cw, recipient)
 	if err != nil {
@@ -144,7 +146,7 @@ func Pack(s Sealer, dst io.Writer, src io.Reader, recipient string) (Packed, err
 	if err := enc.Close(); err != nil {
 		return Packed{}, err
 	}
-	return Packed{SHA256: hex.EncodeToString(h.Sum(nil)), Size: cw.n}, nil
+	return Packed{SHA256: h.SHA256(), MD5: h.MD5(), Size: cw.n}, nil
 }
 
 // Unpack geeft de tar-stroom van een versleuteld archief.

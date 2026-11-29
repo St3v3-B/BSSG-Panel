@@ -274,11 +274,11 @@ name="panel-backup-$(date -u +%Y%m%d-%H%M%S).tar.zst.age"
 log "encrypting to $TO/$name (key $FINGERPRINT)"
 out="$(tar --numeric-owner -C "$STAGE" -cf - "${members[@]}" | "$DAEMON_BIN" dr seal --recipient "$RECIPIENT" --out "$TO/$name")" \
   || die "encrypting the backup failed"
-sha="$(sed -n 's/^sha256=//p' <<<"$out")"; size="$(sed -n 's/^size=//p' <<<"$out")"
+sha="$(sed -n 's/^sha256=//p' <<<"$out")"; md5="$(sed -n 's/^md5=//p' <<<"$out")"; size="$(sed -n 's/^size=//p' <<<"$out")"
 
 if [ "$KEEP" -gt 0 ]; then
   mapfile -t old < <(find "$TO" -maxdepth 1 -name 'panel-backup-*.tar.zst.age' -printf '%f\n' | sort -r | tail -n +"$((KEEP + 1))")
-  for f in "${old[@]}"; do log "removing old backup $f"; rm -f "$TO/$f" "$TO/$f.sha256"; done
+  for f in "${old[@]}"; do log "removing old backup $f"; rm -f "$TO/$f" "$TO/$f.sha256" "$TO/$f.md5"; done
 fi
 
 cat <<EOF
@@ -286,6 +286,7 @@ cat <<EOF
 Panel backup done.
   file:     $TO/$name ($size bytes)
   sha256:   $sha
+  md5:      $md5 (extra check; SHA-256 is the primary one)
   key:      fingerprint $FINGERPRINT (the recovery key is needed to restore it)
 Not included: server and website files; use the server backups for those.
 Restore on a new machine:

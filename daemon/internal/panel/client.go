@@ -283,11 +283,15 @@ func (c *Client) SFTPAuth(ctx context.Context, username, password, ip string) (*
 	return &out, nil
 }
 
-// ReportBackup meldt het resultaat van een backup (asynchroon met retry).
-func (c *Client) ReportBackup(id int, ok bool, sha256 string, size int64, errMsg string) {
-	body := map[string]any{"successful": ok, "sha256": nil, "size_bytes": nil, "error": nil}
+// ReportBackup meldt het resultaat van een backup (asynchroon met retry): bij succes SHA-256, MD5 en grootte van het
+// object zoals het op de locatie staat.
+func (c *Client) ReportBackup(id int, ok bool, sha256, md5 string, size int64, errMsg string) {
+	body := map[string]any{"successful": ok, "sha256": nil, "md5": nil, "size_bytes": nil, "error": nil}
 	if ok {
 		body["sha256"], body["size_bytes"] = sha256, size
+		if md5 != "" {
+			body["md5"] = md5
+		}
 	} else {
 		body["error"] = errMsg
 	}
@@ -303,7 +307,7 @@ func (c *Client) ReportSnapshot(id int, r any) {
 	if b, err := json.Marshal(r); err == nil {
 		_ = json.Unmarshal(b, &body)
 	}
-	body["successful"], body["sha256"], body["error"] = true, nil, nil
+	body["successful"], body["sha256"], body["md5"], body["error"] = true, nil, nil, nil
 	c.async(fmt.Sprintf("backup %d", id), func(ctx context.Context) error {
 		return c.do(ctx, http.MethodPost, fmt.Sprintf("/api/remote/backups/%d", id), body, nil)
 	})

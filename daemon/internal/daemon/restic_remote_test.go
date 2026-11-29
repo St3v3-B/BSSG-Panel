@@ -225,6 +225,14 @@ func TestRealDockerResticRemote(t *testing.T) {
 				t.Errorf("na herstel: %q %q", read("world/level.dat"), read("server.properties"))
 			}
 
+			// Hersteltest via dezelfde sftp-/rclone-route: restic check (50% van de data) + proefherstel.
+			h.expect("POST", base+"/backups/"+fmt.Sprint(id(2))+"/check", with(map[string]any{"snapshot_id": snap2, "read_data_percent": 50}), 202)
+			ck := report(rpath(2)+"/verify", 0)
+			if ck["successful"] != true || ck["sample_file"] == nil || strings.Contains(fmt.Sprint(ck), "geheim") {
+				t.Fatalf("check: %v", ck)
+			}
+			t.Logf("%s: hersteltest ok, proefbestand %v", c.kind, ck["sample_file"])
+
 			// Forget: daarna is de snapshot weg.
 			h.expect("POST", base+"/forget", with(map[string]any{"snapshot_ids": []string{snap2}}), 204)
 			h.expect("POST", base+"/ls", with(map[string]any{"snapshot_id": snap2, "path": "/"}), 500)

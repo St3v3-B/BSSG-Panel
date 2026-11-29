@@ -142,10 +142,11 @@ check "its public key is stored in the panel (settings.panel_dr_key)" test "$("$
 sleep 1; bk --to "$OUT" >/dev/null 2>&1 || bad "second backup (key from the panel)"
 sleep 1; bk --to "$OUT" --keep 2 >/dev/null 2>&1 || bad "third backup with --keep 2"
 mapfile -t arch < <(find "$OUT" -name 'panel-backup-*.tar.zst.age' | sort)
-check "--keep 2 leaves 2 backups (+ .sha256 each)" test "${#arch[@]}" = 2 -a "$(find "$OUT" -name '*.sha256' | wc -l)" = 2
+check "--keep 2 leaves 2 backups (+ .sha256 and .md5 each)" test "${#arch[@]}" = 2 -a "$(find "$OUT" -name '*.sha256' | wc -l)" = 2 -a "$(find "$OUT" -name '*.md5' | wc -l)" = 2
 A="${arch[-1]}"
 check "the archive is encrypted (no plaintext secrets)" bash -c "! grep -aq -e '$ENC_KEY' -e 'PANEL_DOMAIN=' -e 'hello from machine A' '$A'"
 check ".sha256 matches the archive" test "$(sha256sum "$A" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$A.sha256")"
+check ".md5 matches the archive (md5sum -c)" bash -c "cd '$(dirname "$A")' && md5sum -c --status '$(basename "$A").md5'"
 check "the age header names the X25519 recipient type" bash -c "head -c 200 '$A' | grep -aq 'X25519'"
 
 # Inhoud via --stream (zoals de daemon hem krijgt).
@@ -169,9 +170,18 @@ cp "$A" "$W/damaged.age"; cp "$A.sha256" "$W/damaged.age.sha256"
 printf 'X' | dd of="$W/damaged.age" bs=1 seek=4000 conv=notrunc 2>/dev/null
 o="$(rs --from "$W/damaged.age" --key-file "$W/key.txt" --verify-only 2>&1)"; rc=$?
 check "a damaged archive fails the checksum" failed_with "$rc" "$o" 'checksum mismatch'
-rm -f "$W/damaged.age.sha256"
+rm -f "$W/damaged.age.sha256"; cp "$A.md5" "$W/damaged.age.md5"
 o="$(rs --from "$W/damaged.age" --key-file "$W/key.txt" --verify-only 2>&1)"; rc=$?
-check "without .sha256 the encryption still detects the damage" test "$rc" != 0
+check "without .sha256 the .md5 still detects the damage" failed_with "$rc" "$o" 'has MD5'
+rm -f "$W/damaged.age.md5"
+o="$(rs --from "$W/damaged.age" --key-file "$W/key.txt" --verify-only 2>&1)"; rc=$?
+check "without .sha256 and .md5 the encryption still detects the damage" test "$rc" != 0
+o="$(rs --from "$A" --key-file "$W/key.txt" --verify-only --md5 00000000000000000000000000000000 2>&1)"; rc=$?
+check "a wrong --md5 is refused" failed_with "$rc" "$o" 'has MD5'
+cp "$A" "$W/old.age"; cp "$A.sha256" "$W/old.age.sha256"
+o="$(rs --from "$W/old.age" --key-file "$W/key.txt" --verify-only 2>&1)"; rc=$?
+check "an older backup without .md5 still verifies (SHA-256 only)" has "$rc $o" '^0 ' 'nothing was changed'
+rm -f "$W/old.age" "$W/old.age.sha256"
 o="$(rs --from "$A" --key-file "$W/key.txt" --verify-only 2>&1)"; rc=$?
 check "verify-only with the right key" has "$rc $o" '^0 ' 'nothing was changed'
 check "install.sh --restore passes on to panel-restore.sh" bash -c "PANEL_ROOT='$ROOT_B' bash '$SRC/deploy/install.sh' --restore '$A' --key-file '$W/key.txt' --verify-only --non-interactive --work '$W/work2' >/dev/null 2>&1"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
@@ -30,6 +31,39 @@ func PutObject(ctx context.Context, c S3, key string, r io.Reader) (int64, error
 		return n, err
 	}
 	return n, nil
+}
+
+// PutObjectSums is PutObject met SHA-256 en MD5 over de bytes zoals ze geüpload zijn (in dezelfde pass). Op S3 komt de
+// MD5 daarna als user-metadata `x-amz-meta-md5` bij het object (zie setMD5; een fout daarin laat de upload staan).
+func PutObjectSums(ctx context.Context, c S3, key string, r io.Reader) (Sums, error) {
+	if !ValidKey(key) {
+		return Sums{}, errors.New("invalid key")
+	}
+	st, err := newStore(c)
+	if err != nil {
+		return Sums{}, err
+	}
+	defer st.Close()
+	cs := NewChecksums()
+	n, err := st.put(ctx, key, io.TeeReader(r, cs))
+	if err != nil {
+		_ = st.remove(context.Background(), key)
+		return Sums{Size: n}, err
+	}
+	sums := Sums{Size: n, SHA256: cs.SHA256(), MD5: cs.MD5()}
+	annotateMD5(ctx, st, key, sums.MD5)
+	return sums, nil
+}
+
+// annotateMD5 zet de MD5 als metadata op het object waar de opslag dat kan (S3); best effort.
+func annotateMD5(ctx context.Context, st store, key, md5 string) {
+	o, ok := st.(*objectStore)
+	if !ok {
+		return
+	}
+	if err := o.setMD5(ctx, key, md5); err != nil {
+		slog.Default().Warn("backup: setting x-amz-meta-md5 failed (the backup itself is fine)", "key", key, "err", err)
+	}
 }
 
 // NewZstdWriter en NewZstdReader: dezelfde compressie als serverbackups (tar.zst).
