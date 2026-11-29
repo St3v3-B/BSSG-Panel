@@ -31,14 +31,16 @@ export function publicPanelUrl(): string {
 }
 
 /** Instructie voor de node (als root): repo klonen en deploy/install.sh --node-only draaien. */
-export function installCommand(n: Pick<NodeRow, "fqdn" | "daemonPort" | "sftpPort">, token: string): string {
+export function installCommand(n: Pick<NodeRow, "fqdn" | "daemonPort" | "sftpPort"> & Partial<Pick<NodeRow, "role" | "publicPort">>, token: string): string {
   const env = getEnv();
   const dir = "/opt/panel-node";
+  // Alleen DNS: de daemon serveert zelf https op public_port; geen Caddy, MariaDB of SFTP.
+  const dns = n.role === "dns";
   return [
     `# On ${n.fqdn} (Docker + git required), as root:`,
     `git clone --depth 1 ${REPO_URL} ${dir} 2>/dev/null || git -C ${dir} pull --ff-only`,
-    `PANEL_URL='${publicPanelUrl()}' NODE_DOMAIN='${n.fqdn}' NODE_TOKEN='${token}' ACME_EMAIL='${env.ACME_EMAIL ?? `admin@${env.PANEL_DOMAIN}`}' DAEMON_PORT='${n.daemonPort}' SFTP_PORT='${n.sftpPort}' \\`,
-    `  ${dir}/deploy/install.sh --node-only --non-interactive`,
+    `PANEL_URL='${publicPanelUrl()}' NODE_DOMAIN='${n.fqdn}' NODE_TOKEN='${token}' ACME_EMAIL='${env.ACME_EMAIL ?? `admin@${env.PANEL_DOMAIN}`}' DAEMON_PORT='${n.daemonPort}' ${dns ? `DAEMON_TLS_PORT='${n.publicPort ?? 8443}'` : `SFTP_PORT='${n.sftpPort}'`} \\`,
+    `  ${dir}/deploy/install.sh --node-only --non-interactive${dns ? " --dns-only" : ""}`,
   ].join("\n");
 }
 
@@ -87,7 +89,10 @@ export const nodeMutations: Pick<Implementation["admin"]["nodes"], "create" | "u
 
   relayStatus: async ({ input }) => relayStatus(await nodeById(input.id)),
 
-  createJoin: async ({ input, ctx }) => {
+  createJoin: async ({ input: raw, ctx }) => {
+    // Alleen DNS: geen domeinen (de daemon serveert zelf https op public_port), geen allocaties, geen relay.
+    const dnsOnly = raw.role === "dns";
+    const input = dnsOnly ? { ...raw, supportsDomains: false, allocationPorts: "", httpRelayNodeId: null, maxRamMb: 0, maxDiskMb: 0 } : raw;
     const fqdn = (input.fqdn?.trim() || suggestFqdn(input.name)).toLowerCase();
     if (!/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(fqdn)) throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_FQDN" });
     const publicPort = input.supportsDomains ? 443 : (input.publicPort ?? 8443);
@@ -109,7 +114,7 @@ export const nodeMutations: Pick<Implementation["admin"]["nodes"], "create" | "u
         .insert(schema.nodes)
         .values({
           name: input.name.trim(), fqdn, daemonPort: input.daemonPort, sftpPort: input.sftpPort, maxRamMb: input.maxRamMb, maxDiskMb: input.maxDiskMb, s3TargetId: input.s3TargetId,
-          tokenHash: t.tokenHash, tokenEnc: t.tokenEnc, isLocal: false, supportsDomains: input.supportsDomains, publicPort,
+          tokenHash: t.tokenHash, tokenEnc: t.tokenEnc, isLocal: false, supportsDomains: input.supportsDomains, publicPort, role: dnsOnly ? "dns" : "full",
           httpRelayNodeId: relayId, relaySecretEnc: relayId !== null ? newRelaySecret() : null,
           joinState: "waiting", joinUpdatedAt: new Date(),
           joinOptions: { allocationIp: null, allocationPorts: ports, dnsMode: cf ? "cloudflare" : "manual", dnsDone: false, allocationsCreated: 0 },
@@ -121,7 +126,7 @@ export const nodeMutations: Pick<Implementation["admin"]["nodes"], "create" | "u
     const { code, expiresAt } = await issueJoinCode(row.id);
     // De relay-node moet het node-domein al doorsturen voordat de node verbindt (certificaat, join-controle).
     if (relayId !== null) void pokeRelay([relayId]);
-    await logActivity({ action: "admin.node.create", userId: ctx.session!.userId, metadata: { id: row.id, name: row.name, fqdn: row.fqdn, join: true, supportsDomains: row.supportsDomains, httpRelayNodeId: relayId }, ip: ctx.ip, ctx });
+    await logActivity({ action: "admin.node.create", userId: ctx.session!.userId, metadata: { id: row.id, name: row.name, fqdn: row.fqdn, join: true, supportsDomains: row.supportsDomains, httpRelayNodeId: relayId, role: row.role }, ip: ctx.ip, ctx });
     return { node: nodeOut(row), joinCommand: joinCommand(code), expiresAt };
   },
 
@@ -149,13 +154,16 @@ export const nodeMutations: Pick<Implementation["admin"]["nodes"], "create" | "u
     return { command: uninstallCommand() };
   },
 
-  create: async ({ input, ctx }) => {
+  create: async ({ input: raw, ctx }) => {
     const t = newToken();
+    const role = raw.role ?? "full";
+    // Alleen DNS: geen domeinen; de daemon serveert zelf https op public_port (standaard 8443).
+    const input = role === "dns" ? { ...raw, supportsDomains: false, publicPort: raw.publicPort === 443 ? 8443 : raw.publicPort, maxRamMb: 0, maxDiskMb: 0 } : raw;
     let row: NodeRow;
     try {
       [row] = (await getDb()
         .insert(schema.nodes)
-        .values({ ...input, publicPort: input.supportsDomains ? 443 : input.publicPort, fqdn: input.fqdn.toLowerCase(), tokenHash: t.tokenHash, tokenEnc: t.tokenEnc, isLocal: false })
+        .values({ ...input, role, publicPort: input.supportsDomains ? 443 : input.publicPort, fqdn: input.fqdn.toLowerCase(), tokenHash: t.tokenHash, tokenEnc: t.tokenEnc, isLocal: false })
         .returning()) as [NodeRow];
     } catch (e) {
       throw uniqueErr(e);
@@ -165,13 +173,24 @@ export const nodeMutations: Pick<Implementation["admin"]["nodes"], "create" | "u
   },
 
   update: async ({ input, ctx }) => {
-    const { id, ...rest } = input;
+    const { id, role: newRole, ...given } = input;
     const n = await nodeById(id);
+    const role = newRole ?? (n.role === "dns" ? "dns" : "full");
+    if (role === "dns" && n.isLocal) throw new TRPCError({ code: "BAD_REQUEST", message: "LOCAL_NODE: the panel machine is always a full node" });
+    if (role === "dns" && n.role !== "dns") {
+      const [c] = await getDb().select({ n: count() }).from(schema.servers).where(eq(schema.servers.nodeId, n.id));
+      if ((c?.n ?? 0) > 0) throw new TRPCError({ code: "CONFLICT", message: "NODE_HAS_SERVERS: move or delete the servers before making this a DNS-only node" });
+      if (n.httpRelayNodeId) throw new TRPCError({ code: "BAD_REQUEST", message: "RELAY_ACTIVE: switch the HTTP(S) relay off first" });
+      const [client] = await getDb().select({ id: schema.nodes.id }).from(schema.nodes).where(eq(schema.nodes.httpRelayNodeId, n.id)).limit(1);
+      if (client) throw new TRPCError({ code: "CONFLICT", message: "NODE_IS_RELAY: other nodes relay through this node; move them first" });
+    }
+    // Een DNS-only node heeft nooit domeinen.
+    const rest = role === "dns" ? { ...given, supportsDomains: false, publicPort: given.publicPort === 443 ? 8443 : given.publicPort } : given;
     // De lokale node: fqdn en poorten komen bij elke start uit panel.env.
     if (n.httpRelayNodeId && !rest.supportsDomains) throw new TRPCError({ code: "BAD_REQUEST", message: "RELAY_ACTIVE: switch the HTTP(S) relay off first" });
     if (!n.isLocal && n.supportsDomains && !rest.supportsDomains) await assertNoDomains(n.id);
     const publicPort = rest.supportsDomains ? 443 : rest.publicPort === 443 ? 8443 : rest.publicPort;
-    const set = n.isLocal ? { name: rest.name, maxRamMb: rest.maxRamMb, maxDiskMb: rest.maxDiskMb, s3TargetId: rest.s3TargetId } : { ...rest, publicPort, fqdn: rest.fqdn.toLowerCase() };
+    const set = n.isLocal ? { name: rest.name, maxRamMb: rest.maxRamMb, maxDiskMb: rest.maxDiskMb, s3TargetId: rest.s3TargetId } : { ...rest, role, publicPort, fqdn: rest.fqdn.toLowerCase() };
     let row: NodeRow;
     try {
       [row] = (await getDb().update(schema.nodes).set(set).where(eq(schema.nodes.id, id)).returning()) as [NodeRow];

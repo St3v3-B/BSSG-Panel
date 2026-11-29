@@ -22,6 +22,7 @@ import { useT } from "@/app/_lib/i18n";
 import { NodeHttpRelay } from "./node-relay";
 import { NodeMaintenance } from "./node-maintenance";
 import { NodeNpm } from "./node-npm";
+import { NodeDns } from "./node-dns";
 import { OutdatedBadge, OutdatedNotice } from "./version-notices";
 
 /** Fouttekst; NOT_IMPLEMENTED (backend nog niet klaar) krijgt een eigen, rustige melding. */
@@ -76,7 +77,7 @@ export function TokenOnce({ title, token, installCommand, onDone }: { title: str
   );
 }
 
-const EMPTY = { name: "", fqdn: "", supportsDomains: true, httpRelay: "", publicPort: "8443", allocationPorts: "25565-25600", daemonPort: "8080", sftpPort: "2022", maxRamMb: "0", maxDiskMb: "0" };
+const EMPTY = { name: "", fqdn: "", dnsOnly: false, supportsDomains: true, httpRelay: "", publicPort: "8443", allocationPorts: "25565-25600", daemonPort: "8080", sftpPort: "2022", maxRamMb: "0", maxDiskMb: "0" };
 
 export function NodesAdmin() {
   const t = useT();
@@ -96,7 +97,7 @@ export function NodesAdmin() {
   });
   const invalid = !form.name.trim() || (!!form.allocationPorts.trim() && !portsValid(form.allocationPorts));
   const num = (v: string) => Math.max(0, Math.trunc(Number(v) || 0));
-  const relayCandidates = (nodes.data ?? []).filter((x) => x.supportsDomains && x.publicPort === 443 && x.httpRelayNodeId === null && x.httpMode !== "npm");
+  const relayCandidates = (nodes.data ?? []).filter((x) => x.role !== "dns" && x.supportsDomains && x.publicPort === 443 && x.httpRelayNodeId === null && x.httpMode !== "npm");
   const suggestion = `${form.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "node"}.<panel domain>`;
 
   return (
@@ -131,13 +132,15 @@ export function NodesAdmin() {
                 e.preventDefault();
                 setTouched(true);
                 if (invalid) return;
+                const domains = form.supportsDomains && !form.dnsOnly;
                 create.mutate({
                   name: form.name.trim(),
                   fqdn: form.fqdn.trim() || undefined,
-                  supportsDomains: form.supportsDomains,
-                  publicPort: form.supportsDomains ? undefined : num(form.publicPort),
-                  httpRelayNodeId: form.supportsDomains && form.httpRelay ? Number(form.httpRelay) : null,
-                  allocationPorts: form.allocationPorts.replace(/\s+/g, ""),
+                  role: form.dnsOnly ? "dns" : "full",
+                  supportsDomains: domains,
+                  publicPort: domains ? undefined : num(form.publicPort),
+                  httpRelayNodeId: domains && form.httpRelay ? Number(form.httpRelay) : null,
+                  allocationPorts: form.dnsOnly ? "" : form.allocationPorts.replace(/\s+/g, ""),
                   daemonPort: num(form.daemonPort),
                   sftpPort: num(form.sftpPort),
                   maxRamMb: num(form.maxRamMb),
@@ -156,12 +159,21 @@ export function NodesAdmin() {
               </div>
               <div className="space-y-1.5">
                 <label className="flex items-center gap-2 text-sm font-medium">
+                  <Checkbox checked={form.dnsOnly} onChange={(e) => setForm((f) => ({ ...f, dnsOnly: e.target.checked }))} data-testid="node-dns-only" />
+                  {t.dnsSecondary.dnsOnly.create}
+                </label>
+                <p className="text-xs text-muted-foreground">{t.dnsSecondary.dnsOnly.createHint}</p>
+              </div>
+              {!form.dnsOnly && (
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-2 text-sm font-medium">
                   <Checkbox checked={form.supportsDomains} onChange={(e) => setForm((f) => ({ ...f, supportsDomains: e.target.checked }))} data-testid="node-supports-domains" />
                   {j.supportsDomains}
                 </label>
                 <p className="text-xs text-muted-foreground">{j.supportsHint}</p>
               </div>
-              {form.supportsDomains && relayCandidates.length > 0 && (
+              )}
+              {!form.dnsOnly && form.supportsDomains && relayCandidates.length > 0 && (
                 <Field id="node-httpRelay" label={n.relay.via} hint={n.relay.joinHint}>
                   <Select id="node-httpRelay" value={form.httpRelay} onChange={(e) => setForm((f) => ({ ...f, httpRelay: e.target.value }))} data-testid="node-http-relay-select">
                     <option value="">{n.relay.own}</option>
@@ -173,14 +185,16 @@ export function NodesAdmin() {
                   </Select>
                 </Field>
               )}
-              {!form.supportsDomains && (
+              {(!form.supportsDomains || form.dnsOnly) && (
                 <Field id="node-publicPort" label={j.publicPort} hint={j.publicPortHint}>
                   <Input id="node-publicPort" className="w-40" inputMode="numeric" value={form.publicPort} onChange={(e) => setForm((f) => ({ ...f, publicPort: e.target.value }))} />
                 </Field>
               )}
+              {!form.dnsOnly && (
               <Field id="node-allocationPorts" label={j.allocationPorts}>
                 <Input id="node-allocationPorts" value={form.allocationPorts} placeholder="25565-25600" onChange={(e) => setForm((f) => ({ ...f, allocationPorts: e.target.value }))} />
               </Field>
+              )}
               <details className="rounded-md border border-border p-3">
                 <summary className="cursor-pointer text-sm">{j.advanced}</summary>
                 <div className="mt-3 grid gap-4 sm:grid-cols-2">
@@ -348,16 +362,17 @@ function NodeCard({ node, relayName }: { node: Node; relayName?: string }) {
         </div>
         <div className="flex gap-1.5">
           {node.isLocal && <Badge variant="info">{n.local}</Badge>}
+          {node.role === "dns" && <Badge variant="info" data-testid="node-dns-only-badge">{t.dnsSecondary.dnsOnly.badge}</Badge>}
           {node.maintenance && <Badge variant="warning">{t.hostops.maint.badge}</Badge>}
           <OutdatedBadge nodeId={node.id} />
-          {!node.supportsDomains && <Badge variant="secondary">{n.join.noDomains}</Badge>}
+          {!node.supportsDomains && node.role !== "dns" && <Badge variant="secondary">{n.join.noDomains}</Badge>}
           {node.httpMode === "npm" && <Badge variant="secondary" data-testid="node-npm-badge">{n.npm.badge}</Badge>}
           {node.httpRelayNodeId !== null && <Badge variant="secondary" data-testid="node-relay-badge">{n.relay.badge(relayName ?? String(node.httpRelayNodeId))}</Badge>}
           {node.diskQuotaMode ? <Badge variant="secondary">{node.diskQuotaMode}</Badge> : <Badge variant="warning">{n.neverConnected}</Badge>}
         </div>
       </div>
       <p className="mt-3 text-xs text-muted-foreground">
-        {formatMb(node.maxRamMb)} · {formatMb(node.maxDiskMb)} · {n.daemonPort} {node.daemonPort} · {n.sftpPort} {node.sftpPort}
+        {node.role === "dns" ? t.dnsSecondary.dnsOnly.card : `${formatMb(node.maxRamMb)} · ${formatMb(node.maxDiskMb)} · ${n.daemonPort} ${node.daemonPort} · ${n.sftpPort} ${node.sftpPort}`}
       </p>
     </Card>
   );
@@ -386,6 +401,7 @@ export function NodeDetail({ id, onDeleted }: { id: number; onDeleted: () => voi
   if (!node.data) return <Skeleton className="h-64 rounded-xl" />;
   const d = node.data;
   const h = d.health;
+  const full = d.role !== "dns";
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -394,6 +410,7 @@ export function NodeDetail({ id, onDeleted }: { id: number; onDeleted: () => voi
             {d.name}
             <Badge variant={h.online ? "success" : "destructive"}>{h.online ? n.online : n.offline}</Badge>
             {d.isLocal && <Badge variant="info">{n.local}</Badge>}
+            {!full && <Badge variant="info" data-testid="node-dns-only-badge">{t.dnsSecondary.dnsOnly.badge}</Badge>}
             {d.maintenance && <Badge variant="warning">{t.hostops.maint.badge}</Badge>}
             <OutdatedBadge nodeId={d.id} />
           </h1>
@@ -437,10 +454,16 @@ export function NodeDetail({ id, onDeleted }: { id: number; onDeleted: () => voi
           </CardContent>
         </Card>
       )}
-      {!d.isLocal && d.httpRelayNodeId === null && <NodeDomainSupport node={d} />}
-      {d.httpMode !== "npm" && <NodeHttpRelay node={d} />}
-      <NodeNpm node={d} />
-      <NodeMaintenance node={d} />
+      {!full && (
+        <Alert variant="info" data-testid="node-dns-only-note">
+          <AlertDescription>{t.dnsSecondary.dnsOnly.detail}</AlertDescription>
+        </Alert>
+      )}
+      {full && !d.isLocal && d.httpRelayNodeId === null && <NodeDomainSupport node={d} />}
+      {full && d.httpMode !== "npm" && <NodeHttpRelay node={d} />}
+      {full && <NodeNpm node={d} />}
+      <NodeDns node={d} />
+      {full && <NodeMaintenance node={d} />}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">{n.health}</CardTitle>
@@ -465,16 +488,16 @@ export function NodeDetail({ id, onDeleted }: { id: number; onDeleted: () => voi
               </dd>
             </div>
             <div>
-              <dt className="text-xs text-muted-foreground">{t.admin.nav.servers}</dt>
+              <dt className="text-xs text-muted-foreground">{full ? t.admin.nav.servers : n.version("")}</dt>
               <dd>
-                {n.servers(h.serverCount)}
-                {h.version && <span className="text-xs text-muted-foreground"> · {n.version(h.version)}</span>}
+                {full && n.servers(h.serverCount)}
+                {h.version && <span className="text-xs text-muted-foreground">{full ? " · " : ""}{n.version(h.version)}</span>}
               </dd>
             </div>
           </dl>
         </CardContent>
       </Card>
-      <NodeBackupTarget node={d} />
+      {full && <NodeBackupTarget node={d} />}
       {!d.isLocal && (
         <Alert variant="info" data-testid="node-install-hint">
           <div>
@@ -483,9 +506,9 @@ export function NodeDetail({ id, onDeleted }: { id: number; onDeleted: () => voi
           </div>
         </Alert>
       )}
-      <NodeDatabase nodeId={id} />
-      <NodeServers nodeId={id} />
-      <AllocationsAdmin nodeId={id} />
+      {full && <NodeDatabase nodeId={id} />}
+      {full && <NodeServers nodeId={id} />}
+      {full && <AllocationsAdmin nodeId={id} />}
     </div>
   );
 }

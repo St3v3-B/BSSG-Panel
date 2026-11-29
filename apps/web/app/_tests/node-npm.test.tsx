@@ -9,7 +9,7 @@ import { renderWithTrpc, sessionFor } from "./utils";
 afterEach(cleanup);
 const admin = { session: sessionFor("admin"), locale: "en" as const };
 const input = (bodies: Array<{ path: string; input: unknown }>, p: string) => bodies.filter((b) => b.path === p).map((b) => b.input);
-const node1: Node = { id: 1, name: "node1", fqdn: "node1.test", daemonPort: 8080, sftpPort: 2022, maxRamMb: 0, maxDiskMb: 0, s3TargetId: null, diskQuotaMode: "soft", isLocal: true, supportsDomains: true, publicPort: 443, publicIp: null, joinState: null, httpRelayNodeId: null, httpMode: "direct" };
+const node1: Node = { id: 1, name: "node1", fqdn: "node1.test", daemonPort: 8080, sftpPort: 2022, maxRamMb: 0, maxDiskMb: 0, s3TargetId: null, diskQuotaMode: "soft", isLocal: true, supportsDomains: true, publicPort: 443, publicIp: null, joinState: null, httpRelayNodeId: null, httpMode: "direct", role: "full" };
 
 describe("admin: node achter Nginx Proxy Manager", () => {
   it("relay actief: alleen de uitleg, geen formulier", async () => {

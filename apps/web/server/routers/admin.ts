@@ -1,4 +1,5 @@
 import { npmAlerts } from "../npm";
+import { dnsAlerts } from "../dns-secondary";
 import { assertServerTypeEnabled } from "../setup/features";
 import { deleteUserSessions } from "../session";
 import { emergencyAlerts } from "../emergency";
@@ -17,6 +18,7 @@ import { assertNotInMaintenance, maintenanceOut } from "../node-maintenance";
 import { activityPage } from "../activity-query";
 import { DaemonHttpError, call, daemonFor } from "../daemon";
 import { getDb, schema, type Db } from "../db";
+import { assertHostNode } from "../node-role";
 import { getOwnerDiscordId } from "../owner";
 import { accountsAdmin } from "../accounts";
 import { notify } from "../notify";
@@ -57,6 +59,7 @@ export function nodeOut(n: NodeRow): NodeOut {
     httpRelayNodeId: n.httpRelayNodeId,
     maintenance: maintenanceOut(n.maintenance),
     httpMode: n.npmSettings ? "npm" : n.httpRelayNodeId ? "relay" : "direct",
+    role: n.role === "dns" ? "dns" : "full",
   };
 }
 
@@ -69,6 +72,7 @@ export async function nodeHealth(n: NodeRow, serverCount: number): Promise<NodeH
   const base: NodeHealth = {
     nodeId: n.id,
     online: false,
+    role: n.role === "dns" ? "dns" : "full",
     version: n.daemonVersion,
     diskQuotaMode: n.diskQuotaMode,
     cpuCount: null,
@@ -336,6 +340,7 @@ export const admin = {
         .filter((h) => h.online && h.diskTotalBytes && h.diskFreeBytes !== null && h.diskFreeBytes / h.diskTotalBytes < 0.1)
         .map((h) => ({ kind: "disk_low" as const, message: `Less than 10% disk space free on node ${nodes.find((n) => n.id === h.nodeId)?.name}`, at: now, serverUuid: null, nodeId: h.nodeId })),
       ...npmAlerts(nodes, now),
+      ...(await dnsAlerts(now)),
     ];
     return { nodes: health, alerts, serverCount: srv?.n ?? 0, userCount: usr?.n ?? 0 };
   }) satisfies A["dashboard"],
@@ -370,7 +375,7 @@ export const admin = {
       return rows.map(({ a, uuid, bedrockId }) => ({ id: a.id, nodeId: a.nodeId, ip: a.ip, port: a.port, serverUuid: uuid, primary: a.isPrimary, role: uuid && bedrockId === a.id ? ("bedrock" as const) : ("game" as const), protocol: a.protocol, label: null }));
     },
     create: async ({ input, ctx }) => {
-      await nodeById(input.nodeId);
+      assertHostNode(await nodeById(input.nodeId));
       const ports = parsePorts(input.ports);
       const rows = await getDb()
         .insert(schema.allocations)
@@ -416,6 +421,7 @@ export const admin = {
       const node = await nodeById(input.nodeId).catch(() => {
         throw bad("NODE_NOT_FOUND");
       });
+      assertHostNode(node);
       const [template] = await db.select().from(schema.templates).where(eq(schema.templates.id, input.templateId));
       if (!template) throw bad("TEMPLATE_NOT_FOUND");
       await assertServerTypeEnabled(template.type);

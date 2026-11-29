@@ -162,6 +162,20 @@ tags:
       `not_local`, 409 `mail_not_configured` (MAIL_HOSTNAME of MAIL_MASTER_PASSWORD leeg) of `mail_not_running`
       (IMAP/submission onbereikbaar, of de container draait niet), 413 `too_large`, 502 `imap_error` / `smtp_error`
       (korte melding van de server) / `mail_command_failed` (rspamc/doveadm), 504 `timeout`.
+  - name: dns
+    description: |
+      **DNS-only node** (`NODE_ROLE=dns`, install.sh/join.sh `--dns-only`): de daemon draait in een lichte modus zonder
+      servercontainers, routes, SFTP, egress-filter, relay, NPM of MariaDB. Alleen `/api/system`, `/api/metrics`, `/api/stats`,
+      `/api/uptime/probe`, `/api/update` en `/api/dns*` werken; elk ander endpoint geeft met een geldig node-token 409
+      `node_dns_only` (zonder token gewoon 401).
+
+      Secundaire nameserver op deze node (Knot DNS, compose-profiel `dns`, container `DNS_CONTAINER`, standaard
+      `panel-knot`). Het panel bepaalt alles (`GET /api/remote/dns`, panel-remote.yaml): aan/uit, adressen van de
+      primaire, de catalog zone en de TSIG-sleutel. De daemon schrijft daarmee `$DATA_DIR/dns/knot.conf` (0640, groep
+      53), start of stopt de dienst met `deploy/dns.sh enable|disable` (op een node naast docker-compose.node.yml;
+      `NODE_COMPOSE_DIR`) en herlaadt Knot (`knotc reload`) als de configuratie wijzigt. Status (serial per zone,
+      laatste transfer/refresh, fouten) meldt hij elke minuut met `POST /api/remote/dns/status`.
+
   - name: npm
     description: |
       Node achter Nginx Proxy Manager (`HTTP_MODE=npm`): NPM bezit 80/443 en de certificaten, Caddy draait HTTP-only
@@ -3223,6 +3237,46 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /api/dns:
+    get:
+      tags: [dns]
+      operationId: getDnsState
+      summary: Toestand van de secundaire nameserver op deze node
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DnsSecondaryState" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/dns/refresh:
+    post:
+      tags: [dns]
+      operationId: refreshDns
+      summary: DNS-configuratie nu bij het panel ophalen en toepassen
+      description: |
+        Het panel roept dit aan na een wijziging (aan/uit, nieuwe TSIG-sleutel, andere primaire). Zonder aanroep haalt
+        de daemon hem elke minuut op. Synchroon: schrijft knot.conf, start/stopt de dienst (`deploy/dns.sh`, kan bij de
+        eerste keer een minuut duren door het ophalen van de image) en herlaadt Knot. Daarna een statusmelding.
+      responses:
+        "200":
+          description: Toegepast; de nieuwe toestand
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DnsSecondaryState" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "502":
+          description: "`panel_unreachable`: configuratie niet op te halen"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: "`dns_apply_failed`: dns.sh of knotc faalde (`message`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /api/npm:
     get:
       tags: [npm]
@@ -5062,6 +5116,31 @@ components:
         managed_hosts: { type: integer }
         conflicts: { type: array, items: { type: string } }
         hosts: { type: array, items: { $ref: "#/components/schemas/NpmHostState" } }
+        checked_at: { type: string, format: date-time }
+    DnsZoneState:
+      type: object
+      required: [name, serial]
+      properties:
+        name: { type: string, description: "Zonenaam met punt aan het eind" }
+        serial: { type: [integer, "null"], format: int64, description: "null = (nog) niet geladen" }
+        catalog: { type: boolean, description: "De catalog zone zelf" }
+        last_transfer_at: { type: [string, "null"], format: date-time, description: "Wanneer de daemon de huidige serial voor het eerst zag" }
+        last_refresh_at: { type: [string, "null"], format: date-time, description: "Laatste geslaagde SOA-controle bij de primaire (uit de expire-timer)" }
+        expires_in_s: { type: [integer, "null"], format: int64 }
+        error: { type: [string, "null"] }
+    DnsSecondaryState:
+      type: object
+      required: [enabled, configured, running, zones, errors]
+      properties:
+        enabled: { type: boolean, description: "Het panel wil een secundaire op deze node" }
+        configured: { type: boolean, description: "knot.conf staat er (met sleutel en primaire)" }
+        running: { type: boolean, description: "De Knot-container draait en antwoordt op knotc" }
+        tsig_key_name: { type: string }
+        catalog: { type: string }
+        primaries: { type: array, items: { type: string } }
+        error: { type: [string, "null"], maxLength: 500 }
+        zones: { type: array, items: { $ref: "#/components/schemas/DnsZoneState" } }
+        errors: { type: array, items: { type: string }, description: "Laatste fout- en waarschuwingsregels uit de log van Knot (max 20)" }
         checked_at: { type: string, format: date-time }
     RelayState:
       type: object

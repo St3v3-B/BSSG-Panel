@@ -99,6 +99,8 @@ export type NotifyEvent =
   | { kind: "ssl_failed"; hostname: string }
   | { kind: "node_offline"; nodeName: string; error: string | null }
   | { kind: "node_online"; nodeName: string }
+  /** Admin: een nameserver (secundaire op een node) is onbereikbaar, loopt langer dan N minuten achter, of is weer in orde. */
+  | { kind: "dns_nameserver"; state: "down" | "lagging" | "ok"; hostname: string; nodeName: string | null; zones: string[]; minutes: number | null; error: string | null }
   | { kind: "login_new_ip"; ip: string; userAgent: string | null }
   | { kind: "image_update"; reinstallRequired: boolean }
   | { kind: "usage_alarm"; metric: "cpu" | "ram" | "disk"; state: "triggered" | "resolved"; valuePct: number; thresholdPct: number; durationMinutes: number }
@@ -142,6 +144,7 @@ export function prefKeyOf(e: NotifyEvent): NotificationEvent {
       return "disk";
     case "node_offline":
     case "node_online":
+    case "dns_nameserver":
       return "server_unreachable";
     case "node_maintenance":
     case "server_moved":
@@ -161,7 +164,7 @@ export function prefKeyOf(e: NotifyEvent): NotificationEvent {
 
 /** Voorkeur-sleutel voor admins (alleen admin-gebeurtenissen). */
 export function adminPrefKeyOf(e: NotifyEvent): NotificationEvent | null {
-  if (e.kind === "node_offline" || e.kind === "node_online") return "node_offline";
+  if (e.kind === "node_offline" || e.kind === "node_online" || e.kind === "dns_nameserver") return "node_offline";
   if (e.kind === "image_update") return "image_update";
   if (e.kind === "panel_update") return "panel_update";
   if (e.kind === "mail_send_limit" || e.kind === "mail_ip_blocked") return "mail_security";
@@ -190,6 +193,8 @@ export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
   ssl_failed: 3_600_000,
   node_offline: 30 * 60_000,
   node_online: 60_000,
+  // Per nameserver en toestand (dedupKey); de drempel (onbereikbaar, N minuten achter) zit al in ./dns-secondary.
+  dns_nameserver: 30 * 60_000,
   login_new_ip: 10 * 60_000,
   image_update: 24 * 3_600_000,
   // Hysterese en cooldown zitten al in ./alarms; hier alleen dubbele aanroepen samenvoegen.
@@ -307,6 +312,26 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
       describe = (b) => `Node ${b(clip(e.nodeName, 100))} responds again.`;
       link = "/";
       break;
+    case "dns_nameserver": {
+      const host = clip(e.hostname, 100);
+      const on = e.nodeName ? ` (node ${clip(e.nodeName, 100)})` : "";
+      if (e.state === "down") {
+        title = "Nameserver unreachable";
+        describe = (b, m) => `Nameserver ${m(host)}${on} does not answer or does not report. Resolvers use the other nameservers meanwhile.`;
+      } else if (e.state === "lagging") {
+        title = "Nameserver behind the primary";
+        level = "warning";
+        describe = (b, m) => `Nameserver ${m(host)}${on} has had an older serial than the primary for ${e.minutes ?? "?"} minutes in ${e.zones.length} zone(s). Check the zone transfers (TSIG, firewall TCP 53).`;
+        if (e.zones.length) f.push({ name: "Zones", value: e.zones.slice(0, 10).join(", "), limit: 500 });
+      } else {
+        title = "Nameserver in sync again";
+        level = "success";
+        describe = (b, m) => `Nameserver ${m(host)}${on} answers and has the serials of the primary again.`;
+      }
+      if (e.error) f.push({ name: "Error", value: e.error, code: true, limit: 500 });
+      link = "/admin/nodes";
+      break;
+    }
     case "login_new_ip":
       title = "New sign-in to your account";
       level = "info";
@@ -675,6 +700,8 @@ function dedupKey(e: NotifyEvent, t: Target): string {
   const id =
     e.kind === "node_offline" || e.kind === "node_online"
       ? e.nodeName
+      : e.kind === "dns_nameserver"
+        ? `${e.hostname}:${e.state}`
       : e.kind === "node_maintenance"
         ? `${e.nodeName}:${e.ended}:${(t.users ?? []).join(",")}`
       : e.kind === "ssl_failed"

@@ -8,6 +8,7 @@ import { logActivity } from "../activity";
 import { forbidApiKey } from "../apikey";
 import { call, daemonFor } from "../daemon";
 import { getDb, schema, type Db } from "../db";
+import { assertHostNode, dnsOnlyError, hostNodesOnly } from "../node-role";
 import { buildServerSpec, templateExtras, templatePorts, validateVariables } from "../spec";
 import { pickFreeAllocations } from "../port-pick";
 import { fetchServerByUuid, imagePolicyOf, requireServer, serverVariables, toDetail, userPublic } from "../servers-data";
@@ -98,7 +99,7 @@ export const quotaAccount: Pick<Implementation["account"], "quota"> = {
     if (!q) return null;
     const [templates, nodes, usage] = await Promise.all([
       db.select().from(schema.templates).orderBy(asc(schema.templates.type), asc(schema.templates.name)),
-      db.select({ id: schema.nodes.id, name: schema.nodes.name, supportsDomains: schema.nodes.supportsDomains }).from(schema.nodes).where(isNull(schema.nodes.maintenance)).orderBy(asc(schema.nodes.id)),
+      db.select({ id: schema.nodes.id, name: schema.nodes.name, supportsDomains: schema.nodes.supportsDomains }).from(schema.nodes).where(and(isNull(schema.nodes.maintenance), hostNodesOnly())).orderBy(asc(schema.nodes.id)),
       usageFor(db, [uid(ctx)]),
     ]);
     return {
@@ -131,6 +132,7 @@ export const quotaServers: Pick<Implementation["servers"], "create" | "updateOwn
     const [node] = await db.select().from(schema.nodes).where(eq(schema.nodes.id, input.nodeId));
     if (!template) throw bad("TEMPLATE_NOT_FOUND");
     if (!node) throw bad("NODE_NOT_FOUND");
+    assertHostNode(node);
     if (template.type === "web" && !node.supportsDomains) throw bad("NODE_HAS_NO_DOMAINS: this node does not support websites");
     await assertServerTypeEnabled(template.type);
     assertNotInMaintenance(node);
@@ -242,6 +244,10 @@ export const quotaAdmin = {
         if (!ids?.length) continue;
         const found = await db.select({ id: table.id }).from(table).where(inArray(table.id, ids));
         if (found.length !== new Set(ids).size) throw bad(`${label}_NOT_FOUND`);
+        if (label === "NODE") {
+          const dns = await db.select({ name: schema.nodes.name }).from(schema.nodes).where(and(inArray(schema.nodes.id, ids), eq(schema.nodes.role, "dns")));
+          if (dns.length) throw dnsOnlyError(dns[0]!.name);
+        }
       }
       const [prev] = await db.select().from(schema.userQuotas).where(eq(schema.userQuotas.userId, id));
       await db

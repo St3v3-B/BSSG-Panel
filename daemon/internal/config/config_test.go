@@ -156,3 +156,20 @@ func TestEgressEnv(t *testing.T) {
 		t.Fatal("IPv6 in DOCKER_EGRESS_ALLOW moet een fout geven")
 	}
 }
+
+// NODE_ROLE: full (standaard) of dns; iets anders is een fout.
+func TestNodeRole(t *testing.T) {
+	base := map[string]string{"NODE_TOKEN": "t", "NODE_DOMAIN": "node1.test", "PANEL_DOMAIN": "panel.test"}
+	c, err := Load(env(base))
+	if err != nil || c.Role != "full" || c.DNSOnly() {
+		t.Fatalf("default: %q %v", c.Role, err)
+	}
+	base["NODE_ROLE"] = "DNS"
+	if c, err = Load(env(base)); err != nil || !c.DNSOnly() {
+		t.Fatalf("dns: %q %v", c.Role, err)
+	}
+	base["NODE_ROLE"] = "edge"
+	if _, err = Load(env(base)); err == nil {
+		t.Fatal("invalid NODE_ROLE accepted")
+	}
+}

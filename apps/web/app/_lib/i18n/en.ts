@@ -4,6 +4,7 @@
  */
 import { mcExtrasEn } from "./mc-extras-en";
 import { shellEn } from "./shell-en";
+import { dnsSecondaryEn } from "./dns-secondary-en";
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
@@ -1686,7 +1687,7 @@ export const en = {
       serverCount: (n: number) => `${n} ${n === 1 ? "server" : "servers"}`,
       alerts: "Alerts",
       noAlerts: "Nothing needs attention.",
-      alertKind: { emergency_login: "Emergency login", node_offline: "Node offline", install_failed: "Install failed", backup_failed: "Backup failed", disk_low: "Disk almost full", npm_error: "Nginx Proxy Manager" } as Record<string, string>,
+      alertKind: { emergency_login: "Emergency login", node_offline: "Node offline", install_failed: "Install failed", backup_failed: "Backup failed", disk_low: "Disk almost full", npm_error: "Nginx Proxy Manager", dns_nameserver: "Nameserver" } as Record<string, string>,
       quick: "Shortcuts",
       createServer: "Create server",
       allServers: "All servers",
@@ -3485,6 +3486,7 @@ export const en = {
   accounts: accountsEn,
   mailsec: mailSecurityEn,
   shell: shellEn,
+  dnsSecondary: dnsSecondaryEn,
   dr: drEn,
   onb: onboardingEn,
   swz: serverWizardEn,

@@ -546,6 +546,13 @@ export class DaemonClient {
     return this.request<DaemonSchemas["NpmState"]>("GET", "/api/npm", undefined, timeoutMs);
   }
   /** NPM-instellingen nu bij het panel ophalen (501 buiten HTTP_MODE=npm). */
+  /** Secundaire nameserver: configuratie nu ophalen en toepassen (start/stopt Knot, herlaadt bij een nieuwe sleutel). */
+  dnsRefresh(timeoutMs = 120_000) {
+    return this.request<DaemonSchemas["DnsSecondaryState"]>("POST", "/api/dns/refresh", undefined, timeoutMs);
+  }
+  dnsState(timeoutMs = 10_000) {
+    return this.request<DaemonSchemas["DnsSecondaryState"]>("GET", "/api/dns", undefined, timeoutMs);
+  }
   npmRefresh(timeoutMs?: number) {
     return this.request<void>("POST", "/api/npm/refresh", undefined, timeoutMs);
   }

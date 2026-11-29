@@ -79,6 +79,7 @@ export async function setNpm(n: NodeRow, input: NodeNpmInput | null): Promise<No
       .returning()) as [NodeRow];
     return row;
   }
+  if (n.role === "dns") throw notAllowed("this node only runs DNS and serves no websites");
   if (n.httpRelayNodeId) throw notAllowed("this node runs its HTTP(S) through a relay node; switch the relay off first");
   const [client] = await db.select({ id: schema.nodes.id }).from(schema.nodes).where(eq(schema.nodes.httpRelayNodeId, n.id)).limit(1);
   if (client) throw notAllowed("other nodes relay their HTTP(S) through this node");

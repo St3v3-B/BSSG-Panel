@@ -54,7 +54,8 @@ export async function adminImageRows(): Promise<AdminImageRow[]> {
 
 /** Vraagt elke node nu te controleren (best effort per node). */
 export async function checkAllNodes(): Promise<void> {
-  const nodes = await getDb().select().from(schema.nodes).orderBy(asc(schema.nodes.id));
+  // DNS-only nodes hebben geen servers (en geen image-API).
+  const nodes = (await getDb().select().from(schema.nodes).orderBy(asc(schema.nodes.id))).filter((n) => n.role !== "dns");
   await Promise.allSettled(nodes.map((n) => call(() => daemonFor(n).checkImages())));
 }
 

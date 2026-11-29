@@ -27,6 +27,7 @@ import (
 	"panel/daemon/internal/config"
 	"panel/daemon/internal/dbadmin"
 	"panel/daemon/internal/deploy"
+	"panel/daemon/internal/dnsnode"
 	"panel/daemon/internal/egress"
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/mail"
@@ -92,6 +93,12 @@ type Deps struct {
 	// (standaard 1 min), en opties van proxy.NPM (Interval, CertRetry).
 	NPMHTTPClient *http.Client
 	NPMInterval   time.Duration
+	// DNS (secundaire nameserver, tests): pad naar dns.sh, de runner ervan, de groep van knot.conf (nil = 53,
+	// -1 = niet chownen) en hoe vaak de configuratie gehaald wordt (standaard 1 min).
+	DNSScriptPath string
+	DNSScript     dnsnode.ScriptRunner
+	DNSConfGID    *int
+	DNSInterval   time.Duration
 	NPMOptions    proxy.NPMOptions
 	// DeployGitImage vervangt deploy.DefaultGitImage; DeployAllowHTTP staat http://-repo's toe (alleen tests).
 	DeployGitImage  string
@@ -123,6 +130,7 @@ type Daemon struct {
 	sftp   *sftpd.Server
 	relay  *relaySvc
 	npm    *npmSvc
+	dns    *dnsSvc
 	egress *egress.Firewall
 	cpu    metrics.CPUSampler
 
@@ -224,7 +232,7 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 	if restart == nil {
 		restart = func() { _ = syscall.Kill(os.Getpid(), syscall.SIGTERM) }
 	}
-	d.api = api.New(api.Options{NodeToken: cfg.NodeToken, AllowedOrigins: cfg.AllowedOrigins(), AuthTimeout: deps.WSAuthTimeout, TerminalIdle: deps.TerminalIdle, Update: upd.Run, Restart: restart}, d.mgr, routes, verifier, d.systemInfo, deps.Log)
+	d.api = api.New(api.Options{DNSOnly: cfg.DNSOnly(), NodeToken: cfg.NodeToken, AllowedOrigins: cfg.AllowedOrigins(), AuthTimeout: deps.WSAuthTimeout, TerminalIdle: deps.TerminalIdle, Update: upd.Run, Restart: restart}, d.mgr, routes, verifier, d.systemInfo, deps.Log)
 	d.api.SetBackups(d.backup)
 	d.api.SetMetricsExtra(d.writeMetrics)
 	gitImage := deps.DeployGitImage
@@ -239,6 +247,11 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 	d.routes.SetRelayed(d.relay.client.Active)
 	d.npm = newNPMSvc(d, npmRouter)
 	d.api.SetNPM(d.npm)
+	// Secundaire nameserver: niet op de panelmachine zelf (daar draait de primaire).
+	if cfg.PanelRepoDir == "" || d.deps.DNSScriptPath != "" {
+		d.dns = newDNSSvc(d)
+		d.api.SetDNS(d.dns)
+	}
 	if cfg.PanelRepoDir != "" {
 		d.api.SetUpgrade(&upgrade.Service{RepoDir: cfg.PanelRepoDir, UpgradeDir: filepath.Join(cfg.DataDir, "upgrade")})
 		// Eigen DNS-server (compose-profiel dns): alleen aan/uit via deploy/dns.sh; zie docs/dns.md.
@@ -309,6 +322,12 @@ func (d *Daemon) Start(ctx context.Context) error {
 			return err
 		}
 	}
+	if d.panel != nil {
+		d.panel.NodeRole = d.cfg.Role
+	}
+	if d.cfg.DNSOnly() {
+		return d.startDNSOnly()
+	}
 	d.applyEgress(ctx)
 	if err := d.mgr.Recover(ctx); err != nil {
 		return fmt.Errorf("staat herstellen: %w", err)
@@ -328,45 +347,8 @@ func (d *Daemon) Start(ctx context.Context) error {
 		d.needSync.Store(true)
 	}
 
-	if d.cfg.DaemonSocket != "" {
-		ln, err := listenUnix(d.cfg.DaemonSocket)
-		if err != nil {
-			return fmt.Errorf("unix-socket %s: %w", d.cfg.DaemonSocket, err)
-		}
-		d.serve(ln, h)
-	}
-	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(d.cfg.DaemonPort)))
-	if err != nil {
-		return fmt.Errorf("tcp: %w", err)
-	}
-	d.tcpAddr = ln.Addr().String()
-	d.serve(ln, h)
-	if d.cfg.RelaySocket != "" {
-		rln, err := listenUnix(d.cfg.RelaySocket)
-		if err != nil {
-			return fmt.Errorf("relay-socket %s: %w", d.cfg.RelaySocket, err)
-		}
-		d.serve(rln, d.relay.edge)
-	}
-	if d.cfg.TLSPort > 0 {
-		m := &tlscert.Manager{
-			Domain: d.cfg.NodeDomain, Email: d.cfg.ACMEEmail, Directory: d.cfg.ACMEDirectory,
-			Dir: filepath.Join(d.cfg.DataDir, "state", "tls"), DNS: tlscert.PanelDNS{Do: d.panel.ACMEDNS}, Log: d.log,
-		}
-		m.Load()
-		tln, err := tls.Listen("tcp", net.JoinHostPort("", strconv.Itoa(d.cfg.TLSPort)), &tls.Config{GetCertificate: m.GetCertificate, MinVersion: tls.VersionTLS12})
-		if err != nil {
-			return fmt.Errorf("tls %d: %w", d.cfg.TLSPort, err)
-		}
-		d.serve(tln, h)
-		d.wg.Add(1)
-		go func() {
-			defer d.wg.Done()
-			ctx, cancel := context.WithCancel(context.Background())
-			go func() { <-d.stop; cancel() }()
-			m.Run(ctx)
-		}()
-		d.log.Info("https listener for the node domain", "port", d.cfg.TLSPort)
+	if err := d.listen(h, true); err != nil {
+		return err
 	}
 	d.log.Info("daemon luistert", "tcp", d.tcpAddr, "socket", d.cfg.DaemonSocket, "version", d.deps.Version, "servers", d.mgr.Count())
 
@@ -407,6 +389,10 @@ func (d *Daemon) Start(ctx context.Context) error {
 	if d.npm.router != nil {
 		d.wg.Add(1)
 		go d.npm.loop()
+	}
+	if d.dns != nil {
+		d.wg.Add(1)
+		go d.dnsLoop()
 	}
 	return nil
 }
@@ -751,4 +737,50 @@ func (d *Daemon) writeMetrics(m *metrics.Writer) {
 		on = 1
 	}
 	m.Gauge("panel_daemon_egress_enabled", "1 if the egress filter is switched on.", on, nil)
+}
+
+// listen opent de API op de unix-socket, 127.0.0.1:DAEMON_PORT en (DAEMON_TLS_PORT) https voor het node-domein;
+// met relay ook de relay-socket.
+func (d *Daemon) listen(h http.Handler, relay bool) error {
+	if d.cfg.DaemonSocket != "" {
+		ln, err := listenUnix(d.cfg.DaemonSocket)
+		if err != nil {
+			return fmt.Errorf("unix-socket %s: %w", d.cfg.DaemonSocket, err)
+		}
+		d.serve(ln, h)
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(d.cfg.DaemonPort)))
+	if err != nil {
+		return fmt.Errorf("tcp: %w", err)
+	}
+	d.tcpAddr = ln.Addr().String()
+	d.serve(ln, h)
+	if relay && d.cfg.RelaySocket != "" {
+		rln, err := listenUnix(d.cfg.RelaySocket)
+		if err != nil {
+			return fmt.Errorf("relay-socket %s: %w", d.cfg.RelaySocket, err)
+		}
+		d.serve(rln, d.relay.edge)
+	}
+	if d.cfg.TLSPort > 0 {
+		m := &tlscert.Manager{
+			Domain: d.cfg.NodeDomain, Email: d.cfg.ACMEEmail, Directory: d.cfg.ACMEDirectory,
+			Dir: filepath.Join(d.cfg.DataDir, "state", "tls"), DNS: tlscert.PanelDNS{Do: d.panel.ACMEDNS}, Log: d.log,
+		}
+		m.Load()
+		tln, err := tls.Listen("tcp", net.JoinHostPort("", strconv.Itoa(d.cfg.TLSPort)), &tls.Config{GetCertificate: m.GetCertificate, MinVersion: tls.VersionTLS12})
+		if err != nil {
+			return fmt.Errorf("tls %d: %w", d.cfg.TLSPort, err)
+		}
+		d.serve(tln, h)
+		d.wg.Add(1)
+		go func() {
+			defer d.wg.Done()
+			ctx, cancel := context.WithCancel(context.Background())
+			go func() { <-d.stop; cancel() }()
+			m.Run(ctx)
+		}()
+		d.log.Info("https listener for the node domain", "port", d.cfg.TLSPort)
+	}
+	return nil
 }

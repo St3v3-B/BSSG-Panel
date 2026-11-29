@@ -214,6 +214,17 @@ describe("supports_domains", () => {
     expect((await acmeDnsHandler(post("/api/remote/acme/dns", { action: "present", value: val }, cx.node_token), ctx0)).status).toBe(403);
   });
 
+  it("alleen DNS: geen domeinen, poort 8443, geen allocaties of relay; de join krijgt node_role=dns", async () => {
+    const r = await admin.api.admin.nodes.createJoin({ ...base, name: "dnsonly", fqdn: "dnsonly.mc.test", role: "dns", supportsDomains: true, allocationPorts: "25565-25570" });
+    expect(r.node).toMatchObject({ role: "dns", supportsDomains: false, publicPort: 8443, maxRamMb: 0, maxDiskMb: 0 });
+    const [row] = await getDb().select().from(schema.nodes).where(eq(schema.nodes.id, r.node.id));
+    expect(row!.joinOptions?.allocationPorts).toBe("");
+    const x = (await exchangeJoinCode(codeOf(r.joinCommand), "198.51.100.79"))!;
+    expect(x).toMatchObject({ node_role: "dns", supports_domains: false, public_port: 8443, http_mode: "direct" });
+    const f = await admin.api.admin.nodes.createJoin({ ...base, name: "fullnode", fqdn: "fullnode.mc.test" });
+    expect((await exchangeJoinCode(codeOf(f.joinCommand), "198.51.100.80"))!.node_role).toBe("full");
+  });
+
   it("geen websites: admin create, quota-create en transfer geweigerd; geen domeinen voor game-servers", async () => {
     await expect(admin.api.admin.servers.create({ name: "W", ownerId: player.id, nodeId, templateId: webTpl, limits, allocationIds: [], variables: {}, startOnInstall: false })).rejects.toMatchObject({ message: expect.stringContaining("NODE_HAS_NO_DOMAINS") });
     await admin.api.admin.users.setQuota({ id: player.id, maxRamMb: 4096, maxDiskMb: 8192, maxCpuPct: 400, maxServers: 5, maxDatabases: 1, templateIds: null, nodeIds: null, maxPortsPerServer: 2 });

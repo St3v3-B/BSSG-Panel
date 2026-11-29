@@ -5,6 +5,7 @@
  * procedures; daarna naar de console van de nieuwe server, waar de vervolgstappen (modpack, whitelist) live lopen.
  * De staat blijft in dit tabblad bewaard (sessionStorage), ook na een refresh.
  */
+import { hostNodes } from "@/app/_lib/nodes";
 import type { ContentHit, Me, ModpackSearchSource } from "@panel/api";
 import { Boxes, Feather, Layers, Network, Package, Zap, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -70,7 +71,7 @@ export function MinecraftWizard({ me }: { me: Me }) {
   const admin = me.isAdmin && me.totpEnabled && me.totpVerified;
   const quota = trpc.account.quota.useQuery(undefined, { retry: false });
   const adminTemplates = trpc.admin.templates.list.useQuery(undefined, { enabled: admin });
-  const adminNodes = trpc.admin.nodes.list.useQuery(undefined, { enabled: admin });
+  const adminNodes = trpc.admin.nodes.list.useQuery(undefined, { enabled: admin, select: hostNodes });
   const settings = trpc.admin.settings.get.useQuery(undefined, { enabled: admin });
 
   const [s, setS] = useState<WizardState>(initialState);

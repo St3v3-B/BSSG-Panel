@@ -17,6 +17,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { logActivity } from "../activity";
 import { call, daemonFor } from "../daemon";
 import { getDb, schema } from "../db";
+import { assertHostNode, hostNodesOnly } from "../node-role";
 import { decrypt, encrypt } from "../lib/crypto";
 import { assertNotInMaintenance } from "../node-maintenance";
 import { buildServerSpec, validateVariables } from "../spec";
@@ -80,7 +81,7 @@ async function proposeMapping(snap: Snapshot, prev: Mapping | null): Promise<Map
   const templates = (await templatesLite()).map(lite);
   const m: Mapping = { defaultNodeId: prev?.defaultNodeId ?? null, eggs: { ...(prev?.eggs ?? {}) }, users: { ...(prev?.users ?? {}) }, servers: { ...(prev?.servers ?? {}) } };
   if (m.defaultNodeId === null) {
-    const nodes = await db.select().from(schema.nodes).where(isNull(schema.nodes.maintenance)).orderBy(asc(schema.nodes.id));
+    const nodes = await db.select().from(schema.nodes).where(and(isNull(schema.nodes.maintenance), hostNodesOnly())).orderBy(asc(schema.nodes.id));
     m.defaultNodeId = (nodes.find((n) => n.isLocal) ?? nodes[0])?.id ?? null;
   }
   for (const e of snap.eggs) {
@@ -278,6 +279,7 @@ async function planServer(pc: PlanCtx, src: SrcServer, probe: boolean): Promise<
   if (!node) return { ...p, blocked: "no target node chosen" };
   p.node = node;
   if (node.maintenance) return { ...p, blocked: `node ${node.name} is in maintenance` };
+  if (node.role === "dns") return { ...p, blocked: `node ${node.name} only runs DNS` };
   if (t.type === "web" && !node.supportsDomains) return { ...p, blocked: `node ${node.name} does not support websites` };
   // Allocations
   if (t.type === "game") {
@@ -533,7 +535,11 @@ export const importer: A = {
     const snap = snapOf(r);
     const m = structuredClone(mapOf(r));
     if (input.defaultNodeId !== undefined) {
-      if (input.defaultNodeId !== null && !(await db.select({ id: schema.nodes.id }).from(schema.nodes).where(eq(schema.nodes.id, input.defaultNodeId))).length) throw bad("NODE_NOT_FOUND");
+      if (input.defaultNodeId !== null) {
+        const [n] = await db.select().from(schema.nodes).where(eq(schema.nodes.id, input.defaultNodeId));
+        if (!n) throw bad("NODE_NOT_FOUND");
+        assertHostNode(n);
+      }
       m.defaultNodeId = input.defaultNodeId;
     }
     for (const e of input.eggs ?? []) {
@@ -552,7 +558,11 @@ export const importer: A = {
     }
     for (const s of input.servers ?? []) {
       if (!snap.servers.some((x) => x.id === s.id)) throw bad(`SERVER_NOT_FOUND: ${s.id}`);
-      if (s.targetNodeId !== null && !(await db.select({ id: schema.nodes.id }).from(schema.nodes).where(eq(schema.nodes.id, s.targetNodeId))).length) throw bad("NODE_NOT_FOUND");
+      if (s.targetNodeId !== null) {
+        const [n] = await db.select().from(schema.nodes).where(eq(schema.nodes.id, s.targetNodeId));
+        if (!n) throw bad("NODE_NOT_FOUND");
+        assertHostNode(n);
+      }
       if (s.allocationIds?.length) {
         const nodeId = s.targetNodeId ?? m.defaultNodeId;
         if (!nodeId) throw bad("NODE_REQUIRED");
