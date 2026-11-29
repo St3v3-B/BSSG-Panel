@@ -41,6 +41,7 @@ func (a *API) mailRoutes(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/mail/queue/{queue_id}", p(a.mailDeleteQueued))
 	mux.Handle("POST /api/mail/mailboxes/quota", p(a.mailQuota))
 	mux.Handle("DELETE /api/mail/mailboxes/{address}/data", p(a.mailDeleteData))
+	a.mailDMARCRoutes(mux, p)
 }
 
 func (a *API) mailReady(h http.HandlerFunc) http.HandlerFunc {
