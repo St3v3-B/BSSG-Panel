@@ -9,8 +9,8 @@ its databases, Caddy and the node daemon. You can add more machines later, see
 | What | Details |
 |---|---|
 | OS | Linux with systemd. Developed and tested on Ubuntu 24.04. |
-| Docker | Docker Engine with the Compose plugin. |
-| Go | Go 1.26 or newer, to build the daemon. Alternatively pass a prebuilt binary with `--daemon-bin`. |
+| Docker | Docker Engine with the Compose plugin. `get.sh` installs it when it is missing. |
+| Go | Not required: without Go the daemon is built in a `golang` container. A prebuilt binary works too (`--daemon-bin`). |
 | Free ports | `80`, `443` (TCP and UDP) and `2022` (SFTP). Game servers use extra ports of your choice. |
 | DNS | Two A records pointing to the machine, for example `panel.example.com` and `node1.example.com`. |
 | Discord | Optional: a Discord application (OAuth2) for Discord sign-in. You can add it in the installation wizard or later. |
@@ -34,6 +34,21 @@ Optional: for the slash-command bot (`/servers`, `/status`, `/start`, `/stop`, `
 application, invite it with the `applications.commands` scope and keep the bot token for `DISCORD_BOT_TOKEN`.
 
 ## 2. Run the installer
+
+One command on the server:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash
+```
+
+`get.sh` checks for root, Linux and systemd, installs missing git, curl and openssl, installs Docker through
+`https://get.docker.com` when it is missing (`INSTALL_DOCKER=0` to refuse), clones the repository to `/opt/bssg-panel`
+(`PANEL_DIR` to change it, `PANEL_REF` for another branch) and starts `deploy/install.sh`. The installer's questions come from
+your terminal, also through the pipe. Options after `bash -s --` are passed to `install.sh`, for example
+`curl -fsSL …/get.sh | sudo bash -s -- --non-interactive`. On a machine where the panel is already installed and without options,
+it runs `deploy/upgrade.sh` in the existing checkout instead.
+
+The manual way gives the same result:
 
 ```bash
 git clone https://github.com/St3v3-B/BSSG-Panel.git
@@ -145,10 +160,10 @@ daemon's systemd unit. The commented reference is
 
 ## Updating
 
-Use **Admin, Settings, Updates** in the panel, or on the host:
+Use **Admin, Settings, Updates** in the panel, run the one-liner from step 2 again, or on the host:
 
 ```bash
-cd BSSG-Panel
+cd /opt/bssg-panel              # or wherever you cloned it
 sudo deploy/upgrade.sh          # fetch origin/main, run install.sh, health check, roll back on failure
 ```
 
