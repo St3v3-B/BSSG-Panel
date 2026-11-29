@@ -49,6 +49,8 @@ export const dnsNl: typeof dnsEn = {
     negativeHint: (ttl: number) =>
       `Een resolver die een naam opzocht voordat hij bestond, onthoudt "bestaat niet" maximaal ${ttl} seconden. Werkt het op je eigen computer nog niet? Leeg de lokale DNS-cache: Windows: ipconfig /flushdns · macOS: sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder · Linux: resolvectl flush-caches.`,
     count: (n: number) => `${n} recordset${n === 1 ? "" : "s"}`,
+    showManaged: (n: number) => `Panelrecords tonen (${n})`,
+    hideManaged: "Panelrecords verbergen",
     sync: "Panelrecords bijwerken",
   },
   editor: {

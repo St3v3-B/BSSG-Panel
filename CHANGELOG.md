@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-11-30
+
+### Changed
+
+- The record list of a DNS zone hides records that only the panel sets and that cannot be changed or deleted (SOA, NS,
+  glue, CAA, verification, site and mail records). "Show panel records (n)" shows them; searching always searches all.
+
 ## [0.7.2] - 2026-11-30
 
 ### Changed
@@ -214,7 +221,8 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.6.0...v0.7.0

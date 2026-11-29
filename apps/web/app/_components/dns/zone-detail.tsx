@@ -155,16 +155,23 @@ function VerifyCard({ z, onDone }: { z: DnsZoneDetail; onDone: (z: DnsZoneDetail
   );
 }
 
+// Records die alleen het panel zet (NS, glue, CAA, verificatie, sites, mail) en SOA: niet te wijzigen of te
+// verwijderen, dus standaard verborgen. Een RRset met een eigen waarde blijft altijd zichtbaar.
+const isPanelOnly = (r: DnsRrset) => r.type === "SOA" || (r.values.length > 0 && r.values.every((v) => v.managed));
+
 function RecordsTab({ z, onChange }: { z: DnsZoneDetail; onChange: (z: DnsZoneDetail) => void }) {
   const t = useT().ownDns;
   const [filter, setFilter] = useState("");
   const [edit, setEdit] = useState<{ rr: DnsRrset | null } | null>(null);
+  const [showManaged, setShowManaged] = useState(false);
   const del = trpc.dns.records.delete.useMutation({ onSuccess: onChange });
   const sync = trpc.dns.zones.sync.useMutation({ onSuccess: onChange });
+  const panelOnly = useMemo(() => z.rrsets.filter(isPanelOnly).length, [z.rrsets]);
   const shown = useMemo(() => {
     const f = filter.trim().toLowerCase();
-    return f ? z.rrsets.filter((r) => r.fqdn.includes(f) || r.type.toLowerCase() === f || r.values.some((v) => v.value.toLowerCase().includes(f))) : z.rrsets;
-  }, [z.rrsets, filter]);
+    const base = showManaged || f ? z.rrsets : z.rrsets.filter((r) => !isPanelOnly(r));
+    return f ? base.filter((r) => r.fqdn.includes(f) || r.type.toLowerCase() === f || r.values.some((v) => v.value.toLowerCase().includes(f))) : base;
+  }, [z.rrsets, filter, showManaged]);
   const canAdd = z.permissions.records || z.permissions.mailRecords;
   return (
     <div className="space-y-4">
@@ -204,6 +211,11 @@ function RecordsTab({ z, onChange }: { z: DnsZoneDetail; onChange: (z: DnsZoneDe
         <span className="text-xs text-muted-foreground" aria-live="polite">
           {t.records.count(shown.length)}
         </span>
+        {panelOnly > 0 && !filter.trim() && (
+          <Button variant="ghost" size="sm" aria-pressed={showManaged} onClick={() => setShowManaged((v) => !v)} data-testid="dns-toggle-managed">
+            {showManaged ? t.records.hideManaged : t.records.showManaged(panelOnly)}
+          </Button>
+        )}
         <div className="ml-auto flex flex-wrap gap-2">
           {(z.permissions.records || (z.readOnly && z.role !== "mail")) && (
             <Button variant="outline" onClick={() => sync.mutate({ id: z.id })} disabled={sync.isPending}>
