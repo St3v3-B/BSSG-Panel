@@ -198,6 +198,13 @@ export const s3Targets = pgTable("s3_targets", {
   ftpTls: boolean("ftp_tls").notNull().default(false),
   /** SFTP: vastgelegde host-sleutel (authorized_keys-formaat), bij de eerste geslaagde test (trust on first use). */
   hostKey: text("host_key"),
+  /** S3 Object Lock (WORM): null = uit, anders governance | compliance; nieuwe backups krijgen `object_lock_days` retentie. */
+  objectLockMode: text("object_lock_mode"),
+  objectLockDays: integer("object_lock_days").notNull().default(0),
+  /** Hersteltest van backups op deze locatie: elke N dagen (0 = nooit, null = de globale instelling `backup_verify_interval_days`). */
+  verifyIntervalDays: integer("verify_interval_days"),
+  /** Laatste hersteltest die op deze locatie gestart is. */
+  lastVerifyAt: ts("last_verify_at"),
   createdAt: createdAt(),
 });
 
@@ -560,6 +567,15 @@ export const backups = pgTable("backups", {
   snapshotId: text("snapshot_id"),
   /** incremental: nieuw toegevoegd aan de repository (size_bytes = grootte van de snapshot). */
   addedBytes: bigint("added_bytes", { mode: "number" }),
+  /** full: null = onversleuteld (tar.zst, oude backups), `age` = age v1 voor de panelsleutel (+ herstelsleutel). */
+  encryption: text("encryption"),
+  /** S3 Object Lock: tot dan kan het object niet weg (verwijderen en opruimen wachten). */
+  lockedUntil: ts("locked_until"),
+  /** Laatste hersteltest: running | ok | failed, met tijdstip, fout en details (VerifyReport van de daemon). */
+  verifyStatus: text("verify_status"),
+  verifiedAt: ts("verified_at"),
+  verifyError: text("verify_error"),
+  verifyDetails: jsonb("verify_details").$type<Record<string, unknown>>(),
 }, (t) => [index("backups_server_idx").on(t.serverId), index("backups_s3_target_idx").on(t.s3TargetId)]);
 
 /**
@@ -1542,6 +1558,10 @@ export const mailBackupItems = mail.table("backup_items", {
   /** pending | completed | failed */
   status: text("status").notNull().default("pending"),
   error: text("error"),
+  /** null = onversleuteld, `age` = versleuteld (zoals backups.encryption). */
+  encryption: text("encryption"),
+  /** S3 Object Lock: tot dan kan het object niet weg. */
+  lockedUntil: ts("locked_until"),
   /** null | running | completed | failed */
   restoreStatus: text("restore_status"),
   restoreFolder: text("restore_folder"),

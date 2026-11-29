@@ -383,6 +383,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remote/backups/{backup_id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                backup_id: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resultaat van een hersteltest (POST /api/servers/{uuid}/backups/{backup_id}/verify) */
+        post: operations["reportBackupVerify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/remote/sftp/auth": {
         parameters: {
             query?: never;
@@ -1134,6 +1153,59 @@ export interface operations {
                     successful: boolean;
                     /** @description `cancelled` als het panel het herstel afbrak (de data is dan ongewijzigd) */
                     error?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    reportBackupVerify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                backup_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    successful: boolean;
+                    error?: string | null;
+                    /** @description Het object was versleuteld (age) */
+                    encrypted?: boolean;
+                    /** Format: int64 */
+                    object_bytes?: number;
+                    files?: number;
+                    dirs?: number;
+                    symlinks?: number;
+                    /**
+                     * Format: int64
+                     * @description Uitgepakte bytes (bestanden en dumps)
+                     */
+                    bytes?: number;
+                    databases?: {
+                        name: string;
+                        ok: boolean;
+                        /** Format: int64 */
+                        bytes?: number;
+                        /** @description In een tijdelijke MariaDB geladen */
+                        loaded?: boolean;
+                        tables?: number;
+                        error?: string;
+                    }[] | null;
+                    /** Format: int64 */
+                    duration_ms?: number;
                 };
             };
         };

@@ -661,8 +661,54 @@ export const Backup = z.object({
   snapshotId: z.string().nullable(),
   /** incremental: nieuw in de repository (sizeBytes = grootte van de snapshot). */
   addedBytes: z.number().nullable(),
+  /** full: versleuteld met age (panelsleutel + herstelsleutel); oude backups zijn onversleuteld. Incrementeel (restic) is altijd versleuteld. */
+  encrypted: z.boolean().default(false),
+  /** S3 Object Lock: tot dan kan de backup niet verwijderd worden (ook niet door het opruimen). */
+  lockedUntil: z.date().nullable().default(null),
+  /** Laatste hersteltest (null = nog nooit getest). */
+  verification: z.lazy(() => BackupVerification).nullable().default(null),
 });
 export type Backup = z.infer<typeof Backup>;
+
+/** Resultaat van een hersteltest: gedownload, SHA-256, ontsleuteld, volledig uitgepakt, dumps gecontroleerd/geladen. */
+export const BackupVerification = z.object({
+  status: z.enum(["running", "ok", "failed"]),
+  /** Gestart (running) of klaar. */
+  at: z.date(),
+  error: z.string().nullable(),
+  files: z.number().int().nullable(),
+  bytes: z.number().nullable(),
+  databases: z.array(z.object({ name: z.string(), ok: z.boolean(), loaded: z.boolean(), tables: z.number().int().nullable(), error: z.string().nullable() })),
+  durationMs: z.number().int().nullable(),
+});
+export type BackupVerification = z.infer<typeof BackupVerification>;
+
+/** Versleuteling en hersteltests van backups (admin). */
+export const BackupSecurity = z.object({
+  /** Nieuwe volledige backups en mailbackups versleutelen (standaard aan). */
+  encryptionEnabled: z.boolean(),
+  /** Publieke panelsleutel (`age1…`); null = nog niet aangemaakt (gebeurt bij de eerste versleutelde backup). */
+  publicKey: z.string().nullable(),
+  /** Herstelsleutel: alleen de publieke helft en wanneer hij gemaakt is; de privésleutel heeft het panel niet. */
+  recoveryKey: z.object({ publicKey: z.string(), createdAt: z.date() }).nullable(),
+  /** Globale hersteltest: elke N dagen per locatie (0 = uit); per locatie te overschrijven. */
+  verifyIntervalDays: z.number().int().min(0).max(365),
+  /** Dumps in de hersteltest in een tijdelijke MariaDB laden (anders alleen controleren). */
+  verifyLoadDatabases: z.boolean(),
+  /** Laatste hersteltesten (nieuwste eerst, max. 10). */
+  recentVerifications: z.array(z.object({ backupId: z.number().int(), serverUuid: z.string(), serverName: z.string(), backupName: z.string(), locationName: z.string().nullable(), verification: BackupVerification })),
+});
+export type BackupSecurity = z.infer<typeof BackupSecurity>;
+export const BackupSecurityUpdate = z.object({
+  encryptionEnabled: z.boolean().optional(),
+  verifyIntervalDays: z.number().int().min(0).max(365).optional(),
+  verifyLoadDatabases: z.boolean().optional(),
+});
+/** Eenmalig getoond: de privésleutel (`AGE-SECRET-KEY-1…`) en een bestand om offline te bewaren (`age -d -i`). */
+export const RecoveryKeyCreated = z.object({ secretKey: z.string(), publicKey: z.string(), createdAt: z.date(), identityFile: z.string() });
+export type RecoveryKeyCreated = z.infer<typeof RecoveryKeyCreated>;
+export const ObjectLockMode = z.enum(["governance", "compliance"]);
+export type ObjectLockMode = z.infer<typeof ObjectLockMode>;
 
 // ---------- incrementele backups (restic) ----------
 
@@ -1259,8 +1305,14 @@ export const S3Target = z.object({
   ftpTls: z.boolean(),
   /** SFTP: vingerafdruk (SHA256:…) van de vastgelegde host-sleutel; null = nog niet getest. */
   hostKeyFingerprint: z.string().nullable(),
-  /** Incrementele (restic) backups: S3, SFTP (met vastgelegde host-sleutel), FTP en SMB (via rclone op de node). */
+  /** Incrementele (restic) backups: S3, SFTP (met vastgelegde host-sleutel), FTP en SMB (via rclone op de node). Niet op een vergrendelde bucket. */
   supportsIncremental: z.boolean(),
+  /** S3 Object Lock (WORM): null = uit; anders krijgt elke nieuwe backup `objectLockDays` dagen retentie. */
+  objectLockMode: ObjectLockMode.nullable().default(null),
+  objectLockDays: z.number().int().default(0),
+  /** Hersteltest: elke N dagen (0 = nooit), null = de globale instelling. */
+  verifyIntervalDays: z.number().int().nullable().default(null),
+  lastVerifyAt: z.date().nullable().default(null),
 });
 const RemoteHost = z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.:\[\]-]+$/, "host name or IP address");
 const RemotePath = z.string().trim().max(500).regex(/^[^\0\\]*$/).refine((p) => !p.split("/").includes(".."), "no .. in the path");
@@ -1284,11 +1336,18 @@ export const S3TargetFields = z.object({
   share: z.string().trim().min(1).max(200).regex(/^[^\\/]+$/, "share name without slashes").optional(),
   domain: z.string().trim().max(200).nullable().optional(),
   ftpTls: z.boolean().default(false),
+  // Alleen S3: object lock (de bucket moet met object lock aangemaakt zijn; de test controleert dat).
+  objectLockMode: ObjectLockMode.nullable().optional(),
+  objectLockDays: z.number().int().min(1).max(36_500).optional(),
+  // Hersteltest per locatie (null = globaal, 0 = nooit).
+  verifyIntervalDays: z.number().int().min(0).max(365).nullable().optional(),
 });
 /** De verplichte velden per soort (ook voor de server bij update, op de samengevoegde waarden). */
-export function backupLocationMissing(v: { kind?: BackupLocationKind; endpoint?: string | null; bucket?: string | null; accessKey?: string | null; secretKey?: string | null; host?: string | null; username?: string | null; password?: string | null; share?: string | null }): string[] {
+export function backupLocationMissing(v: { kind?: BackupLocationKind; endpoint?: string | null; bucket?: string | null; accessKey?: string | null; secretKey?: string | null; host?: string | null; username?: string | null; password?: string | null; share?: string | null; objectLockMode?: ObjectLockMode | null; objectLockDays?: number | null }): string[] {
   const need: string[] = [];
   const kind = v.kind ?? "s3";
+  if (v.objectLockMode && kind !== "s3") need.push("objectLockMode");
+  if (v.objectLockMode && !(v.objectLockDays && v.objectLockDays >= 1)) need.push("objectLockDays");
   if (kind === "s3") {
     for (const k of ["endpoint", "bucket", "accessKey", "secretKey"] as const) if (!v[k]) need.push(k);
   } else {
