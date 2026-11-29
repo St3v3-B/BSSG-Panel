@@ -117,7 +117,7 @@ export const mailSecurityNl: typeof mailSecurityEn = {
     title: (a) => `Beveiliging van ${a}`,
     limitsTitle: "Uitgaande limiet",
     effective: (h, d) => `${h === 0 ? "geen limiet" : `${h} per uur`}, ${d === 0 ? "geen limiet" : `${d} per dag`}`,
-    source: { mailbox: "eigen", customer: "klant", default: "standaard" },
+    source: { mailbox: "eigen", customer: "klant", plan: "pakket", default: "standaard" },
     own: "Eigen limiet",
     inheritHint: "Leeg = erven (klant of standaard)",
     blockedTitle: "Deze mailbox mag niet versturen",

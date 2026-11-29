@@ -567,6 +567,21 @@ export const deploys = pgTable("deploys", {
 
 // ---------- backups en schema's ----------
 
+/**
+ * Sleutelring van de panelsleutel voor versleutelde backups (age X25519, docs/backups.md "Key rotation"). De rij
+ * zonder `retired_at` is de actieve sleutel (hoogstens één); nieuwe backups gebruiken die. Oude sleutels blijven
+ * (privésleutel versleuteld met PANEL_ENCRYPTION_KEY) zolang een bewaarde backup ze nodig heeft
+ * (backups.encryption_key_id, mail.backup_items.encryption_key_id). De herstelsleutel staat hier los van (settings).
+ */
+export const backupKeys = pgTable("backup_keys", {
+  id: pk(),
+  publicKey: text("public_key").notNull().unique(),
+  identityEnc: text("identity_enc").notNull(),
+  createdAt: createdAt(),
+  /** Moment van vervangen door een nieuwere sleutel; null = actief. */
+  retiredAt: ts("retired_at"),
+}, () => [uniqueIndex("backup_keys_one_active").on(sql`(true)`).where(sql`retired_at IS NULL`)]);
+
 export const backups = pgTable("backups", {
   id: pk(),
   serverId: integer("server_id").notNull().references(() => servers.id, { onDelete: "cascade" }),
@@ -590,6 +605,8 @@ export const backups = pgTable("backups", {
   addedBytes: bigint("added_bytes", { mode: "number" }),
   /** full: null = onversleuteld (tar.zst, oude backups), `age` = age v1 voor de panelsleutel (+ herstelsleutel). */
   encryption: text("encryption"),
+  /** Bij `age`: de panelsleutel uit backup_keys waarmee hij versleuteld is (verwijderen kan pas als niets hem meer nodig heeft). */
+  encryptionKeyId: integer("encryption_key_id").references(() => backupKeys.id, { onDelete: "restrict" }),
   /** S3 Object Lock: tot dan kan het object niet weg (verwijderen en opruimen wachten). */
   lockedUntil: ts("locked_until"),
   /**
@@ -992,6 +1009,13 @@ export const plans = pgTable("plans", {
   mailMailboxes: integer("mail_mailboxes").notNull().default(0),
   mailAliases: integer("mail_aliases").notNull().default(0),
   mailStorageMb: integer("mail_storage_mb").notNull().default(0),
+  /**
+   * Uitgaande limiet (ontvangers) per mailbox van de klant, per uur/dag; null = de standaard (settings `mail.security`),
+   * 0 = geen limiet. Volgorde: mailbox > klant (mail.customer_limits) > pakket > standaard; meerdere lopende pakketten:
+   * het ruimste (0 wint).
+   */
+  mailSendLimitHour: integer("mail_send_limit_hour"),
+  mailSendLimitDay: integer("mail_send_limit_day"),
   /** Aantal poorten (allocations) van een game-server; 0 voor websites. */
   allocations: integer("allocations").notNull().default(1),
   /** Prijs per maand in centen; 0 = gratis. */
@@ -1215,6 +1239,17 @@ export const mailDomainAdmins = mail.table("domain_admins", {
   createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 }, (t) => [primaryKey({ columns: [t.domainId, t.userId] }), index("mail_domain_admins_user_idx").on(t.userId)]);
+
+/**
+ * Laatst gezien: heeft deze eigenaar (van domeinen met beheerders) mail? De scheduler vergelijkt het met nu en meldt een
+ * overgang aan de domeinbeheerders (`mail_access` paused/resumed, server/mail/access-notify.ts). Een nieuwe rij is
+ * alleen het uitgangspunt (geen melding).
+ */
+export const mailOwnerAccess = mail.table("owner_access", {
+  userId: integer("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  hasMail: boolean("has_mail").notNull(),
+  changedAt: ts("changed_at").notNull().defaultNow(),
+});
 
 /**
  * Mailhosting per klant (override): staat er een rij, dan geldt die (ook `enabled = false`); anders de som van de
@@ -1634,6 +1669,8 @@ export const mailBackupItems = mail.table("backup_items", {
   error: text("error"),
   /** null = onversleuteld, `age` = versleuteld (zoals backups.encryption). */
   encryption: text("encryption"),
+  /** Bij `age`: de panelsleutel uit backup_keys (zoals backups.encryption_key_id). */
+  encryptionKeyId: integer("encryption_key_id").references(() => backupKeys.id, { onDelete: "restrict" }),
   /** S3 Object Lock: tot dan kan het object niet weg. */
   lockedUntil: ts("locked_until"),
   /** null | running | completed | failed */

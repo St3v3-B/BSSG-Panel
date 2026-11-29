@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"panel/daemon/internal/agecrypt"
 	"panel/daemon/internal/backup"
 )
 
@@ -107,7 +108,7 @@ func (s *Service) Start(id int, req Request) error {
 	if !s.Enabled() {
 		return ErrNotLocal
 	}
-	if id < 1 || !req.S3.Valid() || !backup.ValidKey(req.Key) || !ValidRecipient(strings.TrimSpace(req.Recipient)) {
+	if id < 1 || !req.S3.Valid() || !backup.ValidKey(req.Key) || !agecrypt.ValidRecipient(strings.TrimSpace(req.Recipient)) {
 		return ErrInvalid
 	}
 	s.mu.Lock()

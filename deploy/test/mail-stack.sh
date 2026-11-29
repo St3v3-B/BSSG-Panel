@@ -153,8 +153,12 @@ docker volume create "${LABELS[@]}" "$INSTANCE-spool" >/dev/null
 
 docker run -d "${LABELS[@]}" --name "$INSTANCE-mail-redis" --network "$INSTANCE-mail" --network-alias mail-redis \
   --memory 128m redis:7-alpine redis-server --save "" --appendonly no >/dev/null
+# The real unbound.conf plus log-queries, so the test can see who asks Unbound what (postscreen below).
+sed 's/^server:$/server:\n  log-queries: yes/' "$MAIL/unbound/unbound.conf" > "$WORK/unbound.conf"
+grep -q '^  log-queries: yes$' "$WORK/unbound.conf" || fail "could not add log-queries to the test copy of unbound.conf"
+chmod 0644 "$WORK/unbound.conf"
 docker run -d "${LABELS[@]}" --name "$INSTANCE-unbound" --network "$INSTANCE-mail" --network-alias unbound \
-  --memory 128m -v "$MAIL/unbound/unbound.conf:/etc/unbound/unbound.conf:ro" "$INSTANCE-unbound:test" >/dev/null
+  --memory 128m -v "$WORK/unbound.conf:/etc/unbound/unbound.conf:ro" "$INSTANCE-unbound:test" >/dev/null
 
 # ClamAV off in the test (memory): override.d replaces the antivirus section.
 mkdir -p "$WORK/rspamd-override"
@@ -469,6 +473,32 @@ done
 grep -q 'postfix/postscreen\[[0-9]*\]: PASS NEW ' <<<"$plog" || fail "postscreen did not pass the polite client: $out"
 grep -q 'postfix/postscreen\[[0-9]*\]: PREGREET ' <<<"$plog" || fail "postscreen did not see the pregreet: $out2"
 pass "postscreen on 25 only: polite client passes (PASS NEW), pregreeting bot caught (PREGREET), gateway $GW allow-listed"
+
+# postscreen's DNSBL lookups go to panel-unbound (Spamhaus does not answer public resolvers), the rest of Postfix keeps
+# Docker's resolver (container names). Only dnsblog is chrooted and reads the spool's etc/resolv.conf (mail-dns).
+PF_IP="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$INSTANCE-mail\").IPAddress}}" "$INSTANCE-postfix")"
+docker exec "$INSTANCE-postfix" postconf -M dnsblog/unix | awk '$5 == "y" {f=1} END {exit !f}' || fail "dnsblog is not chrooted: $(docker exec "$INSTANCE-postfix" postconf -M dnsblog/unix)"
+docker exec "$INSTANCE-postfix" postconf -M smtpd/pass | awk '$5 == "n" {f=1} END {exit !f}' || fail "smtpd is chrooted (it needs the container resolver)"
+docker exec "$INSTANCE-postfix" grep -qx "nameserver $UB_IP" /var/spool/postfix/etc/resolv.conf \
+  || fail "the resolv.conf of dnsblog does not point at unbound ($UB_IP): $(docker exec "$INSTANCE-postfix" cat /var/spool/postfix/etc/resolv.conf)"
+docker exec "$INSTANCE-postfix" grep -q '^nameserver 127.0.0.11$' /etc/resolv.conf || fail "the container resolver of postfix was changed"
+grep -q "postfix: postscreen DNS resolver unbound ($UB_IP)" <<<"$plog" || fail "postfix did not log its postscreen resolver"
+# The probes above came from the mail network (not allow-listed), so postscreen looked them up: Unbound must have
+# received those queries from the postfix container (log-queries in the test copy of unbound.conf).
+ulog=""
+for _ in $(seq 1 10); do
+  ulog="$(docker logs "$INSTANCE-unbound" 2>&1)"
+  grep -Eq "info: $PF_IP [0-9.]+\.zen\.spamhaus\.org\. A IN" <<<"$ulog" && break
+  sleep 1
+done
+grep -Eq "info: $PF_IP [0-9.]+\.zen\.spamhaus\.org\. A IN" <<<"$ulog" \
+  || fail "unbound got no zen.spamhaus.org query from postfix ($PF_IP): $(grep -c 'info: ' <<<"$ulog") queries logged; $(grep 'spamhaus' <<<"$ulog" | head -3)"
+grep -Eq "info: $PF_IP [0-9.]+\.list\.dnswl\.org\. A IN" <<<"$ulog" || fail "unbound got no list.dnswl.org query from postfix"
+# A new Unbound IP (restart) is followed: a stale resolv.conf is corrected by the watcher.
+docker exec "$INSTANCE-postfix" sh -c 'sed -i "s/^nameserver .*/nameserver 192.0.2.53/" /var/spool/postfix/etc/resolv.conf'
+docker exec -e MAIL_DNS_WATCH_SECONDS=1 "$INSTANCE-postfix" timeout 4 /usr/local/bin/mail-dns --watch 2>/dev/null || true
+docker exec "$INSTANCE-postfix" grep -qx "nameserver $UB_IP" /var/spool/postfix/etc/resolv.conf || fail "mail-dns --watch did not restore the unbound IP"
+pass "postscreen asks panel-unbound ($UB_IP): dnsblog chrooted with nameserver $UB_IP, Unbound logged zen.spamhaus.org + list.dnswl.org queries from postfix ($PF_IP); smtpd keeps Docker's resolver; watcher follows a new IP"
 
 # IP blocks (view mail.v_ip_blocks): Dovecot deny passdb (IMAP and SMTP AUTH) and Postfix check_client_access on 587.
 echo "INSERT INTO mail.ip_blocks (ip, expires_at) VALUES ('198.51.100.77', now() + interval '1 hour');" | pg >/dev/null || fail "insert ip block"

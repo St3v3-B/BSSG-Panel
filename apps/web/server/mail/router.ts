@@ -34,6 +34,12 @@ type ListRow = typeof schema.mailLists.$inferSelect;
 type Tx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 type Db = ReturnType<typeof getDb>;
 
+/** Pauzeert of herstelt deze wijziging zijn domeinbeheerders? Dan meteen melden (anders doet de scheduler het). */
+async function notifyAccessChange(userId: number): Promise<void> {
+  const { domainAdminAccessTick } = await import("./access-notify");
+  await domainAdminAccessTick([userId]).catch((e) => console.warn(`[mail] access: ${(e as Error).message}`));
+}
+
 const ok = { ok: true as const };
 const err = (code: TRPCError["code"], message: string): never => {
   throw new TRPCError({ code, message });
@@ -1074,6 +1080,7 @@ export const mail: Omit<Implementation["mail"], "dmarc" | "tlsrpt" | "imports" |
     set: async ({ input, ctx }) => {
       const { userId, ...q } = input;
       await requireUser(userId);
+      await notifyAccessChange(userId); // uitgangspunt vastleggen (ook voor beheerders van zojuist)
       const [prev] = await getDb().select().from(schema.mailUserQuotas).where(eq(schema.mailUserQuotas.userId, userId));
       await getDb()
         .insert(schema.mailUserQuotas)
@@ -1081,12 +1088,15 @@ export const mail: Omit<Implementation["mail"], "dmarc" | "tlsrpt" | "imports" |
         .onConflictDoUpdate({ target: schema.mailUserQuotas.userId, set: { ...q, updatedAt: new Date() } });
       const from = prev ? { enabled: prev.enabled, maxDomains: prev.maxDomains, maxMailboxes: prev.maxMailboxes, maxAliases: prev.maxAliases, maxStorageMb: prev.maxStorageMb } : null;
       await log(ctx, "quota.set", { targetUserId: userId, from, to: q, usage: await ownerUsage(getDb(), userId) });
+      await notifyAccessChange(userId);
       return quotaOverview(userId, totalUsedBytes);
     },
     clear: async ({ input, ctx }) => {
       await requireUser(input.userId);
+      await notifyAccessChange(input.userId);
       const gone = await getDb().delete(schema.mailUserQuotas).where(eq(schema.mailUserQuotas.userId, input.userId)).returning({ id: schema.mailUserQuotas.userId });
       if (gone.length) await log(ctx, "quota.clear", { targetUserId: input.userId });
+      await notifyAccessChange(input.userId);
       return quotaOverview(input.userId, totalUsedBytes);
     },
   },

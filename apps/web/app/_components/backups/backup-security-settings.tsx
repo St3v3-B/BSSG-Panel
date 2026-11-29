@@ -6,9 +6,9 @@
  *  - <LocationSafetyEditor location={…} /> in het bewerkformulier of de kaart van één locatie.
  * Procedures: admin.backupSecurity.* en admin.s3Targets.update/test.
  */
-import { Copy, Download, FlaskConical, KeyRound, Lock, ShieldCheck } from "lucide-react";
+import { Copy, Download, FlaskConical, KeyRound, Lock, RotateCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { ObjectLockMode, RecoveryKeyCreated, S3Target as S3TargetSchema } from "@panel/api";
+import type { BackupKeyInfo, ObjectLockMode, RecoveryKeyCreated, S3Target as S3TargetSchema } from "@panel/api";
 import type { z } from "zod";
 import { trpc } from "@/lib/trpc";
 import { QueryError } from "@/app/_components/query-error";
@@ -81,6 +81,8 @@ export function BackupSecuritySettings({ part = "all" }: { part?: "all" | "keys"
           <code className="block break-all rounded bg-muted px-2 py-1 text-xs">{s.publicKey}</code>
           <p className="text-xs text-muted-foreground">{t.bsec.admin.panelKeyHelp}</p>
         </div>
+
+        <BackupKeyring keys={s.keys} />
 
         <div className="space-y-2">
           <div className="flex items-center gap-2 text-sm font-medium">
@@ -231,6 +233,79 @@ export function BackupSecuritySettings({ part = "all" }: { part?: "all" | "keys"
         {err && <p className="text-sm text-destructive">{errorText(err)}</p>}
       </CardContent>
     </Card>
+  );
+}
+
+/** Sleutelring: de actieve panelsleutel en de oude die bewaarde backups nog nodig hebben; roteren en opruimen. */
+function BackupKeyring({ keys }: { keys: BackupKeyInfo[] }) {
+  const t = useT();
+  const utils = trpc.useUtils();
+  const [confirmRotate, setConfirmRotate] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
+  const refresh = () => void utils.admin.backupSecurity.get.invalidate();
+  const rotate = trpc.admin.backupSecurity.rotateKey.useMutation({ onSuccess: () => (setConfirmRotate(false), refresh()) });
+  const remove = trpc.admin.backupSecurity.deleteKey.useMutation({ onSuccess: () => (setConfirmDelete(null), refresh()) });
+  const err = rotate.error ?? remove.error;
+  return (
+    <div className="space-y-2" data-testid="backup-keyring">
+      <div className="flex items-center gap-2 text-sm font-medium">
+        <KeyRound className="size-4" /> {t.bsec.admin.keyringTitle}
+      </div>
+      <p className="text-xs text-muted-foreground">{t.bsec.admin.keyringHelp}</p>
+      <ul className="divide-y rounded border text-sm">
+        {keys.map((k) => {
+          const inUse = k.backups + k.mailBackups > 0;
+          return (
+            <li key={k.id} className="flex flex-wrap items-center gap-2 px-3 py-2" data-testid="backup-key">
+              <Badge variant={k.active ? "success" : "secondary"}>{k.active ? t.bsec.admin.keyActive : t.bsec.admin.keyRetired(formatDate(k.retiredAt!))}</Badge>
+              <code className="text-xs" title={k.publicKey}>
+                {t.bsec.admin.keyFingerprint} {k.fingerprint}
+              </code>
+              <span className="text-xs text-muted-foreground">{t.bsec.admin.keyCreated(formatDate(k.createdAt))}</span>
+              <span className="text-xs text-muted-foreground">· {t.bsec.admin.keyUsage(k.backups, k.mailBackups)}</span>
+              {!k.active &&
+                (confirmDelete === k.id ? (
+                  <span className="ml-auto flex flex-wrap items-center gap-2" role="alertdialog">
+                    <span className="text-xs">{t.bsec.admin.keyDeleteConfirm(k.fingerprint)}</span>
+                    <Button size="sm" variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate({ id: k.id })}>
+                      {remove.isPending && <Spinner />} {t.bsec.admin.keyDelete}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(null)}>
+                      {t.common.cancel}
+                    </Button>
+                  </span>
+                ) : (
+                  <Button className="ml-auto" size="sm" variant="ghost" aria-label={t.bsec.admin.keyDeleteLabel(k.fingerprint)} title={inUse ? t.bsec.admin.keyInUseTitle : t.bsec.admin.keyDelete} disabled={inUse} onClick={() => setConfirmDelete(k.id)}>
+                    <Trash2 />
+                  </Button>
+                ))}
+            </li>
+          );
+        })}
+      </ul>
+      {confirmRotate ? (
+        <Alert variant="warning" role="alertdialog">
+          <div className="space-y-2">
+            <p className="text-sm">{t.bsec.admin.keyRotateConfirm}</p>
+            <div className="flex gap-2">
+              <Button size="sm" disabled={rotate.isPending} onClick={() => rotate.mutate()}>
+                {rotate.isPending && <Spinner />} {t.bsec.admin.keyRotate}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirmRotate(false)}>
+                {t.common.cancel}
+              </Button>
+            </div>
+          </div>
+        </Alert>
+      ) : (
+        <Button size="sm" variant="outline" onClick={() => setConfirmRotate(true)}>
+          <RotateCw /> {t.bsec.admin.keyRotate}
+        </Button>
+      )}
+      {rotate.isSuccess && <p className="text-sm text-success">{t.bsec.admin.keyRotated}</p>}
+      {remove.isSuccess && <p className="text-sm text-success">{t.bsec.admin.keyDeleted}</p>}
+      {err && <p className="text-sm text-destructive">{errorText(err)}</p>}
+    </div>
   );
 }
 

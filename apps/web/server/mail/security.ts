@@ -2,8 +2,9 @@
  * Beveiliging van de mailserver (docs/mail.md, packages/api/mail-security-schemas.ts):
  *
  * - Uitgaande limieten per mailbox: Rspamd telt en weigert (4xx, prefilter PANEL_RATELIMIT); het panel geeft de
- *   limieten als map aan de daemon (`PUT /api/mail/ratelimits`): de standaard (settings `mail.security`), per klant
- *   (mail.user_quotas.send_limit_*) en per mailbox (mail.mailboxes.send_limit_*). Elke weigering komt als gebeurtenis
+ *   limieten als map aan de daemon (`PUT /api/mail/ratelimits`). Voorrang: per mailbox (mail.mailboxes.send_limit_*) >
+ *   per klant (mail.customer_limits) > pakket (plans.mail_send_limit_* van de lopende abonnementen) > de standaard
+ *   (settings `mail.security`). Elke weigering komt als gebeurtenis
  *   `ratelimit` terug (trace-sync): opslaan in mail.send_limit_hits, melding aan de admin, en bij `autoBlockFactor` ×
  *   de limiet (verstuurd + geweigerd in het venster) de mailbox voor verzenden blokkeren (view v_send_blocked → Postfix).
  * - Brute force: mislukte logins van Dovecot (imap/pop3/sieve), Postfix (SASL op submission) en de webmail per IP in
@@ -39,6 +40,7 @@ import { getEnv } from "../env";
 import { decrypt, encrypt } from "../lib/crypto";
 import { notify, type NotifyEvent } from "../notify";
 import { hashMailPassword } from "./core";
+import { LIVE_SUBSCRIPTIONS } from "./quota";
 import { MailDaemonClient, mailDaemon } from "./daemon";
 import { ADMIN, assertNeed, customerScope, logMail, visibleDomains, type Scope } from "./access";
 
@@ -251,26 +253,73 @@ export async function saveSecuritySettings(input: MailSecuritySettings): Promise
 
 // ---------- uitgaande limieten ----------
 
-export type LimitSource = "mailbox" | "customer" | "default";
+export type LimitSource = "mailbox" | "customer" | "plan" | "default";
 
-export function resolveLimit(own: number | null, customer: number | null | undefined, def: number): { v: number; src: LimitSource } {
+/** Volgorde: mailbox > klant > pakket > standaard (null/undefined = niet ingesteld op dat niveau; 0 = geen limiet). */
+export function resolveLimit(own: number | null, customer: number | null | undefined, plan: number | null | undefined, def: number): { v: number; src: LimitSource } {
   if (own !== null) return { v: own, src: "mailbox" };
   if (customer !== null && customer !== undefined) return { v: customer, src: "customer" };
+  if (plan !== null && plan !== undefined) return { v: plan, src: "plan" };
   return { v: def, src: "default" };
 }
 
-/** Effectieve limiet per mailbox die afwijkt van de standaard (eigen of via de klant). */
-export async function rateLimitEntries(s: MailSecuritySettings, db: Db | Tx = getDb()) {
+/** Meerdere pakketten met een limiet: het ruimste geldt (0 = geen limiet wint). */
+export function combinePlanLimits(values: Array<number | null>): number | null {
+  const set = values.filter((v): v is number => v !== null);
+  if (!set.length) return null;
+  return set.includes(0) ? 0 : Math.max(...set);
+}
+
+/** Uitgaande limieten uit de lopende pakketten per eigenaar (alleen eigenaren met minstens één ingestelde limiet). */
+export async function planSendLimits(db: Db | Tx = getDb(), userIds?: number[]): Promise<Map<number, { h: number | null; d: number | null }>> {
+  if (userIds && !userIds.length) return new Map();
+  const S = schema.subscriptions;
+  const P = schema.plans;
   const rows = await db
-    .select({ address: schema.mailMailboxes.address, h: schema.mailMailboxes.sendLimitHour, d: schema.mailMailboxes.sendLimitDay, ch: schema.mailCustomerLimits.sendLimitHour, cd: schema.mailCustomerLimits.sendLimitDay })
+    .select({ userId: S.userId, h: P.mailSendLimitHour, d: P.mailSendLimitDay })
+    .from(S)
+    .innerJoin(P, eq(P.id, S.planId))
+    .where(and(inArray(S.status, [...LIVE_SUBSCRIPTIONS]), or(isNotNull(P.mailSendLimitHour), isNotNull(P.mailSendLimitDay)), userIds ? inArray(S.userId, userIds) : undefined));
+  const by = new Map<number, { hs: Array<number | null>; ds: Array<number | null> }>();
+  for (const r of rows) {
+    const e = by.get(r.userId) ?? { hs: [], ds: [] };
+    e.hs.push(r.h);
+    e.ds.push(r.d);
+    by.set(r.userId, e);
+  }
+  return new Map([...by].map(([u, e]) => [u, { h: combinePlanLimits(e.hs), d: combinePlanLimits(e.ds) }]));
+}
+
+/** Effectieve limiet per mailbox die afwijkt van de standaard (eigen, via de klant of via het pakket). */
+export async function rateLimitEntries(s: MailSecuritySettings, db: Db | Tx = getDb()) {
+  const plans = await planSendLimits(db);
+  const owners = [...plans.keys()];
+  const rows = await db
+    .select({ address: schema.mailMailboxes.address, owner: schema.mailDomains.ownerUserId, h: schema.mailMailboxes.sendLimitHour, d: schema.mailMailboxes.sendLimitDay, ch: schema.mailCustomerLimits.sendLimitHour, cd: schema.mailCustomerLimits.sendLimitDay })
     .from(schema.mailMailboxes)
     .innerJoin(schema.mailDomains, eq(schema.mailDomains.id, schema.mailMailboxes.domainId))
     .leftJoin(schema.mailCustomerLimits, eq(schema.mailCustomerLimits.userId, schema.mailDomains.ownerUserId))
-    .where(or(isNotNull(schema.mailMailboxes.sendLimitHour), isNotNull(schema.mailMailboxes.sendLimitDay), isNotNull(schema.mailCustomerLimits.sendLimitHour), isNotNull(schema.mailCustomerLimits.sendLimitDay)))
+    .where(
+      or(
+        isNotNull(schema.mailMailboxes.sendLimitHour),
+        isNotNull(schema.mailMailboxes.sendLimitDay),
+        isNotNull(schema.mailCustomerLimits.sendLimitHour),
+        isNotNull(schema.mailCustomerLimits.sendLimitDay),
+        owners.length ? inArray(schema.mailDomains.ownerUserId, owners) : undefined,
+      ),
+    )
     .orderBy(asc(schema.mailMailboxes.address));
   return rows
-    .map((r) => ({ address: r.address, hour: resolveLimit(r.h, r.ch, s.sendLimitHour).v, day: resolveLimit(r.d, r.cd, s.sendLimitDay).v }))
+    .map((r) => {
+      const p = r.owner === null ? undefined : plans.get(r.owner);
+      return { address: r.address, hour: resolveLimit(r.h, r.ch, p?.h, s.sendLimitHour).v, day: resolveLimit(r.d, r.cd, p?.d, s.sendLimitDay).v };
+    })
     .filter((e) => e.hour !== s.sendLimitHour || e.day !== s.sendLimitDay);
+}
+
+/** Na een wijziging aan pakketten of abonnementen (best effort; het uurlijkse pushSecurity haalt het anders in). */
+export async function pushRateLimitsSoon(): Promise<void> {
+  await tryPush("ratelimits", () => pushRateLimits());
 }
 
 export async function pushRateLimits(d?: MailSecurityClient): Promise<void> {
@@ -559,8 +608,9 @@ const toHit = (h: typeof schema.mailSendLimitHits.$inferSelect): MailSendLimitHi
 export async function mailboxSecurityView(m: MailboxRow & { ownerUserId: number | null }): Promise<MailMailboxSecurity> {
   const s = await securitySettings();
   const [c] = m.ownerUserId === null ? [] : await getDb().select({ h: schema.mailCustomerLimits.sendLimitHour, d: schema.mailCustomerLimits.sendLimitDay }).from(schema.mailCustomerLimits).where(eq(schema.mailCustomerLimits.userId, m.ownerUserId));
-  const h = resolveLimit(m.sendLimitHour, c?.h, s.sendLimitHour);
-  const d = resolveLimit(m.sendLimitDay, c?.d, s.sendLimitDay);
+  const p = m.ownerUserId === null ? undefined : (await planSendLimits(getDb(), [m.ownerUserId])).get(m.ownerUserId);
+  const h = resolveLimit(m.sendLimitHour, c?.h, p?.h, s.sendLimitHour);
+  const d = resolveLimit(m.sendLimitDay, c?.d, p?.d, s.sendLimitDay);
   const hits = await getDb()
     .select()
     .from(schema.mailSendLimitHits)

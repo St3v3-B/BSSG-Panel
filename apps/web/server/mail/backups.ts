@@ -176,11 +176,11 @@ export async function startMailBackup(o: StartMailBackup): Promise<BackupRow> {
   const lockedUntil = lockUntilFor(target);
   const items = await db
     .insert(I)
-    .values(boxes.map((m) => ({ backupId: run!.id, mailboxId: m.id, address: m.address, key: objectKey(scopeKey, run!.id, m.address, !!recipients), encryption: recipients ? "age" : null, lockedUntil })))
+    .values(boxes.map((m) => ({ backupId: run!.id, mailboxId: m.id, address: m.address, key: objectKey(scopeKey, run!.id, m.address, !!recipients), encryption: recipients ? "age" : null, encryptionKeyId: recipients?.keyId ?? null, lockedUntil })))
     .returning();
   try {
     const d = await mailDaemon();
-    await daemonCall(() => d.startMailBackup(run!.id, { s3: s3Credentials(target, { lockUntil: lockedUntil }), items: items.map((i) => ({ address: i.address, key: i.key })), ...(recipients ? { recipients } : {}) }));
+    await daemonCall(() => d.startMailBackup(run!.id, { s3: s3Credentials(target, { lockUntil: lockedUntil }), items: items.map((i) => ({ address: i.address, key: i.key })), ...(recipients ? { recipients: recipients.recipients } : {}) }));
   } catch (e) {
     const msg = (e as Error).message.slice(0, 1000);
     await db.update(B).set({ status: "failed", error: msg, completedAt: new Date() }).where(eq(B.id, run!.id));
@@ -383,7 +383,7 @@ async function restore(scope: Scope, input: { itemId: number; folder: string | n
   try {
     const d = await mailDaemon();
     await d.cancelMailJob("restores", item.id).catch(() => undefined);
-    const enc = item.encryption === "age" ? { encrypted: true, identity: await backupIdentity() } : {};
+    const enc = item.encryption === "age" ? { encrypted: true, identity: await backupIdentity(item.encryptionKeyId) } : {};
     await daemonCall(() => d.startMailRestore(item.id, { s3: s3Credentials(target), address: item.address, key: item.key, sha256: item.sha256!, ...(item.md5 ? { md5: item.md5 } : {}), size: item.sizeBytes!, folder: input.folder, ...enc }));
   } catch (e) {
     await getDb().update(I).set({ restoreStatus: "failed", restoreError: (e as Error).message.slice(0, 1000), restoredAt: new Date() }).where(eq(I.id, item.id));

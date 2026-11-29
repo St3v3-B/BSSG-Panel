@@ -79,9 +79,13 @@ case "$relay" in
 esac
 
 # Services that look up host names (lmtp to dovecot, the milter) run without chroot (master.cf), so the
-# container's resolv.conf/hosts are used directly. Copy them anyway for tools that expect them.
+# container's resolv.conf/hosts are used directly. Only dnsblog (postscreen's DNSBL lookups) is chrooted: its
+# resolv.conf in the spool points at panel-unbound (mail-dns), and a watcher follows a new Unbound IP.
 mkdir -p /var/spool/postfix/etc
-cp /etc/resolv.conf /etc/hosts /etc/services /var/spool/postfix/etc/ 2>/dev/null || true
+cp /etc/hosts /etc/services /var/spool/postfix/etc/ 2>/dev/null || true
+cp /etc/localtime /var/spool/postfix/etc/ 2>/dev/null || true
+/usr/local/bin/mail-dns
+/usr/local/bin/mail-dns --watch &
 
 postfix set-permissions >/dev/null 2>&1 || true
 postfix check

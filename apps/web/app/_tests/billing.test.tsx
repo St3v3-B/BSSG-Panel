@@ -158,6 +158,22 @@ describe("admin", () => {
     expect(inputs(bodies, "admin.plans.create")[0]).toMatchObject({ name: "Mega", priceCents: 1250, templateIds: [1], type: "game", allocations: 1, nodeIds: null });
   });
 
+  it("verzendlimieten van het pakket: leeg = standaard, 0 = onbeperkt; zichtbaar op de kaart", async () => {
+    const { bodies } = renderWithTrpc(<PlansAdmin />, admin);
+    const cards = await screen.findAllByTestId("admin-plan");
+    expect(within(cards.find((c) => c.textContent?.includes("Website"))!).getByTestId("plan-send-limits").textContent).toBe("mail: 50 per hour, 300 per day");
+    fireEvent.click(screen.getByRole("button", { name: "Edit Website" }));
+    const form = await screen.findByTestId("plan-form");
+    const hour = within(form).getByLabelText("Send limit per hour") as HTMLInputElement;
+    const day = within(form).getByLabelText("Send limit per day") as HTMLInputElement;
+    expect([hour.value, day.value]).toEqual(["50", "300"]);
+    expect(form.textContent).toContain("mailbox > customer > plan > default");
+    fireEvent.change(hour, { target: { value: "" } });
+    fireEvent.change(day, { target: { value: "0" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(inputs(bodies, "admin.plans.update")[0]).toMatchObject({ id: 3, mailSendLimitHour: null, mailSendLimitDay: 0 }));
+  });
+
   it("pakket met abonnementen verwijderen → PLAN_IN_USE", async () => {
     renderWithTrpc(<PlansAdmin />, admin);
     const plan = (await screen.findAllByTestId("admin-plan"))[0]!;

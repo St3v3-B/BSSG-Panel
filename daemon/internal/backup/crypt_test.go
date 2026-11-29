@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
+
+	"panel/daemon/internal/agecrypt"
 )
 
 func encryptBytes(t *testing.T, plain []byte, recipients ...string) []byte {
@@ -30,12 +32,12 @@ func encryptBytes(t *testing.T, plain []byte, recipients ...string) []byte {
 }
 
 func TestEncryptDecryptTwoRecipients(t *testing.T) {
-	panelPriv, panelPub, _ := GenerateIdentity()
-	recPriv, recPub, _ := GenerateIdentity()
-	otherPriv, _, _ := GenerateIdentity()
+	panelPriv, panelPub, _ := agecrypt.Generate()
+	recPriv, recPub, _ := agecrypt.Generate()
+	otherPriv, _, _ := agecrypt.Generate()
 	plain := bytes.Repeat([]byte("backup data "), 50_000) // > 64 KiB: meerdere STREAM-stukken
 	ct := encryptBytes(t, plain, panelPub, recPub)
-	if !bytes.HasPrefix(ct, []byte(AgeMagic)) || bytes.Contains(ct, []byte("backup data")) {
+	if !bytes.HasPrefix(ct, []byte(agecrypt.Magic)) || bytes.Contains(ct, []byte("backup data")) {
 		t.Fatal("geen age-object of klare tekst zichtbaar")
 	}
 	for _, id := range []string{panelPriv, recPriv} {
@@ -59,7 +61,7 @@ func TestEncryptDecryptTwoRecipients(t *testing.T) {
 }
 
 func TestDecryptDetectsTamperingAndTruncation(t *testing.T) {
-	priv, pub, _ := GenerateIdentity()
+	priv, pub, _ := agecrypt.Generate()
 	plain := bytes.Repeat([]byte("x"), 200_000)
 	ct := encryptBytes(t, plain, pub)
 	read := func(b []byte) error {
@@ -97,7 +99,7 @@ func TestPlainOldBackupsAndDowngrade(t *testing.T) {
 		t.Fatal("oude backup niet ongewijzigd")
 	}
 	// Ook met een sleutel erbij: herkend aan de header.
-	priv, _, _ := GenerateIdentity()
+	priv, _, _ := agecrypt.Generate()
 	if _, err := Plain(bytes.NewReader(old), priv, false); err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +110,11 @@ func TestPlainOldBackupsAndDowngrade(t *testing.T) {
 }
 
 func TestRecipientAndIdentityValidation(t *testing.T) {
-	priv, pub, _ := GenerateIdentity()
+	priv, pub, _ := agecrypt.Generate()
 	if !ValidRecipients(nil) || !ValidRecipients([]string{pub}) || ValidRecipients([]string{"age1nope"}) || ValidRecipients([]string{priv}) {
 		t.Fatal("ValidRecipients")
 	}
-	many := make([]string, MaxRecipients+1)
+	many := make([]string, agecrypt.MaxRecipients+1)
 	for i := range many {
 		many[i] = pub
 	}
@@ -122,17 +124,33 @@ func TestRecipientAndIdentityValidation(t *testing.T) {
 	if !ValidIdentity("") || !ValidIdentity(priv) || ValidIdentity(pub) || ValidIdentity("AGE-SECRET-KEY-1XYZ") {
 		t.Fatal("ValidIdentity")
 	}
-	_, err := ParseIdentity("AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ")
-	if err == nil || strings.Contains(err.Error(), "QQQQ") {
-		t.Fatalf("fout noemt de sleutel: %v", err)
+	_, err := Plain(strings.NewReader(agecrypt.Magic+"x"), "AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ", true)
+	if !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), "QQQQ") {
+		t.Fatalf("fout noemt de sleutel of is geen ErrInvalid: %v", err)
 	}
 }
 
-// Een vast sleutelpaar, ook gebruikt in apps/web/server/lib/backup-keys.test.ts (bech32 in TypeScript).
+// Een vast sleutelpaar, ook gebruikt in apps/web/server/lib/age-keys.test.ts (bech32 in TypeScript).
 const (
 	vectorIdentity  = "AGE-SECRET-KEY-1NMWVW58GSKF58KZZX32KQ8YGWYLZFTDP4P3NLS3FFQZVW6Q7W2VQ0PPR95"
 	vectorRecipient = "age1sd4g2svmznq9g7qcujg3vplxgxtqltmpez30njdrdp2hfv03egzsz0xekm"
 )
+
+// Een object van vóór internal/agecrypt (agecrypt/testdata) gaat nog door Plain.
+func TestPlainLegacyEncryptedObject(t *testing.T) {
+	ct, err := os.ReadFile("../agecrypt/testdata/legacy-backup.age")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Plain(bytes.NewReader(ct), vectorIdentity, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(r)
+	if err != nil || !bytes.HasSuffix(b, []byte("legacy server backup\nend\n")) || len(b) != 4000*21+4 {
+		t.Fatalf("legacy: %v %d", err, len(b))
+	}
+}
 
 func TestKeyVectorMatchesPanel(t *testing.T) {
 	ct := encryptBytes(t, []byte("vector"), vectorRecipient)
@@ -146,7 +164,7 @@ func TestKeyVectorMatchesPanel(t *testing.T) {
 }
 
 func TestToolDecrypt(t *testing.T) {
-	priv, pub, _ := GenerateIdentity()
+	priv, pub, _ := agecrypt.Generate()
 	dir := t.TempDir()
 	key := filepath.Join(dir, "recovery.txt")
 	if err := os.WriteFile(key, []byte("# panel backup recovery key\n# public key: "+pub+"\n"+priv+"\n"), 0o600); err != nil {
@@ -226,7 +244,7 @@ func runVerifyTool(t *testing.T, obj []byte, identity string, args ...string) (V
 }
 
 func TestVerifyTool(t *testing.T) {
-	priv, pub, _ := GenerateIdentity()
+	priv, pub, _ := agecrypt.Generate()
 	files := map[string]string{"dir/a.txt": "hallo", "index.php": "<?php"}
 	obj := encryptBytes(t, archiveWith(t, files, map[string]string{"site": goodDump}), pub)
 
@@ -254,7 +272,7 @@ func TestVerifyTool(t *testing.T) {
 	}
 
 	// Verkeerde sleutel.
-	other, _, _ := GenerateIdentity()
+	other, _, _ := agecrypt.Generate()
 	if res, code = runVerifyTool(t, obj, other, "--encrypted"); code == 0 || res.Successful {
 		t.Fatal("vreemde sleutel geaccepteerd")
 	}

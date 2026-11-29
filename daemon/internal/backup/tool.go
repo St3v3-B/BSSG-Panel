@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"filippo.io/age"
+	"panel/daemon/internal/agecrypt"
 )
 
 // ToolMain voert een backup-tool-subcommando uit en geeft de exitcode.
@@ -38,7 +38,7 @@ func ToolMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "decrypt":
 		return toolDecrypt(args[1:], stdin, stdout, stderr)
 	case "keygen":
-		priv, pub, err := GenerateIdentity()
+		priv, pub, err := agecrypt.Generate()
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -66,14 +66,13 @@ func toolDecrypt(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: panel-daemon backup-tool decrypt -i key.txt [-o out.tar.zst] [in.tar.zst.age]")
 		return 2
 	}
-	kf, err := os.Open(*keyFile)
+	kf, err := os.ReadFile(*keyFile)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	ids, err := age.ParseIdentities(kf)
-	kf.Close()
-	if err != nil {
+	key := string(kf)
+	if _, err := agecrypt.ParseIdentities(key); err != nil {
 		fmt.Fprintln(stderr, "reading key:", err)
 		return 1
 	}
@@ -97,7 +96,7 @@ func toolDecrypt(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		out = of
 	}
-	r, err := age.Decrypt(in, ids...)
+	r, err := agecrypt.Decrypt(in, key)
 	if err == nil {
 		_, err = io.Copy(out, r)
 	}

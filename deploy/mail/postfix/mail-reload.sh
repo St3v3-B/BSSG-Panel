@@ -6,4 +6,6 @@ set -eu
 . /usr/local/lib/mail-tls.sh
 mail_tls_find
 postconf -e "smtpd_tls_chain_files = $TLS_KEY, $TLS_CERT"
+# Resolver of postscreen (panel-unbound; it may have a new IP after a restart).
+/usr/local/bin/mail-dns
 postfix reload

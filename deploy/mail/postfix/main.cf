@@ -87,9 +87,10 @@ milter_mail_macros = i {mail_addr} {client_addr} {client_name} {auth_authen}
 # mail: pregreet (talking before the banner) and DNSBL weighting; no "deep protocol" tests (they force a reconnect).
 # Allow list: loopback, the gateway of the Docker network (the entrypoint; IPv6 and docker-proxy connections arrive
 # from there) and the addresses from the panel (Admin > Mail > Security, written by the daemon). Spamhaus only
-# answers from non-public resolvers: postscreen uses the container resolver (Docker → the host). With a public
-# resolver Spamhaus returns 127.255.255.x, which matches none of the codes below, so nothing is blocked by mistake
-# (Rspamd still checks the lists via panel-unbound).
+# answers from non-public resolvers, so postscreen's lookups (the chrooted dnsblog service, master.cf) go to
+# panel-unbound, the recursive resolver of the mail module (mail-dns writes /var/spool/postfix/etc/resolv.conf).
+# Should Unbound be missing, dnsblog falls back to the container resolver: Spamhaus then returns 127.255.255.x,
+# which matches none of the codes below, so nothing is blocked by mistake.
 postscreen_access_list = permit_mynetworks, cidr:/etc/postfix/postscreen_gateway.cidr, cidr:/var/spool/postfix/panel/postscreen_access.cidr
 postscreen_denylist_action = drop
 postscreen_greet_action = enforce

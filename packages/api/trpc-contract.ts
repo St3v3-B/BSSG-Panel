@@ -804,7 +804,7 @@ export const contract = {
     },
     /**
      * Domeinbeheerders van een domein met een eigenaar (zie packages/api/mail-admins-schemas.ts). Een admin mag ze altijd
-     * beheren. Activiteitenlog `admin.mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`).
+     * beheren. Activiteitenlog `admin.mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`), ook bij pauzeren/herstellen omdat de eigenaar zijn mail verliest of terugkrijgt (`paused`/`resumed`, server/mail/access-notify.ts).
      */
     domainAdmins: {
       list: query("admin", z.object({ domainId: s.Id }), z.array(s.MailDomainAdmin)),
@@ -1028,7 +1028,7 @@ export const contract = {
     /**
      * Domeinbeheerders van een eigen domein: alleen de eigenaar en volledige beheerders (recht `admins`); een beheerder
      * wordt nooit eigenaar en kan het domein niet verwijderen. Uitnodigen op Discord-ID of gebruikersnaam (zoals subusers).
-     * Activiteitenlog `mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`).
+     * Activiteitenlog `mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`), ook bij pauzeren/herstellen omdat de eigenaar zijn mail verliest of terugkrijgt (`paused`/`resumed`, server/mail/access-notify.ts).
      */
     domainAdmins: {
       list: query("user", z.object({ domainId: s.Id }), z.array(s.MailDomainAdmin)),
@@ -1351,11 +1351,19 @@ export const contract = {
      * met de oude herstelsleutel te openen). `verifyNow`: hersteltest van één backup of een willekeurige recente op de
      * locatie; `kind` kiest volledige backups (standaard), mailbackups (`backupId` = backup-item) of incrementele
      * (restic check + proefherstel); CONFLICT NO_BACKUP_TO_VERIFY / VERIFY_BUSY.
+     *
+     * Sleutelrotatie (panelsleutel, los van de herstelsleutel): `rotateKey` maakt een nieuw sleutelpaar dat nieuwe
+     * backups gebruiken; de oude privésleutel blijft versleuteld in de ring, zodat oude backups te herstellen en te
+     * downloaden blijven (elke backup onthoudt zijn sleutel). `deleteKey` verwijdert een oude sleutel: CONFLICT
+     * KEY_ACTIVE (de actieve sleutel) of KEY_IN_USE (een bewaarde server- of mailbackup heeft hem nog nodig),
+     * NOT_FOUND KEY_NOT_FOUND. Herstel van een backup waarvan de sleutel ontbreekt: PRECONDITION_FAILED BACKUP_KEY_MISSING.
      */
     backupSecurity: {
       get: query("admin", none, s.BackupSecurity),
       update: mutation("admin", s.BackupSecurityUpdate, s.BackupSecurity),
       createRecoveryKey: mutation("admin", z.object({ replace: z.boolean().default(false) }), s.RecoveryKeyCreated),
+      rotateKey: mutation("admin", none, s.BackupSecurity),
+      deleteKey: mutation("admin", byId, s.BackupSecurity),
       verifyNow: mutation(
         "admin",
         z.object({ backupId: s.Id.optional(), s3TargetId: s.Id.optional(), kind: z.enum(["full", "mail", "incremental"]).default("full") }),

@@ -89,6 +89,10 @@ export function createMock(): Implementation {
   const backupSecurity: s.BackupSecurity = {
     encryptionEnabled: true,
     publicKey: "age1mockpanelkeymockpanelkeymockpanelkeymockpanelkeymockpane",
+    keys: [
+      { id: 2, publicKey: "age1mockpanelkeymockpanelkeymockpanelkeymockpanelkeymockpane", fingerprint: "4be1c0a9f2d3e871", createdAt: new Date("2026-10-01T09:00:00Z"), retiredAt: null, active: true, backups: 12, mailBackups: 30 },
+      { id: 1, publicKey: "age1mockoldkeymockoldkeymockoldkeymockoldkeymockoldkeymockold", fingerprint: "91aa07d34c6e5b20", createdAt: new Date("2026-03-14T09:00:00Z"), retiredAt: new Date("2026-10-01T09:00:00Z"), active: false, backups: 3, mailBackups: 0 },
+    ],
     recoveryKey: null,
     verifyIntervalDays: 7,
     verifyLoadDatabases: true,
@@ -1217,6 +1221,25 @@ export function createMock(): Implementation {
           const createdAt = new Date();
           backupSecurity.recoveryKey = { publicKey, createdAt };
           return { secretKey, publicKey, createdAt, identityFile: `# Panel backup recovery key\n# created: ${createdAt.toISOString()}\n# public key: ${publicKey}\n${secretKey}\n` };
+        },
+        rotateKey: () => {
+          const now = new Date();
+          const nid = Math.max(0, ...backupSecurity.keys.map((k) => k.id)) + 1;
+          const publicKey = `age1mockrotated${String(nid).padStart(3, "0")}`.padEnd(62, "q");
+          backupSecurity.keys = [
+            { id: nid, publicKey, fingerprint: nid.toString(16).padStart(16, "0"), createdAt: now, retiredAt: null, active: true, backups: 0, mailBackups: 0 },
+            ...backupSecurity.keys.map((k) => (k.active ? { ...k, active: false, retiredAt: now } : k)),
+          ];
+          backupSecurity.publicKey = publicKey;
+          return backupSecurity;
+        },
+        deleteKey: ({ input }) => {
+          const k = backupSecurity.keys.find((x) => x.id === input.id);
+          if (!k) throw new TRPCError({ code: "NOT_FOUND", message: "KEY_NOT_FOUND" });
+          if (k.active) err("CONFLICT", "KEY_ACTIVE");
+          if (k.backups + k.mailBackups > 0) err("CONFLICT", "KEY_IN_USE");
+          backupSecurity.keys = backupSecurity.keys.filter((x) => x.id !== input.id);
+          return backupSecurity;
         },
         verifyNow: ({ input }) => {
           const kind = input.kind === "incremental" ? "incremental" : "full";

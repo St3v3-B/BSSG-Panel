@@ -8,7 +8,7 @@ import { DaemonHttpError, call, daemonFor, toTrpcError } from "../daemon";
 import { getDb, schema } from "../db";
 import { decrypt, encrypt } from "../lib/crypto";
 import { isS3, presignGet, s3Credentials, testTarget, supportsIncremental } from "../lib/s3";
-import { backupIdentity, backupSecurityStatus, createRecoveryKey, updateBackupSecurity } from "../backup-security";
+import { backupIdentity, backupSecurityStatus, createRecoveryKey, deleteBackupKey, rotateBackupKey, updateBackupSecurity } from "../backup-security";
 import { pickBackupToVerify, pickSnapshotToCheck, recentVerifications, startVerification } from "../backup-verify";
 import { pickMailItemToVerify, recentMailVerifications, startMailVerification } from "../mail/backup-verify";
 import { backupLocationMissing } from "@panel/api";
@@ -70,7 +70,7 @@ export const backups: Implementation["backups"] = {
       if (repo) await call(() => daemonFor(a.bundle.node).restoreResticBackup(uuid, b.id, { ...repoCredentials(repo), snapshot_id: b.snapshotId!, databases }));
       else {
         // Versleuteld: de privésleutel alleen voor dit verzoek (en alleen dan); oude backups zonder.
-        const enc = b.encryption === "age" ? { encrypted: true, identity: await backupIdentity() } : {};
+        const enc = b.encryption === "age" ? { encrypted: true, identity: await backupIdentity(b.encryptionKeyId) } : {};
         await call(() => daemonFor(a.bundle.node).restoreBackup(uuid, b.id, { s3: s3Credentials(target), key: b.s3Key, sha256: b.sha256!, ...(b.md5 ? { md5: b.md5 } : {}), databases, ...enc }));
       }
     } catch (e) {
@@ -359,6 +359,18 @@ export const backupSecurity: Implementation["admin"]["backupSecurity"] = {
     return k;
   },
 
+  rotateKey: async ({ ctx }) => {
+    const k = await rotateBackupKey();
+    await logActivity({ action: "admin.backup_security.rotate_key", userId: uid(ctx), metadata: { id: k.id, publicKey: k.publicKey, previousId: k.previousId }, ip: ctx.ip, ctx });
+    return backupSecurityStatus(await recentVerifications(), await recentMailVerifications());
+  },
+
+  deleteKey: async ({ input, ctx }) => {
+    const k = await deleteBackupKey(input.id);
+    await logActivity({ action: "admin.backup_security.delete_key", userId: uid(ctx), metadata: { id: input.id, publicKey: k.publicKey }, ip: ctx.ip, ctx });
+    return backupSecurityStatus(await recentVerifications(), await recentMailVerifications());
+  },
+
   verifyNow: async ({ input, ctx }) => {
     const db = getDb();
     const shuffledTargets = async () => (await db.select({ id: schema.s3Targets.id }).from(schema.s3Targets)).map((r) => r.id).sort(() => Math.random() - 0.5);
@@ -416,7 +428,7 @@ export async function streamBackupDownload(req: Request, id: number, ctxFor: (re
     const raw = encrypted && new URL(req.url).searchParams.get("encrypted") === "1";
     if (raw && !isFullAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "NOT_ADMIN" });
     if (isS3(target) && (!encrypted || raw)) throw new TRPCError({ code: "CONFLICT", message: "USE_PRESIGNED_URL" });
-    const decrypt = encrypted && !raw ? { identity: await backupIdentity(), encrypted: true } : undefined;
+    const decrypt = encrypted && !raw ? { identity: await backupIdentity(b.encryptionKeyId), encrypted: true } : undefined;
     // De daemon controleert SHA-256 en MD5 onderweg; klopt er iets niet, dan breekt de download af.
     const res = await (await localLocationDaemon()).downloadBackupObject(s3Credentials(target), b.s3Key, req.signal, decrypt, { sha256: b.sha256, md5: b.md5 });
     await logActivity({ action: "server.backup.download", userId: uid(ctx), serverId: b.serverId, metadata: { id: b.id, ...(encrypted ? { decrypted: !raw } : {}) }, ip: ctx.ip, ctx });

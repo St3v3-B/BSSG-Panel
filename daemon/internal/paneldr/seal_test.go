@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"panel/daemon/internal/agecrypt"
 )
 
-// Vaste sleutel gemaakt door apps/web/server/lib/age-key.ts (zelfde vector in age-key.test.ts): het panel en de
+// Vaste sleutel gemaakt door apps/web/server/lib/age-keys.ts (zelfde vector in age-keys.test.ts): het panel en de
 // daemon moeten dezelfde sleutels en vingerafdruk zien.
 const (
 	tsIdentity    = "AGE-SECRET-KEY-1VPP4Q9HQ6S0SWRPNZPCJEMNLA9LZHZ3XME53SDRZGG0L8PJ0D3DQLDQ3QZ"
@@ -21,22 +23,43 @@ const (
 )
 
 func TestKeysFromPanel(t *testing.T) {
-	rec, err := RecipientOf(tsIdentity)
+	rec, err := agecrypt.RecipientOf(tsIdentity)
 	if err != nil || rec != tsRecipient {
 		t.Fatalf("recipient %q %v", rec, err)
 	}
-	if Fingerprint(tsRecipient) != tsFingerprint {
-		t.Fatalf("fingerprint %s", Fingerprint(tsRecipient))
+	if agecrypt.Fingerprint(tsRecipient) != tsFingerprint {
+		t.Fatalf("fingerprint %s", agecrypt.Fingerprint(tsRecipient))
 	}
 	// Kleine letters en een sleutelbestand met commentaar werken ook.
-	if rec, err := RecipientOf("# created: today\n" + strings.ToLower(tsIdentity) + "\n"); err != nil || rec != tsRecipient {
+	if rec, err := agecrypt.RecipientOf("# created: today\n" + strings.ToLower(tsIdentity) + "\n"); err != nil || rec != tsRecipient {
 		t.Fatalf("key file: %q %v", rec, err)
 	}
-	if _, err := RecipientOf("AGE-SECRET-KEY-1NOPE"); err == nil {
+	if _, err := agecrypt.RecipientOf("AGE-SECRET-KEY-1NOPE"); err == nil {
 		t.Fatal("bad key accepted")
 	}
-	if !ValidRecipient(tsRecipient) || ValidRecipient("age1xyz") {
+	if !agecrypt.ValidRecipient(tsRecipient) || agecrypt.ValidRecipient("age1xyz") {
 		t.Fatal("ValidRecipient")
+	}
+}
+
+// Een panelbackup van vóór internal/agecrypt (gemaakt met de vorige AgeSealer) is nog te openen.
+func TestUnpackLegacyPanelBackup(t *testing.T) {
+	f, err := os.Open("../agecrypt/testdata/legacy-panel-backup.tar.zst.age")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if gs, gm, _ := fileSums(f.Name()); gs != "246a4b0f3a318ecf645ce5d60db5c75cd9051bd491d0446fe488dbc1ef98a9cf" || gm != "6803be2479e5470bf34139a61735b174" {
+		t.Fatalf("fixture changed: %s %s", gs, gm)
+	}
+	r, err := Unpack(AgeSealer{}, f, tsIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	got := readTar(t, r)
+	if string(got["manifest.json"]) != `{"format":1}` || string(got["postgres.sql"]) != "-- legacy panel backup\n" {
+		t.Fatalf("contents: %v", got)
 	}
 }
 
@@ -96,7 +119,7 @@ func TestPackUnpack(t *testing.T) {
 	}
 
 	// Andere sleutel: duidelijke fout.
-	other, _, _ := GenerateKey()
+	other, _, _ := agecrypt.Generate()
 	if _, err := Unpack(AgeSealer{}, bytes.NewReader(enc.Bytes()), other); !errors.Is(err, ErrWrongKey) {
 		t.Fatalf("wrong key: %v", err)
 	}
@@ -132,7 +155,7 @@ func TestCLISealOpen(t *testing.T) {
 		k, v, _ := strings.Cut(l, "=")
 		kv[k] = v
 	}
-	if !strings.HasPrefix(kv["key"], "AGE-SECRET-KEY-1") || Fingerprint(kv["recipient"]) != kv["fingerprint"] {
+	if !strings.HasPrefix(kv["key"], "AGE-SECRET-KEY-1") || agecrypt.Fingerprint(kv["recipient"]) != kv["fingerprint"] {
 		t.Fatalf("keygen: %v", kv)
 	}
 	keyFile := filepath.Join(dir, "key.txt")

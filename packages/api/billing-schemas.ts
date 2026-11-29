@@ -33,6 +33,12 @@ export const PlanInput = z.object({
   mailMailboxes: z.number().int().min(0).max(100_000).default(0),
   mailAliases: z.number().int().min(0).max(100_000).default(0),
   mailStorageMb: z.number().int().min(0).max(10_485_760).default(0),
+  /**
+   * Uitgaande limiet per mailbox (ontvangers per uur/dag) voor de klanten van dit pakket; null = de standaard van de
+   * mailserver, 0 = geen limiet. Een limiet van de klant of van de mailbox zelf gaat voor (mailbox > klant > pakket > standaard).
+   */
+  mailSendLimitHour: z.number().int().min(0).max(1_000_000).nullable().default(null),
+  mailSendLimitDay: z.number().int().min(0).max(1_000_000).nullable().default(null),
   /** Poorten van een game-server (≥ 1); 0 voor websites. */
   allocations: z.number().int().min(0).max(100),
   /** Prijs per maand in centen; 0 = gratis. */

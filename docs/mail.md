@@ -386,7 +386,12 @@ maar wel het domein verlaten.
   volledige beheerders zien het log van het domein in de tab **Activiteit** (`myMail.domains.activity`), admins via
   `mail.domains.activity`. Beheer zelf: `mail.domain_admin.<invite|update|remove>`.
 - **Meldingen**: de beheerder krijgt een melding (`mail_access`: in het panel en per e-mail, instelbaar) bij toevoegen,
-  bij gewijzigde rechten en bij verwijderen door een ander.
+  bij gewijzigde rechten en bij verwijderen door een ander, en ook als zijn toegang **gepauzeerd** of **hersteld** wordt
+  omdat de eigenaar zijn mail verliest of terugkrijgt (eigen instelling door de admin, of een abonnement met mail dat
+  opgezegd, opgeschort of weer actief wordt). Het panel houdt per eigenaar met beheerders bij of hij mail had
+  (`mail.owner_access`) en vergelijkt dat elke scheduler-tik (en meteen na een wijziging van de mailquota door een
+  admin); de eerste keer is alleen het uitgangspunt. Eén melding per overgang en per domein, alleen naar de beheerders
+  van dat domein.
 
 ## DMARC-rapporten
 
@@ -731,7 +736,7 @@ IP per uur, herhalingen als samenvatting).
 |---|---|
 | Wat telt | Ontvangers per ingelogde gebruiker (SASL, ook de webmail) per **klokuur** en per **dag (UTC)**, vaste vensters. Een bericht aan 5 ontvangers telt als 5. |
 | Standaard | 100 per uur, 500 per dag. 0 = geen limiet. |
-| Waar ingesteld | Standaard (Admin > Mail > Beveiliging), per klant (Admin > Gebruikers > gebruiker > Mail: geldt voor alle mailboxen in zijn domeinen) en per mailbox (alleen een admin). De mailbox gaat voor, dan de klant, dan de standaard. Een klant ziet zijn limieten maar kan ze niet wijzigen. |
+| Waar ingesteld | Standaard (Admin > Mail > Beveiliging), per pakket (Admin > Pakketten, *Verzendlimiet per uur/dag*: leeg = standaard, 0 = geen limiet; geldt voor de mailboxen van klanten met een lopend abonnement, bij meerdere pakketten het ruimste), per klant (Admin > Gebruikers > gebruiker > Mail: geldt voor alle mailboxen in zijn domeinen) en per mailbox (alleen een admin). Volgorde: **mailbox > klant > pakket > standaard**; bij de mailbox staat waar de limiet vandaan komt. Een pakketwijziging gaat meteen naar Rspamd. Een klant ziet zijn limieten maar kan ze niet wijzigen. |
 | Weigering | Rspamd geeft het bericht een *soft reject*: de client krijgt een **tijdelijke fout (4xx)** met `451 4.7.1 Outgoing limit of N recipients per hour reached for <adres>; try again later`. Het bericht telt dan niet mee; geweigerde ontvangers worden apart geteld. |
 | Melding | Elke weigering staat in **Recente overschrijdingen** (30 dagen bewaard) en geeft een melding aan de admins. |
 | Automatisch blokkeren | Halen verstuurd + geweigerd in één venster **3× de limiet** (instelbaar, 0 = uit), dan blokkeert het panel de mailbox voor verzenden: Postfix weigert submission met `550 5.7.1 Sending from this mailbox is blocked`. Deblokkeren in Admin > Mail > Beveiliging of bij de mailbox (alleen admins). Een admin kan ook met de hand blokkeren. |
@@ -765,9 +770,16 @@ uitzondering zou één bot al die afzenders laten blokkeren; de entrypoint schri
 de lijsten **Altijd toelaten** / **Altijd weigeren** in het panel (`/var/spool/postfix/panel/postscreen_access.cidr`,
 `PUT /api/mail/postscreen`, daarna `postfix reload`). Weigeren gaat voor toelaten.
 
-Postscreen vraagt de lijsten op via de resolver van de container (Docker, dus die van de host). Spamhaus antwoordt niet op
-publieke resolvers (Google, Cloudflare) en geeft dan `127.255.255.x`; dat telt in de weging niet mee, dus er wordt dan niets
-geweigerd (alleen minder tegengehouden). Rspamd controleert de lijsten daarnaast altijd via `panel-unbound`.
+Postscreen vraagt de lijsten op via **`panel-unbound`**, de recursieve resolver van de mailmodule (met DNSSEC), net als
+Rspamd. Spamhaus antwoordt niet op publieke resolvers (Google, Cloudflare); via Unbound vraagt de machine zelf, dus de
+lijsten werken ook als de host een publieke resolver gebruikt. Zo werkt het: de opzoekingen doet de dienst `dnsblog`
+(`master.cf`), als enige chrooted in `/var/spool/postfix`, en die leest `/var/spool/postfix/etc/resolv.conf`. Die schrijft
+`mail-dns` bij de start (en bij `mail-reload`) met het IP van de Unbound-container (`MAIL_DNS_HOST`, standaard `unbound`);
+een waakproces volgt een nieuw IP na een herstart van Unbound. De rest van Postfix houdt de resolver van de container,
+want die kent de namen van de andere containers (`rspamd`, `dovecot`, `postgres`). Gekozen boven een vast IP voor Unbound
+in compose: dat vraagt een vast subnet voor `panel-mail`, wat bij een bestaande installatie niet zonder het netwerk opnieuw
+te maken kan en met netwerken op de host kan botsen. Is Unbound er niet, dan valt `dnsblog` terug op de resolver van de
+container: Spamhaus geeft dan `127.255.255.x`, dat telt in de weging niet mee, dus er wordt niets ten onrechte geweigerd.
 
 ### Brute force (IMAP, ManageSieve, SMTP-submission, webmail)
 

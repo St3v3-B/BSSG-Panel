@@ -35,6 +35,8 @@ const empty = (): Form => ({
   mailMailboxes: 0,
   mailAliases: 0,
   mailStorageMb: 0,
+  mailSendLimitHour: null,
+  mailSendLimitDay: null,
   allocations: 1,
   price: "0.00",
   currency: "EUR",
@@ -77,6 +79,13 @@ function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; o
       <Input id={`plan-${k}`} type="number" value={Number.isNaN(f[k]) ? "" : f[k]} onChange={(e) => set(k, e.target.value === "" ? NaN : Number(e.target.value))} />
     </Field>
   );
+  // Verzendlimiet: leeg = standaard (null), 0 = geen limiet.
+  const limit = (k: "mailSendLimitHour" | "mailSendLimitDay", label: string) => (
+    <Field id={`plan-${k}`} label={label}>
+      <Input id={`plan-${k}`} type="number" min={0} placeholder={t.mailSendLimitDefault} value={f[k] === null || Number.isNaN(f[k]) ? "" : f[k]!} onChange={(e) => set(k, e.target.value === "" ? null : Number(e.target.value))} />
+    </Field>
+  );
+  const limitsValid = [f.mailSendLimitHour, f.mailSendLimitDay].every((v) => v === null || (Number.isInteger(v) && v >= 0 && v <= 1_000_000));
   const pending = create.isPending || update.isPending;
   return (
     <Card data-testid="plan-form">
@@ -88,7 +97,7 @@ function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; o
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!valid) return;
+            if (!valid || !limitsValid) return;
             const { price: _p, ...rest } = f;
             const body: PlanInput = { ...rest, name: f.name.trim(), priceCents: price!, allocations: f.type === "web" ? 0 : f.allocations };
             if (id) update.mutate({ ...body, id });
@@ -150,6 +159,11 @@ function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; o
               {num("mailAliases", t.mailAliases)}
               {num("mailStorageMb", t.mailStorageMb)}
             </div>
+            <div className="grid gap-4 sm:grid-cols-4">
+              {limit("mailSendLimitHour", t.mailSendLimitHour)}
+              {limit("mailSendLimitDay", t.mailSendLimitDay)}
+            </div>
+            <p className="text-xs text-muted-foreground">{t.mailSendLimitHelp}</p>
           </fieldset>
           <div className="grid gap-4 sm:grid-cols-3">
             <Field id="plan-price" label={t.price}>
@@ -165,7 +179,7 @@ function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; o
           </label>
           {(create.error ?? update.error) && <AdminError error={create.error ?? update.error} />}
           <div className="flex gap-2">
-            <Button type="submit" disabled={!valid || pending}>
+            <Button type="submit" disabled={!valid || !limitsValid || pending}>
               {pending && <Spinner />} {all.common.save}
             </Button>
             <Button type="button" variant="ghost" onClick={onDone}>
@@ -224,6 +238,11 @@ export function PlansAdmin() {
                   <div className="text-sm text-muted-foreground">
                     <PriceText cents={p.priceCents} currency={p.currency} /> · {mb(p.ramMb)} · {formatCpuLimit(p.cpuPct)} · {mb(p.diskMb)} · {p.templates.map((x) => x.name).join(", ")}
                   </div>
+                  {p.mailDomains > 0 && (p.mailSendLimitHour !== null || p.mailSendLimitDay !== null) && (
+                    <div className="text-xs text-muted-foreground" data-testid="plan-send-limits">
+                      {t.mailSendLimits(...([p.mailSendLimitHour, p.mailSendLimitDay].map((v) => (v === null ? t.mailSendLimitDefault : v === 0 ? t.mailSendUnlimited : String(v))) as [string, string]))}
+                    </div>
+                  )}
                   <div className="text-xs text-muted-foreground">{t.subscriptions(p.activeSubscriptions)}</div>
                 </div>
                 <div className="flex gap-2">

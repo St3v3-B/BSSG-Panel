@@ -5,19 +5,22 @@
  * hersteltest (UI, melding, activiteitenlog). De daemon zelf: daemon/internal/daemon/backup_encryption_test.go.
  * Onderaan: echte MinIO met object lock (locatietest, verwijderen van alle versies, vergrendeld object).
  */
+import { readdirSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { and, eq } from "drizzle-orm";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { Client } from "minio";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GET as downloadRoute } from "@/app/api/backups/[id]/download/route";
 import { POST as reportBackupRoute } from "@/app/api/remote/backups/[backup_id]/route";
 import { POST as reportVerifyRoute } from "@/app/api/remote/backups/[backup_id]/verify/route";
-import { backupIdentity, backupRecipients } from "./backup-security";
+import { backupRecipients, ensurePanelBackupKey } from "./backup-security";
 import { pickBackupToVerify, resetVerifyTick, verifyTick } from "./backup-verify";
 import { getDb, schema } from "./db";
-import { encrypt } from "./lib/crypto";
-import { agePublicKeyOf } from "./lib/age-keys";
+import { decrypt, encrypt } from "./lib/crypto";
+import { agePublicKeyOf, fingerprintOf, generateAgeKeyPair } from "./lib/age-keys";
 import { ObjectLockedError, removeObject, testTarget, type S3TargetRow } from "./lib/s3";
 import { delivery, flushNotify } from "./notify";
 import { setSetting } from "./test/settings";
@@ -105,9 +108,11 @@ describe("admin.backupSecurity", () => {
     expect(s).toMatchObject({ encryptionEnabled: true, recoveryKey: null, verifyIntervalDays: 7, verifyLoadDatabases: true });
     expect(s.publicKey).toMatch(AGE_PUB);
     // De privésleutel staat alleen versleuteld in de database en past bij de publieke sleutel.
-    const [k] = await getDb().select().from(schema.settings).where(eq(schema.settings.key, "backup_key"));
-    expect(JSON.stringify(k!.value)).not.toContain("AGE-SECRET-KEY");
-    expect(agePublicKeyOf(await backupIdentity())).toBe(s.publicKey);
+    const [k] = await getDb().select().from(schema.backupKeys).where(isNull(schema.backupKeys.retiredAt));
+    expect(k!.publicKey).toBe(s.publicKey);
+    expect(JSON.stringify(k)).not.toContain("AGE-SECRET-KEY");
+    expect(s.keys).toEqual([expect.objectContaining({ id: k!.id, publicKey: s.publicKey, active: true, retiredAt: null, fingerprint: fingerprintOf(s.publicKey!) })]);
+    expect(agePublicKeyOf((await ensurePanelBackupKey()).identity)).toBe(s.publicKey);
     // Een tweede keer: dezelfde sleutel.
     expect((await admin.api.admin.backupSecurity.get()).publicKey).toBe(s.publicKey);
   });
@@ -123,10 +128,10 @@ describe("admin.backupSecurity", () => {
     expect(JSON.stringify(acts)).not.toContain(k.secretKey);
     expect((await admin.api.admin.backupSecurity.get()).recoveryKey).toMatchObject({ publicKey: k.publicKey });
     await expect(admin.api.admin.backupSecurity.createRecoveryKey({ replace: false })).rejects.toMatchObject({ code: "CONFLICT", message: "RECOVERY_KEY_EXISTS" });
-    expect(await backupRecipients()).toEqual([(await admin.api.admin.backupSecurity.get()).publicKey, k.publicKey]);
+    expect((await backupRecipients())!.recipients).toEqual([(await admin.api.admin.backupSecurity.get()).publicKey, k.publicKey]);
     const k2 = await admin.api.admin.backupSecurity.createRecoveryKey({ replace: true });
     expect(k2.publicKey).not.toBe(k.publicKey);
-    expect((await backupRecipients())![1]).toBe(k2.publicKey);
+    expect((await backupRecipients())!.recipients[1]).toBe(k2.publicKey);
   });
 
   it("instellingen bijwerken; versleuteling uit = geen recipients", async () => {
@@ -147,7 +152,7 @@ describe("versleutelde volledige backups", () => {
     encId = await completedBackup("versleuteld");
     const sent = h.daemon.last("POST", `/api/servers/${uuid}/backups`)!.body as Record<string, unknown>;
     expect(sent.key).toBe(`servers/${uuid}/${encId}.tar.zst.age`);
-    expect(sent.recipients).toEqual(await backupRecipients());
+    expect(sent.recipients).toEqual((await backupRecipients())!.recipients);
     expect((sent.recipients as string[]).length).toBe(2);
     expect(JSON.stringify(sent)).not.toContain("AGE-SECRET-KEY");
     expect(sent.s3).not.toHaveProperty("object_lock");
@@ -187,7 +192,7 @@ describe("versleutelde volledige backups", () => {
     await restorer.api.backups.restore({ id: encId });
     const body = h.daemon.last("POST", `/api/servers/${uuid}/backups/${encId}/restore`)!.body as Record<string, unknown>;
     expect(body).toMatchObject({ encrypted: true, sha256: SHA, md5: MD5, key: `servers/${uuid}/${encId}.tar.zst.age` });
-    expect(body.identity).toBe(await backupIdentity());
+    expect(body.identity).toBe((await ensurePanelBackupKey()).identity);
     await getDb().update(schema.backups).set({ status: "completed" }).where(eq(schema.backups.id, encId));
   });
 
@@ -202,7 +207,7 @@ describe("versleutelde volledige backups", () => {
     expect(await res.text()).toBe("plain-tar-zst");
     const sent = h.daemon.last("POST", "/api/backup-locations/download")!.body as Record<string, unknown>;
     // De daemon controleert onderweg SHA-256 en MD5 (en breekt af als ze niet kloppen).
-    expect(sent).toMatchObject({ key: `servers/${uuid}/${encId}.tar.zst.age`, encrypted: true, identity: await backupIdentity(), sha256: SHA, md5: MD5 });
+    expect(sent).toMatchObject({ key: `servers/${uuid}/${encId}.tar.zst.age`, encrypted: true, identity: (await ensurePanelBackupKey()).identity, sha256: SHA, md5: MD5 });
     expect((sent.s3 as Record<string, unknown>).endpoint).toBe(s3Url);
 
     // De versleutelde variant: niet voor de gebruiker.
@@ -275,7 +280,7 @@ describe("hersteltests", () => {
     h.daemon.requests.length = 0;
     expect(await admin.api.admin.backupSecurity.verifyNow({ backupId: id })).toEqual({ backupId: id, kind: "full" });
     const body = h.daemon.last("POST", `/api/servers/${uuid}/backups/${id}/verify`)!.body as Record<string, unknown>;
-    expect(body).toMatchObject({ key: `servers/${uuid}/${id}.tar.zst.age`, sha256: SHA, md5: MD5, size_bytes: 1234, encrypted: true, identity: await backupIdentity(), load_databases: false });
+    expect(body).toMatchObject({ key: `servers/${uuid}/${id}.tar.zst.age`, sha256: SHA, md5: MD5, size_bytes: 1234, encrypted: true, identity: (await ensurePanelBackupKey()).identity, load_databases: false });
     const b = (await owner.api.backups.list({ uuid })).find((x) => x.id === id)!;
     expect(b.verification).toMatchObject({ status: "running", error: null });
     const [t] = await getDb().select().from(schema.s3Targets).where(eq(schema.s3Targets.id, targetId));
@@ -451,5 +456,138 @@ describe("MinIO met object lock", () => {
       st.on("end", () => res());
     });
     expect(versions).toEqual([]);
+  });
+});
+
+describe("sleutelrotatie (panelsleutel)", () => {
+  let oldId = 0;
+  let oldKey = { id: 0, publicKey: "", identity: "" };
+  let newKeyId = 0;
+
+  it("rotateKey: alleen admins; nieuwe actieve sleutel, de oude blijft in de ring", async () => {
+    oldId = await completedBackup("voor rotatie");
+    oldKey = await ensurePanelBackupKey();
+    expect((await row(oldId)).encryptionKeyId).toBe(oldKey.id);
+    await expect(owner.api.admin.backupSecurity.rotateKey()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(owner.api.admin.backupSecurity.deleteKey({ id: oldKey.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    const s = await admin.api.admin.backupSecurity.rotateKey();
+    expect(s.publicKey).toMatch(AGE_PUB);
+    expect(s.publicKey).not.toBe(oldKey.publicKey);
+    const active = s.keys.filter((k) => k.active);
+    expect(active).toHaveLength(1);
+    newKeyId = active[0]!.id;
+    expect(s.keys[0]!.id).toBe(newKeyId); // nieuwste eerst
+    const old = s.keys.find((k) => k.id === oldKey.id)!;
+    expect(old).toMatchObject({ active: false, publicKey: oldKey.publicKey });
+    expect(old.retiredAt).toBeInstanceOf(Date);
+    expect(old.backups).toBeGreaterThan(0);
+    // De oude privésleutel staat nog (versleuteld) in de database; nergens in klare tekst, ook niet in het log.
+    const rows = await getDb().select().from(schema.backupKeys);
+    expect(JSON.stringify(rows)).not.toContain("AGE-SECRET-KEY");
+    expect(rows.find((r) => r.id === oldKey.id)!.identityEnc).toBeTruthy();
+    const acts = await getDb().select().from(schema.activityLog).where(eq(schema.activityLog.action, "admin.backup_security.rotate_key"));
+    expect(acts.at(-1)!.metadata).toMatchObject({ id: newKeyId, previousId: oldKey.id, publicKey: s.publicKey });
+    expect(JSON.stringify(acts)).not.toContain("AGE-SECRET-KEY");
+    expect((await ensurePanelBackupKey()).id).toBe(newKeyId);
+  });
+
+  it("nieuwe backups gebruiken de nieuwe sleutel (+ de herstelsleutel, die los staat)", async () => {
+    const recovery = (await admin.api.admin.backupSecurity.get()).recoveryKey!.publicKey;
+    h.daemon.requests.length = 0;
+    const id = await completedBackup("na rotatie");
+    const sent = h.daemon.last("POST", `/api/servers/${uuid}/backups`)!.body as Record<string, unknown>;
+    const newPub = (await ensurePanelBackupKey()).publicKey;
+    expect(sent.recipients).toEqual([newPub, recovery]);
+    expect((await row(id)).encryptionKeyId).toBe(newKeyId);
+    await getDb().delete(schema.backups).where(eq(schema.backups.id, id));
+  });
+
+  it("oude backups: herstel, download en hersteltest met hun eigen (oude) sleutel", async () => {
+    await restorer.api.backups.restore({ id: oldId });
+    const rb = h.daemon.last("POST", `/api/servers/${uuid}/backups/${oldId}/restore`)!.body as Record<string, unknown>;
+    expect(rb.identity).toBe(oldKey.identity);
+    expect(agePublicKeyOf(String(rb.identity))).toBe(oldKey.publicKey);
+    await getDb().update(schema.backups).set({ status: "completed" }).where(eq(schema.backups.id, oldId));
+
+    const res = await downloadRoute(new Request(`http://panel.test/api/backups/${oldId}/download`, { headers: { cookie: restorer.cookie } }), params({ id: String(oldId) }));
+    expect(res.status).toBe(200);
+    expect((h.daemon.last("POST", "/api/backup-locations/download")!.body as Record<string, unknown>).identity).toBe(oldKey.identity);
+
+    await admin.api.admin.backupSecurity.verifyNow({ backupId: oldId });
+    expect((h.daemon.last("POST", `/api/servers/${uuid}/backups/${oldId}/verify`)!.body as Record<string, unknown>).identity).toBe(oldKey.identity);
+    await getDb().update(schema.backups).set({ verifyStatus: null, verifiedAt: null }).where(eq(schema.backups.id, oldId));
+  });
+
+  it("een backup zonder sleutel-id (van vóór de ring) gebruikt de oudste sleutel", async () => {
+    const [oldest] = await getDb().select().from(schema.backupKeys).orderBy(schema.backupKeys.id).limit(1);
+    await getDb().update(schema.backups).set({ encryptionKeyId: null }).where(eq(schema.backups.id, oldId));
+    await restorer.api.backups.restore({ id: oldId });
+    const rb = h.daemon.last("POST", `/api/servers/${uuid}/backups/${oldId}/restore`)!.body as Record<string, unknown>;
+    expect(agePublicKeyOf(String(rb.identity))).toBe(oldest!.publicKey);
+    await getDb().update(schema.backups).set({ status: "completed", encryptionKeyId: oldKey.id }).where(eq(schema.backups.id, oldId));
+  });
+
+  it("deleteKey: niet de actieve, niet zolang een bewaarde backup hem nodig heeft; daarna wel", async () => {
+    await expect(admin.api.admin.backupSecurity.deleteKey({ id: newKeyId })).rejects.toMatchObject({ code: "CONFLICT", message: "KEY_ACTIVE" });
+    await expect(admin.api.admin.backupSecurity.deleteKey({ id: 999_999 })).rejects.toMatchObject({ code: "NOT_FOUND", message: "KEY_NOT_FOUND" });
+    await expect(admin.api.admin.backupSecurity.deleteKey({ id: oldKey.id })).rejects.toMatchObject({ code: "CONFLICT", message: "KEY_IN_USE" });
+    // Ook een mislukte of lopende backup met die sleutel telt (het object kan bestaan).
+    const users = await getDb().select({ id: schema.backups.id }).from(schema.backups).where(eq(schema.backups.encryptionKeyId, oldKey.id));
+    await getDb().update(schema.backups).set({ encryptionKeyId: null }).where(and(eq(schema.backups.encryptionKeyId, oldKey.id)));
+    const [srv] = await getDb().select({ id: schema.servers.id }).from(schema.servers).where(eq(schema.servers.uuid, uuid));
+    const [failed] = await getDb().insert(schema.backups).values({ serverId: srv!.id, name: "mislukt", s3Key: "servers/x/f.tar.zst.age", status: "failed", encryption: "age", encryptionKeyId: oldKey.id }).returning();
+    await expect(admin.api.admin.backupSecurity.deleteKey({ id: oldKey.id })).rejects.toMatchObject({ code: "CONFLICT", message: "KEY_IN_USE" });
+    await getDb().delete(schema.backups).where(eq(schema.backups.id, failed!.id));
+    // Een oude sleutel die niemand meer nodig heeft kan weg.
+    const s = await admin.api.admin.backupSecurity.deleteKey({ id: oldKey.id });
+    expect(s.keys.find((k) => k.id === oldKey.id)).toBeUndefined();
+    expect(s.keys.find((k) => k.active)!.id).toBe(newKeyId);
+    const acts = await getDb().select().from(schema.activityLog).where(eq(schema.activityLog.action, "admin.backup_security.delete_key"));
+    expect(acts.at(-1)!.metadata).toMatchObject({ id: oldKey.id, publicKey: oldKey.publicKey });
+    // De backups die de sleutel hadden (hier zonder id gezet) vallen terug op de oudste sleutel die er nog is.
+    expect(users.length).toBeGreaterThan(0);
+    // De database houdt het ook tegen als iets de controle omzeilt (foreign key, ON DELETE restrict).
+    await admin.api.admin.backupSecurity.rotateKey();
+    const [b] = await getDb().insert(schema.backups).values({ serverId: srv!.id, name: "fk", s3Key: "servers/x/fk.tar.zst.age", status: "completed", encryption: "age", encryptionKeyId: newKeyId }).returning();
+    await expect(getDb().delete(schema.backupKeys).where(eq(schema.backupKeys.id, newKeyId))).rejects.toThrow();
+    await getDb().delete(schema.backups).where(eq(schema.backups.id, b!.id));
+  });
+
+  it("migratie: de oude panelsleutel (settings.backup_key) wordt sleutel 1 van de ring, met de bestaande backups", async () => {
+    const dir = fileURLToPath(new URL("../../../packages/db/migrations/", import.meta.url));
+    const file = readdirSync(dir).find((f) => f.endsWith(".sql") && readFileSync(join(dir, f), "utf8").includes(`INSERT INTO "backup_keys"`))!;
+    const data = readFileSync(join(dir, file), "utf8")
+      .split("--> statement-breakpoint")
+      .map((x) => x.replace(/^\s*--.*$/gm, "").trim())
+      .filter((x) => /^(INSERT|UPDATE|DELETE)/.test(x));
+    expect(data).toHaveLength(4);
+    const legacy = generateAgeKeyPair();
+    const [srv] = await getDb().select({ id: schema.servers.id }).from(schema.servers).where(eq(schema.servers.uuid, uuid));
+    // In een transactie die terugdraait: de database zoals vóór de migratie (geen ring, sleutel in settings).
+    const seen = await getDb()
+      .transaction(async (tx) => {
+        await tx.update(schema.backups).set({ encryptionKeyId: null });
+        await tx.update(schema.mailBackupItems).set({ encryptionKeyId: null });
+        await tx.delete(schema.backupKeys);
+        await tx.insert(schema.settings).values({ key: "backup_key", value: { identityEnc: encrypt(legacy.secretKey), publicKey: legacy.publicKey, createdAt: "2026-01-02T03:04:05.000Z" } });
+        const [enc] = await tx.insert(schema.backups).values({ serverId: srv!.id, name: "oud", s3Key: "servers/x/o.tar.zst.age", status: "completed", encryption: "age" }).returning();
+        const [plain] = await tx.insert(schema.backups).values({ serverId: srv!.id, name: "oud plat", s3Key: "servers/x/o.tar.zst", status: "completed" }).returning();
+        for (const stmt of data) await tx.execute(sql.raw(stmt));
+        const keys = await tx.select().from(schema.backupKeys);
+        const [e] = await tx.select().from(schema.backups).where(eq(schema.backups.id, enc!.id));
+        const [p] = await tx.select().from(schema.backups).where(eq(schema.backups.id, plain!.id));
+        const left = await tx.select().from(schema.settings).where(eq(schema.settings.key, "backup_key"));
+        throw Object.assign(new Error("rollback"), { seen: { keys, e, p, left } });
+      })
+      .catch((e: { seen?: unknown }) => e.seen as { keys: (typeof schema.backupKeys.$inferSelect)[]; e: typeof schema.backups.$inferSelect; p: typeof schema.backups.$inferSelect; left: unknown[] });
+    expect(seen.keys).toHaveLength(1);
+    expect(seen.keys[0]).toMatchObject({ publicKey: legacy.publicKey, retiredAt: null, createdAt: new Date("2026-01-02T03:04:05.000Z") });
+    expect(decrypt(seen.keys[0]!.identityEnc)).toBe(legacy.secretKey);
+    expect(seen.e.encryptionKeyId).toBe(seen.keys[0]!.id);
+    expect(seen.p.encryptionKeyId).toBeNull();
+    expect(seen.left).toEqual([]);
+    // Teruggedraaid: de ring van deze test is er nog.
+    expect((await ensurePanelBackupKey()).id).toBeGreaterThan(newKeyId);
   });
 });

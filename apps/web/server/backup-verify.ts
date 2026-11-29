@@ -65,7 +65,7 @@ export async function startVerification(b: BackupRow, o: { userId: number | null
         ...(b.md5 ? { md5: b.md5 } : {}),
         ...(b.sizeBytes ? { size_bytes: b.sizeBytes } : {}),
         encrypted,
-        ...(encrypted ? { identity: await backupIdentity() } : {}),
+        ...(encrypted ? { identity: await backupIdentity(b.encryptionKeyId) } : {}),
         load_databases: loadDatabases && b.includesDatabases,
       })
     );
