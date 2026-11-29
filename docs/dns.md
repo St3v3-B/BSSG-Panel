@@ -98,3 +98,14 @@ active, join.sh (after asking) and install.sh open 53/udp and 53/tcp.
 - Optionally `registerDnsPrimary({ zoneSerials, hasZone })`: the panel then uses the primary's own serials for the
   sync check and knows whether the domain of the nameservers is on its own DNS. Without it, the panel asks the primary
   for the SOA itself.
+
+### A machine that is only a DNS server
+
+A node can also be **only** a nameserver: tick **Only DNS** in Admin, Nodes, Add node and run the join command (or
+`install.sh --node-only --dns-only`). The daemon then runs in a light mode (`NODE_ROLE=dns`): no server containers,
+routes, SFTP, egress filter, relay, Nginx Proxy Manager or MariaDB; only DNS, system figures, uptime probes, updates and
+the hello to the panel. Every other daemon endpoint answers 409 `node_dns_only`. The panel never places servers, sites,
+databases or relay traffic on such a node (`NODE_DNS_ONLY`); it is enrolled as secondary nameserver right away
+(`DNS_SECONDARY=1`). The firewall needs 53/udp, 53/tcp and the public port of the daemon (default 8443). See
+[Multi-node, a machine that is only a DNS server](multi-node.md#a-machine-that-is-only-a-dns-server) for converting it
+to a full node later.

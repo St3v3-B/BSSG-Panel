@@ -56,6 +56,26 @@ panel machine via a catalog zone and TSIG-signed transfers). Add `--dns-secondar
 the port check and the glue records for your registrar. Open 53/udp and 53/tcp on the node. Details:
 [DNS, secondary nameservers on nodes](dns.md#secondary-nameservers-on-nodes).
 
+## A machine that is only a DNS server
+
+A small VPS can be a nameserver without ever hosting anything. In **Admin, Nodes, Add node** tick **Only DNS** and run the
+join command it shows (or `install.sh --node-only --dns-only`). Such a node:
+
+- runs only the daemon (`NODE_ROLE=dns`) and Knot DNS: no Caddy, no MariaDB, no relay or Nginx Proxy Manager, no SFTP;
+- serves the daemon over https on its public port (default 8443, certificate via DNS-01, so the node domain needs a
+  connected Cloudflare zone, as for any node without domain support); open that port plus 53/udp and 53/tcp;
+- shows up in Admin, Nodes with the label **Only DNS**, with its status, DNS, updates and system figures only;
+- counts for online/offline, but not for capacity (RAM, disk, servers);
+- is never used as a host. Server creation, quota and package nodes, moving and cloning, evacuation targets, the HTTP(S)
+  relay, Nginx Proxy Manager, database hosts and the Pterodactyl import all refuse it (`PRECONDITION_FAILED
+  NODE_DNS_ONLY`) or leave it out of their choices. Uptime checks may still run from it.
+
+To make it a full node later, run `install.sh --node-only` again without `--dns-only` (or, on a joined node,
+`curl -fsSL https://panel.example.com/join | sudo bash -s -- --full-node`). That starts Caddy and MariaDB and sets
+`NODE_ROLE=full`; the panel switches the node to a full node at the next hello of the daemon. Turn on domain support for
+the node in the panel if you want websites on it. The other way round (a full node becomes DNS-only) works only without
+servers on it: move them first, then reinstall with `--dns-only`.
+
 ## Transfers
 
 Open a server in **Admin, Servers** and choose **Move to node**. The panel:
