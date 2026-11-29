@@ -12,7 +12,7 @@ import type { MailDomain, MailDomainAdmin, MailDomainPermission } from "@panel/a
 import { DEFAULT_MAIL_DOMAIN_PERMISSIONS, MAIL_DOMAIN_PERMISSIONS } from "@panel/api/schemas";
 import { trpc } from "@/lib/trpc";
 import { QueryError } from "@/app/_components/query-error";
-import { Alert, AlertDescription } from "@/app/_components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/app/_components/ui/alert";
 import { Badge } from "@/app/_components/ui/badge";
 import { Button } from "@/app/_components/ui/button";
 import { Card } from "@/app/_components/ui/card";
@@ -75,8 +75,9 @@ function useAdminsApi() {
 
 const nameOf = (a: MailDomainAdmin, unnamed: string) => a.user.name ?? `${unnamed} ${a.user.discordId}`;
 
-export function DomainAdminsPanel({ domain, meId }: { domain: Pick<MailDomain, "id" | "domain">; meId: number | null }) {
+export function DomainAdminsPanel({ domain, meId }: { domain: Pick<MailDomain, "id" | "domain" | "ownerUserId" | "adminsPaused">; meId: number | null }) {
   const t = useT().maila;
+  const { isAdmin } = useMailScope();
   const { api, u } = useAdminsApi();
   const q = api.list.useQuery({ domainId: domain.id });
   const [adding, setAdding] = useState(false);
@@ -104,6 +105,17 @@ export function DomainAdminsPanel({ domain, meId }: { domain: Pick<MailDomain, "
           <UserPlus /> {t.panel.add}
         </Button>
       </Card>
+      {domain.adminsPaused && (
+        <Alert variant="warning" data-testid="domain-admins-paused">
+          <AlertTitle>{t.paused.title}</AlertTitle>
+          <AlertDescription>{t.paused.text}</AlertDescription>
+        </Alert>
+      )}
+      {isAdmin && domain.ownerUserId === null && (
+        <Alert variant="info" data-testid="domain-admins-panel-domain">
+          <AlertDescription className="mt-0">{t.panelDomain.text}</AlertDescription>
+        </Alert>
+      )}
       {done && (
         <Alert variant="info" role="status">
           <AlertDescription className="mt-0">{done}</AlertDescription>

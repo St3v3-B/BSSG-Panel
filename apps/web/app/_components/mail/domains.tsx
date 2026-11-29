@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, ArrowRight, AtSign, Check, Globe, Inbox, Plus, Search, ShieldCheck, UserRound, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, AtSign, Building2, Check, Globe, Inbox, Pause, Plus, Search, ShieldCheck, UserRound, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -37,6 +37,26 @@ export function ManagerBadge({ owner }: { owner: string | null }) {
   );
 }
 
+/** Label "beheerders gepauzeerd": de eigenaar heeft geen mail meer (MailDomain.adminsPaused). */
+export function AdminsPausedBadge() {
+  const t = useT().maila;
+  return (
+    <Badge variant="warning" title={t.paused.title} data-testid="domain-admins-paused-badge">
+      <Pause /> {t.paused.badge}
+    </Badge>
+  );
+}
+
+/** Label "domein van het panel" (geen eigenaar), alleen voor admins. */
+export function PanelDomainBadge() {
+  const t = useT().maila;
+  return (
+    <Badge variant="outline" title={t.panelDomain.text} data-testid="domain-panel-badge">
+      <Building2 /> {t.panelDomain.badge}
+    </Badge>
+  );
+}
+
 function DomainCard({ d }: { d: MailDomain }) {
   const t = useT().mail;
   const { domainHref, isAdmin } = useMailScope();
@@ -68,7 +88,9 @@ function DomainCard({ d }: { d: MailDomain }) {
               <UserRound /> {d.owner.name}
             </Badge>
           )}
+          {isAdmin && !d.owner && <PanelDomainBadge />}
           {!isAdmin && d.access.role === "manager" && <ManagerBadge owner={d.owner?.name ?? null} />}
+          {d.adminsPaused && <AdminsPausedBadge />}
         </div>
         <div className="relative mt-4 grid grid-cols-2 gap-3 text-sm">
           <div className="flex items-center gap-2">

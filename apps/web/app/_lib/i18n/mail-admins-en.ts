@@ -5,6 +5,17 @@ export const mailAdminsEn = {
   badge: "manager",
   badgeTitle: (owner: string | null) => (owner ? `You manage this domain for ${owner}` : "You manage this domain"),
   tabs: { admins: "Managers", activity: "Activity" },
+  /** Beheer vervalt met de eigenaar (MailDomain.adminsPaused). */
+  paused: {
+    badge: "managers paused",
+    title: "Managers are paused",
+    text: "The owner of this domain no longer has mail hosting (no package or mail quota). Until that is restored, the managers below have no access to this domain. They are kept and regain their access automatically.",
+  },
+  /** Domein zonder eigenaar. */
+  panelDomain: {
+    badge: "panel domain",
+    text: "This domain belongs to the panel itself (no owner). Only admins assign managers here; only the limits of the domain apply, and the managers are never paused.",
+  },
   my: {
     managedTitle: "Domains you manage",
     managedOnly: "You don't have mail hosting of your own, but you manage the domains below for someone else. What you create counts towards the limits of the owner.",

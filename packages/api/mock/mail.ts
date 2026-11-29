@@ -179,6 +179,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     quotaAllocatedMb: mailboxes.filter((m) => m.domainId === x.id).reduce((n, m) => n + m.quotaMb, 0),
     mtaStsMode: x.mtaStsMode ?? "testing",
     access,
+    adminsPaused: false,
   });
   const detail = (x: MockDomain, access?: s.MailDomainAccess): s.MailDomainDetail => ({ ...toDomain(x, access), dkim: x.dkim ? { ...x.dkim } : null });
   const accessFor = (o: number | null) => (o === null ? FULL_ACCESS("admin") : FULL_ACCESS("owner"));
