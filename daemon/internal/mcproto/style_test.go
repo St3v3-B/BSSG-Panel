@@ -147,6 +147,7 @@ func TestStyledKick(t *testing.T) {
 	c, _ := net.Dial("tcp", l.Addr())
 	defer c.Close()
 	_ = WritePacket(c, 0, AppendHandshake(nil, Handshake{Protocol: 767, Address: "x", Port: 1, NextState: 2}))
+	_ = WritePacket(c, 0, AppendLoginStart(nil, "Speler_1", [16]byte{}))
 	_, p, err := ReadPacket(bufio.NewReader(c), 1<<16)
 	if err != nil {
 		t.Fatal(err)

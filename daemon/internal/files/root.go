@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -155,37 +156,105 @@ func (r *Root) parent(rel string) (int, string, error) {
 
 // Open opent een bestand voor lezen of schrijven (flags zoals os.OpenFile). Nieuwe
 // bestanden krijgen UID:GID.
+//
+// Alleen gewone bestanden: een map geeft ErrIsDir, een FIFO, socket of apparaat ErrNotFile.
+// Zulke objecten kan de container (FIFO) of een install-script als root (mknod) in het volume
+// zetten. De daemon opent ze nooit echt: een FIFO zonder schrijver laat open() en read()
+// voor altijd blokkeren (een hangende goroutine + fd per download, SFTP-read of backup), en een
+// apparaat openen raakt de host. Daarom eerst O_PATH (opent het inode niet), type controleren
+// via fstat, en pas dan hetzelfde inode heropenen via /proc/self/fd. Een bestand dat nog niet
+// bestaat wordt met O_EXCL aangemaakt, dus is altijd een nieuw, gewoon bestand.
 func (r *Root) Open(p string, flags int, perm os.FileMode) (*os.File, error) {
 	rel, err := Clean(p)
 	if err != nil {
 		return nil, err
 	}
-	if flags&os.O_CREATE != 0 {
-		if rel == "." {
-			return nil, ErrIsDir
+	if flags&os.O_CREATE == 0 {
+		return r.openExisting(rel, flags)
+	}
+	if rel == "." {
+		return nil, ErrIsDir
+	}
+	excl := flags&os.O_EXCL != 0
+	for range 3 {
+		if !excl {
+			f, err := r.openExisting(rel, flags&^os.O_CREATE)
+			if !errors.Is(err, ErrNotFound) {
+				return f, err
+			}
 		}
-		// Bestond hij al? Dan niet opnieuw chown'en.
-		pfd, name, err := r.parent(rel)
+		fd, err := r.openat(rel, flags|os.O_EXCL|unix.O_NOCTTY, uint32(perm.Perm()))
+		if errors.Is(err, ErrExists) && !excl {
+			continue // tussendoor aangemaakt: opnieuw als bestaand bestand
+		}
 		if err != nil {
 			return nil, err
 		}
-		var st unix.Stat_t
-		existed := unix.Fstatat(pfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil
-		unix.Close(pfd)
-		fd, err := r.openat(rel, flags, uint32(perm.Perm()))
-		if err != nil {
-			return nil, err
-		}
-		if !existed {
-			_ = unix.Fchown(fd, r.UID, r.GID)
-		}
+		_ = unix.Fchown(fd, r.UID, r.GID)
 		return os.NewFile(uintptr(fd), APIPath(rel)), nil
 	}
-	fd, err := r.openat(rel, flags, 0)
+	// Bijvoorbeeld een symlink naar een niet-bestaand doel: die volgt O_EXCL niet.
+	return nil, ErrExists
+}
+
+// openExisting opent een bestaand gewoon bestand (zie Open) zonder O_CREATE.
+func (r *Root) openExisting(rel string, flags int) (*os.File, error) {
+	pfd, err := r.openat(rel, unix.O_PATH, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(pfd)
+	var st unix.Stat_t
+	if err := unix.Fstat(pfd, &st); err != nil {
+		return nil, mapErr(err)
+	}
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFREG:
+	case unix.S_IFDIR:
+		return nil, ErrIsDir
+	default:
+		return nil, ErrNotFile
+	}
+	fd, err := reopen(pfd, flags)
 	if err != nil {
 		return nil, err
 	}
 	return os.NewFile(uintptr(fd), APIPath(rel)), nil
+}
+
+// openRegularAt opent name in dirfd (geen symlink volgen) alleen als het een gewoon bestand is,
+// zonder een FIFO of apparaat ooit echt te openen (zie Open). st krijgt de stat van precies
+// het geopende inode. Geen gewoon bestand: ErrNotFile.
+func openRegularAt(dirfd int, name string, st *unix.Stat_t) (int, error) {
+	pfd, err := unix.Openat(dirfd, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, mapErr(err)
+	}
+	defer unix.Close(pfd)
+	if err := unix.Fstat(pfd, st); err != nil {
+		return -1, mapErr(err)
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return -1, ErrNotFile
+	}
+	return reopen(pfd, os.O_RDONLY)
+}
+
+// reopen opent het inode achter een O_PATH-fd opnieuw met flags. /proc/self/fd/N is een magic
+// link naar precies dat inode, dus een tussendoor verwisseld pad of symlink maakt niet uit.
+func reopen(pfd, flags int) (int, error) {
+	name := "/proc/self/fd/" + strconv.Itoa(pfd)
+	flags = flags&^(os.O_CREATE|os.O_EXCL) | unix.O_CLOEXEC | unix.O_NOCTTY
+	for {
+		fd, err := unix.Open(name, flags, 0)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return -1, mapErr(err)
+		}
+		return fd, nil
+	}
 }
 
 // OpenRead opent een gewoon bestand om te lezen.
@@ -619,17 +688,22 @@ func removeAllAt(dirfd int, name string, depth int) error {
 	return mapErr(err)
 }
 
-// Chmod zet de rechten (volgt een symlink binnen de root).
+// Chmod zet de rechten (volgt een symlink binnen de root). Via O_PATH, zodat een FIFO of
+// apparaat niet geopend wordt.
 func (r *Root) Chmod(p string, mode os.FileMode) error {
-	f, err := r.Open(p, os.O_RDONLY, 0)
+	rel, err := Clean(p)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	return f.Chmod(mode.Perm())
+	fd, err := r.openat(rel, unix.O_PATH, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	return fchmodPath(fd, uint32(mode.Perm()))
 }
 
-// Truncate kort een bestand in.
+// Truncate kort een gewoon bestand in.
 func (r *Root) Truncate(p string, size int64) error {
 	f, err := r.Open(p, os.O_WRONLY, 0)
 	if err != nil {
@@ -639,19 +713,20 @@ func (r *Root) Truncate(p string, size int64) error {
 	return f.Truncate(size)
 }
 
-// Chtimes zet de tijden (volgt een symlink binnen de root).
+// Chtimes zet de tijden (volgt een symlink binnen de root). Via O_PATH en /proc/self/fd, zodat
+// een FIFO of apparaat niet geopend wordt.
 func (r *Root) Chtimes(p string, atime, mtime time.Time) error {
 	rel, err := Clean(p)
 	if err != nil {
 		return err
 	}
-	fd, err := r.openat(rel, unix.O_RDONLY, 0)
+	fd, err := r.openat(rel, unix.O_PATH, 0)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(fd)
-	tv := []unix.Timeval{unix.NsecToTimeval(atime.UnixNano()), unix.NsecToTimeval(mtime.UnixNano())}
-	return unix.Futimes(fd, tv)
+	ts := []unix.Timespec{unix.NsecToTimespec(atime.UnixNano()), unix.NsecToTimespec(mtime.UnixNano())}
+	return mapErr(unix.UtimesNanoAt(unix.AT_FDCWD, "/proc/self/fd/"+strconv.Itoa(fd), ts, 0))
 }
 
 // Symlink maakt link → target. Het doel mag overal heen wijzen: de daemon volgt

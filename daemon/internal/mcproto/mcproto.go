@@ -173,9 +173,37 @@ type Responder struct {
 	MOTD, Kick string
 	// Style (optioneel) vervangt MOTD en Kick door een opgemaakt antwoord.
 	Style *Style
-	// Wake wordt aangeroepen bij een login- of transferpoging.
-	Wake    func()
-	Timeout time.Duration
+	// Wake wordt aangeroepen bij een echte login- of transferpoging: handshake met een geldig
+	// protocolnummer gevolgd door een Login Start met een geldige spelernaam (zie
+	// ValidPlayerName). Een status-ping of een kale handshake wekt niet.
+	Wake func()
+	// WakeLimit (optioneel) begrenst het wekken per IPKey en globaal. Bij een weigering krijgt
+	// de client gewoon de kick-melding, maar wordt de server niet gestart.
+	WakeLimit *Limiter
+	Timeout   time.Duration
+}
+
+// ValidPlayerName: 1–16 tekens uit A-Z, a-z, 0-9 en _ (Java-accounts), eventueel met een
+// voorvoegsel "." of "*" (Bedrock-spelers via Floodgate/Geyser).
+func ValidPlayerName(n string) bool {
+	if len(n) > 0 && (n[0] == '.' || n[0] == '*') {
+		n = n[1:]
+	}
+	if len(n) == 0 || len(n) > 16 {
+		return false
+	}
+	for i := 0; i < len(n); i++ {
+		c := n[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// AppendLoginStart maakt de inhoud van een Login Start-pakket (naam + uuid, 1.20.2+).
+func AppendLoginStart(b []byte, name string, uuid [16]byte) []byte {
+	return append(AppendString(b, name), uuid[:]...)
 }
 
 // Serve handelt één verbinding af en sluit hem.
@@ -225,8 +253,23 @@ func (rs *Responder) Serve(c net.Conn) error {
 		}
 		return nil
 	}
-	// login (2) of transfer (3): disconnect met de melding en de server wekken.
-	if rs.Wake != nil {
+	// login (2) of transfer (3): alleen een echte login-poging wekt. Die heeft een protocolnummer
+	// (pingers sturen vaak -1 of 0) en meteen een Login Start (0x00) met een spelernaam.
+	if h.Protocol <= 0 {
+		return ErrBadPkt
+	}
+	id, p, err = ReadPacket(r, MaxPacket)
+	if err != nil {
+		return err
+	}
+	if id != 0 {
+		return ErrBadPkt
+	}
+	name, err := readString(bytes.NewReader(p), 16*4)
+	if err != nil || !ValidPlayerName(name) {
+		return ErrBadPkt
+	}
+	if rs.Wake != nil && rs.WakeLimit.Allow(IPKey(c.RemoteAddr())) {
 		rs.Wake()
 	}
 	kick := textJSON(rs.Kick)

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"panel/daemon/internal/engine"
@@ -573,9 +574,13 @@ func copyTree(src *os.Root, from string, dst *os.Root, to string, uid, gid int) 
 			if err := mkParent(dst, target, uid, gid); err != nil {
 				return err
 			}
-			f, err := src.Open(p)
+			f, err := src.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 			if err != nil {
 				return err
+			}
+			if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+				f.Close()
+				return nil // tussendoor vervangen door een FIFO of iets anders: overslaan
 			}
 			err = writeFile(dst, target, f, info.Mode().Perm(), uid, gid)
 			f.Close()

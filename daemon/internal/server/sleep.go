@@ -92,12 +92,25 @@ func (s *Server) goToSleep(minutes int) {
 	}
 }
 
+// Wekken zonder authenticatie begrenzen (anonieme loginpogingen kosten een volledige
+// serverstart): per IPKey 3 keer direct en daarna één per 10 min, per server globaal 6 keer
+// direct en daarna één per 5 min. De limiter hoort bij de server, niet bij de listener, zodat
+// hij een slaapcyclus overleeft.
+var (
+	wakePerIP  = mcproto.Rate{Every: 10 * time.Minute, Burst: 3}
+	wakeGlobal = mcproto.Rate{Every: 5 * time.Minute, Burst: 6}
+)
+
 // startSleepListener bindt de primaire allocation (opMu vastgehouden of tijdens Recover).
 // Lukt binden niet, dan gaat de server naar offline met een melding.
 func (s *Server) startSleepListener() {
 	s.mu.Lock()
 	sp := s.spec
 	have := s.sleepL != nil
+	if s.wakeLimit == nil {
+		s.wakeLimit = mcproto.NewLimiter(wakePerIP, wakeGlobal, 1024)
+	}
+	wl := s.wakeLimit
 	s.mu.Unlock()
 	if have {
 		return
@@ -115,7 +128,7 @@ func (s *Server) startSleepListener() {
 	addr := net.JoinHostPort(a.IP, strconv.Itoa(a.Port))
 	var lastErr error
 	for i := 0; i < 10; i++ {
-		l, err := mcproto.Listen(addr, &mcproto.Responder{MOTD: motd, Kick: kick, Style: style, Wake: s.wake})
+		l, err := mcproto.Listen(addr, &mcproto.Responder{MOTD: motd, Kick: kick, Style: style, Wake: s.wake, WakeLimit: wl})
 		if err == nil {
 			s.mu.Lock()
 			if s.state != StateSleeping || s.deleted {

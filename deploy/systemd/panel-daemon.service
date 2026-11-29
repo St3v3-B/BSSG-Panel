@@ -24,7 +24,60 @@ KillMode=process
 KillSignal=SIGTERM
 TimeoutStopSec=30
 LimitNOFILE=1048576
+
+# --- Sandboxing (security-review punt 12) ---------------------------------------------------
+# De daemon draait als root: hij praat met de Docker-socket (= root-equivalent), chownt volumes
+# naar 1000:1000 en bindt de SFTP- en slaapstandpoorten. Deze regels beperken wat een lek in de
+# daemon (of in mail.sh/git/docker compose, die hij als kind start en die alles hieronder erven)
+# verder op de host kan doen, zonder die taken te breken.
+#
+# Geen setuid/setgid-binaries die rechten terugwinnen.
 NoNewPrivileges=yes
+# /usr, /boot, /efi en /etc alleen-lezen. Bewust "full" en niet "strict": "strict" maakt ook
+# /root, /home, /opt, /srv en /var alleen-lezen, terwijl PANEL_REPO_DIR (waar install.sh draaide,
+# vaak /root/...) beschrijfbaar moet blijven (git fetch voor de upgrade-status, deploy/mail.sh met
+# docker compose build, dat ~/.docker/buildx schrijft) en DATA_DIR vrij te kiezen is.
+ProtectSystem=full
+# Uitzonderingen op het alleen-lezen deel: panel.env (setupenv/mail.sh schrijven hem atomisch via
+# een tijdelijk bestand in dezelfde map) en de eigen binary (selfupdate zet een nieuwe naast de oude
+# en hernoemt). /run/panel (RuntimeDirectory) en DATA_DIR vallen niet onder "full".
+ReadWritePaths=/etc/panel -/usr/local/bin
+# Eigen /tmp en /var/tmp: de daemon geeft nooit /tmp-paden als bind mount aan Docker door (tijdelijke
+# mappen staan in DATA_DIR), dus andere processen en containers hoeven ze niet te zien.
+PrivateTmp=yes
+# Alleen pseudo-apparaten (/dev/null, /dev/urandom, ...) en geen CAP_MKNOD/CAP_SYS_RAWIO: de daemon
+# heeft geen schijven of andere apparaten nodig (quota-detectie leest alleen /proc/self/mountinfo).
+PrivateDevices=yes
+# Kernel en systeemklok niet aanpassen: /proc/sys, /sys, cgroups alleen-lezen, geen modules laden,
+# geen kernel-log, geen klok of hostnaam zetten. Statistieken komen via de Docker-API.
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# AF_UNIX: Docker-socket, /run/panel (eigen socket, caddy-admin.sock), D-Bus voor systemd-run van
+# de upgrade. AF_INET/AF_INET6: API-poort, SFTP, slaapstandpoorten, panel en S3. AF_NETLINK: Go en
+# de Docker-CLI lezen interfaces/routes via netlink. Geen AF_PACKET (ruwe pakketten) e.d.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# De daemon en zijn kinderen maken zelf geen namespaces (dat doet dockerd), plannen niet realtime,
+# hebben geen W+X-geheugen nodig (Go, bash, git) en geen andere ABI-persoonlijkheid of 32-bit-syscalls.
+RestrictNamespaces=yes
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+#
+# Bewust NIET aangezet:
+# - ProtectHome: PANEL_REPO_DIR staat vaak in /root en docker compose/buildx schrijft ~/.docker (zie boven).
+# - RestrictSUIDSGID: de bestands-API mag met allow_special setuid/setgid/sticky zetten (chmod).
+# - CapabilityBoundingSet/User=: met de Docker-socket is de daemon toch root-equivalent; het
+#   inperken van capabilities (CHOWN, DAC_OVERRIDE, FOWNER, NET_BIND_SERVICE voor poorten < 1024,
+#   SYS_ADMIN voor toekomstige XFS-quota) levert weinig op en breekt snel iets.
+# - SystemCallFilter: mail.sh, git en docker compose draaien als kind mee; een filter (en later
+#   quotactl voor XFS-quota) is daar niet zonder echte test op de doelmachines te garanderen.
+# - ProcSubset=pid/ProtectProc: de daemon leest /proc/meminfo en /proc/self/{fd,mountinfo}.
+# - UMask: bestanden in DATA_DIR worden ook door containers (andere uid's) gelezen.
 
 [Install]
 WantedBy=multi-user.target

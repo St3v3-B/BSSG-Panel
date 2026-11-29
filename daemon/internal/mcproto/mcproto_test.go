@@ -109,7 +109,8 @@ func TestResponder(t *testing.T) {
 	}
 
 	// Login → disconnect + wekken.
-	r, c = dialSend(t, l.Addr(), pkt(0, AppendHandshake(nil, Handshake{Protocol: 765, Address: "x", Port: 1, NextState: 2})))
+	r, c = dialSend(t, l.Addr(), pkt(0, AppendHandshake(nil, Handshake{Protocol: 765, Address: "x", Port: 1, NextState: 2})),
+		pkt(0, AppendLoginStart(nil, "Speler_1", [16]byte{})))
 	id, p, err = ReadPacket(r, 1<<16)
 	if err != nil || id != 0 {
 		t.Fatal(err, id)
