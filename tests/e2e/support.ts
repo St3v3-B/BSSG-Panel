@@ -51,8 +51,17 @@ export async function setSession(context: BrowserContext, cookie: string) {
   await context.addCookies(cookies);
 }
 
-export async function asUser(context: BrowserContext, discordId = USER.id, name = USER.name) {
+/**
+ * De rondleiding bij het eerste gebruik zou over elke test heen vallen: markeer hem als gezien (ook toekomstige
+ * stappen, versie 1000). 13-onboarding.spec.ts test de rondleiding zelf en zet hem daar weer terug.
+ */
+export async function skipTours(api: ReturnType<typeof client>, admin = false) {
+  for (const tour of admin ? (["user", "admin"] as const) : (["user"] as const)) await api.account.saveTour.mutate({ tour, version: 1000, status: "skipped" });
+}
+
+export async function asUser(context: BrowserContext, discordId = USER.id, name = USER.name, opts: { tour?: boolean } = {}) {
   const s = await login(discordId, name);
+  if (!opts.tour) await skipTours(s.api);
   await setSession(context, s.cookie);
   return s;
 }
@@ -75,8 +84,9 @@ export async function adminSession() {
 }
 
 /** Admin: eigenaar met 2FA, in dezelfde sessie geverifieerd. */
-export async function asAdmin(context: BrowserContext) {
+export async function asAdmin(context: BrowserContext, opts: { tour?: boolean } = {}) {
   const s = await adminSession();
+  if (!opts.tour) await skipTours(s.api, true);
   await setSession(context, s.cookie);
   return s;
 }

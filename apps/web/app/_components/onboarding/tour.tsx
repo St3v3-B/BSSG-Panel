@@ -118,11 +118,14 @@ export function OnboardingTour({ me }: { me: Me }) {
       router.push(want ? "/admin" : "/");
       return;
     }
-    const timer = setTimeout(() => {
-      if (modalOpen()) return; // bv. het palet sluit nog; volgende render probeert opnieuw
+    let timer: ReturnType<typeof setTimeout>;
+    const tryStart = () => {
+      // bv. het palet sluit nog: zo meteen opnieuw
+      if (modalOpen()) return void (timer = setTimeout(tryStart, 300));
       begin(queued.tour, queued.all);
       setQueued(null);
-    }, 400);
+    };
+    timer = setTimeout(tryStart, 400);
     return () => clearTimeout(timer);
   }, [queued, pathname, router, begin]);
 
