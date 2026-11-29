@@ -52,7 +52,7 @@ export const SITE_SETTINGS = ["siteSettings.php", "siteSettings.updatePhp"];
 export const INCREMENTAL_BACKUPS = ["backups.settings", "backups.updateSettings", "backups.browse", "backups.restoreFiles"];
 
 /** Versleuteling, herstelsleutel en hersteltests van backups. */
-export const BACKUP_SECURITY = ["admin.backupSecurity.get", "admin.backupSecurity.update", "admin.backupSecurity.createRecoveryKey", "admin.backupSecurity.verifyNow"];
+export const BACKUP_SECURITY = ["admin.backupSecurity.get", "admin.backupSecurity.update", "admin.backupSecurity.createRecoveryKey", "admin.backupSecurity.verifyNow", "admin.backupSecurity.rotateKey", "admin.backupSecurity.deleteKey"];
 
 /** Fase 4: backups, schema's en S3-doelen. */
 export const PHASE4 = [
