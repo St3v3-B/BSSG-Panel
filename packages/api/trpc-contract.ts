@@ -1538,6 +1538,13 @@ export const contract = {
       setEnabled: mutation("admin", z.object({ enabled: z.boolean() }), s.DnsServerStatus),
       /** Alle zones opnieuw synchroniseren (panelrecords, NS-set, AXFR-rechten). */
       syncAll: mutation("admin", none, z.object({ zones: z.number().int(), errors: z.number().int() })),
+      /** Alle nameservers (primaire + secundaires) met volgorde, voorstellen, env-override en wat bij de registrar moet. */
+      nameservers: query("admin", none, s.DnsNameserverOverview),
+      /**
+       * Hostnamen, IP's, aan/uit (secundaires) en volgorde in één keer bewaren; daarna nameserversChanged() (NS-records,
+       * glue in eigen zones, ALSO-NOTIFY, TSIG) en de secundaires halen hun configuratie opnieuw op. Zie DnsNameserversInput.
+       */
+      saveNameservers: mutation("admin", s.DnsNameserversInput, s.DnsNameserverOverview),
     },
 
     dnsProviders: {

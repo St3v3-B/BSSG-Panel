@@ -6,13 +6,15 @@
  *   TSIG-ALLOW-AXFR + ALLOW-AXFR-FROM + ALSO-NOTIFY, NS-records (en glue van NS-hostnamen in een eigen zone) van alle
  *   zones, en een NOTIFY;
  * - `registerDnsPrimary({ zoneSerials, hasZone })` voor de status en de glue-uitleg van de secundaires;
- * - de primaire rij uit panel.env (DNS_PRIMARY_*), anders `ensurePrimary()` (ns1.<NS-domein>).
+ * - de primaire rij: `ensurePrimary()` maakt hem de eerste keer (startwaarden uit panel.env, DNS_PRIMARY_*); daarna is de
+ *   tabel de bron (Beheer › Instellingen › DNS-server › Nameservers). Alleen met DNS_PRIMARY_OVERRIDE=1 zet panel.env de
+ *   gezette velden bij elke start (`ensurePrimaryRow`).
  */
 import type { DnsNameserver } from "@panel/api";
 import { normZone } from "@panel/api";
 import { and, eq, isNotNull } from "drizzle-orm";
 import { getDb, schema } from "../db";
-import { catalogZone, ensurePrimary, listNameservers, onNameserversChanged, registerDnsPrimary, upsertNameserver, type Nameserver } from "../dns-nameservers";
+import { catalogZone, ensurePrimary, listNameservers, onNameserversChanged, primaryEnvLocks, primaryIpSuggestion, registerDnsPrimary, upsertNameserver, type Nameserver } from "../dns-nameservers";
 import { getEnv } from "../env";
 import { pdns, PdnsError } from "./pdns";
 import { isDnsEnabled } from "./state";
@@ -32,22 +34,34 @@ export const toApiNameserver = (r: Nameserver): DnsNameserver => ({
 const keyName = (n: string) => n.replace(/\.$/, "");
 
 /**
- * De primaire in dns_nameservers: met DNS_PRIMARY_HOSTNAME (+ DNS_PRIMARY_IPV4/6, anders NODE_PUBLIC_IP) uit panel.env,
- * anders de standaard van dns-nameservers.ts (ns1.<NS-domein>). Geeft true als er iets veranderde.
+ * De primaire in dns_nameservers (bij de start en bij het aanzetten). Bestaat hij nog niet: `ensurePrimary()` met de
+ * startwaarden uit panel.env. Bestaat hij al, dan blijft de waarde uit het panel staan, behalve de velden die
+ * DNS_PRIMARY_OVERRIDE=1 vastzet. Geeft true als er iets veranderde.
  */
 export async function ensurePrimaryRow(): Promise<boolean> {
-  const e = getEnv();
   const db = getDb();
   const [cur] = await db.select().from(schema.dnsNameservers).where(eq(schema.dnsNameservers.role, "primary"));
-  if (!e.DNS_PRIMARY_HOSTNAME) {
-    if (cur) return false;
-    return !!(await ensurePrimary());
+  const row = cur ?? (await ensurePrimary());
+  if (!row) return false;
+  const lock = primaryEnvLocks();
+  // Heeft de primaire helemaal geen IP (bv. NODE_PUBLIC_IP was leeg bij het aanmaken), dan gelden de startwaarden alsnog:
+  // DNS_PRIMARY_IPV4/_IPV6, anders het voorstel. Een IP dat in het panel staat, blijft staan.
+  const env = getEnv();
+  const noIp = !row.ipv4 && !row.ipv6;
+  const sug = noIp ? await primaryIpSuggestion() : { ipv4: null, ipv6: null };
+  const want = {
+    hostname: lock.hostname ?? row.hostname,
+    ipv4: lock.ipv4 ?? row.ipv4 ?? (noIp ? (env.DNS_PRIMARY_IPV4 ?? sug.ipv4) : null),
+    ipv6: lock.ipv6 ?? row.ipv6 ?? (noIp ? (env.DNS_PRIMARY_IPV6 ?? sug.ipv6) : null),
+  };
+  if (want.hostname === row.hostname && want.ipv4 === row.ipv4 && want.ipv6 === row.ipv6) return !cur;
+  try {
+    await upsertNameserver({ nodeId: row.nodeId, role: "primary", ...want });
+  } catch (e) {
+    // Bv. de hostname is al van een secundaire: niet starten weigeren, wel melden.
+    console.warn(`[dns] DNS_PRIMARY_OVERRIDE not applied: ${(e as Error).message}`);
+    return !cur;
   }
-  const ipv4 = e.DNS_PRIMARY_IPV4 ?? e.NODE_PUBLIC_IP ?? cur?.ipv4 ?? null;
-  const ipv6 = e.DNS_PRIMARY_IPV6 ?? cur?.ipv6 ?? null;
-  if (cur && cur.hostname === e.DNS_PRIMARY_HOSTNAME && cur.ipv4 === ipv4 && cur.ipv6 === ipv6) return false;
-  const [local] = await db.select({ id: schema.nodes.id }).from(schema.nodes).where(eq(schema.nodes.isLocal, true));
-  await upsertNameserver({ nodeId: cur?.nodeId ?? local?.id ?? null, role: "primary", hostname: e.DNS_PRIMARY_HOSTNAME, ipv4, ipv6 });
   return true;
 }
 
@@ -149,6 +163,7 @@ export function registerWithNameservers(): void {
   registered = true;
   onNameserversChanged(onListChanged);
   registerDnsPrimary({
+    isEnabled: () => isDnsEnabled(),
     zoneSerials: async (names) => ((await isDnsEnabled()) ? primarySerials(names) : new Map()),
     hasZone: async (name) => {
       if (!(await isDnsEnabled())) return false;

@@ -11,12 +11,14 @@ import { DaemonClient, DaemonHttpError, toTrpcError } from "../daemon";
 import { getDb, schema } from "../db";
 import { checkOwnership, coveredForOwner } from "../domain-verify";
 import { getEnv } from "../env";
+import { nameserverOrder } from "../dns-nameservers";
 import { isFullAdmin } from "../servers-data";
 import { canEditRecord, requireZone, zoneRole, type ZoneRow } from "./access";
 import { ensurePdnsDatabase } from "./bootstrap";
 import { checkZone, storedCheck } from "./check";
 import { importZone } from "./import";
 import { applyTransferAcl, catalogZone, ensureCatalogZone, ensurePrimaryRow, listNameservers, registerWithNameservers, toApiNameserver } from "./nameservers";
+import { nameserverOverview, saveNameservers } from "./ns-admin";
 import { pdns } from "./pdns";
 import { userWriteConflict } from "./plan";
 import { assertDnsEnabled, dnsConfigured, isDnsEnabled, setDnsEnabled } from "./state";
@@ -299,7 +301,7 @@ export async function dnsServerStatus(): Promise<DnsServerStatus> {
       error = (e as Error).message;
     }
   }
-  const rows = await getDb().select().from(schema.dnsNameservers).orderBy(asc(schema.dnsNameservers.role), asc(schema.dnsNameservers.hostname));
+  const rows = await getDb().select().from(schema.dnsNameservers).orderBy(...nameserverOrder);
   const [{ n } = { n: 0 }] = (await getDb().execute(sql`select count(*)::int as n from dns_zones`)) as unknown as Array<{ n: number }>;
   return {
     enabled,
@@ -336,7 +338,13 @@ async function waitForPdns(ms: number): Promise<void> {
 /** Bij de start van het panel (boot) als eigen DNS aan staat: database, primaire, catalog zone. Best effort. */
 export async function bootDns(): Promise<void> {
   registerWithNameservers();
-  if (!(await isDnsEnabled()) || !dnsConfigured()) return;
+  if (!(await isDnsEnabled()) || !dnsConfigured()) {
+    // Ook met eigen DNS uit: bestaat de primaire al (er zijn secundaires), dan de env-waarden overnemen zoals afgesproken
+    // (een lege IP vullen, of DNS_PRIMARY_OVERRIDE), zodat de secundaires hun configuratie krijgen zodra hij aan gaat.
+    const [any] = await getDb().select({ id: schema.dnsNameservers.id }).from(schema.dnsNameservers).limit(1);
+    if (any) await ensurePrimaryRow().catch((e) => console.warn(`[dns] primary row: ${(e as Error).message}`));
+    return;
+  }
   const env = getEnv();
   await ensurePdnsDatabase(env.DATABASE_URL, env.PDNS_DB_PASSWORD!);
   const changed = await ensurePrimaryRow();
@@ -390,5 +398,13 @@ export const dnsServerRouter: Implementation["admin"]["dnsServer"] = {
     const r = await syncAllZones();
     await logActivity({ action: "admin.dns_server.sync", userId: ctx.session!.userId, metadata: { ...r }, ip: ctx.ip, ctx });
     return { zones: r.zones, errors: r.errors + (acl.errors ?? 0) };
+  },
+
+  nameservers: () => nameserverOverview(),
+
+  saveNameservers: async ({ input, ctx }) => {
+    const r = await saveNameservers(input);
+    if (r.changes.length) await logActivity({ action: "admin.dns_server.nameservers", userId: ctx.session!.userId, metadata: { changes: r.changes, errors: r.overview.errors.length }, ip: ctx.ip, ctx });
+    return r.overview;
   },
 };

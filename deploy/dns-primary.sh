@@ -37,10 +37,22 @@ run() {
 
 PROFILES="$(envval COMPOSE_PROFILES)"
 
+# The daemon starts these scripts with panel.env in its own environment (systemd EnvironmentFile), loaded when the
+# daemon started. Docker Compose prefers the process environment over --env-file, so a value changed in panel.env
+# afterwards (e.g. DNS_BIND_ADDR) would silently lose to the stale copy. Drop every key of the env file from the
+# environment first; compose then reads the current values from --env-file.
+envfile_unsets() {
+  local k
+  while IFS= read -r k; do
+    printf -- '-u\n%s\n' "$k"
+  done < <(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$ENV_FILE" | sort -u)
+}
+
 compose() {
   local files=(-f "$DEPLOY/docker-compose.yml")
   [ "$(envval HTTP_MODE)" = npm ] && files+=(-f "$DEPLOY/docker-compose.npm.yml")
-  run env PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES="$PROFILES" docker compose --env-file "$ENV_FILE" "${files[@]}" "$@"
+  local unsets; mapfile -t unsets < <(envfile_unsets)
+  run env "${unsets[@]}" PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES="$PROFILES" docker compose --env-file "$ENV_FILE" "${files[@]}" "$@"
 }
 
 # Writes COMPOSE_PROFILES=<list> into the env file (atomically, mode 600; adds the line when missing).
@@ -56,6 +68,15 @@ write_profiles() {
   fi
   chown --reference="$ENV_FILE" "$tmp" 2>/dev/null || true
   mv -f "$tmp" "$ENV_FILE"
+}
+
+# Sets KEY=VALUE in the env file (replaces the line or appends it; atomically, mode 600).
+set_envval() {
+  local tmp
+  if [ "${DNS_DRY_RUN:-0}" = 1 ]; then echo "[dry-run] $1=$2 in $ENV_FILE"; return; fi
+  tmp="$(mktemp "$(dirname "$ENV_FILE")/.panel.env.XXXXXX")"
+  if grep -q "^$1=" "$ENV_FILE"; then sed "s|^$1=.*|$1=$2|" "$ENV_FILE" > "$tmp"; else cat "$ENV_FILE" > "$tmp"; printf '%s=%s\n' "$1" "$2" >> "$tmp"; fi
+  chmod 600 "$tmp"; mv -f "$tmp" "$ENV_FILE"
 }
 
 profiles_without_dns() {
@@ -85,6 +106,14 @@ case "${1:-}" in
     if [ -z "$(envval PDNS_API_KEY)" ] || [ -z "$(envval PDNS_DB_PASSWORD)" ]; then
       echo "dns-primary.sh: dns_not_configured: PDNS_API_KEY and PDNS_DB_PASSWORD must be set in $ENV_FILE" >&2
       exit 3
+    fi
+    # systemd-resolved holds 127.0.0.53:53, so 0.0.0.0:53 cannot be published: listen on the public IPv4 instead.
+    if [ -z "$(envval DNS_BIND_ADDR)" ] && port53_taken 0.0.0.0; then
+      ip4="$(envval DNS_PRIMARY_IPV4)"; ip4="${ip4:-$(envval NODE_PUBLIC_IP)}"; ip4="${ip4:-$(envval MAIL_PUBLIC_IPV4)}"
+      if [ -n "$ip4" ]; then
+        echo "dns-primary.sh: port 53 is in use on this machine (systemd-resolved?): listening on $ip4:53 only (DNS_BIND_ADDR)" >&2
+        set_envval DNS_BIND_ADDR "$ip4"
+      fi
     fi
     if port53_taken "$(envval DNS_BIND_ADDR)"; then
       echo "dns-primary.sh: port_53_in_use: another service listens on port 53 (often systemd-resolved on 127.0.0.53); set DNS_BIND_ADDR to the public IP in $ENV_FILE" >&2

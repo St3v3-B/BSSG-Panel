@@ -68,7 +68,7 @@ export type DnsConflict = z.infer<typeof DnsConflict>;
 
 export const DnsNameserverRole = z.enum(["primary", "secondary"]);
 /** Zoals dns_nameservers.health (dns-secondary): disabled = uitgezet. */
-export const DnsNameserverHealth = z.enum(["unknown", "ok", "lagging", "unreachable", "disabled"]);
+export const DnsNameserverHealth = z.enum(["unknown", "ok", "lagging", "unreachable", "disabled", "waiting_primary"]);
 /** Uit de tabel dns_nameservers (contract met dns-secondary, docs/dns.md). */
 export const DnsNameserver = z.object({
   hostname: z.string(),
@@ -242,3 +242,100 @@ export const DnsServerStatus = z.object({
   error: z.string().nullable(),
 });
 export type DnsServerStatus = z.infer<typeof DnsServerStatus>;
+
+/**
+ * Beheer › Instellingen › DNS-server › Nameservers: alle nameservers (de primaire en de secundaires op nodes) in de
+ * volgorde van de NS-set. Eén bron van waarheid: de tabel dns_nameservers (+ setting dns_ns_domain). panel.env
+ * (DNS_PRIMARY_HOSTNAME/_IPV4/_IPV6) is alleen een startwaarde, behalve met DNS_PRIMARY_OVERRIDE=1: dan zet de env die
+ * velden van de primaire bij elke start en zijn ze hier alleen-lezen (`locked`).
+ */
+export const DnsNameserverEntry = z.object({
+  id: Id,
+  role: DnsNameserverRole,
+  hostname: z.string(),
+  ipv4: z.string().nullable(),
+  ipv6: z.string().nullable(),
+  /** De primaire staat altijd aan. */
+  enabled: z.boolean(),
+  /** 1 = ns1 (eerste in de NS-set), 2 = ns2, … */
+  position: z.number().int().positive(),
+  nodeId: Id.nullable(),
+  nodeName: z.string().nullable(),
+  /**
+   * Voorstel voor de IP's. Primaire: DNS_PRIMARY_IPV4, NODE_PUBLIC_IP, MAIL_PUBLIC_IPV4, het IP van de lokale node, anders
+   * het publieke A/AAAA-record van NODE_DOMAIN of PANEL_DOMAIN (via de resolvers van de DNS-controle). Secundaire: het IP
+   * van de node.
+   */
+  suggestedIpv4: z.string().nullable(),
+  suggestedIpv6: z.string().nullable(),
+  health: DnsNameserverHealth,
+  /** Door panel.env vastgezet (DNS_PRIMARY_OVERRIDE=1 en de variabele gezet); alleen bij de primaire. */
+  locked: z.object({ hostname: z.boolean(), ipv4: z.boolean(), ipv6: z.boolean() }),
+  /** Zone op de eigen DNS (geverifieerd) waarin de hostnaam ligt: het panel zet daar de A/AAAA, glue bij de registrar. */
+  ownZone: z.string().nullable(),
+});
+export type DnsNameserverEntry = z.infer<typeof DnsNameserverEntry>;
+
+export const DnsNameserverOverview = z.object({
+  /** Eigen DNS staat aan (anders worden wijzigingen bewaard en pas bij het aanzetten toegepast). */
+  dnsEnabled: z.boolean(),
+  /** Domein van de NS-hostnamen (setting dns_ns_domain, anders het panel-domein zonder het eerste label). */
+  nsDomain: z.string(),
+  /** true als dns_ns_domain gezet is (anders afgeleid). */
+  nsDomainSet: z.boolean(),
+  /** DNS_PRIMARY_OVERRIDE=1 in panel.env. */
+  envOverride: z.boolean(),
+  nameservers: z.array(DnsNameserverEntry),
+  /** Alle zones op het panel (voor de controle in het scherm: geen NS-hostnaam gelijk aan een zone-apex). */
+  zones: z.array(z.object({ name: z.string(), verified: z.boolean() })),
+  /** Wat bij de registrar moet: de NS-set (in volgorde) voor elk domein, en glue per NS-hostnaam in een eigen zone. */
+  registrar: z.object({
+    nameservers: z.array(z.string()),
+    /** Geverifieerde zones op de eigen DNS. */
+    zones: z.array(z.string()),
+    glue: z.array(z.object({ hostname: z.string(), zone: z.string(), ipv4: z.string().nullable(), ipv6: z.string().nullable() })),
+    /** NS-hostnamen buiten de eigen DNS: daar zet de admin zelf een A/AAAA-record. */
+    external: z.array(z.object({ hostname: z.string(), ipv4: z.string().nullable(), ipv6: z.string().nullable() })),
+  }),
+  /**
+   * primary_off: eigen DNS staat uit terwijl er secundaires aan staan (die wachten dan op de primaire);
+   * primary_no_ip: de primaire heeft geen IPv4/IPv6 (de secundaires krijgen geen configuratie, Knot start niet).
+   */
+  warnings: z.array(z.object({ kind: z.enum(["primary_off", "primary_no_ip"]), message: z.string() })),
+  /** Na saveNameservers: fouten bij het bijwerken van PowerDNS (de wijziging zelf is bewaard). */
+  errors: z.array(z.string()),
+});
+export type DnsNameserverOverview = z.infer<typeof DnsNameserverOverview>;
+
+/** Lege tekst = null. */
+const emptyToNull = (v: unknown) => (typeof v === "string" ? (v.trim() === "" ? null : v.trim()) : v);
+
+export const DnsNameserversInput = z.object({
+  /**
+   * Alle nameservers (elke id precies één keer) in de nieuwe volgorde. Fouten: BAD_REQUEST `DNS_NS_LIST_MISMATCH`,
+   * `DNS_NS_INVALID: <host>`, `DNS_NS_DUPLICATE: <host>`, `DNS_NS_ZONE_APEX: <host>`, `DNS_IP_REQUIRED: <host>`; CONFLICT
+   * `DNS_HOSTNAME_TAKEN`; PRECONDITION_FAILED `DNS_PRIMARY_ENV_OVERRIDE` (een vastgezet veld anders dan panel.env).
+   */
+  nameservers: z
+    .array(
+      z.object({
+        id: Id,
+        hostname: z.string().trim().toLowerCase().max(253).transform((h) => h.replace(/\.$/, "")),
+        ipv4: z.preprocess(emptyToNull, z.ipv4().nullable()),
+        ipv6: z.preprocess(emptyToNull, z.ipv6().nullable()),
+        enabled: z.boolean(),
+      }),
+    )
+    .min(1)
+    .max(32),
+  /** Setting dns_ns_domain (voorstel voor nieuwe secundaires); undefined = ongewijzigd, null = wissen. */
+  nsDomain: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .transform((d) => d.replace(/\.$/, ""))
+    .refine((d) => isZoneName(d), "invalid domain")
+    .nullable()
+    .optional(),
+});
+export type DnsNameserversInput = z.input<typeof DnsNameserversInput>;

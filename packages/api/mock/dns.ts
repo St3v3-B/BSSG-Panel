@@ -1,6 +1,6 @@
 /** Mock van eigen DNS (`dns.*`, `admin.dnsServer.*`): één actieve zone met panelrecords en eigen records. */
 import { TRPCError } from "@trpc/server";
-import { absName, contentToValue, normZone, relName, validateRrset, DNS_NEGATIVE_TTL } from "../dns-util";
+import { absName, contentToValue, normZone, nsHostnameErrors, relName, validateRrset, zoneOfHost, DNS_NEGATIVE_TTL } from "../dns-util";
 import type * as s from "../schemas";
 import type { Implementation } from "../trpc-builder";
 
@@ -201,10 +201,71 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
     nameservers: NS.map((n, i) => ({ ...n, enabled: true, nodeId: i === 0 ? null : 2, lastSeenAt: new Date() })),
     error: null,
   });
+  // Nameservers (Beheer › Instellingen › DNS-server › Nameservers): de primaire, een secundaire en een uitgezette.
+  type MockNs = { id: number; role: "primary" | "secondary"; hostname: string; ipv4: string | null; ipv6: string | null; enabled: boolean; nodeId: number | null; nodeName: string | null; nodeIp: string | null };
+  let nsList: MockNs[] = [
+    { id: 1, role: "primary", hostname: "ns1.panel.test", ipv4: "192.0.2.10", ipv6: "2001:db8::10", enabled: true, nodeId: 1, nodeName: "node1", nodeIp: null },
+    { id: 2, role: "secondary", hostname: "ns2.panel.test", ipv4: "198.51.100.20", ipv6: null, enabled: true, nodeId: 2, nodeName: "node2", nodeIp: "198.51.100.20" },
+    { id: 3, role: "secondary", hostname: "ns3.extern.test", ipv4: "203.0.113.30", ipv6: null, enabled: false, nodeId: 3, nodeName: "node3", nodeIp: "203.0.113.30" },
+  ];
+  let nsDomainSet: string | null = null;
+  const own = () => zones.filter((z) => z.verified).map((z) => z.name);
+  const overview = (errors: string[] = []): s.DnsNameserverOverview => {
+    const entries = nsList.map((n, i) => ({
+      id: n.id,
+      role: n.role,
+      hostname: n.hostname,
+      ipv4: n.ipv4,
+      ipv6: n.ipv6,
+      enabled: n.enabled,
+      position: i + 1,
+      nodeId: n.nodeId,
+      nodeName: n.nodeName,
+      suggestedIpv4: n.role === "primary" ? "192.0.2.10" : n.nodeIp,
+      suggestedIpv6: n.role === "primary" ? "2001:db8::10" : null,
+      health: (n.enabled ? "ok" : "disabled") as s.DnsNameserverEntry["health"],
+      locked: { hostname: false, ipv4: false, ipv6: false },
+      ownZone: zoneOfHost(n.hostname, own()),
+    }));
+    const on = entries.filter((e) => e.enabled);
+    return {
+      dnsEnabled: enabled,
+      nsDomain: nsDomainSet ?? "panel.test",
+      nsDomainSet: nsDomainSet !== null,
+      envOverride: false,
+      nameservers: entries,
+      zones: zones.map((z) => ({ name: z.name, verified: z.verified })),
+      registrar: {
+        nameservers: on.map((e) => e.hostname),
+        zones: own(),
+        glue: on.filter((e) => e.ownZone).map((e) => ({ hostname: e.hostname, zone: e.ownZone!, ipv4: e.ipv4, ipv6: e.ipv6 })),
+        external: on.filter((e) => !e.ownZone).map((e) => ({ hostname: e.hostname, ipv4: e.ipv4, ipv6: e.ipv6 })),
+      },
+      warnings: entries.some((e) => e.role === "primary" && !e.ipv4 && !e.ipv6) ? [{ kind: "primary_no_ip" as const, message: "The primary nameserver has no IP address." }] : [],
+      errors,
+    };
+  };
   const dnsServer: Implementation["admin"]["dnsServer"] = {
     status,
     setEnabled: ({ input }) => ((enabled = input.enabled), status()),
     syncAll: () => ({ zones: zones.length, errors: 0 }),
+    nameservers: () => overview(),
+    saveNameservers: ({ input }) => {
+      const ids = input.nameservers.map((n) => n.id);
+      if (ids.length !== nsList.length || ids.some((id) => !nsList.some((n) => n.id === id))) throw new TRPCError({ code: "BAD_REQUEST", message: "DNS_NS_LIST_MISMATCH" });
+      const errs = nsHostnameErrors(input.nameservers.map((n) => n.hostname), zones.map((z) => z.name));
+      errs.forEach((e, i) => {
+        if (e) throw new TRPCError({ code: "BAD_REQUEST", message: `${e === "invalid" ? "DNS_NS_INVALID" : e === "duplicate" ? "DNS_NS_DUPLICATE" : "DNS_NS_ZONE_APEX"}: ${input.nameservers[i]!.hostname}` });
+      });
+      nsList = input.nameservers.map((n) => {
+        const cur = nsList.find((x) => x.id === n.id)!;
+        const on = cur.role === "primary" ? true : n.enabled;
+        if (on && !n.ipv4 && !n.ipv6) throw new TRPCError({ code: "BAD_REQUEST", message: `DNS_IP_REQUIRED: ${n.hostname}` });
+        return { ...cur, hostname: n.hostname, ipv4: n.ipv4, ipv6: n.ipv6, enabled: on };
+      });
+      if (input.nsDomain !== undefined) nsDomainSet = input.nsDomain;
+      return overview();
+    },
   };
   return { dns, dnsServer };
 }

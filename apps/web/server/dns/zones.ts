@@ -66,7 +66,7 @@ export async function desiredRecords(z: ZoneRow): Promise<{ desired: Desired[]; 
     if (n === apex || n.endsWith(`.${apex}`)) out.push({ name: n, type, content, source, ref, ttl: t });
   };
 
-  // NS (en glue voor nameservers in deze zone).
+  // NS in de volgorde van de NS-set (position), en glue voor nameservers in deze zone.
   for (const ns of await listNameservers({ enabledOnly: true })) {
     add(apex, "NS", `${ns.hostname}.`, "ns", ns.hostname, 3600);
     if (under(ns.hostname, zone)) {
@@ -149,13 +149,28 @@ export async function desiredRecords(z: ZoneRow): Promise<{ desired: Desired[]; 
 const toCurrent = (rr: PdnsRrset[]): CurrentRrset[] =>
   rr.filter((r) => !SKIP_TYPES.has(r.type) && r.records.length).map((r) => ({ name: r.name, type: r.type, ttl: r.ttl, contents: r.records.map((x) => x.content) }));
 
+/** MNAME in de SOA: de primaire (niet per se de eerste in de NS-set). */
+async function soaMname(zone: string): Promise<string> {
+  const primary = (await listNameservers()).find((n) => n.role === "primary");
+  return primary ? `${primary.hostname}.` : `ns1.${zone}`;
+}
+
+/** SOA met de huidige primaire als MNAME (na een nieuwe hostnaam van de primaire); null als hij al klopt. */
+export function soaWithMname(soa: PdnsRrset | undefined, mname: string): RrsetChange | null {
+  const content = soa?.records[0]?.content;
+  if (!soa || !content) return null;
+  const parts = content.trim().split(/\s+/);
+  if (parts[0]?.toLowerCase() === mname.toLowerCase()) return null;
+  parts[0] = mname;
+  return { name: soa.name, type: "SOA", ttl: soa.ttl, changetype: "REPLACE", records: [{ content: parts.join(" "), disabled: false }] };
+}
+
 /** De zone in PowerDNS zetten (na verificatie): SOA, catalog, DNSSEC, ACL. Bestaat hij al, dan alleen de eigenschappen. */
 export async function activateZone(z: ZoneRow): Promise<void> {
   const api = pdns();
   await ensureCatalogZone();
   const name = dotted(z.name);
-  const [primary] = await listNameservers({ enabledOnly: true });
-  const mname = primary ? `${primary.hostname}.` : `ns1.${name}`;
+  const mname = await soaMname(name);
   const existing = await api.getZone(name, false);
   if (!existing) {
     await api.createZone({
@@ -212,6 +227,8 @@ export async function syncZone(z: ZoneRow): Promise<{ writes: number; conflicts:
         ? { name: w.name, type: w.type, ttl: w.ttl, changetype: "REPLACE", records: w.contents.map((c) => ({ content: c, disabled: false })) }
         : { name: w.name, type: w.type, changetype: "DELETE" },
     );
+    const soa = soaWithMname(zone?.rrsets?.find((r) => r.type === "SOA" && r.name === name), await soaMname(name));
+    if (soa) changes.push(soa);
     await api.patchRrsets(name, changes);
     await db.transaction(async (tx) => {
       await tx.delete(schema.dnsManagedRecords).where(eq(schema.dnsManagedRecords.zoneId, z.id));
@@ -343,6 +360,10 @@ export async function zoneDetail(z: ZoneRow, role: DnsZoneRole): Promise<DnsZone
           editable: (DNS_RECORD_TYPES as readonly string[]).includes(r.type) && canEditRecord(role, zone, r.name, r.type),
         }))
         .sort((a, b) => (a.name === "@" ? -1 : b.name === "@" ? 1 : a.fqdn.split(".").reverse().join(".").localeCompare(b.fqdn.split(".").reverse().join("."))) || a.type.localeCompare(b.type));
+      // Een RRset heeft in DNS geen volgorde (PowerDNS geeft hem in eigen volgorde terug): NS op de apex tonen in de
+      // volgorde van de NS-set, eigen waarden erachter.
+      const nsRank = new Map(nameservers.map((n, i) => [n.hostname, i]));
+      for (const r of rrsets) if (r.name === "@" && r.type === "NS") r.values.sort((a, b) => (nsRank.get(a.value) ?? 1e6) - (nsRank.get(b.value) ?? 1e6));
       if (z.dnssec) ({ ds, dnskey } = await withPdns(() => dsRecords(zone)));
     }
   } else {

@@ -73,7 +73,7 @@ describe("Beheer › DNS-server", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const { bodies } = renderWithTrpc(<DnsServerSettings />, { session: sessionFor("admin"), locale: "nl" });
     expect((await screen.findByTestId("dns-server")).textContent).toContain("PowerDNS 5.0.10");
-    expect(screen.getByTestId("dns-server-nameservers").textContent).toContain("ns2.panel.test");
+    expect((await screen.findByTestId("dns-ns-registrar-ns")).textContent).toContain("ns2.panel.test");
     fireEvent.click(screen.getByTestId("dns-server-toggle"));
     await waitFor(() => expect(inputs(bodies, "admin.dnsServer.setEnabled")).toEqual([{ enabled: false }]));
     confirm.mockRestore();
