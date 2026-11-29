@@ -1,6 +1,7 @@
 "use client";
 /** Admin → Node → DNS: deze node als secundaire nameserver (Knot DNS), sync met de primaire, glue en waarschuwingen. */
 import { AlertTriangle, KeyRound, Radio, Server } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import type { Node, NodeDnsStatus } from "@panel/api";
 import { trpc } from "@/lib/trpc";
@@ -64,7 +65,7 @@ export function NodeDns({ node }: { node: Node }) {
             {s.warnings.map((w) => (
               <Alert key={`${w.kind}:${w.message}`} variant="warning">
                 <AlertTriangle />
-                <AlertDescription>{w.message}</AlertDescription>
+                <AlertDescription>{m.warn[w.kind] ?? w.message}</AlertDescription>
               </Alert>
             ))}
           </div>
@@ -82,7 +83,15 @@ export function NodeDns({ node }: { node: Node }) {
         ) : (
           <div className="space-y-3" data-testid="dns-form">
             <div className="grid gap-3 sm:grid-cols-3">
-              <Field id={`dns-host-${node.id}`} label={m.hostname} hint={m.hostnameHint(s.nsDomain)}>
+              <Field
+                id={`dns-host-${node.id}`}
+                label={m.hostname}
+                hint={
+                  <>
+                    {m.hostnameHint(s.nsDomain)} {m.sameSource}
+                  </>
+                }
+              >
                 <Input id={`dns-host-${node.id}`} value={f.hostname} onChange={(e) => set({ hostname: e.target.value })} />
               </Field>
               <Field id={`dns-v4-${node.id}`} label={m.ipv4} hint={s.nodeIpv4 && s.nodeIpv4 !== f.ipv4 ? m.ipHint(s.nodeIpv4) : undefined}>
@@ -205,9 +214,14 @@ export function NodeDns({ node }: { node: Node }) {
         )}
 
         <div className="space-y-2" data-testid="dns-nameservers">
-          <p className="flex items-center gap-1.5 font-medium">
-            <Server className="size-4" /> {m.all}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="flex items-center gap-1.5 font-medium">
+              <Server className="size-4" /> {m.all}
+            </p>
+            <Link href="/admin/settings/dns-server#nameservers" className="text-xs text-primary underline-offset-2 hover:underline" data-testid="dns-overview-link">
+              {m.overviewLink}
+            </Link>
+          </div>
           <ul className="divide-y divide-border rounded-md border border-border">
             {s.nameservers.map((n) => (
               <li key={n.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
