@@ -12,6 +12,8 @@
 }
 
 {$NODE_DOMAIN} {
+	# Security headers (defaults only), see global.d/headers/.
+	import /etc/caddy/global.d/headers/site*.caddyfile
 	reverse_proxy unix//run/panel/daemon.sock {
 		flush_interval -1
 		header_up -X-Panel-Site

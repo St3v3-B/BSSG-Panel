@@ -6,6 +6,7 @@ Owner: web-hosting. Caddy is the only entry point for HTTP(S) on the node.
 |---|---|
 | `Caddyfile` | Base config: `$PANEL_DOMAIN` → `panel:3000`, `$NODE_DOMAIN` → daemon socket, HTTP → HTTPS. Do not modify per installation. |
 | `global.d/` | Extra global options (`*.caddy`). **Empty** in production. Not committed. |
+| `global.d/headers/` | Security headers (defaults only) for the fixed sites, imported in their site blocks: `panel.caddyfile` (panel; phpMyAdmin frameable by the panel only), `site.caddyfile` (node, webmail). Committed; not `*.caddy`, so not read as global options. Customer sites are not affected. Test: `bash deploy/caddy/test-headers.sh`. |
 | `examples/local-certs.caddy` | `tls internal` for everything (local testing, no internet). |
 | `examples/le-staging.caddy` | Let's Encrypt **staging** (real ACME flow, untrusted certificate). |
 
