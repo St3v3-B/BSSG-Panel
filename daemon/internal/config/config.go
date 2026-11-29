@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"panel/daemon/internal/egress"
 )
 
 // Config is de configuratie van de daemon.
@@ -71,8 +73,8 @@ type Config struct {
 
 // EgressConfig: verkeer uit de netwerkpool naar de host zelf en naar privé-bereiken weigeren
 // (security-review punt 4). Standaard aan, behalve op een testinstallatie (NODE_DOMAIN op
-// .test: tests raken de firewall van de host niet aan). Er is (nog) geen omgevingsvariabele
-// voor; zie de contractvraag in docs/security-review.md (DOCKER_EGRESS_FILTER, DOCKER_EGRESS_ALLOW).
+// .test: tests raken de firewall van de host niet aan). Omgeving: DOCKER_EGRESS_FILTER (on | off)
+// en DOCKER_EGRESS_ALLOW (komma-gescheiden IPv4-adressen/prefixen).
 type EgressConfig struct {
 	Enabled bool
 	// Allow: bestemmingen die wél bereikbaar blijven (bijvoorbeeld een databasehost op het LAN).
@@ -202,7 +204,20 @@ func Load(getenv func(string) string) (Config, error) {
 			c.NetworkPool = p.Masked()
 		}
 	}
-	c.Egress.Enabled = !strings.HasSuffix(c.NodeDomain, ".test")
+	// DOCKER_EGRESS_FILTER: on | off; leeg = aan, behalve op een testinstallatie (NODE_DOMAIN op .test).
+	switch v := strings.ToLower(strings.TrimSpace(getenv("DOCKER_EGRESS_FILTER"))); v {
+	case "":
+		c.Egress.Enabled = !strings.HasSuffix(c.NodeDomain, ".test")
+	case "on":
+		c.Egress.Enabled = true
+	case "off":
+		c.Egress.Enabled = false
+	default:
+		errs = append(errs, fmt.Errorf("DOCKER_EGRESS_FILTER: %q is not on or off", v))
+	}
+	if c.Egress.Allow, err = egress.ParseAllow(getenv("DOCKER_EGRESS_ALLOW")); err != nil {
+		errs = append(errs, fmt.Errorf("DOCKER_EGRESS_ALLOW: %w", err))
+	}
 	if c.ExtraLabels, err = ParseLabels(getenv("DOCKER_EXTRA_LABELS")); err != nil {
 		errs = append(errs, fmt.Errorf("DOCKER_EXTRA_LABELS: %w", err))
 	}

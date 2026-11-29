@@ -201,7 +201,7 @@ PostgreSQL 16 als panel-database. Kerntabellen (Drizzle-schema in `packages/db/s
 
 Ook met vertrouwde gebruikers moet een gehackte WordPress-plugin of Minecraft-plugin niet bij de rest kunnen komen.
 
-- **Containers**: niet-root user, geen privileged mode, alle Linux-capabilities eruit behalve wat nodig is, `no-new-privileges`, read-only root waar het kan (met tmpfs voor `/tmp` en runtime-mappen). Websites in een eigen intern netwerk (zie Websites).
+- **Containers**: niet-root user, geen privileged mode, alle Linux-capabilities eruit behalve wat nodig is, `no-new-privileges`, read-only root waar het kan (met tmpfs voor `/tmp` en runtime-mappen). Websites in een eigen intern netwerk (zie Websites). Containers in de netwerkpool van de daemon bereiken de host en privé-netwerken niet (egress-filter, eigen iptables-keten `PANEL-EGRESS-<instance>`; uitzonderingen via `DOCKER_EGRESS_ALLOW`).
 - **Panel ↔ daemon**: alleen HTTPS, per node een eigen token (in het panel gehasht opgeslagen). De daemon accepteert alleen verzoeken met dat token. Browsertokens voor console en bestanden zijn JWT's die na 10 minuten verlopen, aan één server en één gebruiker gebonden zijn en de rechten bevatten. De daemon controleert die rechten zelf.
 - **Inloggen**:
   - Discord-login (OAuth2) is verplicht voor iedereen; een account hangt aan het Discord-ID.
@@ -361,7 +361,7 @@ Na elke fase start je de orchestrator opnieuw met de volgende fase; zo blijft el
 
 Er is geen aparte test-VM, dus bouwen, testen en productie gebeuren op dezelfde machine. Om dat veilig te houden:
 
-- **Alles van het panel staat op vaste plekken:** `/etc/panel`, `/var/lib/panel`, de systemd-unit `panel-daemon` en Docker-objecten met het label `panel.managed=true`. De daemon raakt nooit containers, netwerken of volumes zonder dat label aan; `uninstall.sh` ruimt alleen die op.
+- **Alles van het panel staat op vaste plekken:** `/etc/panel`, `/var/lib/panel`, de systemd-unit `panel-daemon` Docker-objecten met het label `panel.managed=true` en de iptables-keten `PANEL-EGRESS-<instance>`. De daemon raakt nooit containers, netwerken of volumes zonder dat label aan; `uninstall.sh` ruimt alleen die op.
 - **Agents draaien hun tests zonder de echte machine te raken:** unit-tests met fakes, integratietests tegen een eigen Docker-netwerk met containers die het label `panel.test=true` krijgen en na afloop worden opgeruimd, en Caddy-tests op een aparte admin-poort met de staging-omgeving van Let's Encrypt.
 - **Alleen de orchestrator draait de mijlpaaltest op de echte installatie,** na het mergen.
 - De poorten zijn via env instelbaar (`SFTP_PORT`, `DAEMON_PORT`), zodat ze niet botsen met wat er al draait.
