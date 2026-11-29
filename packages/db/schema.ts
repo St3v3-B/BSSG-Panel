@@ -1065,9 +1065,18 @@ export const mailUserQuotas = mail.table("user_quotas", {
   maxStorageMb: integer("max_storage_mb").notNull().default(0),
   createdAt: createdAt(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
-  /** Uitgaande limiet per mailbox van deze klant (null = de standaard); een eigen limiet van de mailbox gaat voor. */
+});
+
+/**
+ * Uitgaande limiet per mailbox voor alle mailboxen in de domeinen van een klant (null = de standaard uit settings
+ * `mail.security`); een eigen limiet van de mailbox gaat voor. Los van user_quotas: daar betekent een rij "eigen
+ * instelling in plaats van de pakketten".
+ */
+export const mailCustomerLimits = mail.table("customer_limits", {
+  userId: integer("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
   sendLimitHour: integer("send_limit_hour"),
   sendLimitDay: integer("send_limit_day"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
 export const mailMailboxes = mail.table("mailboxes", {

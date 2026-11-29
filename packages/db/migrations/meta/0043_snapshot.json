@@ -1,5 +1,5 @@
 {
-  "id": "bfce6e08-387d-4bb6-b344-0e4efb872b38",
+  "id": "aa7ac54c-e05c-46e0-af33-4856b47ea1f5",
   "prevId": "b5d70e22-162d-4675-a954-81ee571c031a",
   "version": "7",
   "dialect": "postgresql",
@@ -2564,6 +2564,58 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "mail.customer_limits": {
+      "name": "customer_limits",
+      "schema": "mail",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "send_limit_hour": {
+          "name": "send_limit_hour",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "send_limit_day": {
+          "name": "send_limit_day",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "customer_limits_user_id_users_id_fk": {
+          "name": "customer_limits_user_id_users_id_fk",
+          "tableFrom": "customer_limits",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "mail.dkim_keys": {
       "name": "dkim_keys",
       "schema": "mail",
@@ -4401,18 +4453,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "send_limit_hour": {
-          "name": "send_limit_hour",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "send_limit_day": {
-          "name": "send_limit_day",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},

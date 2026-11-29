@@ -1580,9 +1580,10 @@ export const NotificationEvent = z.enum([
   "maintenance",
   "deploy_failed",
   "deploy_succeeded",
+  "mail_security",
 ]);
 export type NotificationEvent = z.infer<typeof NotificationEvent>;
-export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update"];
+export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "mail_security"];
 export const NotificationChannel = z.enum(["panel", "discord", "email"]);
 export type NotificationChannel = z.infer<typeof NotificationChannel>;
 export const ChannelPrefs = z.object({ panel: z.boolean(), discord: z.boolean(), email: z.boolean() });
@@ -1608,6 +1609,8 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   maintenance: { panel: true, discord: true, email: true },
   deploy_failed: { panel: true, discord: true, email: true },
   deploy_succeeded: { panel: false, discord: false, email: false },
+  /** Mailserver: uitgaande limiet overschreden / mailbox geblokkeerd, IP geblokkeerd na brute force (alleen admins). */
+  mail_security: { panel: true, discord: true, email: true },
 };
 
 export const EmailAddress = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -1926,4 +1929,5 @@ export * from "./hostops-schemas";
 export * from "./mail-schemas";
 export * from "./dmarc-schemas";
 export * from "./mail-quarantine-schemas";
+export * from "./mail-security-schemas";
 export * from "./setup-schemas";

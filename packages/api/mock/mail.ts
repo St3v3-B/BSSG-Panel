@@ -11,6 +11,7 @@ import type { Implementation } from "../trpc-builder";
 import { dmarcRecordValue } from "../dmarc-util";
 import { createDmarcMock } from "./dmarc";
 import { createMailQuarantineMock } from "./mail-quarantine";
+import { createMailSecurityMock } from "./mail-security";
 
 type QuarantineKeys = "quarantine" | "allowlist" | "trace" | "stats";
 
@@ -373,7 +374,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     return uid;
   });
 
-  const myMail: Omit<Implementation["myMail"], QuarantineKeys | "dmarc"> = {
+  const myMail: Omit<Implementation["myMail"], QuarantineKeys | "dmarc" | "mailboxSecurity"> = {
     quota: ({ ctx }) => {
       const o = overview(ctx.session!.userId);
       return o.enabled ? o : null;
@@ -405,7 +406,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     aliases: customer.aliases,
   };
 
-  const mail: Omit<Implementation["mail"], QuarantineKeys | "dmarc"> = {
+  const mail: Omit<Implementation["mail"], QuarantineKeys | "dmarc" | "security" | "mailboxSecurity" | "relay"> = {
     status: () => {
       const containers: s.MailContainer[] = enabled
         ? [
@@ -537,5 +538,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
   const dmarc = createDmarcMock({ id: d.id, domains: () => domains });
   // Quarantaine, toegestane afzenders, trace en statistieken: ./mail-quarantine.ts.
   const qm = createMailQuarantineMock({ domains: () => domains });
-  return { mail: { ...mail, ...qm.mail, dmarc: dmarc.mail }, myMail: { ...myMail, ...qm.myMail, dmarc: dmarc.myMail } };
+  // Beveiliging (limieten, IP-blokkades, app-wachtwoorden, relay): ./mail-security.ts.
+  const sm = createMailSecurityMock({ mailboxes: () => mailboxes, ownerOf: (id) => domains.find((x) => x.id === id)?.ownerUserId ?? null });
+  return { mail: { ...mail, ...qm.mail, ...sm.mail, dmarc: dmarc.mail }, myMail: { ...myMail, ...qm.myMail, ...sm.myMail, dmarc: dmarc.myMail } };
 }

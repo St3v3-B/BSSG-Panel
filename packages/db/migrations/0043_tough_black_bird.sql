@@ -18,6 +18,13 @@ CREATE TABLE "mail"."auth_failures" (
 	"attempts" integer DEFAULT 1 NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "mail"."customer_limits" (
+	"user_id" integer PRIMARY KEY NOT NULL,
+	"send_limit_hour" integer,
+	"send_limit_day" integer,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "mail"."ip_blocks" (
 	"id" integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "mail"."ip_blocks_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 START WITH 1 CACHE 1),
 	"ip" text NOT NULL,
@@ -54,9 +61,8 @@ ALTER TABLE "mail"."mailboxes" ADD COLUMN "send_blocked_reason" text;--> stateme
 ALTER TABLE "mail"."mailboxes" ADD COLUMN "webmail_only" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "mail"."mailboxes" ADD COLUMN "totp_secret_enc" text;--> statement-breakpoint
 ALTER TABLE "mail"."mailboxes" ADD COLUMN "totp_enabled_at" timestamp with time zone;--> statement-breakpoint
-ALTER TABLE "mail"."user_quotas" ADD COLUMN "send_limit_hour" integer;--> statement-breakpoint
-ALTER TABLE "mail"."user_quotas" ADD COLUMN "send_limit_day" integer;--> statement-breakpoint
 ALTER TABLE "mail"."app_passwords" ADD CONSTRAINT "app_passwords_mailbox_id_mailboxes_id_fk" FOREIGN KEY ("mailbox_id") REFERENCES "mail"."mailboxes"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "mail"."customer_limits" ADD CONSTRAINT "customer_limits_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "mail"."ip_blocks" ADD CONSTRAINT "ip_blocks_lifted_by_users_id_fk" FOREIGN KEY ("lifted_by") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "mail"."ip_blocks" ADD CONSTRAINT "ip_blocks_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "mail"."send_limit_hits" ADD CONSTRAINT "send_limit_hits_mailbox_id_mailboxes_id_fk" FOREIGN KEY ("mailbox_id") REFERENCES "mail"."mailboxes"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

@@ -11,6 +11,7 @@ import { getEnv } from "../env";
 import { getAdminHook } from "../notify";
 import { deliverDue, enqueue } from "../outbox";
 import { mailDaemon, type DaemonMailCheckReport } from "./daemon";
+import { relayEnabled } from "./security";
 
 export const REPORT_KEY = "mail_check_report";
 const RELOAD_KEY = "mail_last_reload";
@@ -52,6 +53,18 @@ export function requireMailHostname(): string {
   return h;
 }
 
+/**
+ * Met een relay-host (Admin > Mail > Beveiliging) gaat uitgaande mail niet via poort 25: dan is die check niet verplicht
+ * (blijft zichtbaar als informatie).
+ */
+export function withRelay(r: MailCheckReport, relay: boolean): MailCheckReport {
+  if (!relay) return r;
+  const checks = r.checks.map((c) =>
+    c.id === "outbound_25" && !c.ok ? { ...c, required: false, hint: "Outgoing mail goes through the relay host (Admin > Mail > Security); port 25 outbound is not needed." } : c,
+  );
+  return { ...r, checks, ok: checks.every((c) => c.ok || !c.required) };
+}
+
 /** Verplichte checks die van groen (vorige keer) naar rood (nu) gingen. */
 export function newlyFailed(prev: MailCheckReport | null, next: MailCheckReport): MailCheckReport["checks"] {
   if (!prev) return [];
@@ -65,7 +78,7 @@ export async function runChecks(): Promise<MailCheckReport> {
   const host = requireMailHostname();
   const d = await mailDaemon();
   const raw = await call(() => d.mailChecks({ mail_hostname: host, public_ipv4: env.MAIL_PUBLIC_IPV4 ?? null, public_ipv6: env.MAIL_PUBLIC_IPV6 ?? null }));
-  const report = fromDaemon(raw);
+  const report = withRelay(fromDaemon(raw), await relayEnabled());
   const prev = await lastReport();
   await setSetting(REPORT_KEY, { checkedAt: report.checkedAt.toISOString(), checks: report.checks } satisfies StoredReport);
   const failed = newlyFailed(prev, report);

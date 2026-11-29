@@ -129,6 +129,13 @@ export const MAIL = [
   "myMail.domains.list", "myMail.domains.get", "myMail.domains.create", "myMail.domains.delete", "myMail.domains.dnsRecords", "myMail.domains.checkDns", "myMail.domains.verify",
   "myMail.mailboxes.list", "myMail.mailboxes.create", "myMail.mailboxes.update", "myMail.mailboxes.setPassword", "myMail.mailboxes.delete",
   "myMail.aliases.list", "myMail.aliases.create", "myMail.aliases.update", "myMail.aliases.delete",
+  // beveiliging (mail/security.ts)
+  "mail.security.settings", "mail.security.updateSettings", "mail.security.sendHits", "mail.security.blockedSenders", "mail.security.authFailures",
+  "mail.security.ipBlocks.list", "mail.security.ipBlocks.add", "mail.security.ipBlocks.lift", "mail.security.customerLimits", "mail.security.setCustomerLimits",
+  "mail.mailboxSecurity.get", "mail.mailboxSecurity.update", "mail.mailboxSecurity.unblockSending", "mail.mailboxSecurity.blockSending", "mail.mailboxSecurity.resetTotp",
+  "mail.mailboxSecurity.createAppPassword", "mail.mailboxSecurity.revokeAppPassword",
+  "mail.relay.get", "mail.relay.update", "mail.relay.test",
+  "myMail.mailboxSecurity.get", "myMail.mailboxSecurity.update", "myMail.mailboxSecurity.resetTotp", "myMail.mailboxSecurity.createAppPassword", "myMail.mailboxSecurity.revokeAppPassword",
 ];
 
 /** DMARC-rapporten (mail.dmarc, myMail.dmarc). */
