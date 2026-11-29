@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	mrand "math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -38,11 +39,13 @@ type Server struct {
 	Auth    Authenticator
 	Servers *server.Manager
 	Log     *slog.Logger
-	// FailDelay na een mislukte login (tegen raden; het panel limiteert ook).
-	FailDelay time.Duration
+	// Config: limieten vóór het inloggen (nulwaarden = standaard, zie Config).
+	Config Config
 
-	cfg *ssh.ServerConfig
-	ln  net.Listener
+	cfg   *ssh.ServerConfig
+	ln    net.Listener
+	pre   *preAuth
+	fails *failures
 
 	mu    sync.Mutex
 	conns map[net.Conn]struct{}
@@ -79,9 +82,9 @@ func LoadHostKey(path string) (ssh.Signer, error) {
 
 // Start begint te luisteren op addr.
 func (s *Server) Start(addr string, key ssh.Signer) error {
-	if s.FailDelay == 0 {
-		s.FailDelay = time.Second
-	}
+	s.Config.defaults()
+	s.pre = newPreAuth(s.Config.MaxPreAuth, s.Config.MaxPreAuthPerIP)
+	s.fails = newFailures(s.Config.FailureWindow, s.Config.MaxTracked)
 	s.conns = map[net.Conn]struct{}{}
 	s.cfg = &ssh.ServerConfig{
 		PasswordCallback: s.password,
@@ -127,6 +130,13 @@ func (s *Server) accept() {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
+		release := s.pre.acquire(remoteIP(c.RemoteAddr()))
+		if release == nil {
+			// Te veel verbindingen die nog niet ingelogd zijn: direct sluiten.
+			s.Log.Debug("sftp: pre-auth-limiet, verbinding geweigerd", "ip", c.RemoteAddr().String())
+			c.Close()
+			continue
+		}
 		s.mu.Lock()
 		s.conns[c] = struct{}{}
 		s.mu.Unlock()
@@ -139,7 +149,8 @@ func (s *Server) accept() {
 				s.mu.Unlock()
 				c.Close()
 			}()
-			s.handle(c)
+			defer release()
+			s.handle(c, release)
 		}()
 	}
 }
@@ -150,43 +161,66 @@ const (
 	extUser  = "user_id"
 )
 
+// errDenied is de enige fout die een client ziet: onbekende gebruiker, fout wachtwoord,
+// lockout en interne fouten zijn niet van elkaar te onderscheiden.
+var errDenied = errors.New("access denied")
+
 func (s *Server) password(meta ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
+	start := time.Now()
 	user := meta.User()
-	fail := func(why string) (*ssh.Permissions, error) {
+	ip := remoteIP(meta.RemoteAddr())
+	key := strings.ToLower(user)
+	fail := func(why string, count bool) (*ssh.Permissions, error) {
 		s.Log.Info("sftp login refused", "user", user, "ip", meta.RemoteAddr().String(), "why", why)
-		time.Sleep(s.FailDelay)
-		return nil, errors.New("access denied")
+		if count {
+			s.fails.hit(ipKey(ip))
+			s.fails.hit(userIPKey(key, ip))
+		}
+		// Elke mislukte poging duurt minstens FailDelay vanaf het begin (+ tot 10% jitter),
+		// ongeacht of het panel gevraagd is en hoe lang dat duurde.
+		d := s.Config.FailDelay + time.Duration(mrand.Int64N(int64(s.Config.FailDelay)/10+1))
+		time.Sleep(time.Until(start.Add(d)))
+		return nil, errDenied
+	}
+	if s.fails.get(ipKey(ip)) >= s.Config.MaxFailuresPerIP {
+		return fail("too many failures from this ip", false)
+	}
+	if s.fails.get(userIPKey(key, ip)) >= s.Config.MaxFailuresPerUserIP {
+		return fail("too many failures for this user from this ip", false)
 	}
 	i := strings.LastIndex(user, ".")
 	if i <= 0 || i == len(user)-1 || len(pw) == 0 || len(pw) > 1024 {
-		return fail("invalid username")
+		return fail("invalid username", true)
 	}
 	shortID := strings.ToLower(user[i+1:])
-	ip, _, _ := net.SplitHostPort(meta.RemoteAddr().String())
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	res, err := s.Auth.SFTPAuth(ctx, user, string(pw), ip)
 	if err != nil {
-		return fail(err.Error())
+		return fail(err.Error(), true)
 	}
 	uuid := strings.ToLower(res.ServerUUID)
 	if !strings.HasPrefix(uuid, shortID) {
-		return fail("server_uuid does not match the username")
+		return fail("server_uuid does not match the username", true)
 	}
 	if _, ok := s.Servers.Get(uuid); !ok {
-		return fail("server niet op deze node")
+		return fail("server niet op deze node", true)
 	}
 	if !slices.Contains(res.Permissions, "files.read") {
-		return fail("files.read missing")
+		return fail("files.read missing", true)
 	}
+	s.fails.reset(userIPKey(key, ip))
 	return &ssh.Permissions{Extensions: map[string]string{
 		extUUID: uuid, extPerms: strings.Join(res.Permissions, ","), extUser: res.UserID,
 	}}, nil
 }
 
-func (s *Server) handle(c net.Conn) {
-	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
+// handle: handshake + login binnen AuthTimeout; daarna telt de verbinding niet meer mee
+// voor de pre-auth-limieten (release).
+func (s *Server) handle(c net.Conn, release func()) {
+	_ = c.SetDeadline(time.Now().Add(s.Config.AuthTimeout))
 	sc, chans, reqs, err := ssh.NewServerConn(c, s.cfg)
+	release()
 	if err != nil {
 		return
 	}

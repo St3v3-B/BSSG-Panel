@@ -243,12 +243,40 @@ describe("SFTP-auth (/api/remote/sftp/auth)", () => {
     await getDb().update(schema.users).set({ blocked: false }).where(eq(schema.users.id, sub.id));
   });
 
-  it("rate limiting per gebruikersnaam en per IP → 429, ook met het goede wachtwoord", async () => {
-    for (let i = 0; i < 10; i++) expect((await auth({ username: `speler.${shortId}`, password: "fout", ip: `10.1.0.${i}` })).status).toBe(403);
-    expect((await auth({ username: `speler.${shortId}`, password: "geheim-wachtwoord-1", ip: "10.1.1.1" })).status).toBe(429);
+  it("rate limiting per (gebruikersnaam, IP) en per IP → 429, ook met het goede wachtwoord", async () => {
+    for (let i = 0; i < 10; i++) expect((await auth({ username: `speler.${shortId}`, password: "fout", ip: "10.1.0.1" })).status).toBe(403);
+    expect((await auth({ username: `Speler.${shortId}`, password: "geheim-wachtwoord-1", ip: "10.1.0.1" })).status).toBe(429);
+    // Een aanvaller vanaf een ander IP sluit de echte gebruiker niet buiten.
+    expect((await auth({ username: `speler.${shortId}`, password: "geheim-wachtwoord-1", ip: "10.1.1.1" })).status).toBe(200);
+    await resetLimiter();
+    for (let i = 0; i < 12; i++) expect((await auth({ username: `speler.${shortId}`, password: "fout", ip: `10.1.2.${i}` })).status).toBe(403);
+    expect((await auth({ username: `speler.${shortId}`, password: "geheim-wachtwoord-1", ip: "10.1.3.1" })).status).toBe(200);
     await resetLimiter();
     for (let i = 0; i < 30; i++) await auth({ username: `x${i}.${shortId}`, password: "fout", ip: "10.2.0.1" });
     expect((await auth({ username: `speler.${shortId}`, password: "geheim-wachtwoord-1", ip: "10.2.0.1" })).status).toBe(429);
     expect((await auth({ username: `speler.${shortId}`, password: "geheim-wachtwoord-1", ip: "10.2.0.2" })).status).toBe(200);
+  });
+
+  it("onbekende gebruiker en fout wachtwoord: zelfde antwoord en vergelijkbare duur (Argon2 ook zonder account)", async () => {
+    const time = async (username: string, i: number) => {
+      const t = performance.now();
+      const r = await auth({ username, password: "fout-wachtwoord-x", ip: `10.3.${i}.1` });
+      return { ms: performance.now() - t, status: r.status, body: await r.text() };
+    };
+    const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
+    const known: number[] = [];
+    const unknown: number[] = [];
+    let bodies = new Set<string>();
+    for (let i = 0; i < 5; i++) {
+      const k = await time(`speler.${shortId}`, i);
+      const u = await time(`niemand.${shortId}`, i + 100);
+      const f = await time("zonderpunt", i + 200);
+      for (const r of [k, u, f]) expect(r.status).toBe(403);
+      bodies = new Set([...bodies, k.body, u.body, f.body]);
+      known.push(k.ms);
+      unknown.push(u.ms, f.ms);
+    }
+    expect(bodies.size).toBe(1);
+    expect(median(unknown)).toBeGreaterThan(median(known) * 0.5);
   });
 });
