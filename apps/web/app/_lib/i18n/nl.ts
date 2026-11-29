@@ -65,6 +65,7 @@ export const nl: Dict = {
       blocked: { title: "Account geblokkeerd", text: "Je account is geblokkeerd door een beheerder. Neem contact op als je denkt dat dit een vergissing is." },
       discord: { title: "Inloggen via Discord mislukt", text: "Discord gaf een fout terug. Probeer het opnieuw." },
       ratelimit: { title: "Te veel pogingen", text: "Te veel inlogpogingen vanaf jouw netwerk. Wacht een minuut en probeer het opnieuw." },
+      totp_locked: { title: "Te veel foute codes", text: "Voor je veiligheid ben je uitgelogd na te veel foute codes uit je authenticator-app. Log opnieuw in en wacht 10 minuten voordat je een code invoert." },
       denied: { title: "Inloggen geannuleerd", text: "Je hebt de toegang in Discord geweigerd." },
       state: { title: "Inlogsessie verlopen", text: "Het inloggen duurde te lang of de link was ongeldig. Probeer het opnieuw." },
       discord_off: { title: "Inloggen met Discord is niet ingesteld", text: "Een beheerder kan Discord koppelen bij Admin > Instellingen. Log in met je gebruikersnaam en wachtwoord." },

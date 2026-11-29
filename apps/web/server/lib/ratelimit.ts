@@ -12,18 +12,40 @@ export interface Limiter {
   reset(key: string): Promise<void>;
 }
 
-class MemoryLimiter implements Limiter {
+/** Hoeveel tellers de geheugen-fallback hooguit bijhoudt (begrensd geheugen, ook onder een flood). */
+export const MEMORY_LIMITER_MAX_KEYS = 50_000;
+
+export class MemoryLimiter implements Limiter {
   private m = new Map<string, { n: number; until: number }>();
+  private lastSweep = 0;
+  constructor(private maxKeys = MEMORY_LIMITER_MAX_KEYS) {}
   private cur(key: string) {
     const e = this.m.get(key);
     if (e && e.until > Date.now()) return e;
     this.m.delete(key);
     return null;
   }
+  /** Ruimt verlopen tellers op en gooit, als het dan nog vol is, de oudste weg (Map houdt invoegvolgorde aan). */
+  private makeRoom() {
+    const now = Date.now();
+    if (this.m.size >= this.maxKeys && now - this.lastSweep > 1000) {
+      this.lastSweep = now;
+      for (const [k, e] of this.m) if (e.until <= now) this.m.delete(k);
+    }
+    while (this.m.size >= this.maxKeys) {
+      const oldest = this.m.keys().next().value;
+      if (oldest === undefined) break;
+      this.m.delete(oldest);
+    }
+  }
   async hit(key: string, windowSeconds: number) {
-    const e = this.cur(key) ?? { n: 0, until: Date.now() + windowSeconds * 1000 };
+    let e = this.cur(key);
+    if (!e) {
+      this.makeRoom();
+      e = { n: 0, until: Date.now() + windowSeconds * 1000 };
+      this.m.set(key, e);
+    }
     e.n++;
-    this.m.set(key, e);
     return e.n;
   }
   async get(key: string) {
@@ -31,6 +53,10 @@ class MemoryLimiter implements Limiter {
   }
   async reset(key: string) {
     this.m.delete(key);
+  }
+  /** Aantal tellers (voor tests). */
+  get size() {
+    return this.m.size;
   }
 }
 

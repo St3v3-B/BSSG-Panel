@@ -2,6 +2,7 @@
  * Remote-API (daemon → panel, packages/api/panel-remote.yaml).
  * Authenticatie: Bearer <node-token>; de node wordt gevonden via sha256(token).
  */
+import { limitPerIp, REMOTE_BAD_TOKEN_PER_IP } from "./http-limits";
 import { crashTarget } from "./alarms";
 import { randomBytes } from "node:crypto";
 import { hash as argonHash, verify as argonVerify } from "@node-rs/argon2";
@@ -46,7 +47,11 @@ export function remoteHandler<P>(fn: (req: Request, node: NodeRow, params: P) =>
     try {
       await ensureBooted();
       const node = await authenticateNode(req);
-      if (!node) return error(401, "unauthorized", "unknown node token");
+      if (!node) {
+        // Alleen ongeldige tokens tellen (per IP); een geldige node wordt nooit begrensd.
+        const limited = await limitPerIp(req, "remote-bad-token", REMOTE_BAD_TOKEN_PER_IP);
+        return limited ?? error(401, "unauthorized", "unknown node token");
+      }
       return await fn(req, node, await ctx.params);
     } catch (e) {
       console.error(`[remote] ${new URL(req.url).pathname}:`, e);

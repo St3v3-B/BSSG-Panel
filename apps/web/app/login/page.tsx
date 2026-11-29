@@ -283,7 +283,12 @@ function TotpStep({ redirectTo, name }: { redirectTo: string; name: string | nul
       await utils.invalidate();
       router.replace(redirectTo);
     },
-    onError: () => setCode(""),
+    onError: async () => {
+      setCode("");
+      // Na te veel foute codes vervalt de sessie op de server: dan opnieuw inloggen, met uitleg.
+      const still = await utils.auth.me.fetch(undefined, { staleTime: 0 }).catch(() => null);
+      if (!still) router.replace(`/login?error=totp_locked&redirectTo=${encodeURIComponent(redirectTo)}`);
+    },
   });
   const valid = recovery ? code.trim().length >= 10 : isTotpCode(code);
   const logout = trpc.auth.logout.useMutation({ onSettled: () => window.location.assign("/login") });

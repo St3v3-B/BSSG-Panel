@@ -37,8 +37,24 @@ export async function setEmergencyCredentials(password: string): Promise<{ secre
     await db.insert(schema.users).values({ ...values, isEmergency: true, name: EMERGENCY_NAME });
   }
   const id = existing?.id ?? (await db.select().from(schema.users).where(eq(schema.users.isEmergency, true)))[0]!.id;
+  // Wie op de server de gegevens opnieuw zet, heft ook een globale blokkade op (bv. na een raadaanval).
+  await getLimiter().reset("emergency:fail:global");
   await logActivity({ action: "emergency.credentials.set", userId: id, metadata: { via: "cli", created: !existing } });
   return { secret, otpauthUrl: otpauthUrl(secret, "emergency", "Panel"), created: !existing };
+}
+
+/**
+ * Zet het noodaccount uit (CLI `--disable`): wachtwoord en TOTP-secret weg, account geblokkeerd, sessies weg.
+ * Geeft false als er geen noodaccount is.
+ */
+export async function disableEmergencyAccount(): Promise<boolean> {
+  const db = getDb();
+  const [u] = await db.select().from(schema.users).where(eq(schema.users.isEmergency, true));
+  if (!u) return false;
+  await db.update(schema.users).set({ passwordHash: null, totpSecretEnc: null, totpEnabled: false, blocked: true }).where(eq(schema.users.id, u.id));
+  await db.delete(schema.sessions).where(eq(schema.sessions.userId, u.id));
+  await logActivity({ action: "emergency.credentials.disabled", userId: u.id, metadata: { via: "cli" } });
+  return true;
 }
 
 // Dummy-gegevens zodat een onbekend/niet ingesteld account precies evenveel werk kost.
@@ -51,6 +67,8 @@ export interface EmergencyCtx {
   ip: string | null;
   userAgent: string | null;
   secure: boolean;
+  /** Voor Retry-After bij TOO_MANY_REQUESTS. */
+  resHeaders?: Headers;
 }
 
 /** Wachtwoord + TOTP; geeft het sessiecookie. Elke poging (goed of fout) wordt gelogd. */
@@ -59,6 +77,7 @@ export async function emergencyLogin(c: EmergencyCtx, input: { password: string;
   const ipKey = `emergency:fail:ip:${c.ip ?? "unknown"}`;
   const globalKey = "emergency:fail:global";
   if ((await l.get(ipKey)) >= EMERGENCY_IP_MAX || (await l.get(globalKey)) >= EMERGENCY_GLOBAL_MAX) {
+    c.resHeaders?.set("retry-after", String(EMERGENCY_WINDOW_SECONDS));
     throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "TOO_MANY_ATTEMPTS" });
   }
 

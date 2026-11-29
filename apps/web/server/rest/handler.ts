@@ -9,14 +9,14 @@ import { getHTTPStatusCodeFromError } from "@trpc/server/http";
 import { createCallerFactory, type Ctx } from "@panel/api";
 import { apiKeyOf, bearerFrom, limitApiKey, loadApiKeySession } from "../apikey";
 import { ensureBooted } from "../boot";
-import { allowPerIp } from "../http-limits";
+import { BAD_KEY_PER_IP, limitBadKey } from "../http-limits";
 import { clientIp } from "../login";
 import { buildOpenApi } from "./openapi";
 import { matchRoute } from "./routes";
 
 export const REST_PREFIX = "/api/v1";
-/** Mislukte sleutels per IP per minuut voordat we 429 geven (tegen raden). */
-export const BAD_KEY_PER_IP = 30;
+/** Mislukte sleutels per IP per minuut voordat we 429 geven (tegen raden); gedeeld met tRPC. */
+export { BAD_KEY_PER_IP };
 const MAX_BODY = 6 * 1024 * 1024;
 
 /** Context voor REST: uitsluitend een API-sleutel. */
@@ -26,9 +26,9 @@ export async function restContext(req: Request, resHeaders: Headers): Promise<Ct
   let session = null;
   if (bearer) {
     session = await loadApiKeySession(bearer, resHeaders);
-    if (!session && !(await allowPerIp(req, "apikey-bad", BAD_KEY_PER_IP, 60))) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "RATE_LIMITED" });
+    if (!session) await limitBadKey(req, resHeaders);
     const key = session ? apiKeyOf({ session, ip: null, userAgent: null, resHeaders }) : null;
-    if (key) await limitApiKey(key);
+    if (key) await limitApiKey(key, resHeaders);
   }
   return { session, ip: clientIp(req), userAgent: req.headers.get("user-agent"), resHeaders };
 }
@@ -52,7 +52,7 @@ const errBody = (code: string, message?: string) => ({ error: code, ...(message 
 function errorResponse(e: unknown, headers: Headers): Response {
   if (e instanceof TRPCError) {
     const status = getHTTPStatusCodeFromError(e);
-    if (status === 429) headers.set("retry-after", "60");
+    if (status === 429 && !headers.has("retry-after")) headers.set("retry-after", "60");
     // zod-fouten (BAD_REQUEST van de inputvalidatie) leesbaar houden
     let message = e.message;
     if (e.code === "BAD_REQUEST" && e.cause && "issues" in (e.cause as object)) {

@@ -40,7 +40,7 @@ export const TOTP_WINDOW_SECONDS = 600;
 export async function checkCode(ctx: Ctx, userId: number, secretEnc: string | null, code: string): Promise<boolean> {
   const l = getLimiter();
   const keys = failKeys(ctx, userId);
-  await assertNotLocked(keys);
+  await assertNotLocked(keys, ctx.resHeaders);
   const good = !!secretEnc && verifyTotp(decrypt(secretEnc), code);
   // Dezelfde code werkt maar één keer (venster is +/-1 stap = 90 s).
   if (good && (await l.hit(`totp:used:${userId}:${code}`, 90)) > 1) {
@@ -56,15 +56,32 @@ export async function checkCode(ctx: Ctx, userId: number, secretEnc: string | nu
 }
 
 export const failKeys = (ctx: Ctx, userId: number) => [`totp:fail:u:${userId}`, ...(ctx.ip ? [`totp:fail:ip:${ctx.ip}`] : [])];
-export async function assertNotLocked(keys: string[]) {
+export async function assertNotLocked(keys: string[], resHeaders?: Headers) {
   const l = getLimiter();
-  for (const k of keys) if ((await l.get(k)) >= TOTP_MAX_FAILURES) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "TOO_MANY_ATTEMPTS" });
+  for (const k of keys)
+    if ((await l.get(k)) >= TOTP_MAX_FAILURES) {
+      resHeaders?.set("retry-after", String(TOTP_WINDOW_SECONDS));
+      throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "TOO_MANY_ATTEMPTS" });
+    }
+}
+
+/**
+ * Na TOTP_MAX_FAILURES fouten van deze gebruiker vervalt een nog niet geverifieerde sessie: wie een gestolen
+ * cookie heeft, moet dan opnieuw via Discord in plaats van door te raden zodra de blokkade voorbij is.
+ */
+async function revokePendingAfterFailures(ctx: Ctx, userId: number): Promise<void> {
+  const s = ctx.session;
+  if (!s || s.totpVerified || apiKeyOf(ctx)) return;
+  if ((await getLimiter().get(`totp:fail:u:${userId}`)) < TOTP_MAX_FAILURES) return;
+  await deleteSession(s.sessionId);
+  ctx.resHeaders.append("set-cookie", clearSessionCookie(secureFor(ctx)));
+  await logActivity({ action: "auth.totp.session_revoked", userId, ip: ctx.ip, ctx });
 }
 
 /** Herstelcode als alternatief voor TOTP, met dezelfde foutenlimiet. Geeft het aantal overgebleven codes of null. */
 async function checkRecovery(ctx: Ctx, userId: number, code: string): Promise<number | null> {
   const keys = failKeys(ctx, userId);
-  await assertNotLocked(keys);
+  await assertNotLocked(keys, ctx.resHeaders);
   const left = await consumeRecoveryCode(userId, code);
   if (left === null) {
     for (const k of keys) await getLimiter().hit(k, TOTP_WINDOW_SECONDS);
@@ -100,12 +117,14 @@ export const auth: Pick<Implementation["auth"], "me" | "branding" | "discordLogi
     if (/^\d{6}$/.test(input.code)) {
       if (!(await checkCode(ctx, u.id, u.totpSecretEnc, input.code))) {
         await logActivity({ action: "auth.totp.failed", userId: u.id, ip: ctx.ip, ctx });
+        await revokePendingAfterFailures(ctx, u.id);
         throw invalidCode();
       }
     } else {
       const left = normalizeRecoveryCode(input.code) ? await checkRecovery(ctx, u.id, input.code) : null;
       if (left === null) {
         await logActivity({ action: "auth.totp.failed", userId: u.id, ip: ctx.ip, metadata: { recovery: true }, ctx });
+        await revokePendingAfterFailures(ctx, u.id);
         throw invalidCode();
       }
       recoveryCodesLeft = left;
@@ -118,7 +137,7 @@ export const auth: Pick<Implementation["auth"], "me" | "branding" | "discordLogi
   },
 
   emergencyLogin: async ({ input, ctx }) => {
-    const r = await emergencyLogin({ ip: ctx.ip, userAgent: ctx.userAgent, secure: secureFor(ctx) }, input);
+    const r = await emergencyLogin({ ip: ctx.ip, userAgent: ctx.userAgent, secure: secureFor(ctx), resHeaders: ctx.resHeaders }, input);
     ctx.resHeaders.append("set-cookie", r.setCookie);
     return ok;
   },

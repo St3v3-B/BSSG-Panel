@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { TRPCError } from "@trpc/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { renderWithTrpc } from "./utils";
+import { renderWithTrpc, sessionFor } from "./utils";
 
 const nav = vi.hoisted(() => ({ replace: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -60,5 +60,42 @@ describe("login: noodlogin", () => {
     fireEvent.click(await screen.findByTestId("emergency-link"));
     fireEvent.click(await screen.findByText("Terug naar inloggen met Discord"));
     expect(await screen.findByTestId("discord-login")).toBeTruthy();
+  });
+});
+
+describe("login: TOTP-sessie vervallen", () => {
+  it("na te veel foute codes (sessie weg) terug naar de loginpagina met uitleg", async () => {
+    let revoked = false;
+    renderWithTrpc(<LoginPage />, {
+      session: sessionFor("user", { totpEnabled: true, totpVerified: false }),
+      patch: (m) => {
+        const a = (m as unknown as { auth: Record<string, (o: unknown) => unknown> }).auth;
+        const me = a.me!;
+        a.me = (o) => (revoked ? null : me(o));
+        a.verifyTotp = () => {
+          revoked = true;
+          throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_CODE" });
+        };
+      },
+    });
+    fireEvent.change(await screen.findByLabelText("Code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Bevestigen" }));
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/login?error=totp_locked&redirectTo=%2F"));
+  });
+
+  it("een gewone foute code houdt je op de codestap", async () => {
+    renderWithTrpc(<LoginPage />, {
+      session: sessionFor("user", { totpEnabled: true, totpVerified: false }),
+      patch: (m) => {
+        (m as unknown as { auth: Record<string, unknown> }).auth.verifyTotp = () => {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_CODE" });
+        };
+      },
+    });
+    fireEvent.change(await screen.findByLabelText("Code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Bevestigen" }));
+    await waitFor(() => expect(screen.getByLabelText("Code")).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(nav.replace).not.toHaveBeenCalled();
   });
 });

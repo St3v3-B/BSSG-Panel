@@ -1,4 +1,5 @@
 /** HTTP-handlers van de node-join: /join, /join/daemon/<arch>, /api/join/{exchange,progress}, /api/remote/acme/dns. */
+import { tooManyResponse } from "./http-limits";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { join as pjoin, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -55,7 +56,7 @@ export async function joinExchange(req: Request): Promise<Response> {
   try {
     await ensureBooted();
     const hits = await getLimiter().hit(`join-exchange:${clientIp(req)}`, 600);
-    if (hits > 20) return error(429, "too_many_attempts");
+    if (hits > 20) return tooManyResponse(600, "too_many_attempts");
     const r = z.object({ code: z.string().min(16).max(200), ip: z.string().regex(IPV4) }).safeParse(await req.json().catch(() => null));
     if (!r.success) return error(400, "bad_request");
     const out = await exchangeJoinCode(r.data.code, r.data.ip);

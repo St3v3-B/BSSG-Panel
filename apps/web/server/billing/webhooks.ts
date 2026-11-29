@@ -8,6 +8,7 @@ import type { BillingProviderName } from "@panel/api";
 import { and, eq } from "drizzle-orm";
 import { ensureBooted } from "../boot";
 import { getDb, schema } from "../db";
+import { BILLING_WEBHOOK_PER_IP, limitPerIp } from "../http-limits";
 import { markInvoicePaid } from "./core";
 import { ProviderError, providerFor, SignatureError } from "./providers";
 import { getBillingConfig } from "./settings";
@@ -19,6 +20,8 @@ const text = (status: number, body: string) => new Response(body, { status, head
 
 export async function handleWebhook(name: BillingProviderName, req: Request): Promise<Response> {
   await ensureBooted();
+  const limited = await limitPerIp(req, `billing-${name}`, BILLING_WEBHOOK_PER_IP);
+  if (limited) return limited;
   const cfg = await getBillingConfig();
   // Ook bij uitgezette facturatie verwerken we nog betalingen van al geopende betaalpagina's, mits de sleutels er zijn.
   const provider = providerFor(cfg, name);

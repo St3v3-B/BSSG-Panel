@@ -2,7 +2,7 @@
 import type { Ctx } from "@panel/api";
 import { apiKeyOf, bearerFrom, limitApiKey, loadApiKeySession } from "./apikey";
 import { ensureBooted } from "./boot";
-import { limitMutations } from "./http-limits";
+import { limitBadKey, limitTrpc } from "./http-limits";
 import { clientIp } from "./login";
 import { cookieSecure, loadSession, parseCookies, sessionTokenFrom } from "./session";
 
@@ -24,10 +24,13 @@ export async function createContext(req: Request, resHeaders: Headers): Promise<
   const token = sessionTokenFrom(req);
   let session = token ? await loadSession(token) : null;
   const bearer = session ? null : bearerFrom(req);
-  if (bearer) session = await loadApiKeySession(bearer, resHeaders);
+  if (bearer) {
+    session = await loadApiKeySession(bearer, resHeaders);
+    if (!session) await limitBadKey(req, resHeaders);
+  }
   const key = session && bearer ? apiKeyOf({ session, ip: null, userAgent: null, resHeaders }) : null;
-  if (key) await limitApiKey(key);
-  await limitMutations(req, session?.userId ?? null);
+  if (key) await limitApiKey(key, resHeaders);
+  await limitTrpc(req, session?.userId ?? null, resHeaders);
   return {
     session,
     ip: clientIp(req),

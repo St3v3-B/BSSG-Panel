@@ -12,6 +12,7 @@ Examples use `panel.example.com`, `node1.example.com` and `node2.example.com`.
 - [Backups and S3](#backups-and-s3)
 - [Network isolation](#network-isolation)
 - [Emergency login](#emergency-login)
+- [Rate limits](#rate-limits)
 - [Uninstalling](#uninstalling)
 - [Troubleshooting](#troubleshooting)
 
@@ -388,9 +389,48 @@ subnet until the server is recreated.
 
 ## Emergency login
 
-For the case that Discord itself is unavailable, the panel has an emergency account with a password and a mandatory
-authenticator code. Set it on the panel host with `sudo deploy/install.sh --set-emergency-password` (prints a QR code once). Using it raises
-an alert on the admin dashboard. Treat it as a break-glass account.
+For the case that Discord itself is unavailable, the panel has one emergency account with a password (Argon2id) and a
+mandatory authenticator code (TOTP). Treat it as a break-glass account.
+
+- **Set or reset** it on the panel host: `sudo deploy/install.sh --set-emergency-password`. It asks for a password
+  (at least 14 characters) and prints a new QR code and secret once; scan it right away. Running it again replaces the
+  password and the TOTP secret, ends the account's sessions and lifts a global lockout (see below).
+- **Disable** it: `docker exec -it panel-web node apps/web/emergency-cli.mjs --disable` (removes password and secret,
+  blocks the account, ends its sessions). Setting a password again enables it.
+- **Log in** through the small *Emergency login* link on the login page: password and the 6-digit code together.
+  The session counts as admin with 2FA verified, under the same rules as any admin session.
+- **Audit**: every attempt, good or bad, is in the activity log (`auth.emergency_login`, `auth.emergency_login.failed`,
+  `emergency.credentials.set`, `emergency.credentials.disabled`), and a successful login is shown as an alert on the
+  admin dashboard for 7 days.
+- **Lockout**: 5 failed attempts per IP, and 20 over all IPs, within 15 minutes lock the login (`TOO_MANY_ATTEMPTS`,
+  `Retry-After: 900`). The global limit stops a slow distributed guess; resetting the password on the host lifts it.
+
+There is deliberately no panel page or admin button to create or reset it: the account exists for when the normal login is
+broken, and someone who took over an admin session must not be able to plant a lasting password backdoor with it.
+Shell access to the panel host is the proof of ownership.
+
+## Rate limits
+
+Counters live in Redis (shared between panel processes); if Redis is unreachable the panel counts in memory (at most
+50,000 counters, oldest dropped first), so a Redis outage never blocks logins. All windows are fixed; an HTTP 429 always
+carries `Retry-After` (in seconds), a tRPC error has code `TOO_MANY_REQUESTS`.
+
+| What | Limit |
+|---|---|
+| tRPC, signed in (session or API key) | 1,200 requests/min per user, of which 300 mutations/min |
+| tRPC, not signed in | 300 requests/min per IP |
+| API key (tRPC and REST `/api/v1` together) | 120 requests/min per key |
+| Invalid API key (Bearer) | 30/min per IP, then 429 |
+| TOTP / recovery code | 5 failures per 10 min per user and per IP; after 5 failures a not yet verified session is ended (sign in again) |
+| Emergency login | 5 failures per IP and 20 globally per 15 min |
+| Password login | 10 failures per IP, 5 per username per 15 min |
+| Discord login start and callback, test login | 20/min per IP |
+| Node tokens on `/api/remote/*` | only invalid tokens count, 60/min per IP; a valid node is never limited |
+| Payment webhooks (Stripe, Mollie) | 120/min per IP |
+| SFTP authentication | 10 failures per username, 30 per IP per 10 min |
+
+The client IP is the first `X-Forwarded-For` entry set by Caddy (or `X-Real-IP`). Users behind one NAT share the
+per-IP counters only while not signed in.
 
 ## Uninstalling
 
