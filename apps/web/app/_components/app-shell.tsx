@@ -191,7 +191,7 @@ function TopBar({ me, collapsed, onToggle }: { me: Me; collapsed: boolean; onTog
           <ToggleIcon className="size-4.5" />
         </Button>
         <Link href={admin ? "/admin" : "/"} className="flex min-w-0 items-center gap-2 md:hidden" aria-label={t.nav.toOverview}>
-          <BrandMark className="max-w-[8.5rem]" />
+          <BrandMark showName={!admin} className="max-w-[10.5rem]" />
         </Link>
         {admin && (
           <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-admin px-1.5 py-0.5 text-[11px] font-semibold text-admin-foreground md:hidden" data-testid="admin-badge">
@@ -284,7 +284,7 @@ function SidebarBody({ me, collapsed, inDrawer = false }: { me: Me; collapsed: b
       {(admin || (inDrawer && me.isAdmin)) && (
         <div className={cn("space-y-2 p-2.5 pb-0", collapsed && "px-2")}>
           {inDrawer && <WorkspaceSwitch me={me} size="lg" />}
-          {admin && <AdminBanner collapsed={collapsed} />}
+          {admin && !inDrawer && <AdminBanner collapsed={collapsed} />}
         </div>
       )}
       <nav className="scrollbar-none flex-1 space-y-4 overflow-y-auto overflow-x-hidden p-2.5" aria-label={admin ? `${t.nav.menu}: ${t.shell.ws.admin}` : t.nav.menu} data-testid="nav-groups">
@@ -347,7 +347,7 @@ function Group({ group, first, collapsed, touch, admin, open, onToggle }: { grou
           aria-controls={listId}
           title={t.toggle(group.title)}
           className={cn(
-            "flex w-full items-center gap-1 rounded-md px-3 pb-1 text-left text-xs font-medium uppercase tracking-wider outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+            "flex w-full items-center gap-1 rounded-md px-3 pb-1 text-left text-xs font-semibold outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
             touch && "min-h-9",
             admin ? "text-admin" : "text-muted-foreground",
           )}
