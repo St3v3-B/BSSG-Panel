@@ -291,7 +291,7 @@ local function panel_ratelimit(task)
     local limit = window == 'hour' and hl or dl
     task:set_pre_result({
       action = 'soft reject',
-      message = string.format('Outgoing limit of %d messages per %s reached for %s; try again later', limit, window, user),
+      message = string.format('Outgoing limit of %d recipients per %s reached for %s; try again later', limit, window, user),
       module = 'panel_ratelimit',
       priority = 10,
     })
