@@ -13,7 +13,8 @@ import (
 
 // TestRealStack draait alleen vanuit deploy/test/mail-stack.sh (MAIL_STACK_INSTANCE gezet): de quarantainefuncties
 // van de daemon tegen de echte testcontainers (labels panel.test=true + panel.instance=<instance>, nooit de echte
-// mailstack). Verwacht twee berichten op hold (GTUBE), van spammer@outside.test en van other@outside.test.
+// mailstack). Verwacht drie berichten op hold: spam (score 20) van spammer@outside.test en other@outside.test, en een
+// virus (pre-result van een regel CLAM_VIRUS) van virus@outside.test.
 func TestRealStack(t *testing.T) {
 	inst := os.Getenv("MAIL_STACK_INSTANCE")
 	if inst == "" {
@@ -31,17 +32,22 @@ func TestRealStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(q.Items) != 2 {
-		t.Fatalf("expected 2 held messages: %+v", q)
+	if len(q.Items) != 3 {
+		t.Fatalf("expected 3 held messages: %+v", q)
 	}
-	var spam, other QuarantineItem
+	var spam, other, virus QuarantineItem
 	for _, it := range q.Items {
 		switch it.Sender {
 		case "spammer@outside.test":
 			spam = it
 		case "other@outside.test":
 			other = it
+		case "virus@outside.test":
+			virus = it
 		}
+	}
+	if virus.Reason != "virus" || virus.Virus == "" {
+		t.Fatalf("virus item: %+v", virus)
 	}
 	if spam.QueueID == "" || other.QueueID == "" || spam.Reason != "spam" || spam.Score == nil || len(spam.Symbols) == 0 || spam.Subject != "quarantine test A" || !slices.Equal(spam.Recipients, []string{"alice@panel.test"}) {
 		t.Fatalf("unexpected items: %+v", q.Items)
@@ -55,7 +61,7 @@ func TestRealStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(p.Text, "GTUBE") || p.FromHTML || len(p.Attachments) != 1 || p.Attachments[0].Filename != "invoice.pdf" {
+	if !strings.Contains(p.Text, "PANEL-QUARANTINE-MARKER") || !strings.Contains(p.Text, "<script>") || p.FromHTML || len(p.Attachments) != 1 || p.Attachments[0].Filename != "invoice.pdf" {
 		t.Fatalf("preview: %+v", p)
 	}
 	hdr := map[string]string{}
@@ -66,17 +72,23 @@ func TestRealStack(t *testing.T) {
 		t.Fatalf("headers: %+v", p.Headers)
 	}
 
-	ev, err := s.Events(ctx, time.Now().Add(-30*time.Minute), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Events leest pas regels die ouder zijn dan eventLag (2 s): de berichten kunnen net binnen zijn.
+	var ev Events
 	var held, scanned bool
-	for _, e := range ev.Events {
-		if e.QueueID == spam.QueueID && e.Kind == "held" {
-			held = true
+	for try := 0; try < 10 && !(held && scanned); try++ {
+		if try > 0 {
+			time.Sleep(time.Second)
 		}
-		if e.QueueID == spam.QueueID && e.Kind == "scanned" && e.Action == "quarantine" && e.Subject == "quarantine test A" && !e.Authenticated {
-			scanned = true
+		if ev, err = s.Events(ctx, time.Now().Add(-30*time.Minute), 0); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range ev.Events {
+			if e.QueueID == spam.QueueID && e.Kind == "held" {
+				held = true
+			}
+			if e.QueueID == spam.QueueID && e.Kind == "scanned" && e.Action == "quarantine" && e.Subject == "quarantine test A" && !e.Authenticated {
+				scanned = true
+			}
 		}
 	}
 	if !held || !scanned {
@@ -97,6 +109,9 @@ func TestRealStack(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.DeleteQuarantined(ctx, other.QueueID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteQuarantined(ctx, virus.QueueID); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteQuarantined(ctx, other.QueueID); err != ErrNotFound {

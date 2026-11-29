@@ -153,10 +153,32 @@ docker run -d "${LABELS[@]}" --name "$INSTANCE-mail-redis" --network "$INSTANCE-
 docker run -d "${LABELS[@]}" --name "$INSTANCE-unbound" --network "$INSTANCE-mail" --network-alias unbound \
   --memory 128m -v "$MAIL/unbound/unbound.conf:/etc/unbound/unbound.conf:ro" "$INSTANCE-unbound:test" >/dev/null
 
-# ClamAV off in the test (memory): override.d replaces the antivirus section. GTUBE on for the quarantine test.
+# ClamAV off in the test (memory): override.d replaces the antivirus section.
 mkdir -p "$WORK/rspamd-override"
 echo 'enabled = false;' > "$WORK/rspamd-override/antivirus.conf"
-echo 'enable_test_patterns = true;' > "$WORK/rspamd-override/options.inc"
+# Quarantine test without ClamAV and without GTUBE (GTUBE stops the whole scan, so no postfilter runs): a multimap
+# rule gives "quarantine test" subjects a real score of 20 (>= reject at 15), and a rule named CLAM_VIRUS sets a
+# pre-result reject on "virus test" subjects, exactly like the antivirus module does.
+printf '/^quarantine test/\n' > "$WORK/rspamd-override/test-spam.map"
+printf '/^virus test/\n' > "$WORK/rspamd-override/test-virus.map"
+cat > "$WORK/rspamd-override/multimap.conf" <<'MM'
+PANEL_TEST_SPAM {
+  type = "header";
+  header = "Subject";
+  regexp = true;
+  map = "/etc/rspamd/override.d/test-spam.map";
+  score = 20.0;
+}
+CLAM_VIRUS {
+  type = "header";
+  header = "Subject";
+  regexp = true;
+  map = "/etc/rspamd/override.d/test-virus.map";
+  score = 0.0;
+  action = "reject";
+  message = "ClamAV: virus found: Eicar-Test-Signature";
+}
+MM
 # The daemon (TestRealStack) only finds mail containers with panel.managed=true + panel.role=mail and its own
 # panel.instance (= mailstack-<pid>, so never the real stack).
 MAILC=(--label panel.managed=true --label panel.role=mail)
@@ -408,32 +430,33 @@ docker exec "$INSTANCE-postfix" grep -q 'reporter.test!panel.test' "$f" || fail 
 [ "$(docker exec "$INSTANCE-postfix" stat -c '%U %a' "$DMARC_NEW")" = "dmarc 700" ] || fail "$DMARC_NEW is not dmarc 0700"
 pass "report stored as $(basename "$f") (owner dmarc, dir 0700); other addresses at $MAIL_HOSTNAME refused"
 # ------------------------------------------------------------------ quarantine and message trace
-step "quarantine (Rspamd reject -> Postfix hold queue), daemon functions against the real containers, trace log lines"
-send_gtube() { # from subject
-  python3 -I - "$P25" "$1" "$2" <<'PY' || fail "send GTUBE from $1"
+step "quarantine (Rspamd reject score / virus pre-result -> Postfix hold queue), daemon functions against the real containers, trace log lines"
+send_spam() { # from subject
+  python3 -I - "$P25" "$1" "$2" <<'PY' || fail "send test spam from $1"
 import smtplib, sys
 from email.message import EmailMessage
 port, sender, subject = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 m = EmailMessage()
 m["From"], m["To"], m["Subject"], m["Message-ID"] = sender, "alice@panel.test", subject, f"<{subject.replace(' ', '-')}@outside.test>"
-m.set_content("Spam test\nXJS*C4JDBQADN1.NSBN3*2IDNEN*GTUBE-STANDARD-ANTI-UBE-TEST-EMAIL*C.34X\n<script>alert(1)</script>\n")
+m.set_content("Spam test PANEL-QUARANTINE-MARKER\n<script>alert(1)</script>\n")
 m.add_attachment(b"%PDF-1.4 test", maintype="application", subtype="pdf", filename="invoice.pdf")
 with smtplib.SMTP("127.0.0.1", port, local_hostname="mx.outside.test", timeout=30) as s:
     s.sendmail(sender, ["alice@panel.test"], m.as_bytes())
 PY
 }
 held_count() { docker exec "$INSTANCE-postfix" postqueue -j | grep -c '"queue_name": *"hold"' || true; }
-send_gtube spammer@outside.test "quarantine test A"
-send_gtube other@outside.test "quarantine test B"
-for _ in $(seq 1 30); do [ "$(held_count)" = 2 ] && break; sleep 1; done
-[ "$(held_count)" = 2 ] || fail "GTUBE mail not in the hold queue: $(docker exec "$INSTANCE-postfix" postqueue -j)"
+send_spam spammer@outside.test "quarantine test A"
+send_spam other@outside.test "quarantine test B"
+send_spam virus@outside.test "virus test V"
+for _ in $(seq 1 30); do [ "$(held_count)" = 3 ] && break; sleep 1; done
+[ "$(held_count)" = 3 ] || fail "spam/virus mail not in the hold queue: $(docker exec "$INSTANCE-postfix" postqueue -j)"
 plog="$(docker logs "$INSTANCE-postfix" 2>&1)"
 grep -q 'milter-hold: END-OF-MESSAGE from .*from=<spammer@outside.test> to=<alice@panel.test>' <<<"$plog" || fail "no milter-hold in the postfix log"
 grep -Eq 'postfix/cleanup\[[0-9]+\]: [0-9A-Za-z]{12,}: message-id=' <<<"$plog" || fail "no long queue ids (enable_long_queue_ids)"
 rlog="$(docker logs "$INSTANCE-rspamd" 2>&1)"
 grep -q 'PANEL_TRACE {.*"action":"quarantine"' <<<"$rlog" || fail "no PANEL_TRACE line with action quarantine: $(grep -m3 PANEL_TRACE <<<"$rlog")"
 grep -q 'PANEL_TRACE {.*"auth":true' <<<"$rlog" || fail "no PANEL_TRACE line for submitted mail (auth true)"
-pass "GTUBE from outside: on hold (milter-hold), long queue ids, PANEL_TRACE lines for inbound and submitted mail"
+pass "spam (score 20) and a virus pre-result from outside: on hold (milter-hold), long queue ids, PANEL_TRACE lines for inbound and submitted mail"
 before="$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'quarantine test A' | wc -l)"
 [ "$before" = 0 ] || fail "quarantined mail was delivered anyway"
 ( cd "$REPO/daemon" && MAIL_STACK_INSTANCE="$INSTANCE" go test -count=1 -run TestRealStack -v ./internal/mail/ ) > "$WORK/stack-go.log" 2>&1 \
@@ -447,7 +470,7 @@ done
 [ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'quarantine test B' | wc -l)" = 0 ] || fail "deleted mail was delivered"
 docker exec "$INSTANCE-rspamd" cat /var/lib/rspamd/dkim/quarantine-allow.map | grep -qx 'panel.test:friend@outside.test' || fail "allowlist map not written"
 sleep 6 # Rspamd checks file maps for changes every few seconds
-send_gtube friend@outside.test "quarantine test C"
+send_spam friend@outside.test "quarantine test C"
 for _ in $(seq 1 30); do
   [ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'quarantine test C' | wc -l)" = 1 ] && break; sleep 1
 done

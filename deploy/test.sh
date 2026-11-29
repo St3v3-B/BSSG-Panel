@@ -181,6 +181,8 @@ L="$DEPLOY/mail/rspamd/rspamd.local.lua"
 grep -q "name = 'PANEL_QUARANTINE'" "$L" && grep -q "flags = 'empty,nostat,ignore_passthrough'" "$L" && grep -q "url = '/var/lib/rspamd/dkim/quarantine-allow.map'" "$L" \
   && grep -q "action = 'quarantine'" "$L" && grep -q "PANEL_TRACE %s" "$L" \
   && pass "rspamd: PANEL_QUARANTINE postfilter (also after pre-results), allowlist map, PANEL_TRACE log line" || fail "rspamd.local.lua: quarantine postfilter"
+grep -q 'milter = "quarantine";' "$DEPLOY/mail/rspamd/local.d/actions.conf" && grep -q 'flags = \["no_threshold"\];' "$DEPLOY/mail/rspamd/local.d/actions.conf" \
+  && pass "rspamd: custom action quarantine (no_threshold, milter quarantine)" || fail "rspamd local.d/actions.conf: action quarantine"
 grep -q 'quarantine-allow.map' "$DEPLOY/mail/rspamd/Dockerfile" && grep -q 'quarantine-allow.map' "$DEPLOY/mail/rspamd/entrypoint.sh" \
   && pass "rspamd image/entrypoint create an empty quarantine-allow.map" || fail "quarantine-allow.map not created in the image"
 

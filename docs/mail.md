@@ -391,7 +391,8 @@ docker logs panel-postfix 2>&1 | grep 'relay=dmarc'                     # afleve
 **Wat er in quarantaine gaat.** Binnenkomende mail (niet ingelogd, niet via de interne poort 10025) die Rspamd zou
 weigeren (actie `reject`, standaard vanaf score 15) of waarin ClamAV een virus vindt (`CLAM_VIRUS`), wordt niet
 geweigerd maar vastgehouden: de postfilter `PANEL_QUARANTINE` in `rspamd/rspamd.local.lua` geeft de milter-actie
-`quarantine`, en Postfix zet het bericht in zijn **hold-queue** (`milter-hold` in de log). Rspamd zet er de kopregel
+`quarantine` (eigen actie in `rspamd/local.d/actions.conf`: `no_threshold`, `milter = "quarantine"`), en Postfix zet het
+bericht in zijn **hold-queue** (`milter-hold` in de log). Rspamd zet er de kopregel
 `X-Panel-Quarantine: reason=<spam|virus>; score=…; symbols=…; virus=…` bij (een binnenkomende kopregel met die naam wordt
 altijd verwijderd). Mail van ingelogde gebruikers wordt bij `reject` nog steeds geweigerd. De quarantaine is dus gewoon de
 hold-queue: geen eigen opslag, en `postqueue -p` toont de berichten met een `!`.
@@ -499,8 +500,10 @@ naar `dmarc-reports@$MAIL_HOSTNAME` (bestand in de spoolmap, eigenaar `dmarc`; a
 ruimt het alles op. `deploy/test.sh` controleert de compose-configuratie van het profiel, de Caddy-import en `deploy/mail.sh`.
 afzendernaam uit het panel in From (met een eigen DKIM-controle van het afgeleverde bericht). Daarna
 ruimt het alles op. `deploy/test.sh` controleert de compose-configuratie van het profiel, de Caddy-import, `deploy/mail.sh` en de quarantaine-onderdelen
-(lange queue-id's, postfilter, map). `mail-stack.sh` test ook de quarantaine: GTUBE van buiten gaat op hold (`milter-hold`, lange queue-id's,
+(lange queue-id's, postfilter, map). `mail-stack.sh` test ook de quarantaine: spam van buiten met een echte score ≥ 15 (een test-multimapregel) en een
+virus-pre-result (een testregel `CLAM_VIRUS` met actie reject, zoals de antivirusmodule) gaan op hold (`milter-hold`, lange queue-id's,
 `PANEL_TRACE`-regels), de daemon-functies draaien tegen de testcontainers (`TestRealStack` in `daemon/internal/mail`:
 lijst, voorvertoning, gebeurtenissen, vrijgeven, verwijderen, opruimen, toegestane afzenders), het vrijgegeven bericht
 komt aan, spam van een toegestane afzender wordt afgeleverd en een binnengesmokkelde `X-Panel-Quarantine` verdwijnt.
-ClamAV staat in die test uit, dus het virus-pad is alleen met de unit-tests gedekt.
+ClamAV zelf staat in die test uit. GTUBE is als testmiddel ongeschikt: Rspamd stopt dan de hele scan (ook de
+postfilters), dus zo'n bericht wordt geweigerd in plaats van vastgehouden.
