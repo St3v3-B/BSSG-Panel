@@ -3,6 +3,7 @@ import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
 import { dmarcNl } from "./dmarc-nl";
+import { mailQuarantineNl } from "./mail-quarantine-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -3411,5 +3412,6 @@ export const nl: Dict = {
   setup: setupNl,
   domainVerify: domainVerifyNl,
   dmarc: dmarcNl,
+  mailq: mailQuarantineNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

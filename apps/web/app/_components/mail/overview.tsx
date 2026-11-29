@@ -1,4 +1,6 @@
 "use client";
+import { QuarantineLinks } from "@/app/_components/mail-quarantine/links";
+import { MailStatsCard } from "@/app/_components/mail-quarantine/mail-stats";
 import { ArrowRight, AtSign, CircleAlert, Clock3, Globe, HardDrive, Inbox, Mail, PauseCircle, Send, ServerOff, Settings2, Users } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
@@ -260,6 +262,8 @@ export function MailOverview() {
           </p>
         </MiniStat>
       </div>
+      <QuarantineLinks />
+      <MailStatsCard showDomainPicker />
       <SystemCheck host={s.mailHostname} configured={s.configured} />
     </div>
   );

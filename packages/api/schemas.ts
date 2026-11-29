@@ -1879,4 +1879,5 @@ export * from "./billing-schemas";
 export * from "./hostops-schemas";
 export * from "./mail-schemas";
 export * from "./dmarc-schemas";
+export * from "./mail-quarantine-schemas";
 export * from "./setup-schemas";

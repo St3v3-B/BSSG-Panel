@@ -6,6 +6,7 @@ import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
 import { dmarcEn } from "./dmarc-en";
+import { mailQuarantineEn } from "./mail-quarantine-en";
 
 export const en = {
   common: {
@@ -3412,6 +3413,7 @@ export const en = {
   setup: setupEn,
   domainVerify: domainVerifyEn,
   dmarc: dmarcEn,
+  mailq: mailQuarantineEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

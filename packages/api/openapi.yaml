@@ -1930,6 +1930,159 @@ paths:
         "404": { $ref: "#/components/responses/MailNotLocal" }
         "409": { $ref: "#/components/responses/MailNotRunning" }
 
+  /api/mail/quarantine:
+    get:
+      tags: [mail]
+      operationId: getMailQuarantine
+      summary: Quarantaine = de hold-queue van Postfix (`postqueue -j` + kopregels via `postcat -e -h -q`)
+      description: |
+        Rspamd zet binnenkomende (niet-ingelogde) mail met actie `reject` of een virus (`CLAM_VIRUS`) op hold
+        (milter-actie quarantine) in plaats van hem te weigeren, met de kopregel
+        `X-Panel-Quarantine: reason=<spam|virus>; score=<n>; symbols=<A,B>; virus=<naam>`. Berichten zonder die
+        kopregel (met de hand op hold gezet) krijgen `reason: other`. Oudste eerst.
+      responses:
+        "200":
+          description: Berichten in quarantaine
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MailQuarantine" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/MailCommandFailed" }
+
+  /api/mail/quarantine/{queue_id}/preview:
+    get:
+      tags: [mail]
+      operationId: previewMailQuarantine
+      summary: Veilige weergave van een bericht in quarantaine (`postcat -b -h -q`, geparseerd door de daemon)
+      description: |
+        Alleen tekst: de text/plain-delen (of de HTML zonder tags als er geen tekst is), max 200 kB, een vaste selectie
+        gedecodeerde kopregels en de namen van de bijlagen. Nooit HTML, nooit de bijlagen zelf.
+      parameters:
+        - $ref: "#/components/parameters/MailQueueIdPath"
+      responses:
+        "200":
+          description: Voorvertoning
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MailMessagePreview" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: "`not_found` (niet in de hold-queue) of `not_local`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+
+  /api/mail/quarantine/{queue_id}/release:
+    post:
+      tags: [mail]
+      operationId: releaseMailQuarantine
+      summary: Vrijgeven (`postsuper -H <id>` en `postqueue -i <id>`); het bericht wordt afgeleverd zonder nieuwe scan
+      parameters:
+        - $ref: "#/components/parameters/MailQueueIdPath"
+      responses:
+        "204": { description: Vrijgegeven }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: "`not_found` (niet in de hold-queue) of `not_local`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+
+  /api/mail/quarantine/{queue_id}:
+    delete:
+      tags: [mail]
+      operationId: deleteMailQuarantine
+      summary: Verwijderen uit de hold-queue (`postsuper -d <id> hold`; nooit uit een andere wachtrij)
+      parameters:
+        - $ref: "#/components/parameters/MailQueueIdPath"
+      responses:
+        "204": { description: Verwijderd }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: "`not_found` (niet in de hold-queue) of `not_local`"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+
+  /api/mail/quarantine/prune:
+    post:
+      tags: [mail]
+      operationId: pruneMailQuarantine
+      summary: Opruimen volgens bewaartermijn en omvang (`postsuper -d - hold`, oudste eerst)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MailQuarantinePrune" }
+      responses:
+        "200":
+          description: Verwijderde queue-id's
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MailQuarantinePruned" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/MailCommandFailed" }
+
+  /api/mail/quarantine/allowlist:
+    put:
+      tags: [mail]
+      operationId: putMailAllowlist
+      summary: Toegestane afzenders vervangen (map `<MAIL_DKIM_DIR>/quarantine-allow.map` in panel-rspamd, regels `<domein>:<afzender>`)
+      description: Rspamd leest de map zelf opnieuw in; spam van een toegestane afzender wordt afgeleverd met spamkenmerk, virussen gaan altijd in quarantaine.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MailAllowlist" }
+      responses:
+        "204": { description: Opgeslagen }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/MailCommandFailed" }
+
+  /api/mail/events:
+    get:
+      tags: [mail]
+      operationId: getMailEvents
+      summary: Gebeurtenissen uit de logs van panel-postfix en panel-rspamd (Docker-logs), voor de message trace
+      description: |
+        Geparseerde regels met een Docker-tijdstempel strikt na `since`, op tijd gesorteerd, max `limit`.
+        `cursor` = tijdstempel van de laatste gelezen regel (ook als die niets opleverde); `more` = er is meer, vraag
+        opnieuw met `since=cursor`. Zonder `since`: de laatste 24 uur. Een container die niet bestaat wordt
+        overgeslagen. Rspamd schrijft per bericht één regel `PANEL_TRACE {json}` (deploy/mail/rspamd/rspamd.local.lua).
+      parameters:
+        - name: since
+          in: query
+          required: false
+          description: RFC 3339 met nanoseconden
+          schema: { type: string, format: date-time }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 20000, default: 5000 }
+      responses:
+        "200":
+          description: Gebeurtenissen
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MailEvents" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+
   /api/webmail/folders:
     get:
       tags: [webmail]
@@ -2486,6 +2639,12 @@ components:
       scheme: bearer
       description: NODE_TOKEN van deze node
   parameters:
+    MailQueueIdPath:
+      name: queue_id
+      in: path
+      required: true
+      description: Postfix-queue-id; `ALL` wordt geweigerd
+      schema: { type: string, pattern: "^[0-9A-Za-z]{5,32}$" }
     Uuid:
       name: uuid
       in: path
@@ -2772,6 +2931,133 @@ components:
           type: array
           items: { $ref: "#/components/schemas/MailDmarcMessage" }
         remaining: { type: integer, description: "Aantal berichten dat nog wacht" }
+
+    MailQuarantineItem:
+      type: object
+      required: [queue_id, arrival_time, size, sender, recipients, reason, symbols]
+      properties:
+        queue_id: { type: string }
+        arrival_time: { type: string, format: date-time }
+        size: { type: integer, format: int64 }
+        sender: { type: string, description: "Envelope-afzender (leeg bij een bounce)" }
+        recipients:
+          type: array
+          items: { type: string }
+        from: { type: string, description: "From-kopregel (gedecodeerd, max 300 tekens)" }
+        subject: { type: string, description: "Onderwerp (gedecodeerd, max 300 tekens)" }
+        message_id: { type: string }
+        reason: { type: string, enum: [spam, virus, other] }
+        score: { type: number }
+        symbols:
+          type: array
+          items: { type: string }
+        virus: { type: string }
+    MailQuarantine:
+      type: object
+      required: [items, total_bytes]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MailQuarantineItem" }
+        total_bytes: { type: integer, format: int64 }
+    MailMessagePreview:
+      type: object
+      required: [headers, text, truncated, from_html, attachments]
+      properties:
+        headers:
+          type: array
+          items:
+            type: object
+            required: [name, value]
+            properties:
+              name: { type: string }
+              value: { type: string }
+        text: { type: string }
+        truncated: { type: boolean }
+        from_html: { type: boolean, description: "Er was geen text/plain; text is de HTML zonder tags" }
+        attachments:
+          type: array
+          items:
+            type: object
+            required: [filename, content_type, size]
+            properties:
+              filename: { type: string }
+              content_type: { type: string }
+              size: { type: integer, format: int64, description: "Gedecodeerde grootte (bij benadering)" }
+    MailQuarantinePrune:
+      type: object
+      required: [max_age_seconds, max_bytes]
+      properties:
+        max_age_seconds: { type: integer, format: int64, minimum: 3600 }
+        max_bytes: { type: integer, format: int64, minimum: 1048576 }
+    MailQuarantinePruned:
+      type: object
+      required: [deleted]
+      properties:
+        deleted:
+          type: array
+          items: { type: string }
+    MailAllowlist:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          maxItems: 100000
+          items:
+            type: object
+            required: [domain, sender]
+            properties:
+              domain: { type: string, description: Ontvangend maildomein }
+              sender: { type: string, description: "Adres of `@domein`" }
+    MailEvent:
+      type: object
+      required: [time, source, kind]
+      properties:
+        time: { type: string, format: date-time }
+        source: { type: string, enum: [postfix, rspamd] }
+        kind:
+          type: string
+          description: |
+            postfix: `connect` (client=…, met `authenticated`), `pickup`, `message_id`, `queued` (from=, size=, nrcpt=),
+            `delivered` / `deferred` / `bounced` (per ontvanger: to=, relay=, dsn=, status-tekst in `detail`),
+            `expired`, `rejected` (NOQUEUE of milter-reject), `held` (milter-hold), `discarded`, `released`
+            (postsuper -H), `deleted` (postsuper -d), `removed`, `bounce_notice` (`new_queue_id` = queue-id van de
+            bounce). rspamd: `scanned` (action, score, symbols, subject, recipients, authenticated, virus).
+          enum: [connect, pickup, message_id, queued, delivered, deferred, bounced, expired, rejected, held, discarded, released, deleted, removed, bounce_notice, scanned]
+        queue_id: { type: string }
+        service: { type: string, description: "smtpd, submission, submissions, internal, pickup, … (syslog-naam zonder postfix/)" }
+        client: { type: string, description: "naam[ip]" }
+        authenticated: { type: boolean }
+        message_id: { type: string }
+        sender: { type: string }
+        recipient: { type: string }
+        orig_to: { type: string }
+        relay: { type: string }
+        dsn: { type: string }
+        detail: { type: string, description: "Antwoord van de server of reden (max 500 tekens)" }
+        size: { type: integer, format: int64 }
+        nrcpt: { type: integer }
+        new_queue_id: { type: string }
+        action: { type: string, description: "Rspamd-actie: no action, add header, rewrite subject, greylist, soft reject, reject, quarantine, discard" }
+        score: { type: number }
+        symbols:
+          type: array
+          items: { type: string }
+        subject: { type: string }
+        recipients:
+          type: array
+          items: { type: string }
+        virus: { type: string }
+    MailEvents:
+      type: object
+      required: [events, cursor, more]
+      properties:
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/MailEvent" }
+        cursor: { type: string, format: date-time }
+        more: { type: boolean }
 
     WebmailAddress:
       type: object

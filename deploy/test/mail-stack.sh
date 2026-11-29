@@ -153,15 +153,19 @@ docker run -d "${LABELS[@]}" --name "$INSTANCE-mail-redis" --network "$INSTANCE-
 docker run -d "${LABELS[@]}" --name "$INSTANCE-unbound" --network "$INSTANCE-mail" --network-alias unbound \
   --memory 128m -v "$MAIL/unbound/unbound.conf:/etc/unbound/unbound.conf:ro" "$INSTANCE-unbound:test" >/dev/null
 
-# ClamAV off in the test (memory): override.d replaces the antivirus section.
+# ClamAV off in the test (memory): override.d replaces the antivirus section. GTUBE on for the quarantine test.
 mkdir -p "$WORK/rspamd-override"
 echo 'enabled = false;' > "$WORK/rspamd-override/antivirus.conf"
-docker run -d "${LABELS[@]}" --name "$INSTANCE-rspamd" --network "$INSTANCE-mail" --network-alias rspamd \
+echo 'enable_test_patterns = true;' > "$WORK/rspamd-override/options.inc"
+# The daemon (TestRealStack) only finds mail containers with panel.managed=true + panel.role=mail and its own
+# panel.instance (= mailstack-<pid>, so never the real stack).
+MAILC=(--label panel.managed=true --label panel.role=mail)
+docker run -d "${LABELS[@]}" "${MAILC[@]}" --name "$INSTANCE-rspamd" --network "$INSTANCE-mail" --network-alias rspamd \
   --memory 512m -e TZ=Europe/Amsterdam \
   -v "$MAIL/rspamd/local.d:/etc/rspamd/local.d:ro" -v "$WORK/rspamd-override:/etc/rspamd/override.d:ro" \
   -v "$INSTANCE-dkim:/var/lib/rspamd/dkim" "$INSTANCE-rspamd:test" >/dev/null
 
-docker create "${LABELS[@]}" --name "$INSTANCE-dovecot" --network "$INSTANCE-db" "${MAIL_ENV[@]}" \
+docker create "${LABELS[@]}" "${MAILC[@]}" --name "$INSTANCE-dovecot" --network "$INSTANCE-db" "${MAIL_ENV[@]}" \
   -e "MAIL_MASTER_PASSWORD=$MASTER_PW" \
   --memory 512m -p 127.0.0.1::993 -p 127.0.0.1::4190 \
   -v "$MAIL/dovecot:/etc/panel-mail:ro" -v "$WORK/caddy-data:/data:ro" -v "$INSTANCE-vmail:/var/vmail" \
@@ -169,7 +173,7 @@ docker create "${LABELS[@]}" --name "$INSTANCE-dovecot" --network "$INSTANCE-db"
 docker network connect --alias dovecot "$INSTANCE-mail" "$INSTANCE-dovecot"
 docker start "$INSTANCE-dovecot" >/dev/null
 
-docker create "${LABELS[@]}" --name "$INSTANCE-postfix" --hostname "$MAIL_HOSTNAME" --network "$INSTANCE-db" "${MAIL_ENV[@]}" \
+docker create "${LABELS[@]}" "${MAILC[@]}" --name "$INSTANCE-postfix" --hostname "$MAIL_HOSTNAME" --network "$INSTANCE-db" "${MAIL_ENV[@]}" \
   --memory 256m -p 127.0.0.1::25 -p 127.0.0.1::465 -p 127.0.0.1::587 \
   -v "$MAIL/postfix:/etc/panel-mail:ro" -v "$WORK/caddy-data:/data:ro" -v "$INSTANCE-spool:/var/spool/postfix" \
   "$INSTANCE-postfix:test" >/dev/null
@@ -319,7 +323,7 @@ SMTP_PORT="$P25" SUBMISSION_PORT="$P587" SUBMISSIONS_PORT="$P465" IMAPS_PORT="$P
   CA_FILE="$CERTDIR/$MAIL_HOSTNAME.crt" ALICE_PW="$ALICE_PW" BOB_PW="$BOB_PW" MASTER_PW="$MASTER_PW" \
   python3 -I "$REPO/deploy/test/mail-client.py" webmail || fail "webmail checks"
 plog="$(docker logs "$INSTANCE-postfix" 2>&1)"
-grep -q 'postfix/submission/smtpd\[[0-9]*\]: [0-9A-F]*: client=.*sasl_method=PLAIN, sasl_username=alice@panel.test$' <<<"$plog" \
+grep -q 'postfix/submission/smtpd\[[0-9]*\]: [0-9A-Za-z]*: client=.*sasl_method=PLAIN, sasl_username=alice@panel.test$' <<<"$plog" \
   || fail "postfix did not log sasl_username=alice@panel.test for the master login"
 grep -q 'sasl_username=alice@panel.test\*panel-webmail' <<<"$plog" && fail "postfix sees the master login name as SASL user"
 grep -q 'postfix/internal/smtpd' <<<"$plog" || fail "the vacation reply did not come in via port 10025"
@@ -403,5 +407,65 @@ case "$(basename "$f")" in [0-9]*.[0-9A-Za-z]*.[0-9]*.eml) ;; *) fail "unexpecte
 docker exec "$INSTANCE-postfix" grep -q 'reporter.test!panel.test' "$f" || fail "report file does not contain the attachment"
 [ "$(docker exec "$INSTANCE-postfix" stat -c '%U %a' "$DMARC_NEW")" = "dmarc 700" ] || fail "$DMARC_NEW is not dmarc 0700"
 pass "report stored as $(basename "$f") (owner dmarc, dir 0700); other addresses at $MAIL_HOSTNAME refused"
+# ------------------------------------------------------------------ quarantine and message trace
+step "quarantine (Rspamd reject -> Postfix hold queue), daemon functions against the real containers, trace log lines"
+send_gtube() { # from subject
+  python3 -I - "$P25" "$1" "$2" <<'PY' || fail "send GTUBE from $1"
+import smtplib, sys
+from email.message import EmailMessage
+port, sender, subject = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+m = EmailMessage()
+m["From"], m["To"], m["Subject"], m["Message-ID"] = sender, "alice@panel.test", subject, f"<{subject.replace(' ', '-')}@outside.test>"
+m.set_content("Spam test\nXJS*C4JDBQADN1.NSBN3*2IDNEN*GTUBE-STANDARD-ANTI-UBE-TEST-EMAIL*C.34X\n<script>alert(1)</script>\n")
+m.add_attachment(b"%PDF-1.4 test", maintype="application", subtype="pdf", filename="invoice.pdf")
+with smtplib.SMTP("127.0.0.1", port, local_hostname="mx.outside.test", timeout=30) as s:
+    s.sendmail(sender, ["alice@panel.test"], m.as_bytes())
+PY
+}
+held_count() { docker exec "$INSTANCE-postfix" postqueue -j | grep -c '"queue_name": *"hold"' || true; }
+send_gtube spammer@outside.test "quarantine test A"
+send_gtube other@outside.test "quarantine test B"
+for _ in $(seq 1 30); do [ "$(held_count)" = 2 ] && break; sleep 1; done
+[ "$(held_count)" = 2 ] || fail "GTUBE mail not in the hold queue: $(docker exec "$INSTANCE-postfix" postqueue -j)"
+plog="$(docker logs "$INSTANCE-postfix" 2>&1)"
+grep -q 'milter-hold: END-OF-MESSAGE from .*from=<spammer@outside.test> to=<alice@panel.test>' <<<"$plog" || fail "no milter-hold in the postfix log"
+grep -Eq 'postfix/cleanup\[[0-9]+\]: [0-9A-Za-z]{12,}: message-id=' <<<"$plog" || fail "no long queue ids (enable_long_queue_ids)"
+rlog="$(docker logs "$INSTANCE-rspamd" 2>&1)"
+grep -q 'PANEL_TRACE {.*"action":"quarantine"' <<<"$rlog" || fail "no PANEL_TRACE line with action quarantine: $(grep -m3 PANEL_TRACE <<<"$rlog")"
+grep -q 'PANEL_TRACE {.*"auth":true' <<<"$rlog" || fail "no PANEL_TRACE line for submitted mail (auth true)"
+pass "GTUBE from outside: on hold (milter-hold), long queue ids, PANEL_TRACE lines for inbound and submitted mail"
+before="$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'quarantine test A' | wc -l)"
+[ "$before" = 0 ] || fail "quarantined mail was delivered anyway"
+( cd "$REPO/daemon" && MAIL_STACK_INSTANCE="$INSTANCE" go test -count=1 -run TestRealStack -v ./internal/mail/ ) > "$WORK/stack-go.log" 2>&1 \
+  || { cat "$WORK/stack-go.log" >&2; fail "daemon functions against the real stack (TestRealStack)"; }
+grep -q -- '--- PASS: TestRealStack' "$WORK/stack-go.log" || { cat "$WORK/stack-go.log" >&2; fail "TestRealStack did not run"; }
+pass "daemon: list (postqueue + postcat headers), safe preview, events from docker logs, release, delete, prune, allowlist ($(grep -m1 'held:' "$WORK/stack-go.log" | sed 's/^ *//'))"
+for _ in $(seq 1 30); do
+  [ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'quarantine test A' | wc -l)" = 1 ] && break; sleep 1
+done
+[ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'quarantine test A' | wc -l)" = 1 ] || fail "released mail not delivered to alice"
+[ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'quarantine test B' | wc -l)" = 0 ] || fail "deleted mail was delivered"
+docker exec "$INSTANCE-rspamd" cat /var/lib/rspamd/dkim/quarantine-allow.map | grep -qx 'panel.test:friend@outside.test' || fail "allowlist map not written"
+sleep 6 # Rspamd checks file maps for changes every few seconds
+send_gtube friend@outside.test "quarantine test C"
+for _ in $(seq 1 30); do
+  [ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'quarantine test C' | wc -l)" = 1 ] && break; sleep 1
+done
+[ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'quarantine test C' | wc -l)" = 1 ] \
+  || fail "spam from an allowed sender not delivered (held: $(held_count))"
+[ "$(held_count)" = 0 ] || fail "hold queue not empty after release/delete/allowed sender"
+pass "released mail delivered without a new scan, deleted mail gone, spam from an allowed sender delivered (map reloaded by Rspamd)"
+# Smuggled header: an inbound X-Panel-Quarantine is removed.
+python3 -I - "$P25" <<'PY' || fail "send with a smuggled X-Panel-Quarantine"
+import smtplib, sys
+with smtplib.SMTP("127.0.0.1", int(sys.argv[1]), local_hostname="mx.outside.test", timeout=30) as s:
+    s.sendmail("x@outside.test", ["alice@panel.test"], b"From: x@outside.test\r\nTo: alice@panel.test\r\nSubject: smuggle\r\nX-Panel-Quarantine: reason=spam\r\n\r\nhello\r\n")
+PY
+for _ in $(seq 1 30); do
+  [ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject smuggle | wc -l)" = 1 ] && break; sleep 1
+done
+docker exec "$INSTANCE-dovecot" doveadm fetch -u alice@panel.test hdr mailbox INBOX subject smuggle | grep -qi '^X-Panel-Quarantine' \
+  && fail "a smuggled X-Panel-Quarantine header was delivered"
+pass "an incoming X-Panel-Quarantine header is removed"
 
 printf '\nmail stack: all checks passed\n'

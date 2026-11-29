@@ -288,6 +288,13 @@
       "when": 1795911708571,
       "tag": "0040_complete_satana",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795911829458,
+      "tag": "0041_cuddly_zarek",
+      "breakpoints": true
     }
   ]
 }

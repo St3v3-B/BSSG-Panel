@@ -289,3 +289,16 @@ the servers you may control.
 
 If an admin gave you a quota you can create servers yourself (**New server**) within it: total RAM, disk, CPU, number of
 servers and databases, allowed templates and nodes. Your usage is shown on the home page.
+
+## Mail: quarantine, message trace and traffic
+
+If you have mail hosting, the **Mail** page links to **Quarantine** and **Message trace** for your own domains.
+The quarantine holds incoming mail that the spam filter or virus scanner stopped: open a message for a text-only
+preview (links are not clickable and nothing is loaded from the internet), then **Release** it (it is delivered without a
+new check; tick the box to always allow that sender for your domain) or **Delete** it. Under **Allowed senders** you
+add addresses (`name@example.com`) or whole domains (`@example.com`) whose spam is delivered with a spam mark
+instead of held; viruses are always held. A message that was also sent to someone outside your domains can only be
+released or deleted by an administrator. **Message trace** shows what happened to a message for or from your domains
+(delivered, rejected, bounced, …) with every step. The **Traffic** chart (mail overview and per domain) shows how much
+mail was delivered, marked as spam, quarantined, rejected or bounced. Messages are kept for 14 days unless the
+administrator chose otherwise.

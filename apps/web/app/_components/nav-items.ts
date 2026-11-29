@@ -1,5 +1,5 @@
 "use client";
-import { Activity, BookOpen, Database, FileCode2, Globe, Import, Inbox, LayoutDashboard, Mail, Package, Receipt, Server, Settings, Users, type LucideIcon } from "lucide-react";
+import { Activity, BookOpen, Database, FileCode2, Globe, Import, Inbox, LayoutDashboard, Mail, Package, Receipt, Route, Server, Settings, ShieldAlert, Users, type LucideIcon } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { usePathname } from "next/navigation";
 import { usePhpMyAdmin } from "@/app/_hooks/use-phpmyadmin";
@@ -51,6 +51,8 @@ export function useNav(isAdmin: boolean) {
     mk("/admin/mail", mn.overview, Mail, is("/admin/mail")),
     mk("/admin/mail/domains", mn.domains, Globe, under("/admin/mail/domains")),
     mk("/admin/mail/queue", mn.queue, Inbox, under("/admin/mail/queue")),
+    mk("/admin/mail/quarantine", t.mailq.nav.quarantine, ShieldAlert, under("/admin/mail/quarantine")),
+    mk("/admin/mail/trace", t.mailq.nav.trace, Route, under("/admin/mail/trace")),
   ];
   const n = t.admin2.nav;
   const upd = useUpdatesSummary(isAdmin).data;

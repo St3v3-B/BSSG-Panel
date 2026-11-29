@@ -118,6 +118,11 @@ export const MAIL = [
   "mail.mailboxes.list", "mail.mailboxes.create", "mail.mailboxes.update", "mail.mailboxes.setPassword", "mail.mailboxes.delete",
   "mail.aliases.list", "mail.aliases.create", "mail.aliases.update", "mail.aliases.delete",
   "mail.queue.list", "mail.queue.flush", "mail.queue.delete",
+  // quarantaine, toegestane afzenders, trace en statistieken (mail/quarantine.ts)
+  "mail.quarantine.list", "mail.quarantine.get", "mail.quarantine.preview", "mail.quarantine.release", "mail.quarantine.delete", "mail.quarantine.settings", "mail.quarantine.updateSettings",
+  "mail.allowlist.list", "mail.allowlist.add", "mail.allowlist.remove", "mail.trace.search", "mail.trace.get", "mail.stats",
+  "myMail.quarantine.list", "myMail.quarantine.get", "myMail.quarantine.preview", "myMail.quarantine.release", "myMail.quarantine.delete",
+  "myMail.allowlist.list", "myMail.allowlist.add", "myMail.allowlist.remove", "myMail.trace.search", "myMail.trace.get", "myMail.stats",
   // mailhosting voor klanten
   "mail.domains.markVerified", "mail.quotas.get", "mail.quotas.set", "mail.quotas.clear",
   "myMail.quota",

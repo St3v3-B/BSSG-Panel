@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, AtSign, BarChart3, CheckCircle2, Fingerprint, Globe, KeyRound, MonitorSmartphone, RotateCw, ShieldAlert, SlidersHorizontal, Trash2, UserRound, Users } from "lucide-react";
+import {  ArrowLeft, AtSign, BarChart3, ChartColumn, CheckCircle2, Fingerprint, Globe, KeyRound, MonitorSmartphone, RotateCw, ShieldAlert, SlidersHorizontal, Trash2, UserRound, Users  } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -28,9 +28,10 @@ import { DmarcDashboard } from "./dmarc";
 import { OwnerDialog } from "./owner";
 import { CopyPill, CopyValue, QuotaBar, RelativeTime, Switch, TabPanel, Tabs } from "./primitives";
 import { useMailScope } from "./scope";
+import { MailStatsCard } from "@/app/_components/mail-quarantine/mail-stats";
 
-type TabKey = "mailboxes" | "aliases" | "dns" | "dkim" | "dmarc" | "apps";
-const TAB_KEYS: TabKey[] = ["mailboxes", "aliases", "dns", "dkim", "dmarc", "apps"];
+type TabKey = "mailboxes" | "aliases" | "dns" | "dkim" | "dmarc" | "apps" | "traffic";
+const TAB_KEYS: TabKey[] = ["mailboxes", "aliases", "dns", "dkim", "dmarc", "apps", "traffic"];
 
 /** Ongeverifieerd domein: mailboxen en aliassen pas na de verificatie (DNS-tab). */
 function VerifyFirst({ onShowDns }: { onShowDns: () => void }) {
@@ -315,6 +316,7 @@ export function UnverifiedBadge() {
 
 export function MailDomainDetailView({ id }: { id: number }) {
   const t = useT().mail;
+  const tq = useT().mailq;
   const { api, listHref, isAdmin } = useMailScope();
   const q = api.domains.get.useQuery({ id }, { retry: false });
   const [tab, setTab] = useState<TabKey>("mailboxes");
@@ -361,6 +363,7 @@ export function MailDomainDetailView({ id }: { id: number }) {
     { key: "dkim" as const, label: t.detail.tabs.dkim, icon: Fingerprint },
     { key: "dmarc" as const, label: t.detail.tabs.dmarc, icon: BarChart3 },
     { key: "apps" as const, label: t.detail.tabs.apps, icon: MonitorSmartphone },
+    ...(unverified ? [] : [{ key: "traffic" as const, label: tq.domainTab, icon: ChartColumn }]),
   ];
   return (
     <div className="space-y-5" data-testid="mail-domain-detail">
@@ -375,6 +378,7 @@ export function MailDomainDetailView({ id }: { id: number }) {
           {tab === "dkim" && <DkimPanel domain={d} onShowDns={() => change("dns")} />}
           {tab === "dmarc" && (unverified ? <VerifyFirst onShowDns={() => change("dns")} /> : <DmarcDashboard domainId={d.id} />)}
           {tab === "apps" && <ConnectionInfo example={`info@${d.domain}`} />}
+          {tab === "traffic" && <MailStatsCard domainId={d.id} />}
         </div>
       </TabPanel>
     </div>

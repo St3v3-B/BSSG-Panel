@@ -125,6 +125,9 @@ type Service struct {
 
 	dkimMu sync.Mutex
 	opMu   sync.Mutex // enable/disable niet tegelijk
+
+	qMu    sync.Mutex
+	qCache map[string]qHeaders // quarantaine: kopregels per queue-id
 }
 
 // New maakt de service.

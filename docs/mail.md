@@ -6,9 +6,10 @@ eigen Redis voor Rspamd. Alles draait als containers in dezelfde compose-stack a
 compose-profiel `mail`, en staat standaard **uit**. Domeinen, mailboxen en aliassen beheer je in het panel; Postfix en
 Dovecot lezen ze direct uit de database van het panel, dus een nieuwe mailbox werkt meteen, zonder herstart.
 
-Er is een eigen webmail op `https://$MAIL_HOSTNAME/` (zie [Webmail](#webmail)), mailprogramma's vinden de
-instellingen zelf (zie [Mailprogramma's automatisch instellen](#mailprogrammas-automatisch-instellen)) en het panel
-verwerkt [DMARC-rapporten](#dmarc-rapporten). Quarantaine zit (nog) niet in deze versie.
+Er is een eigen webmail op `https://$MAIL_HOSTNAME/` (zie [Webmail](#webmail)), een quarantaine met message trace
+(zie [Quarantaine en message trace](#quarantaine-en-message-trace)), mailprogramma's vinden de instellingen zelf (zie
+[Mailprogramma's automatisch instellen](#mailprogrammas-automatisch-instellen)) en het panel verwerkt
+[DMARC-rapporten](#dmarc-rapporten).
 
 ## Hoe het in elkaar zit
 
@@ -385,13 +386,75 @@ grafiek zijn UTC-dagen (zo rapporteren de ontvangers).
 docker exec panel-postfix ls /var/spool/postfix/dmarc-reports/new     # wachtende rapporten
 docker exec panel-postfix postconf relay_domains transport_maps         # dmarc-reports@$MAIL_HOSTNAME → dmarc:
 docker logs panel-postfix 2>&1 | grep 'relay=dmarc'                     # afleveringen aan de pipe
+## Quarantaine en message trace
+
+**Wat er in quarantaine gaat.** Binnenkomende mail (niet ingelogd, niet via de interne poort 10025) die Rspamd zou
+weigeren (actie `reject`, standaard vanaf score 15) of waarin ClamAV een virus vindt (`CLAM_VIRUS`), wordt niet
+geweigerd maar vastgehouden: de postfilter `PANEL_QUARANTINE` in `rspamd/rspamd.local.lua` geeft de milter-actie
+`quarantine`, en Postfix zet het bericht in zijn **hold-queue** (`milter-hold` in de log). Rspamd zet er de kopregel
+`X-Panel-Quarantine: reason=<spam|virus>; score=…; symbols=…; virus=…` bij (een binnenkomende kopregel met die naam wordt
+altijd verwijderd). Mail van ingelogde gebruikers wordt bij `reject` nog steeds geweigerd. De quarantaine is dus gewoon de
+hold-queue: geen eigen opslag, en `postqueue -p` toont de berichten met een `!`.
+
+**Vrijgeven en verwijderen.** De daemon doet uitsluitend (in `panel-postfix`):
+
+```
+postqueue -j                          # welke berichten op hold staan
+postcat -e -h -q <id> …               # kopregels voor de lijst (gecachet per queue-id)
+postcat -b -h -q <id>                 # voorvertoning; de daemon maakt er tekst van (nooit HTML, nooit bijlagen)
+postsuper -H <id> && postqueue -i <id>   # vrijgeven: afleveren zonder nieuwe scan
+postsuper -d <id> hold                # verwijderen, alleen uit de hold-queue
+postsuper -d - hold                   # opruimen (ids op stdin)
+```
+
+Elke handeling controleert eerst met `postqueue -j` dat het bericht echt op hold staat; een bericht in een andere wachtrij
+raakt de quarantaine nooit aan.
+
+**Toegestane afzenders.** Per maildomein een lijst adressen (`naam@voorbeeld.nl`) of hele domeinen (`@voorbeeld.nl`).
+Het panel geeft ze aan de daemon, die ze als Rspamd-map schrijft: `/var/lib/rspamd/dkim/quarantine-allow.map` (volume
+`panel-mail-dkim`, regels `<ontvangend domein>:<afzender>`). Rspamd leest de map zelf opnieuw in. Spam van een toegestane
+afzender (envelope of From) wordt afgeleverd met spamkenmerk; virussen gaan altijd in quarantaine. Let op: afzenders zijn
+te vervalsen, sta dus geen grote freemail-domeinen toe.
+
+**Message trace.** Postfix logt naar stdout (`maillog_file = /dev/stdout`) met lange queue-id's
+(`enable_long_queue_ids = yes`, uniek in de tijd); Rspamd schrijft per gescand bericht één regel
+`PANEL_TRACE {"qid":…,"action":…,"score":…,"symbols":[…],"subject":…,"from":…,"rcpts":[…],"msgid":…,"auth":…}`. De daemon
+leest beide via de Docker-logs (`GET /api/mail/events?since=<cursor>`) en geeft gestructureerde gebeurtenissen terug
+(ontvangen, gescand, in de wachtrij, afgeleverd, uitgesteld, teruggestuurd, geweigerd, op hold, vrijgegeven, verwijderd).
+Het panel haalt ze elke minuut op en bewaart per bericht de route in `mail.trace_messages` / `mail.trace_events`, en tellers
+per uur en domein in `mail.trace_stats` (400 dagen). De Docker-logs zelf roteren (3 × 10 MB per container); wat het panel
+nog niet had opgehaald toen de log roteerde, ontbreekt in de trace.
+
+**Bewaartermijn.** Admin > Mail > Quarantaine: bewaartermijn (standaard 14 dagen, voor quarantaine én trace) en maximale
+omvang van de quarantaine (standaard 1024 MB). Elk uur ruimt het panel op: de daemon verwijdert berichten op hold die ouder
+zijn dan de termijn, en daarna de oudste tot de totale omvang eronder zit; het panel verwijdert trace-gegevens en afgehandelde
+quarantaine-rijen ouder dan de termijn.
+
+**Wie ziet wat.** De admin ziet alles. Een klant (pagina Mail) ziet alleen binnenkomende berichten met een ontvanger in een
+eigen domein (en daarvan alleen de eigen ontvangers) en uitgaande berichten van een eigen afzender; een ander id geeft
+NOT_FOUND. Een bericht in quarantaine dat ook voor andere domeinen was, kan een klant wel bekijken maar niet vrijgeven of
+verwijderen (`MAIL_QUARANTINE_SHARED`). Vrijgeven, verwijderen en de lijst toegestane afzenders staan in het
+activiteitenlog (`admin.mail.quarantine.*`, `mail.quarantine.*`, `…allowlist.*`).
+
+**Grafieken.** Afgeleverd, spam (afgeleverd met kenmerk), quarantaine, geweigerd en teruggestuurd per uur (24 uur), per 6 uur
+(7 dagen) of per dag in Europe/Amsterdam (30 dagen): op het mailoverzicht, de trace-pagina en per domein (tab Verkeer). Een
+bericht telt één keer, in de categorie waarin het eerst eindigde.
+
+Met de hand:
+
+```
+docker exec panel-postfix postqueue -p | grep '!'          # berichten in quarantaine
+docker exec panel-postfix postcat -h -q <id> | grep X-Panel-Quarantine
+docker exec panel-postfix postsuper -H <id>                # vrijgeven
+docker logs panel-rspamd 2>&1 | grep PANEL_TRACE | tail
 ```
 
 ## Back-up
 
 Belangrijk zijn de volumes `panel-vmail` (alle mail), `panel-postfix-spool` (wachtrij en nog niet opgehaalde DMARC-rapporten), `panel-mail-dkim` (DKIM-sleutels; zonder deze kloppen de
 DNS-records niet meer) en de Postgres-database van het panel (domeinen, mailboxen, wachtwoorden).
-`panel-rspamd-data`, `panel-mail-redis` en `panel-clamav-db` zijn te herbouwen. Let op:
+`panel-rspamd-data`, `panel-mail-redis` en `panel-clamav-db` zijn te herbouwen. Berichten in quarantaine staan in
+`panel-postfix-spool` (hold-queue). Let op:
 `deploy/uninstall.sh --purge` verwijdert ook de mailvolumes.
 
 ## Probleemoplossing
@@ -434,3 +497,10 @@ master-login via IMAP en SMTP (goed/fout wachtwoord, ander netwerk, afzender van
 afzendernaam uit het panel in From (met een eigen DKIM-controle van het afgeleverde bericht), en een DMARC-rapport
 naar `dmarc-reports@$MAIL_HOSTNAME` (bestand in de spoolmap, eigenaar `dmarc`; andere adressen daar geweigerd). Daarna
 ruimt het alles op. `deploy/test.sh` controleert de compose-configuratie van het profiel, de Caddy-import en `deploy/mail.sh`.
+afzendernaam uit het panel in From (met een eigen DKIM-controle van het afgeleverde bericht). Daarna
+ruimt het alles op. `deploy/test.sh` controleert de compose-configuratie van het profiel, de Caddy-import, `deploy/mail.sh` en de quarantaine-onderdelen
+(lange queue-id's, postfilter, map). `mail-stack.sh` test ook de quarantaine: GTUBE van buiten gaat op hold (`milter-hold`, lange queue-id's,
+`PANEL_TRACE`-regels), de daemon-functies draaien tegen de testcontainers (`TestRealStack` in `daemon/internal/mail`:
+lijst, voorvertoning, gebeurtenissen, vrijgeven, verwijderen, opruimen, toegestane afzenders), het vrijgegeven bericht
+komt aan, spam van een toegestane afzender wordt afgeleverd en een binnengesmokkelde `X-Panel-Quarantine` verdwijnt.
+ClamAV staat in die test uit, dus het virus-pad is alleen met de unit-tests gedekt.
