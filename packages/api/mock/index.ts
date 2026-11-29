@@ -64,6 +64,15 @@ export function mockSession(role: MockRole = (process.env.MOCK_ROLE as MockRole)
 }
 
 const ok = { ok: true as const };
+// ---- domeinverificatie ----
+const MOCK_VERIFY_VALUE = "bssg-verify=mock-token-0123456789ab";
+const mockVerification = (hostname: string): s.DomainVerification => ({
+  name: `_bssg-verify.${hostname.replace(/^\*\./, "").split(".").slice(-2).join(".")}`,
+  value: MOCK_VERIFY_VALUE,
+  status: "unchecked",
+  actual: [],
+  checkedAt: null,
+});
 const clone = <T>(v: T): T => structuredClone(v);
 const notFound = (what: string): never => {
   throw new TRPCError({ code: "NOT_FOUND", message: what });
@@ -617,7 +626,8 @@ export function createMock(): Implementation {
     domains: {
       list: ({ input }) => db.domains.filter((x) => x.serverUuid === input.uuid),
       add: ({ input }) => {
-        const dom: s.Domain = { id: id(), serverUuid: input.uuid, hostname: input.hostname, protocol: input.protocol, targetPort: input.targetPort, redirectTo: input.redirectTo, wildcard: input.wildcard, dnsProviderId: input.dnsProviderId, sslStatus: "pending", dnsStatus: "unchecked", lastCheckedAt: null };
+        // Domeinverificatie: een nieuw domein is ongeverifieerd (de mock doet alsof de gebruiker geen admin is).
+        const dom: s.Domain = { id: id(), serverUuid: input.uuid, hostname: input.hostname, protocol: input.protocol, targetPort: input.targetPort, redirectTo: input.redirectTo, wildcard: input.wildcard, dnsProviderId: input.dnsProviderId, sslStatus: "pending", dnsStatus: "unchecked", lastCheckedAt: null, verifiedAt: null, verification: mockVerification(input.hostname) };
         db.domains.push(dom);
         return dom;
       },
@@ -631,6 +641,13 @@ export function createMock(): Implementation {
       lastCheck: ({ input }) => dnsCheck(input.id),
       applyDns: ({ input }) => ({ ...dnsCheck(input.id), records: dnsCheck(input.id).records.map((r) => ({ ...r, actual: r.expected ? [r.expected] : [], status: "ok" as const })) }),
       target: () => ({ ip: "203.0.113.10", nodeFqdn: "node1.test" }),
+      // ---- domeinverificatie: de mock vindt het record altijd ----
+      verify: ({ input }) => {
+        const dom = db.domains.find((x) => x.id === input.id) ?? notFound("domain");
+        if (dom.verifiedAt === null) Object.assign(dom, { verifiedAt: new Date(), verification: null, sslStatus: "issuing" });
+        return dom;
+      },
+      verificationValue: () => ({ value: MOCK_VERIFY_VALUE }),
     },
     databases: {
       list: ({ input }) => databases.filter((x) => x.serverUuid === input.uuid),
