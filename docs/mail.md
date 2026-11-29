@@ -162,7 +162,9 @@ domein.
 Zo werkt het:
 
 - **Certificaten zonder on-demand TLS.** Het panel geeft de daemon elke scheduler-tik (bij een wijziging, en elk uur
-  opnieuw) de set actieve, geverifieerde domeinen (`PUT /api/mail/autoconfig`). De daemon bewaart hem
+  opnieuw) de set actieve, geverifieerde domeinen waarvan bij de laatste DNS-controle `autoconfig.<domein>` of
+  `autodiscover.<domein>` naar deze server wees (`PUT /api/mail/autoconfig`; zonder dat record zou Caddy steeds
+  vergeefs een certificaat aanvragen). Via `MAIL_HOSTNAME` (well-known, SRV) werkt het ook zonder die records. De daemon bewaart hem
   (`$DATA_DIR/state/mail-autoconfig.json`) en zet per domein twee dynamische Caddy-routes, `autoconfig.<domein>` en
   `autodiscover.<domein>`, naar het panel (`panel:3000`). Caddy haalt alleen voor die hostnamen een certificaat. Een
   domein dat wegvalt (verwijderd, inactief) verliest zijn routes. Heeft een website al een route op zo'n hostnaam, dan
@@ -175,8 +177,9 @@ Zo werkt het:
 - **Veilig parsen.** De autodiscover-body is maximaal 16 KB (groter: 413). Er is geen XML-parser met entiteiten: een
   vraag met `DOCTYPE`, `ENTITY`, `CDATA` of processing instructions wordt geweigerd, en alleen het element
   `EMailAddress` wordt gelezen.
-- Antwoorden over een domein worden een minuut gecachet; een net geverifieerd domein werkt dus na hooguit een minuut
-  (de route in Caddy na de volgende tik plus de certificaatuitgifte).
+- Antwoorden over een domein worden een minuut gecachet; een net geverifieerd domein werkt dus na hooguit een minuut.
+  De routes volgen na de DNS-controle (elk uur, of direct met "Opnieuw controleren") en de volgende tik, plus de
+  certificaatuitgifte.
 
 Testen vanaf een andere machine:
 

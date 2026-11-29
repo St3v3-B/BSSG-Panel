@@ -77,13 +77,19 @@ export function clearAutoconfigCache(): void {
   cache.clear();
 }
 
-/** De set voor de daemon: actieve, geverifieerde domeinen (gesorteerd). */
+/**
+ * De set voor de daemon: actieve, geverifieerde domeinen waarvan bij de laatste DNS-controle `autoconfig.` of
+ * `autodiscover.` naar deze server wees (gesorteerd). Zonder dat record zou Caddy steeds vergeefs een certificaat
+ * aanvragen (ACME-fouten, rate limits); de DNS wordt elk uur opnieuw gecontroleerd (recheckStaleDomains) en direct
+ * bij "Opnieuw controleren".
+ */
 export async function autoconfigDomains(): Promise<string[]> {
   const rows = await getDb()
-    .select({ domain: schema.mailDomains.domain })
+    .select({ domain: schema.mailDomains.domain, check: schema.mailDomains.dnsLastCheck })
     .from(schema.mailDomains)
     .where(and(eq(schema.mailDomains.active, true), isNotNull(schema.mailDomains.verifiedAt)));
-  return [...new Set(rows.map((r) => normDomain(r.domain)).filter((d): d is string => !!d))].sort();
+  const pointsHere = (c: (typeof rows)[number]["check"]) => c?.autoconfig?.status === "ok" || c?.autodiscover?.status === "ok";
+  return [...new Set(rows.filter((r) => pointsHere(r.check)).map((r) => normDomain(r.domain)).filter((d): d is string => !!d))].sort();
 }
 
 // ---------- sync naar de daemon ----------

@@ -36,13 +36,17 @@ const OUTLOOK_REQ = (email: string, schemaUrl = "http://schemas.microsoft.com/ex
   </Request>
 </Autodiscover>`;
 
+const POINTS = { autoconfig: { status: "ok", actual: ["mail.panel.test"] }, autodiscover: { status: "missing", actual: [] } };
+
 async function seed() {
   const db = getDb();
   await db.delete(schema.mailDomains);
   await db.insert(schema.mailDomains).values([
-    { domain: "klant.test", verifiedAt: new Date() },
-    { domain: "nieuw.test", verifiedAt: null, verifyToken: "x" },
-    { domain: "uit.test", verifiedAt: new Date(), active: false },
+    { domain: "klant.test", verifiedAt: new Date(), dnsLastCheck: POINTS },
+    { domain: "nieuw.test", verifiedAt: null, verifyToken: "x", dnsLastCheck: POINTS },
+    { domain: "uit.test", verifiedAt: new Date(), active: false, dnsLastCheck: POINTS },
+    // Geverifieerd, maar autoconfig./autodiscover. wijzen (nog) niet hierheen: wel antwoorden via MAIL_HOSTNAME, geen route.
+    { domain: "zonder.test", verifiedAt: new Date(), dnsLastCheck: { autoconfig: { status: "missing", actual: [] } } },
   ]);
   clearAutoconfigCache();
 }
@@ -100,6 +104,8 @@ describe("handlers (echte database)", () => {
     expect(await ok.text()).toContain("<hostname>mail.panel.test</hostname>");
     // Zonder emailaddress: domein uit de hostnaam.
     expect((await handleThunderbird(new Request("http://autoconfig.klant.test/mail/config-v1.1.xml", { headers: { host: "autoconfig.klant.test" } }))).status).toBe(200);
+    // Zonder route (DNS wijst nog niet hierheen) wel via MAIL_HOSTNAME.
+    expect((await handleThunderbird(new Request(`http://${MAIL}/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=a@zonder.test`, { headers: { host: MAIL } }))).status).toBe(200);
     // Op MAIL_HOSTNAME (well-known) met emailaddress.
     expect((await handleThunderbird(new Request(`http://${MAIL}/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=jan@klant.test`, { headers: { host: MAIL } }))).status).toBe(200);
     const bodies = new Set<string>();
@@ -188,8 +194,12 @@ describe("sync naar de daemon", () => {
     await getDb().update(schema.mailDomains).set({ verifiedAt: new Date() }).where(eqDomain("nieuw.test"));
     expect(await syncAutoconfig(t + 30_000)).toBe(true);
     expect(puts().at(-1)!.body).toEqual({ domains: ["klant.test", "nieuw.test"] });
-    expect(await syncAutoconfig(t + 30_000 + 3_600_000)).toBe(true);
-    expect(puts()).toHaveLength(3);
+    // DNS van zonder.test wijst nu hierheen (autodiscover): erbij.
+    await getDb().update(schema.mailDomains).set({ dnsLastCheck: { autodiscover: { status: "ok", actual: ["203.0.113.10"] } } }).where(eqDomain("zonder.test"));
+    expect(await syncAutoconfig(t + 45_000)).toBe(true);
+    expect(puts().at(-1)!.body).toEqual({ domains: ["klant.test", "nieuw.test", "zonder.test"] });
+    expect(await syncAutoconfig(t + 45_000 + 3_600_000)).toBe(true);
+    expect(puts()).toHaveLength(4);
   });
 
   it("daemon onbereikbaar: volgende tik opnieuw; daemon zonder mail (404): stil", async () => {
