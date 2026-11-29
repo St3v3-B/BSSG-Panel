@@ -39,6 +39,43 @@ export function isZoneName(z: string): boolean {
   return labels.length >= 2 && labels.every((l) => HOST_LABEL.test(l)) && /^[a-z][a-z0-9-]*$/.test(labels.at(-1)!);
 }
 
+// ---------- nameserver-hostnamen (Beheer › Instellingen › DNS-server › Nameservers) ----------
+
+/** Waarom een NS-hostnaam niet mag: geen geldige FQDN, dubbel in de set, of gelijk aan de apex van een zone. */
+export type NsHostnameError = "invalid" | "duplicate" | "zone_apex";
+
+/** De zone (uit `zones`, zonder punt) waarin deze hostnaam ligt (de langste), of null. De apex zelf telt mee. */
+export function zoneOfHost(host: string, zones: readonly string[]): string | null {
+  const h = normZone(host);
+  let best: string | null = null;
+  for (const z of zones) {
+    const n = normZone(z);
+    if ((h === n || h.endsWith(`.${n}`)) && (!best || n.length > best.length)) best = n;
+  }
+  return best;
+}
+
+/**
+ * Fout per hostnaam in een NS-set (zelfde volgorde als `hosts`), null = in orde. `zones`: alle zones op het panel
+ * (een NS-hostnaam gelijk aan een zone-apex botst met de records van die zone).
+ */
+export function nsHostnameErrors(hosts: readonly string[], zones: readonly string[]): (NsHostnameError | null)[] {
+  const norm = hosts.map(normZone);
+  const apex = new Set(zones.map(normZone));
+  return norm.map((h, i) => {
+    if (!isZoneName(h)) return "invalid";
+    if (norm.indexOf(h) !== i || norm.lastIndexOf(h) !== i) return "duplicate";
+    if (apex.has(h)) return "zone_apex";
+    return null;
+  });
+}
+
+/** "NS-domein instellen": ns1.<domein>, ns2.<domein>, … voor `count` nameservers in de huidige volgorde. */
+export function nsHostnamesFor(domain: string, count: number): string[] {
+  const d = normZone(domain);
+  return Array.from({ length: count }, (_, i) => `ns${i + 1}.${d}`);
+}
+
 /** Geldige hostnaam als doel (CNAME/MX/NS/SRV/ALIAS): letters, cijfers, koppeltekens, underscores toegestaan. */
 export function isTargetHost(h: string): boolean {
   const n = h.toLowerCase().replace(/\.$/, "");

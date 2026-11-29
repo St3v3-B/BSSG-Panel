@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { absName, contentToTxt, contentToValue, isIp, isZoneName, parseZoneFile, relName, txtToContent, validateRrset, valueToContent } from "./dns-util";
+import { absName, contentToTxt, contentToValue, isIp, isZoneName, nsHostnameErrors, nsHostnamesFor, parseZoneFile, relName, txtToContent, validateRrset, valueToContent, zoneOfHost } from "./dns-util";
 
 describe("dns-util: namen", () => {
   it("absName/relName", () => {
@@ -122,5 +122,23 @@ broken  IN
     expect(reasons["weird.example.test. HINFO"]).toBe("unsupported_type");
     expect(reasons["bad.example.test. A"]).toBe("invalid_value");
     expect(reasons["broken.example.test. "]).toBe("syntax");
+  });
+});
+
+describe("dns-util: nameserver-hostnamen", () => {
+  it("nsHostnameErrors: FQDN, uniek, geen zone-apex", () => {
+    expect(nsHostnameErrors(["ns1.panel.test", "NS2.panel.test.", "ns1", "ns_3.panel.test", "*.panel.test", "ns1.panel.test", "klant.test"], ["klant.test"])).toEqual([
+      "duplicate", null, "invalid", "invalid", "invalid", "duplicate", "zone_apex",
+    ]);
+    expect(nsHostnameErrors(["ns1.klant.test"], ["klant.test"])).toEqual([null]);
+  });
+  it("zoneOfHost: de langste zone, de apex telt mee", () => {
+    expect(zoneOfHost("ns1.klant.test", ["test.test", "klant.test", "sub.klant.test"])).toBe("klant.test");
+    expect(zoneOfHost("ns1.sub.klant.test", ["klant.test", "sub.klant.test"])).toBe("sub.klant.test");
+    expect(zoneOfHost("ns1.anders.test", ["klant.test"])).toBeNull();
+    expect(zoneOfHost("nklant.test", ["klant.test"])).toBeNull();
+  });
+  it("nsHostnamesFor: ns1..nsN", () => {
+    expect(nsHostnamesFor("BSSG.test.", 3)).toEqual(["ns1.bssg.test", "ns2.bssg.test", "ns3.bssg.test"]);
   });
 });
