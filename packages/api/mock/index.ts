@@ -272,6 +272,7 @@ export function createMock(): Implementation {
     email: null,
     inviteExpiresAt: db.invites.get(u.id) ?? null,
     passwordChangeRequired: db.mustChange.has(u.id),
+    dns: dnsMock.users.summary(u.id),
   });
   const mockInvite = (userId: number, emailed: boolean): s.InviteLink => {
     const expiresAt = new Date(Date.now() + 72 * 3_600_000);
@@ -405,7 +406,7 @@ export function createMock(): Implementation {
     isAdmin: (ctx) => !!ctx.session?.isAdmin,
     nextId: id,
   });
-  const dnsMock = createDnsMock({ id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null });
+  const dnsMock = createDnsMock({ id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null, isAdmin: (uid) => { const u = db.users.find((x) => x.id === uid); return !!u && (db.admins.includes(u.discordId) || db.adminFlags.has(u.id)); } });
   return {
     dns: dnsMock.dns,
     uptime: obs.uptime,
@@ -1257,6 +1258,8 @@ export function createMock(): Implementation {
           return { deleted };
         },
         getQuota: ({ input }) => db.quotas.get(input.id) ?? null,
+        getDnsAccess: dnsMock.users.getDnsAccess,
+        setDnsZones: dnsMock.users.setDnsZones,
         setQuota: ({ input }) => {
           const { id: uidIn, ...q } = input;
           db.quotas.set(uidIn, q);

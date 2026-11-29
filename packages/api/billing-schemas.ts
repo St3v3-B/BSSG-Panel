@@ -33,6 +33,8 @@ export const PlanInput = z.object({
   mailMailboxes: z.number().int().min(0).max(100_000).default(0),
   mailAliases: z.number().int().min(0).max(100_000).default(0),
   mailStorageMb: z.number().int().min(0).max(10_485_760).default(0),
+  /** Zones op de eigen DNS (0 = geen); telt op over alle lopende abonnementen, tenzij de admin de gebruiker een eigen limiet gaf. */
+  maxDnsZones: z.number().int().min(0).max(10_000).default(0),
   /**
    * Uitgaande limiet per mailbox (ontvangers per uur/dag) voor de klanten van dit pakket; null = de standaard van de
    * mailserver, 0 = geen limiet. Een limiet van de klant of van de mailbox zelf gaat voor (mailbox > klant > pakket > standaard).

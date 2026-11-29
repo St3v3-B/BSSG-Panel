@@ -88,6 +88,12 @@ export const users = pgTable("users", {
    * (auth.changeRequiredPassword); tot dan werken alleen `pending`-procedures.
    */
   passwordChangeRequired: boolean("password_change_required").notNull().default(false),
+  /**
+   * Eigen DNS: eigen limiet voor het aantal zones van een admin (Beheer › Gebruikers › gebruiker). null = geen eigen
+   * instelling (dan de pakketten en de globale instelling `dns_access`), 0 = geen toegang. Admins: altijd, zonder limiet.
+   * Zie apps/web/server/dns/quota.ts en docs/dns.md.
+   */
+  maxDnsZones: integer("max_dns_zones"),
 }, (t) => [
   // Elke gewone gebruiker heeft een loginmethode: Discord, of (wizard-admin) een eigen gebruikersnaam.
   check("users_discord_or_emergency", sql`${t.discordId} is not null or ${t.isEmergency} or ${t.loginUsername} is not null`),
@@ -1134,6 +1140,8 @@ export const plans = pgTable("plans", {
   mailMailboxes: integer("mail_mailboxes").notNull().default(0),
   mailAliases: integer("mail_aliases").notNull().default(0),
   mailStorageMb: integer("mail_storage_mb").notNull().default(0),
+  /** Zones op de eigen DNS die bij het pakket horen (opgeteld over de lopende abonnementen; 0 = geen). */
+  maxDnsZones: integer("max_dns_zones").notNull().default(0),
   /**
    * Uitgaande limiet (ontvangers) per mailbox van de klant, per uur/dag; null = de standaard (settings `mail.security`),
    * 0 = geen limiet. Volgorde: mailbox > klant (mail.customer_limits) > pakket > standaard; meerdere lopende pakketten:
