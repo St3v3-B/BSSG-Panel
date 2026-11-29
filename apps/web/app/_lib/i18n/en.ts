@@ -17,6 +17,7 @@ import { backupSecurityEn } from "./backup-security-en";
 import { mailSecurityEn } from "./mail-security-en";
 import { drEn } from "./dr-en";
 import { onboardingEn } from "./onboarding-en";
+import { serverWizardEn } from "./server-wizard-en";
 import { obsEn } from "./obs-en";
 
 export const en = {
@@ -3481,6 +3482,7 @@ export const en = {
   shell: shellEn,
   dr: drEn,
   onb: onboardingEn,
+  swz: serverWizardEn,
   obs: obsEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };

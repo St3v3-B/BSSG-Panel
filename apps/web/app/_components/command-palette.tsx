@@ -210,9 +210,10 @@ function PaletteDialog({ me, onClose }: { me: Me; onClose: () => void }) {
       out.push(...(s ? acts.filter((x) => `${x.label} ${x.keywords ?? ""}`.toLowerCase().includes(s)) : acts));
     }
     const match = (x: Item) => `${x.label} ${x.sub ?? ""} ${x.keywords ?? ""}`.toLowerCase().includes(s);
-    // Vaste acties: wizard "Nieuwe Minecraft-server" (wie servers mag maken) en de rondleiding opnieuw.
+    // Vaste acties: "Nieuwe server" en de wizard "Nieuwe Minecraft-server" (wie servers mag maken) en de rondleiding opnieuw.
     const o = t.onb;
     const fixed: Item[] = [];
+    if (canCreateMinecraft(me, quota.data)) fixed.push({ id: "act:new-server", group: p.groups.actions, label: t.swz.open, icon: PlusCircle, run: () => go("/servers/new"), keywords: t.swz.paletteKeywords });
     if (canCreateMinecraft(me, quota.data)) fixed.push({ id: "act:new-mc", group: p.groups.actions, label: o.wizard.open, icon: PlusCircle, run: () => go("/servers/new/minecraft"), keywords: "minecraft paper fabric folia velocity modpack server new nieuw aanmaken create wizard" });
     fixed.push({ id: "act:tour", group: p.groups.actions, label: o.tour.palette, icon: GraduationCap, run: () => (onClose(), startTour("user")), keywords: "tour rondleiding help uitleg onboarding" });
     if (me.isAdmin && me.totpVerified) fixed.push({ id: "act:tour-admin", group: p.groups.actions, label: o.tour.paletteAdmin, icon: GraduationCap, run: () => (onClose(), startTour("admin")), keywords: "tour rondleiding beheer admin help" });
@@ -230,7 +231,7 @@ function PaletteDialog({ me, onClose }: { me: Me; onClose: () => void }) {
     // Groepen aaneengesloten houden (volgorde van eerste voorkomen), zodat elke kop maar één keer staat.
     const order = [...new Set(out.map((x) => x.group))];
     return order.flatMap((g) => out.filter((x) => x.group === g));
-  }, [target, q, term, actionsFor, current.data, currentUuid, pages, search.data, go, p.groups, hubs.length, t.shell, t.onb, me, quota.data, onClose]);
+  }, [target, q, term, actionsFor, current.data, currentUuid, pages, search.data, go, p.groups, hubs.length, t.shell, t.onb, t.swz, me, quota.data, onClose]);
 
   useEffect(() => setHi(0), [q, target, search.data]);
   useEffect(() => {

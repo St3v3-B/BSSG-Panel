@@ -54,7 +54,7 @@ export function ServerView({ server }: { server: ServerDetail }) {
           </div>
         )}
       </div>
-      {minecraft && <WizardFollowUp server={server} status={status} />}
+      <WizardFollowUp server={server} status={status} />
       {minecraft && <RestartCountdownBanner server={server} />}
       <BillingSuspendedNotice suspended={server.suspended} />
       {live.powerError && (
