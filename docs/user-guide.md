@@ -159,6 +159,9 @@ The **Schedules** tab runs tasks on a cron expression (five fields, timezone `Eu
 On the **Domains** tab of a website (or of a game server, if the admin allows it):
 
 1. Add a domain, for example `www.example.com`.
+   The first time, prove the domain is yours: add the TXT record `_bssg-verify.<domain>` with the value shown on the tab
+   (`bssg-verify=…`) and click **Check now**. Until then the panel requests no certificate. One record on the main domain
+   covers all its subdomains, also on your other servers; `www.` and other subdomains of a verified domain need nothing extra.
 2. The panel shows the exact DNS records to create, with copy buttons and step-by-step instructions for common DNS
    providers. For a game server it also shows the SRV record, so players can join without a port.
 3. The status refreshes every 30 seconds: DNS (`ok`, `missing`, `wrong IP`, `behind Cloudflare proxy`) and SSL

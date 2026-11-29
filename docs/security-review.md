@@ -43,7 +43,7 @@ Updated on branch `agent/security-fixes`.
 | 9 | Not fixed |
 | 10 | Partly fixed in 360a16e: the daemon no longer returns `dns_challenge.api_token` from `GET /api/routes[/{host}]` and the PUT response. Token at rest in Caddy config and `routes.json` unchanged |
 | 11 | Fixed in 360a16e: the daemon compares the `path`/`directory` claims of transfer tokens with the URL (403 on mismatch; tokens without the claim, such as console JWTs, are still accepted) |
-| 12 | Partly: `NODE_TOKEN` minimum 32 and compose without a `POSTGRES_PASSWORD` fallback fixed in 4b42145 (`panel.env.example` still has an example value `panel`, which is a contract file). Rest not fixed |
+| 12 | Partly: `NODE_TOKEN` minimum 32 and compose without a `POSTGRES_PASSWORD` fallback fixed in 4b42145 (`panel.env.example` still has an example value `panel`, which is a contract file). Domain ownership verification fixed in d264898, 0c5f55d, c12d7fa: a non-admin proves a hostname with TXT `_bssg-verify.<name>` = `bssg-verify=<owner token>` (hostname or any level up to the apex) before the panel creates a Caddy route/certificate, a relay host or `applyDns` (`DOMAIN_UNVERIFIED`); full admins skip it (`domains.verify force`); names under a verified web/mail domain of the same owner need no new proof; an unverified claim of another owner is taken over by whoever has the record, a verified one stays `DOMAIN_TAKEN`; existing domains are grandfathered (migration 0039). No HTTP challenge, no periodic re-verification. Rest not fixed |
 | 13 | Not fixed (info) |
 
 ## Findings
