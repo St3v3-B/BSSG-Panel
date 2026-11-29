@@ -24,6 +24,10 @@ docker compose --env-file /etc/panel/panel.env -f deploy/docker-compose.yml ps
 | Server status `unknown` | The panel cannot reach the node. Check the daemon, Caddy and the node's token. |
 | Port 80, 443 or 2022 already in use | Stop the other service. The installer needs them. |
 | Bedrock players cannot join | Open the UDP port in your firewall and check the Bedrock tab. |
+| "Too many attempts" / HTTP 429 | A rate limit (see [Rate limits](admin-guide.md#rate-limits)). Wait for the time in `Retry-After`; scripts with an API key should stay under 120 requests per minute. |
+| Signed out after entering 2FA codes | After 5 wrong codes the not yet verified session ends. Sign in with Discord again and wait 10 minutes before the next code; check the clock of the phone. |
+| Discord is down and nobody can log in | Use the emergency login link on the login page. Not set up yet: `sudo deploy/install.sh --set-emergency-password` on the panel host. |
+| Emergency login says "too many attempts" | 5 failures from your IP or 20 in total within 15 minutes. Wait, or run `--set-emergency-password` again on the host (that lifts the global lockout and gives a new QR code). |
 | Sleeping server does not wake up | It was stopped by hand (that means off), or the template does not support sleep mode. |
 
 ## Things worth knowing
