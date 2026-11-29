@@ -3,6 +3,10 @@ contact_links:
   - name: Security vulnerability
     url: https://github.com/St3v3-B/BSSG-Panel/security/advisories/new
     about: Please report security problems privately, not as a public issue.
-  - name: Questions and ideas
-    url: https://github.com/St3v3-B/BSSG-Panel/discussions
-    about: Ask how something works or float an idea (if Discussions is enabled).
+  - name: Documentation
+    url: https://github.com/St3v3-B/BSSG-Panel#documentation
+    about: Installation, user and admin guides, backups, disaster recovery, mail and troubleshooting.
+  # Once Discussions is enabled on the repository, add:
+  # - name: Questions and ideas
+  #   url: https://github.com/St3v3-B/BSSG-Panel/discussions
+  #   about: Ask how something works or float an idea.
