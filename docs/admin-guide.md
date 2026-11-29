@@ -148,6 +148,18 @@ while their card is on screen.
 Every action is logged with user, server and IP. Search by user, server or action. Old entries are removed after the
 retention period in **System settings, General** (default 90 days, 0 keeps everything).
 
+### Monitoring and errors
+
+**Overview → Monitoring** shows the most important numbers and graphs of the last 14 days (sessions, requests and
+errors, response time, queues, scheduler, backups, mail, servers, CPU/memory/disk per node) and the settings of the
+Prometheus endpoint `/api/metrics` (bearer token, or without token from localhost). Each daemon has `/api/metrics` as
+well (node token). A ready-made Grafana dashboard is in `deploy/monitoring/`.
+
+**Overview → Errors** groups crashes, failed jobs (backups, deploys, imports, restore tests, updates), errors the
+daemons report and server errors of the panel by kind and cause, with counts, last time and a link to the details.
+Mark groups as resolved; a new kind of error notifies the admins. Personal data and secrets are removed from the texts.
+Everything about both, and about uptime checks, is in [monitoring.md](monitoring.md).
+
 ## Nodes: adding machines (join)
 
 Nodes are the machines running the daemon. The panel's own machine is the local node and is registered automatically.

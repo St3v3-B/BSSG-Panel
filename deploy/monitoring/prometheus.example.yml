@@ -1,0 +1,36 @@
+# Voorbeeld voor Prometheus (niet meegeïnstalleerd). Zie docs/monitoring.md.
+# Vervang panel.example en de tokens; job-namen "panel" en "panel-daemon" passen bij het Grafana-dashboard.
+scrape_configs:
+  # Het panel zelf (token uit Beheer > Monitoring).
+  - job_name: panel
+    scheme: https
+    metrics_path: /api/metrics
+    authorization:
+      credentials_file: /etc/prometheus/panel-metrics.token
+    static_configs:
+      - targets: ["panel.example"]
+
+  # Daemons via het panel: één target per node-id (zelfde token, geen node-tokens nodig).
+  - job_name: panel-daemon
+    scheme: https
+    metrics_path: /api/metrics
+    authorization:
+      credentials_file: /etc/prometheus/panel-metrics.token
+    static_configs:
+      - targets: ["panel.example"]
+        labels: { node: "node1", __param_node: "1" }
+      - targets: ["panel.example"]
+        labels: { node: "node2", __param_node: "2" }
+    relabel_configs:
+      # Eén reeks per node, ook al is het target steeds het panel.
+      - source_labels: [node]
+        target_label: instance
+
+  # Alternatief: rechtstreeks op de daemon (node-token, alleen vanaf een vertrouwde machine).
+  # - job_name: panel-daemon
+  #   scheme: https
+  #   metrics_path: /api/metrics
+  #   authorization:
+  #     credentials_file: /etc/prometheus/node1.token
+  #   static_configs:
+  #     - targets: ["node1.example"]
