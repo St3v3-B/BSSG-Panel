@@ -13,7 +13,7 @@ You can expect an acknowledgement within a few days. This is a community project
 
 ## Supported versions
 
-The project is in active development and has no tagged releases yet. Fixes land on `main`.
+The project is in active development. Fixes land on `main` and ship in the next release; only the latest release is supported (panels update to it from Admin > Settings > Updates).
 
 ## Design notes
 
