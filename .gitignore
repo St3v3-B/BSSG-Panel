@@ -15,3 +15,7 @@ coverage/
 next-env.d.ts
 /tests/e2e/.libs/
 /apps/web/public/monaco/
+
+# lokale testmappen en agent-worktrees
+/tests/multinode/.work/
+/.claude/worktrees/

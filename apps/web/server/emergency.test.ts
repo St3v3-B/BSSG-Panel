@@ -3,7 +3,7 @@ import { buildRouter, createCallerFactory } from "@panel/api";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { getDb, schema } from "./db";
-import { emergencyAlerts, setEmergencyCredentials } from "./emergency";
+import { disableEmergencyAccount, EMERGENCY_WINDOW_SECONDS, emergencyAlerts, setEmergencyCredentials } from "./emergency";
 import { implementation } from "./index";
 import { getLimiter } from "./lib/ratelimit";
 import { totpAt } from "./lib/totp";
@@ -93,6 +93,29 @@ describe("noodaccount", () => {
     await getLimiter().reset("emergency:fail:global");
   });
 
+  it("blokkade geeft Retry-After; opnieuw instellen via de CLI-logica heft de globale blokkade op", async () => {
+    await getLimiter().reset("emergency:fail:global");
+    for (let i = 0; i < 20; i++) await expect(login(`192.0.2.${i + 101}`, "nope nope nope nope", "123456")).rejects.toThrow(/INVALID_CREDENTIALS/);
+    const ctx = { ...(await h.ctxFor(null)), ip: "192.0.2.250" };
+    await expect(caller(ctx).auth.emergencyLogin({ password: PASSWORD, code: totpAt(secret, step()) })).rejects.toThrow(/TOO_MANY_ATTEMPTS/);
+    expect(ctx.resHeaders.get("retry-after")).toBe(String(EMERGENCY_WINDOW_SECONDS));
+    secret = (await setEmergencyCredentials(PASSWORD)).secret;
+    await expect(login("192.0.2.250", PASSWORD, totpAt(secret, step()))).resolves.toBeTruthy();
+  });
+
+  it("uitzetten (CLI --disable): geen login meer, sessies weg, gelogd; opnieuw instellen zet hem weer aan", async () => {
+    const { cookie } = await login("203.0.113.60", PASSWORD, totpAt(secret, step() - 1));
+    expect((await h.ctxFor(cookie)).session?.isEmergency).toBe(true);
+    expect(await disableEmergencyAccount()).toBe(true);
+    expect((await h.ctxFor(cookie)).session).toBeNull();
+    const [u] = await getDb().select().from(schema.users).where(eq(schema.users.isEmergency, true));
+    expect(u).toMatchObject({ passwordHash: null, totpSecretEnc: null, totpEnabled: false, blocked: true });
+    await expect(login("203.0.113.61", PASSWORD, totpAt(secret, step() + 1))).rejects.toThrow(/INVALID_CREDENTIALS/);
+    expect((await getDb().select().from(schema.activityLog).where(eq(schema.activityLog.action, "emergency.credentials.disabled"))).length).toBe(1);
+    secret = (await setEmergencyCredentials(PASSWORD)).secret;
+    await expect(login("203.0.113.62", PASSWORD, totpAt(secret, step()))).resolves.toBeTruthy();
+  });
+
   it("emergencyAlerts: alleen laatste dagen", async () => {
     expect((await emergencyAlerts()).length).toBeGreaterThan(0);
     expect(await emergencyAlerts(new Date(Date.now() + 30 * 86400_000))).toHaveLength(0);
@@ -110,5 +133,7 @@ describe("noodaccount", () => {
     await getLimiter().reset("emergency:fail:ip:203.0.113.50");
     const { res } = await login("203.0.113.50", "cli password long enough", totpAt(m![1]!, step()));
     expect(res).toEqual({ ok: true });
+    const off = execFileSync("npx", ["tsx", "server/cli/emergency.ts", "--disable"], { env: { ...process.env, ...h.env }, encoding: "utf8", timeout: 60_000 });
+    expect(off).toContain("disabled");
   });
 });

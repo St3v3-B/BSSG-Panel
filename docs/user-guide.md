@@ -22,12 +22,20 @@ panel has its own domains.
 - [REST API](#rest-api)
 - [Notifications and the Discord bot](#notifications-and-the-discord-bot)
 - [Quotas: creating your own servers](#quotas-creating-your-own-servers)
+- [Mail and webmail](#mail-and-webmail)
 
 ## Signing in, 2FA and recovery codes
 
 Login is with Discord. If an admin has not created your account yet, you land on a waiting
 screen until they approve you. You can switch the interface between English and Dutch and between
 light and dark at any time (bottom of the sidebar; on a phone, open the menu).
+
+Two other ways to sign in, both set up under **Account**:
+
+- **Passkeys**: sign in with your fingerprint, face, phone or a security key, without Discord or a password. A passkey counts as a
+  fully verified sign-in, and on the code screen you can use it instead of your 2FA code. Up to 20 per account.
+- **Backup login** with your own username and password, off by default, for when signing in with Discord does not work. With 2FA on,
+  the panel still asks for your code. On the login page choose **Sign in with username and password**.
 
 ### Two-factor authentication
 
@@ -72,7 +80,7 @@ Open a server to see its tabs. Which tabs you see depends on the server type and
 | **Backups** | Create, restore, download and delete backups |
 | **Schedules** | Cron-style tasks: restart, command, backup or shell command |
 | **Users** | Invite subusers with fine-grained permissions (owner only) |
-| **Settings** | Rename, limits, variables, sleep mode, image updates, PHP settings, reinstall, delete |
+| **Settings** | Rename, limits, variables, SFTP details and password, sleep mode, image updates, PHP settings, reinstall, delete |
 
 ### Power controls
 
@@ -117,15 +125,15 @@ You need `files.read` to browse and download, and `files.write` for everything t
 
 ## SFTP
 
-SFTP is handy for many files at once, with tools like FileZilla or WinSCP. The **Files** tab shows the exact
-connection details with copy buttons.
+SFTP is handy for many files at once, with tools like FileZilla or WinSCP. The **SFTP** card on the **Settings** tab shows the exact
+connection details with copy buttons, and is where you set your SFTP password for that server.
 
 | Field | Value |
 |---|---|
 | Host | the node's domain, for example `node1.example.com` |
 | Port | `2022`, unless your admin changed it |
 | Username | `<your Discord name>.<shortId>`, where `shortId` is the first eight characters of the server UUID |
-| Password | your SFTP password (set it under **Account**) or an API key |
+| Password | your SFTP password for this server (at least 12 characters, set on the **Settings** tab) or an API key |
 
 Your permissions apply over SFTP too: with only `files.read` the connection is read-only.
 
@@ -159,6 +167,9 @@ The **Schedules** tab runs tasks on a cron expression (five fields, timezone `Eu
 On the **Domains** tab of a website (or of a game server, if the admin allows it):
 
 1. Add a domain, for example `www.example.com`.
+   The first time, prove the domain is yours: add the TXT record `_bssg-verify.<domain>` with the value shown on the tab
+   (`bssg-verify=…`) and click **Check now**. Until then the panel requests no certificate. One record on the main domain
+   covers all its subdomains, also on your other servers; `www.` and other subdomains of a verified domain need nothing extra.
 2. The panel shows the exact DNS records to create, with copy buttons and step-by-step instructions for common DNS
    providers. For a game server it also shows the SRV record, so players can join without a port.
 3. The status refreshes every 30 seconds: DNS (`ok`, `missing`, `wrong IP`, `behind Cloudflare proxy`) and SSL
@@ -176,9 +187,10 @@ On the **Databases** tab you create MariaDB databases. Each database gets its ow
 database only. The tab shows host, port, database name, user and a password you can reveal, copy or reset.
 
 - From inside the website the host is `panel-mariadb`, port `3306`. Databases are not reachable from the internet.
-- **Open in phpMyAdmin** signs you in to phpMyAdmin (`https://panel.example.com/phpmyadmin/`) with a temporary account that
-  sees only your databases. You never type a database password there.
-- Databases on another node than the panel's own are not available in phpMyAdmin yet.
+- **Open in phpMyAdmin** (or **phpMyAdmin** in the sidebar, which embeds it in the panel) signs you in to phpMyAdmin
+  (`https://panel.example.com/phpmyadmin/`) with a temporary account that sees only your databases. You never type a database password there.
+- Databases on other nodes work too (the panel connects through that node's daemon). Databases on an external database host an admin
+  added are not available in phpMyAdmin.
 
 You need `database.manage`.
 
@@ -275,9 +287,13 @@ curl -H "Authorization: Bearer $KEY" -X POST -H 'content-type: application/json'
 
 ## Notifications and the Discord bot
 
-Under **Account** you can paste a Discord webhook URL. The panel posts when one of your servers
-crashes or runs out of disk, when a backup, install or certificate fails, and when a node goes offline or
-comes back. The webhook URL is never shown again after saving, only a hint.
+Notifications arrive in the panel (the bell in the top bar), and optionally on Discord and by e-mail. Under **Account** you choose per
+event (for example a crash, a full disk, a failed backup, install or certificate, a node that goes offline or comes back) which channels
+you want.
+
+- **Discord**: paste a Discord webhook URL. It is never shown again after saving, only a hint. **Send test message** checks it.
+- **E-mail**: enter your address; the panel sends a confirmation link (valid for 24 hours) and only uses the address after you click it.
+  This needs an SMTP server configured by the admin.
 
 If the admin enabled the Discord bot, `/servers`, `/status`, `/start`, `/stop` and `/restart` work for
 the servers you may control.
@@ -286,3 +302,30 @@ the servers you may control.
 
 If an admin gave you a quota you can create servers yourself (**New server**) within it: total RAM, disk, CPU, number of
 servers and databases, allowed templates and nodes. Your usage is shown on the home page.
+
+## Mail and webmail
+
+If your account includes mail hosting, the sidebar has a **Mail** page with your limits (domains, mailboxes, aliases, storage):
+
+1. Add a domain you own and prove it with the TXT record `_bssg-verify.<domain>` the page shows (the same kind of record as for
+   [web domains](#domains)). Unverified domains are removed after 7 days.
+2. Set the DNS records the page shows (MX, SPF, DKIM, DMARC) and check them live. Records for automatic setup in mail programs are
+   listed separately and are optional.
+3. Create mailboxes and aliases. The page shows the connection details for mail programs, and an Apple configuration profile.
+
+The **DMARC** tab of a domain shows the reports other mail servers send about it, with advice. Mailbox users read their mail in the
+webmail at the mail server's own address (`https://<mail host name>/`) with their mail address and mailbox password: folders, search,
+spam reporting, a signature, an out-of-office reply and changing the password. Details for admins: [mail.md](mail.md) (Dutch).
+
+### Quarantine, message trace and traffic
+
+If you have mail hosting, the **Mail** page links to **Quarantine** and **Message trace** for your own domains.
+The quarantine holds incoming mail that the spam filter or virus scanner stopped: open a message for a text-only
+preview (links are not clickable and nothing is loaded from the internet), then **Release** it (it is delivered without a
+new check; tick the box to always allow that sender for your domain) or **Delete** it. Under **Allowed senders** you
+add addresses (`name@example.com`) or whole domains (`@example.com`) whose spam is delivered with a spam mark
+instead of held; viruses are always held. A message that was also sent to someone outside your domains can only be
+released or deleted by an administrator. **Message trace** shows what happened to a message for or from your domains
+(delivered, rejected, bounced, …) with every step. The **Traffic** chart (mail overview and per domain) shows how much
+mail was delivered, marked as spam, quarantined, rejected or bounced. Messages are kept for 14 days unless the
+administrator chose otherwise.

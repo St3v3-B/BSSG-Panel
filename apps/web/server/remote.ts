@@ -2,8 +2,10 @@
  * Remote-API (daemon → panel, packages/api/panel-remote.yaml).
  * Authenticatie: Bearer <node-token>; de node wordt gevonden via sha256(token).
  */
+import { limitPerIp, REMOTE_BAD_TOKEN_PER_IP } from "./http-limits";
 import { crashTarget } from "./alarms";
-import { verify as argonVerify } from "@node-rs/argon2";
+import { randomBytes } from "node:crypto";
+import { hash as argonHash, verify as argonVerify } from "@node-rs/argon2";
 import { ALL_PERMISSIONS, type ServerStatus } from "@panel/api";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -45,7 +47,11 @@ export function remoteHandler<P>(fn: (req: Request, node: NodeRow, params: P) =>
     try {
       await ensureBooted();
       const node = await authenticateNode(req);
-      if (!node) return error(401, "unauthorized", "unknown node token");
+      if (!node) {
+        // Alleen ongeldige tokens tellen (per IP); een geldige node wordt nooit begrensd.
+        const limited = await limitPerIp(req, "remote-bad-token", REMOTE_BAD_TOKEN_PER_IP);
+        return limited ?? error(401, "unauthorized", "unknown node token");
+      }
       return await fn(req, node, await ctx.params);
     } catch (e) {
       console.error(`[remote] ${new URL(req.url).pathname}:`, e);
@@ -322,7 +328,22 @@ export const reportDeploy = remoteHandler<{ deploy_id: string }>(async (req, nod
 
 // ---------- SFTP ----------
 
-export const SFTP_LIMITS = { perIp: 30, perUser: 10, windowSeconds: 600 };
+/**
+ * Mislukte logins per IP en per (gebruikersnaam, IP). Bewust niet per gebruikersnaam alleen:
+ * dan kan iedereen die `<naam>.<shortId>` kent de echte gebruiker buitensluiten.
+ */
+export const SFTP_LIMITS = { perIp: 30, perUserIp: 10, windowSeconds: 600 };
+
+/** Hash van een willekeurig wachtwoord: een onbekende gebruiker kost even veel Argon2-werk als een fout wachtwoord. */
+let dummyHash: Promise<string> | null = null;
+async function dummyArgon(password: string): Promise<void> {
+  dummyHash ??= argonHash(randomBytes(32).toString("hex"));
+  try {
+    await argonVerify(await dummyHash, password);
+  } catch {
+    /* niets */
+  }
+}
 
 const forbidden = () => error(403, "forbidden", "onjuiste gegevens");
 
@@ -341,13 +362,14 @@ async function sftpCandidates(serverId: number, ownerId: number) {
   ];
 }
 
-async function checkSftpPassword(userId: number, serverId: number, password: string, perms: string[]): Promise<string[] | null> {
+async function checkSftpPassword(userId: number, serverId: number, password: string, perms: string[], work: { argon: boolean }): Promise<string[] | null> {
   const db = getDb();
   const [cred] = await db
     .select()
     .from(schema.sftpCredentials)
     .where(and(eq(schema.sftpCredentials.userId, userId), eq(schema.sftpCredentials.serverId, serverId)));
   if (cred) {
+    work.argon = true;
     try {
       if (await argonVerify(cred.passwordHash, password)) return perms;
     } catch {
@@ -374,11 +396,14 @@ export const sftpAuth = remoteHandler(async (req, node) => {
   const username = b.username.toLowerCase();
   const limiter = getLimiter();
   const ipKey = `sftp:ip:${b.ip}`;
-  const userKey = `sftp:user:${username}`;
-  if ((await limiter.get(ipKey)) >= SFTP_LIMITS.perIp || (await limiter.get(userKey)) >= SFTP_LIMITS.perUser) {
+  const userKey = `sftp:user:${username}:${b.ip}`;
+  if ((await limiter.get(ipKey)) >= SFTP_LIMITS.perIp || (await limiter.get(userKey)) >= SFTP_LIMITS.perUserIp) {
     return error(429, "rate_limited", "te veel pogingen");
   }
+  const work = { argon: false };
   const fail = async (reason: string, serverId?: number) => {
+    // Onbekende gebruiker of geen SFTP-wachtwoord: toch één Argon2-controle (zelfde duur).
+    if (!work.argon) await dummyArgon(b.password);
     await limiter.hit(ipKey, SFTP_LIMITS.windowSeconds);
     await limiter.hit(userKey, SFTP_LIMITS.windowSeconds);
     await logActivity({ action: "server.sftp.failed", serverId: serverId ?? null, metadata: { username, reason }, ip: b.ip });
@@ -395,7 +420,7 @@ export const sftpAuth = remoteHandler(async (req, node) => {
   for (const srv of srvs) {
     for (const c of await sftpCandidates(srv.id, srv.ownerId)) {
       if (sftpUsername(c.user.name, c.user.discordId, srv.uuid) !== username) continue;
-      const perms = await checkSftpPassword(c.user.id, srv.id, b.password, c.permissions);
+      const perms = await checkSftpPassword(c.user.id, srv.id, b.password, c.permissions, work);
       if (!perms) continue;
       if (c.user.blocked) return fail("blocked", srv.id);
       if (!perms.includes("files.read")) return fail("no_files_read", srv.id);

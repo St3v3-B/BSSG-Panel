@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -311,6 +312,13 @@ func (s *Service) tool(ctx context.Context, sv *server.Server, db Database, dir 
 	netw, err := s.Mgr.DBNetwork(ctx, sv, db.Host)
 	if err != nil {
 		return "", err
+	}
+	if db.Host != s.Mgr.MariaDBName() {
+		port := db.Port
+		if port == 0 {
+			port = 3306
+		}
+		defer s.Mgr.AllowEgress(ctx, sv.UUID(), net.JoinHostPort(db.Host, strconv.Itoa(port)), 3306)()
 	}
 	if err := eng.EnsureImage(ctx, s.dbImage(), nil); err != nil {
 		return "", fmt.Errorf("image %s: %w", s.dbImage(), err)

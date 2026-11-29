@@ -48,13 +48,22 @@ describe("DNS-records", () => {
       ["mx", "MX", "panel.test", "mail.panel.test", true],
       ["spf", "TXT", "panel.test", "v=spf1 mx -all", true],
       ["dkim", "TXT", "dkim._domainkey.panel.test", "v=DKIM1; k=rsa; p=QUJD", true],
-      ["dmarc", "TXT", "_dmarc.panel.test", "v=DMARC1; p=none; rua=mailto:dmarc@panel.test", true],
+      ["dmarc", "TXT", "_dmarc.panel.test", "v=DMARC1; p=none; rua=mailto:dmarc-reports@mail.panel.test", true],
       ["ptr", "PTR", "203.0.113.10", "mail.panel.test", false],
+      ["autoconfig", "CNAME", "autoconfig.panel.test", "mail.panel.test", false],
+      ["autodiscover", "CNAME", "autodiscover.panel.test", "mail.panel.test", false],
+      ["srv_autodiscover", "SRV", "_autodiscover._tcp.panel.test", "1 443 mail.panel.test", false],
+      ["srv_imaps", "SRV", "_imaps._tcp.panel.test", "1 993 mail.panel.test", false],
+      ["srv_submissions", "SRV", "_submissions._tcp.panel.test", "1 465 mail.panel.test", false],
     ]);
+    expect(r.filter((x) => x.section === "autoconfig").map((x) => x.id)).toEqual(["autoconfig", "autodiscover", "srv_autodiscover", "srv_imaps", "srv_submissions"]);
+    expect(r.filter((x) => x.section === undefined).length).toBe(7);
     expect(r.find((x) => x.id === "mx")!.priority).toBe(10);
     expect(r.find((x) => x.id === "ptr")!.where).toBe("hosting");
     // Zonder IP geen A/AAAA/PTR.
-    expect(buildRecords({ ...ctx, ipv4: null, ipv6: null }).map((x) => x.id)).toEqual(["mx", "spf", "dkim", "dmarc"]);
+    expect(buildRecords({ ...ctx, ipv4: null, ipv6: null }).filter((x) => !x.section).map((x) => x.id)).toEqual(["mx", "spf", "dkim", "dmarc"]);
+    // Zonder MAIL_HOSTNAME geen autoconfig-records.
+    expect(buildRecords({ ...ctx, mailHostname: null }).some((x) => x.section === "autoconfig")).toBe(false);
   });
 
   it("beoordeelt SPF, DKIM, DMARC en MX", () => {
@@ -74,6 +83,19 @@ describe("DNS-records", () => {
     expect(judge(rec("mx"), [], ctx).status).toBe("missing");
   });
 
+  it("beoordeelt de autoconfig-records (CNAME of A, SRV op poort en doel)", () => {
+    const rec = (id: string) => buildRecords(ctx).find((x) => x.id === id)!;
+    expect(judge(rec("autoconfig"), ["mail.panel.test"], ctx).status).toBe("ok");
+    expect(judge(rec("autoconfig"), ["203.0.113.10"], ctx).status).toBe("ok");
+    expect(judge(rec("autodiscover"), ["autodiscover.outlook.com"], ctx).status).toBe("wrong");
+    expect(judge(rec("autodiscover"), [], ctx).status).toBe("missing");
+    expect(judge(rec("srv_autodiscover"), ["0 1 443 mail.panel.test"], ctx).status).toBe("ok");
+    expect(judge(rec("srv_autodiscover"), ["10 5 443 MAIL.panel.test."], ctx).status).toBe("ok");
+    expect(judge(rec("srv_imaps"), ["0 1 143 mail.panel.test"], ctx).status).toBe("wrong");
+    expect(judge(rec("srv_submissions"), ["0 1 465 smtp.elders.example"], ctx).status).toBe("wrong");
+    expect(judge(rec("srv_submissions"), [], ctx).status).toBe("missing");
+  });
+
   it("dns_status met een nep-resolver", async () => {
     const zone: Record<string, Partial<Record<"a" | "aaaa" | "mx" | "txt" | "ptr", string[]>>> = {
       "mail.panel.test": { a: ["203.0.113.10"] },
@@ -83,15 +105,18 @@ describe("DNS-records", () => {
     const l: DnsLookup = {
       a: async (n) => zone[n]?.a ?? [],
       aaaa: async (n) => zone[n]?.aaaa ?? [],
-      cname: async () => [],
+      cname: async (n) => (n === "autoconfig.panel.test" ? ["mail.panel.test"] : []),
       ns: async () => [],
-      srv: async () => [],
+      srv: async (n) => (n === "_imaps._tcp.panel.test" ? ["0 1 993 mail.panel.test"] : []),
       mx: async (n) => zone[n]?.mx ?? [],
       txt: async (n) => zone[n]?.txt ?? [],
       ptr: async (n) => zone[n]?.ptr ?? [],
     };
     let recs = await lookupRecords(buildRecords(ctx), ctx, l);
-    expect(Object.fromEntries(recs.map((r) => [r.id, r.status]))).toEqual({ a: "ok", aaaa: "missing", mx: "ok", spf: "ok", dkim: "ok", dmarc: "missing", ptr: "missing" });
+    expect(Object.fromEntries(recs.map((r) => [r.id, r.status]))).toEqual({
+      a: "ok", aaaa: "missing", mx: "ok", spf: "ok", dkim: "ok", dmarc: "missing", ptr: "missing",
+      autoconfig: "ok", autodiscover: "missing", srv_autodiscover: "missing", srv_imaps: "ok", srv_submissions: "missing",
+    });
     // DMARC ontbreekt (verplicht) → in afwachting; AAAA en PTR tellen niet mee.
     expect(dnsStatusOf(recs)).toBe("pending");
     zone["_dmarc.panel.test"] = { txt: ["v=DMARC1; p=none"] };

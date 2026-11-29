@@ -12,8 +12,9 @@
 #     panel.instance=$PANEL_INSTANCE (the compose stack, game servers, websites, install containers)
 #   - with --purge only: the Docker volumes with those labels (Postgres, MariaDB, Caddy certificates),
 #     /etc/panel, DATA_DIR (default /var/lib/panel, all server files) and /opt/panel-node (join installs)
+#   - the daemon's own iptables chain PANEL-EGRESS-<instance> (egress filter) and the jumps to it
 # Never touched: Docker objects without both labels, other instances, the git checkout, Docker itself,
-# firewall rules.
+# any other firewall rule.
 #
 # Testing: PANEL_ROOT=DIR prefixes every file path (default: /), ENV_FILE overrides the env file
 # (default $PANEL_ROOT/etc/panel/panel.env). See deploy/test-uninstall.sh.
@@ -185,6 +186,21 @@ remove_by_label() { # kind (container|network|volume|image)
 log "removing containers"; remove_by_label container
 log "removing networks";   remove_by_label network
 log "removing images";     remove_by_label image
+
+# Egress filter of the daemon: only our own chain and the jumps to it (same name as egress.ChainName).
+EGRESS_CHAIN="PANEL-EGRESS-$(printf '%s' "$INSTANCE" | tr -c 'A-Za-z0-9_-' '_')"; EGRESS_CHAIN="${EGRESS_CHAIN:0:28}"
+if command -v iptables >/dev/null 2>&1 && iptables -n -L "$EGRESS_CHAIN" >/dev/null 2>&1; then
+  log "removing iptables chain $EGRESS_CHAIN"
+  for parent in DOCKER-USER INPUT; do
+    while read -r rule; do
+      [ -n "$rule" ] || continue
+      # shellcheck disable=SC2086  # rule is iptables -S output: plain words, no quoting
+      run iptables -D ${rule#-A }
+    done < <(iptables -S "$parent" 2>/dev/null | grep -E -- "-j $EGRESS_CHAIN( |\$)" || true)
+  done
+  run iptables -F "$EGRESS_CHAIN"
+  run iptables -X "$EGRESS_CHAIN"
+fi
 if [ "$PURGE" = 1 ]; then
   log "removing volumes"; remove_by_label volume
 fi

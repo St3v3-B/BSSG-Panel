@@ -21,6 +21,8 @@ recipient_delimiter = +
 message_size_limit = 52428800
 mailbox_size_limit = 0
 maillog_file = /dev/stdout
+# Long queue ids are unique over time (message trace and quarantine use them as key).
+enable_long_queue_ids = yes
 smtputf8_enable = no
 
 # --- virtual domains (lookups via proxymap: one connection pool for all smtpd processes)

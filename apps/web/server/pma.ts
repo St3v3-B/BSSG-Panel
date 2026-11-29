@@ -9,6 +9,7 @@
  * `PUT /api/db/pma-users/{user}`). De lokale MariaDB bereikt phpMyAdmin direct; remote nodes via een tunnel door het
  * panel en de daemon van die node (zie pma-tunnel.ts), zodat geen MariaDB een poort naar buiten opent.
  */
+import { tooManyResponse } from "./http-limits";
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { daemonFor, DaemonUnreachableError } from "./daemon";
@@ -194,7 +195,7 @@ export async function pmaExchangeUnbooted(req: Request): Promise<Response> {
     const m = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "");
     if (!m || !safeEqual(m[1]!, secret)) return error(401, "unauthorized");
     // Alleen bruikbaar met het gedeelde geheim, maar toch begrenzen (de container staat achter de gebruiker).
-    if ((await getLimiter().hit(`pma-exchange:${clientIp(req)}`, 60)) > 120) return error(429, "too_many_attempts");
+    if ((await getLimiter().hit(`pma-exchange:${clientIp(req)}`, 60)) > 120) return tooManyResponse(60, "too_many_attempts");
     const b = (await req.json().catch(() => null)) as { token?: unknown; db?: unknown } | null;
     const data = typeof b?.token === "string" ? await takeToken(b.token) : null;
     if (!data) return error(401, "invalid_token");

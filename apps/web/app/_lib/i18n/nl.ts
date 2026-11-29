@@ -1,6 +1,9 @@
 /** Nederlandse UI-teksten. Het type `Dict` dwingt dezelfde sleutels af als `en.ts`. */
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
+import { domainVerifyNl } from "./domain-verify-nl";
+import { dmarcNl } from "./dmarc-nl";
+import { mailQuarantineNl } from "./mail-quarantine-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -65,6 +68,7 @@ export const nl: Dict = {
       blocked: { title: "Account geblokkeerd", text: "Je account is geblokkeerd door een beheerder. Neem contact op als je denkt dat dit een vergissing is." },
       discord: { title: "Inloggen via Discord mislukt", text: "Discord gaf een fout terug. Probeer het opnieuw." },
       ratelimit: { title: "Te veel pogingen", text: "Te veel inlogpogingen vanaf jouw netwerk. Wacht een minuut en probeer het opnieuw." },
+      totp_locked: { title: "Te veel foute codes", text: "Voor je veiligheid ben je uitgelogd na te veel foute codes uit je authenticator-app. Log opnieuw in en wacht 10 minuten voordat je een code invoert." },
       denied: { title: "Inloggen geannuleerd", text: "Je hebt de toegang in Discord geweigerd." },
       state: { title: "Inlogsessie verlopen", text: "Het inloggen duurde te lang of de link was ongeldig. Probeer het opnieuw." },
       discord_off: { title: "Inloggen met Discord is niet ingesteld", text: "Een beheerder kan Discord koppelen bij Admin > Instellingen. Log in met je gebruikersnaam en wachtwoord." },
@@ -1276,6 +1280,7 @@ export const nl: Dict = {
       MAIL_MAILBOX_NOT_FOUND: "Deze mailbox bestaat niet (meer).",
       MAIL_ALIAS_NOT_FOUND: "Deze alias bestaat niet (meer).",
       MAIL_QUEUE_ITEM_NOT_FOUND: "Dit bericht staat niet meer in de wachtrij.",
+      DMARC_REPORT_NOT_FOUND: "Dit DMARC-rapport bestaat niet (meer).",
       MAIL_NOT_ENABLED: "Mailhosting staat niet aan voor je account. Vraag het een beheerder.",
       MAIL_QUOTA_DOMAINS: "Het maximale aantal maildomeinen is bereikt.",
       MAIL_QUOTA_MAILBOXES: "Het maximale aantal mailboxen is bereikt.",
@@ -1308,6 +1313,7 @@ export const nl: Dict = {
       PHPMYADMIN_DISABLED: "phpMyAdmin is niet ingesteld op dit panel.",
       OWNER_ONLY: "Alleen de eigenaar van de server kan dit.",
       FILE_TOO_LARGE: "Dit bestand is te groot om in de editor te openen.",
+      DOMAIN_UNVERIFIED: "Bewijs eerst dat dit domein van jou is (TXT-record _bssg-verify).",
       DOMAIN_TAKEN: "Dit domein wordt al door een andere site gebruikt.",
       REDIRECT_TO_SELF: "Een domein kan niet naar zichzelf doorsturen.",
       WILDCARD_NEEDS_DNS_PROVIDER: "Een wildcard-domein heeft een gekoppelde DNS-provider nodig.",
@@ -3099,7 +3105,14 @@ export const nl: Dict = {
         dkim: "Publieke sleutel die de handtekening van uitgaande mail controleert",
         dmarc: "Beleid voor mail die SPF/DKIM niet haalt; begin met p=none",
         ptr: "Reverse DNS: het IP-adres moet terugwijzen naar de mail-hostnaam",
+        autoconfig: "Thunderbird vindt de instellingen zelf",
+        autodiscover: "Outlook vindt de instellingen zelf",
+        srv_autodiscover: "Outlook: waar de instellingen staan",
+        srv_imaps: "Mailprogramma's vinden de IMAP-server (poort 993)",
+        srv_submissions: "Mailprogramma's vinden de SMTP-server (poort 465)",
       },
+      autoconfigTitle: "Automatisch instellen in mailprogramma's",
+      autoconfigText: "Niet verplicht, wel handig: met deze records vinden Outlook, Thunderbird en andere mailprogramma's de server, poorten en gebruikersnaam zelf. Mail werkt ook zonder.",
       copyName: (n: string) => `Naam ${n} kopiëren`,
       copyValue: (n: string) => `Waarde van ${n} kopiëren`,
       cloudflare: (zone: string) => `De zone ${zone} wordt via Cloudflare beheerd. Het panel kan MX, SPF, DKIM en DMARC voor je instellen.`,
@@ -3151,7 +3164,7 @@ export const nl: Dict = {
     },
     detail: {
       back: "Alle domeinen",
-      tabs: { mailboxes: "Mailboxen", aliases: "Aliassen", dns: "DNS", dkim: "DKIM", apps: "Mailprogramma's" },
+      tabs: { mailboxes: "Mailboxen", aliases: "Aliassen", dns: "DNS", dkim: "DKIM", apps: "Mailprogramma's", dmarc: "DMARC" },
       tabsLabel: "Onderdelen van het domein",
       active: "Domein actief",
       activeHint: "Inactief: mail voor dit domein wordt geweigerd.",
@@ -3300,6 +3313,12 @@ export const nl: Dict = {
       security: "Beveiliging",
       alternative: "Of",
       login: (example: string) => `Gebruikersnaam: het volledige e-mailadres (bijvoorbeeld ${example}). Wachtwoord: het wachtwoord van de mailbox. Inloggen is altijd nodig, ook voor versturen.`,
+      autoTitle: "Automatisch instellen",
+      autoText: "Outlook en Thunderbird vinden deze instellingen zelf als je alleen je e-mailadres en wachtwoord invult. Daarvoor moeten de aanbevolen records voor mailprogramma's in de DNS staan (tabblad DNS-records van het domein). Lukt het niet, vul de instellingen hierboven dan met de hand in.",
+      appleTitle: "iPhone, iPad en Mac",
+      appleText: "Download een configuratieprofiel voor Apple Mail. Het profiel bevat geen wachtwoord: dat vraagt je apparaat bij het installeren. Open het bestand op het apparaat en installeer het via Instellingen > Profiel gedownload.",
+      appleEmail: "E-mailadres",
+      appleDownload: "Profiel downloaden",
     },
     quota: {
       of: (max: string) => `van ${max}`,
@@ -3391,5 +3410,8 @@ export const nl: Dict = {
   },
   webmail: webmailNl,
   setup: setupNl,
+  domainVerify: domainVerifyNl,
+  dmarc: dmarcNl,
+  mailq: mailQuarantineNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

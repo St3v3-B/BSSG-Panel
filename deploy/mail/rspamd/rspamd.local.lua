@@ -83,3 +83,134 @@ rspamd_config:register_symbol({
   flags = 'empty,nostat,ignore_passthrough',
   callback = panel_sender_name,
 })
+
+--[[
+Quarantine and message trace (panel quarantine, docs/mail.md).
+
+Postfilter for every scanned message:
+  - Incoming mail (not authenticated, not from the internal port 10025 / ORIGINATING) whose action is `reject`
+    (spam score) or that has a virus (CLAM_VIRUS) is not rejected but put on hold (milter action `quarantine`:
+    Postfix moves it to the hold queue). It gets the header
+      X-Panel-Quarantine: reason=<spam|virus>; score=<n>; symbols=<A(1.00),B(2.00)>; virus=<name>
+    which the daemon reads (postcat) for the quarantine list. Release = postsuper -H (no new scan).
+  - Spam from an allowed sender (map quarantine-allow.map, keys "<recipient domain>:<sender>" or
+    "<recipient domain>:@<sender domain>", written by the daemon) is delivered with `add header` instead. Viruses are
+    always quarantined.
+  - One log line `PANEL_TRACE {json}` (queue id, final action, score, top symbols, subject, envelope, auth, virus)
+    for the message trace in the panel (the daemon reads the container logs).
+]]
+
+local ucl = require "ucl"
+
+local QHDR = 'X-Panel-Quarantine'
+local allow_map = rspamd_config:add_map({
+  type = 'set',
+  url = '/var/lib/rspamd/dkim/quarantine-allow.map',
+  description = 'panel: allowed senders per recipient domain (quarantine)',
+})
+
+local function top_symbols(task, n)
+  local list = {}
+  for _, s in ipairs(task:get_symbols_all() or {}) do
+    if s.name and s.score and s.score ~= 0 then list[#list + 1] = s end
+  end
+  table.sort(list, function(a, b) return math.abs(a.score) > math.abs(b.score) end)
+  local out = {}
+  for i = 1, math.min(n, #list) do
+    out[i] = string.format('%s(%.2f)', list[i].name, list[i].score)
+  end
+  return out
+end
+
+local function addrs(list)
+  local out = {}
+  for _, a in ipairs(list or {}) do
+    if a.addr and a.addr ~= '' then out[#out + 1] = a.addr:lower() end
+  end
+  return out
+end
+
+local function allowed(task, rcpts)
+  if not allow_map then return false end
+  local senders = {}
+  for _, kind in ipairs({ 'smtp', 'mime' }) do
+    local f = task:get_from(kind)
+    if f and f[1] and f[1].addr and f[1].addr ~= '' then
+      local a = f[1].addr:lower()
+      senders[#senders + 1] = a
+      local d = a:match('@(.+)$')
+      if d then senders[#senders + 1] = '@' .. d end
+    end
+  end
+  for _, r in ipairs(rcpts) do
+    local rd = r:match('@(.+)$')
+    if rd then
+      for _, s in ipairs(senders) do
+        if allow_map:get_key(rd .. ':' .. s) then return true end
+      end
+    end
+  end
+  return false
+end
+
+local function header_str(task, name)
+  local h = task:get_request_header(name)
+  return h and tostring(h) or ''
+end
+
+local function panel_quarantine(task)
+  local action = task:get_metric_action() or 'no action'
+  local score = (task:get_metric_score() or {})[1]
+  local user = task:get_user()
+  local originating = header_str(task, 'MTA-Tag') == 'ORIGINATING' or header_str(task, 'MTA-Name') == 'ORIGINATING'
+  local inbound = not user and not originating
+  local rcpts = addrs(task:get_recipients('smtp'))
+  local virus
+  if task:has_symbol('CLAM_VIRUS') then
+    local s = task:get_symbol('CLAM_VIRUS')
+    virus = s and s[1] and s[1].options and s[1].options[1] or 'unknown'
+  end
+  local symbols = top_symbols(task, 12)
+  local final = action
+  if inbound and (virus or action == 'reject') then
+    if not virus and allowed(task, rcpts) then
+      final = 'add header'
+      task:set_pre_result({ action = 'add header', message = 'allowed sender', module = 'panel_quarantine', priority = 10 })
+    else
+      final = 'quarantine'
+      local reason = virus and 'virus' or 'spam'
+      local value = 'reason=' .. reason
+      if score then value = value .. string.format('; score=%.2f', score) end
+      if #symbols > 0 then value = value .. '; symbols=' .. table.concat(symbols, ',') end
+      if virus then value = value .. '; virus=' .. tostring(virus):gsub('[;\r\n]', ' ') end
+      lua_mime.modify_headers(task, { remove = { [QHDR] = 0 }, add = { [QHDR] = { order = 0, value = value } } })
+      task:set_pre_result({ action = 'quarantine', message = 'held for review (' .. reason .. ')', module = 'panel_quarantine', priority = 10 })
+    end
+  elseif task:get_header(QHDR) then
+    -- Nobody may smuggle the header in.
+    lua_mime.modify_headers(task, { remove = { [QHDR] = 0 } })
+  end
+  local from = task:get_from('smtp')
+  local trace = {
+    qid = task:get_queue_id() or '',
+    action = final,
+    score = score,
+    symbols = symbols,
+    subject = (task:get_subject() or ''):sub(1, 300),
+    from = from and from[1] and from[1].addr or '',
+    rcpts = rcpts,
+    msgid = task:get_message_id() or '',
+    auth = not inbound,
+    virus = virus,
+  }
+  rspamd_logger.messagex(task, 'PANEL_TRACE %s', ucl.to_format(trace, 'json-compact'))
+end
+
+rspamd_config:register_symbol({
+  name = 'PANEL_QUARANTINE',
+  type = 'postfilter',
+  priority = lua_util.symbols_priorities.medium,
+  -- ignore_passthrough: also after a pre-result (antivirus action, GTUBE), which would otherwise skip postfilters.
+  flags = 'empty,nostat,ignore_passthrough',
+  callback = panel_quarantine,
+})

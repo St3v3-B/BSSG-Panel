@@ -387,7 +387,7 @@ describe("DNS en DKIM", () => {
   it("dnsRecords zonder controle: alles unchecked; checkDns live", async () => {
     const before = await admin.api.mail.domains.dnsRecords({ id: d1 });
     expect(before.records.every((r) => r.status === "unchecked")).toBe(true);
-    expect(before.records.map((r) => r.id)).toEqual(["a", "mx", "spf", "dkim", "dmarc", "ptr"]);
+    expect(before.records.map((r) => r.id)).toEqual(["a", "mx", "spf", "dkim", "dmarc", "ptr", "autoconfig", "autodiscover", "srv_autodiscover", "srv_imaps", "srv_submissions"]);
     expect(before.cloudflare).toBeNull();
     const pub = (await admin.api.mail.domains.get({ id: d1 })).dkim!.publicKey;
     zone["mail.panel.test"] = { a: ["203.0.113.10"] };
@@ -395,10 +395,12 @@ describe("DNS en DKIM", () => {
     zone["dkim._domainkey.panel.test"] = { txt: [`v=DKIM1; k=rsa; p=${pub}`] };
     zone["203.0.113.10"] = { ptr: ["static.example.net"] };
     let r = await admin.api.mail.domains.checkDns({ id: d1 });
-    expect(Object.fromEntries(r.records.map((x) => [x.id, x.status]))).toEqual({ a: "ok", mx: "ok", spf: "ok", dkim: "ok", dmarc: "missing", ptr: "wrong" });
+    expect(Object.fromEntries(r.records.filter((x) => !x.section).map((x) => [x.id, x.status]))).toEqual({ a: "ok", mx: "ok", spf: "ok", dkim: "ok", dmarc: "missing", ptr: "wrong" });
     expect(r.dnsStatus).toBe("pending");
-    zone["_dmarc.panel.test"] = { txt: ["v=DMARC1; p=none; rua=mailto:dmarc@panel.test"] };
+    zone["_dmarc.panel.test"] = { txt: ["v=DMARC1; p=none; rua=mailto:dmarc-reports@mail.panel.test"] };
     r = await admin.api.mail.domains.checkDns({ id: d1 });
+    // De aanbevolen autoconfig-records ontbreken, maar tellen niet mee.
+    expect(r.records.filter((x) => x.section === "autoconfig").every((x) => x.status === "missing" && !x.required)).toBe(true);
     expect(r.dnsStatus).toBe("ok");
     expect((await admin.api.mail.domains.get({ id: d1 })).dnsStatus).toBe("ok");
     expect((await admin.api.mail.domains.dnsRecords({ id: d1 })).records.find((x) => x.id === "dmarc")!.status).toBe("ok");
@@ -438,7 +440,7 @@ describe("DNS en DKIM", () => {
     expect(mine.some((x) => x[2] === "mx.old.example" || String(x[2]).includes("old.example ~all"))).toBe(false);
     const dk = r.records.find((x) => x.id === "dkim")!;
     expect(mine).toContainEqual(["TXT", dk.name, dk.value, null]);
-    expect(mine).toContainEqual(["TXT", "_dmarc.panel.test", "v=DMARC1; p=none; rua=mailto:dmarc@panel.test", null]);
+    expect(mine).toContainEqual(["TXT", "_dmarc.panel.test", "v=DMARC1; p=none; rua=mailto:dmarc-reports@mail.panel.test", null]);
     // Geen A-record voor de mailhost of PTR aangeraakt.
     expect(cfRecords.some((x) => x.type === "A")).toBe(false);
     expect(await activity("admin.mail.domain.apply_dns")).toHaveLength(1);

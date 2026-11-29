@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"panel/daemon/internal/egress"
 )
 
 // Config is de configuratie van de daemon.
@@ -44,6 +46,8 @@ type Config struct {
 	// NetworkPool (DOCKER_NETWORK_POOL): IPv4-blok waaruit elk netwerk van de daemon een eigen
 	// subnet krijgt (standaard 10.213.0.0/16; "docker" = Docker kiest zelf). Nul = Docker kiest.
 	NetworkPool netip.Prefix
+	// Egress: het filter op uitgaand verkeer van de containers (internal/egress).
+	Egress EgressConfig
 	// HTTP(S)-relay (zie internal/relay).
 	// RelaySocket (RELAY_SOCKET): unix-socket waarop deze node als edge het verkeer van andere nodes
 	// aanneemt (standaard relay.sock naast DAEMON_SOCKET; "off" = uit).
@@ -65,6 +69,16 @@ type Config struct {
 	ImageCheckInterval time.Duration
 	// Mail: de mailmodule (alleen op de lokale node, zie internal/mail).
 	Mail MailConfig
+}
+
+// EgressConfig: verkeer uit de netwerkpool naar de host zelf en naar privé-bereiken weigeren
+// (security-review punt 4). Standaard aan, behalve op een testinstallatie (NODE_DOMAIN op
+// .test: tests raken de firewall van de host niet aan). Omgeving: DOCKER_EGRESS_FILTER (on | off)
+// en DOCKER_EGRESS_ALLOW (komma-gescheiden IPv4-adressen/prefixen).
+type EgressConfig struct {
+	Enabled bool
+	// Allow: bestemmingen die wél bereikbaar blijven (bijvoorbeeld een databasehost op het LAN).
+	Allow []netip.Prefix
 }
 
 // MailConfig zijn de mail-instellingen; lege waarden krijgen in internal/mail hun standaard.
@@ -189,6 +203,20 @@ func Load(getenv func(string) string) (Config, error) {
 		} else {
 			c.NetworkPool = p.Masked()
 		}
+	}
+	// DOCKER_EGRESS_FILTER: on | off; leeg = aan, behalve op een testinstallatie (NODE_DOMAIN op .test).
+	switch v := strings.ToLower(strings.TrimSpace(getenv("DOCKER_EGRESS_FILTER"))); v {
+	case "":
+		c.Egress.Enabled = !strings.HasSuffix(c.NodeDomain, ".test")
+	case "on":
+		c.Egress.Enabled = true
+	case "off":
+		c.Egress.Enabled = false
+	default:
+		errs = append(errs, fmt.Errorf("DOCKER_EGRESS_FILTER: %q is not on or off", v))
+	}
+	if c.Egress.Allow, err = egress.ParseAllow(getenv("DOCKER_EGRESS_ALLOW")); err != nil {
+		errs = append(errs, fmt.Errorf("DOCKER_EGRESS_ALLOW: %w", err))
 	}
 	if c.ExtraLabels, err = ParseLabels(getenv("DOCKER_EXTRA_LABELS")); err != nil {
 		errs = append(errs, fmt.Errorf("DOCKER_EXTRA_LABELS: %w", err))

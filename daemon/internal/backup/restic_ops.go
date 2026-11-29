@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"panel/daemon/internal/engine"
@@ -73,6 +74,7 @@ func (s *Service) restic(ctx context.Context, sv *server.Server, repo ResticRepo
 	if err != nil {
 		return err
 	}
+	defer s.allowS3(ctx, sv, repo)()
 	err = s.runRestic(ctx, sp, fn)
 	if resticCode(err) == resticExitLocked {
 		s.Log.Warn("restic repository locked; removing stale locks", "uuid", sv.UUID())
@@ -88,7 +90,28 @@ func (s *Service) unlock(ctx context.Context, sv *server.Server, repo ResticRepo
 	if err != nil {
 		return err
 	}
+	defer s.allowS3(ctx, sv, repo)()
 	return s.runRestic(ctx, sp, nil)
+}
+
+// allowS3 laat de restic-container het S3-doel bereiken als dat op het LAN staat (het
+// egress-filter weigert privé-adressen; zie server.Manager.AllowEgress).
+func (s *Service) allowS3(ctx context.Context, sv *server.Server, repo ResticRepo) func() {
+	if s.ResticLocalRepo != "" {
+		return func() {}
+	}
+	ep := strings.TrimSpace(repo.S3.Endpoint)
+	def := 443
+	if strings.HasPrefix(ep, "http://") {
+		def = 80
+	}
+	if i := strings.Index(ep, "://"); i >= 0 {
+		ep = ep[i+3:]
+	}
+	if i := strings.IndexAny(ep, "/?#"); i >= 0 {
+		ep = ep[:i]
+	}
+	return s.Mgr.AllowEgress(ctx, sv.UUID(), ep, def)
 }
 
 // releaseLocks ruimt na een mislukte of afgebroken operatie de lock op die de container achterliet.
@@ -573,9 +596,13 @@ func copyTree(src *os.Root, from string, dst *os.Root, to string, uid, gid int) 
 			if err := mkParent(dst, target, uid, gid); err != nil {
 				return err
 			}
-			f, err := src.Open(p)
+			f, err := src.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 			if err != nil {
 				return err
+			}
+			if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+				f.Close()
+				return nil // tussendoor vervangen door een FIFO of iets anders: overslaan
 			}
 			err = writeFile(dst, target, f, info.Mode().Perm(), uid, gid)
 			f.Close()

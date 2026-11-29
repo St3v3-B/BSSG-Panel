@@ -474,6 +474,20 @@ export const contract = {
      * gameIp: waar Minecraft-domeinen (A + SRV) naar wijzen: altijd de node zelf. relayFqdn: de relay-node, anders null.
      */
     target: query("user", server, z.object({ ip: z.string(), nodeFqdn: z.string(), gameIp: z.string().optional(), relayFqdn: z.string().nullable().optional() })),
+    // ---- domeinverificatie ----
+    /**
+     * Controleert het TXT-record (`Domain.verification`); klopt het, dan verifiedAt = nu, route via de daemon en
+     * ook de ongeverifieerde hostnamen van dezelfde eigenaar onder deze naam. Klopt het niet, dan blijft het domein
+     * ongeverifieerd met `verification.status` missing/wrong (geen fout). `force` (alleen volledige admin, anders
+     * FORBIDDEN `ADMIN_ONLY`) markeert zonder DNS-controle. Al geverifieerd → ongewijzigd terug.
+     * Zolang een domein ongeverifieerd is: `applyDns` → PRECONDITION_FAILED `DOMAIN_UNVERIFIED`.
+     */
+    verify: mutation("user", byId.extend({ force: z.boolean().default(false) }), s.Domain),
+    /**
+     * De TXT-waarde (`bssg-verify=<token>`) van de eigenaar van deze server, ook vóór het toevoegen te zetten.
+     * Zo kan de echte eigenaar een domein overnemen dat een ander ongeverifieerd heeft toegevoegd.
+     */
+    verificationValue: query("user", server, z.object({ value: z.string() })),
   },
 
   databases: {
@@ -721,6 +735,47 @@ export const contract = {
       flush: mutation("admin", none, s.Ok),
       delete: mutation("admin", z.object({ queueId: s.MailQueueId }), s.Ok),
     },
+    /**
+     * DMARC-aggregaterapporten (zie packages/api/dmarc-schemas.ts). Het panel haalt ze elke 5 minuten via de daemon op
+     * (`fetchNow` = meteen) en bewaart ze 180 dagen.
+     */
+    dmarc: {
+      overview: query("admin", s.DmarcAdminQuery, s.DmarcOverview),
+      reports: query("admin", s.DmarcReportsAdminInput, s.DmarcReportPage),
+      report: query("admin", byId, s.DmarcReportDetail),
+      /** Records `<domein>._report._dmarc.<MAIL_HOSTNAME>` per geverifieerd domein, live gecontroleerd. Leeg zonder MAIL_HOSTNAME. */
+      authorizations: query("admin", none, z.array(s.DmarcAuthorization)),
+      fetchNow: mutation("admin", none, s.DmarcFetchResult),
+    },
+    /**
+     * Quarantaine (hold-queue van Postfix, gespiegeld in mail.quarantine). Zie packages/api/mail-quarantine-schemas.ts.
+     * Activiteitenlog: `admin.mail.quarantine.<release|delete|settings>`.
+     */
+    quarantine: {
+      list: query("admin", s.MailQuarantineListInput, s.MailQuarantineList),
+      get: query("admin", byId, s.MailQuarantineItem),
+      /** Veilige tekstweergave via de daemon (alleen zolang het bericht in quarantaine staat). */
+      preview: query("admin", byId, s.MailQuarantinePreview),
+      /** Vrijgeven: het bericht wordt alsnog afgeleverd; `allowSender` zet de afzender op de lijst van alle ontvangende domeinen. */
+      release: mutation("admin", s.MailQuarantineReleaseInput, s.MailQuarantineItem),
+      delete: mutation("admin", byId, s.Ok),
+      settings: query("admin", none, s.MailQuarantineSettings),
+      /** Bewaartermijn (ook van de trace) en maximale omvang; opruimen gebeurt elk uur. */
+      updateSettings: mutation("admin", s.MailQuarantineSettings, s.MailQuarantineSettings),
+    },
+    /** Toegestane afzenders per domein (Rspamd zet hun mail niet in quarantaine voor spam). Activiteitenlog `admin.mail.allowlist.<add|remove>`. */
+    allowlist: {
+      list: query("admin", z.object({ domainId: s.Id.optional() }).default({}), z.array(s.MailAllowEntry)),
+      add: mutation("admin", s.MailAllowCreateInput, s.MailAllowEntry),
+      remove: mutation("admin", byId, s.Ok),
+    },
+    /** Message trace uit de logs van Postfix en Rspamd (bewaartermijn als de quarantaine). */
+    trace: {
+      search: query("admin", s.MailTraceSearchInput, s.MailTraceList),
+      get: query("admin", byId, s.MailTraceDetail),
+    },
+    /** Afgeleverd/spam/quarantaine/geweigerd/teruggestuurd per tijdvak. */
+    stats: query("admin", s.MailStatsInput, s.MailStats),
   },
 
   /**
@@ -759,6 +814,35 @@ export const contract = {
       update: mutation("user", s.MailAliasUpdateInput, s.MailAlias),
       delete: mutation("user", byId, s.Ok),
     },
+    /** DMARC-rapporten van een eigen domein (andermans domein of rapport → NOT_FOUND). */
+    dmarc: {
+      overview: query("user", s.DmarcDomainQuery, s.DmarcOverview),
+      reports: query("user", s.DmarcReportsDomainInput, s.DmarcReportPage),
+      report: query("user", byId, s.DmarcReportDetail),
+    },
+    /**
+     * Quarantaine, toegestane afzenders, trace en statistieken van de eigen domeinen (zelfde invoer en uitvoer als bij
+     * `mail.*`). Alleen berichten met een ontvanger in een eigen domein (uitgaand: met een eigen afzender); andermans id
+     * → NOT_FOUND. Vrijgeven/verwijderen van een bericht dat ook voor anderen is → PRECONDITION_FAILED `MAIL_QUARANTINE_SHARED`.
+     * Activiteitenlog `mail.quarantine.<release|delete>`, `mail.allowlist.<add|remove>`.
+     */
+    quarantine: {
+      list: query("user", s.MailQuarantineListInput, s.MailQuarantineList),
+      get: query("user", byId, s.MailQuarantineItem),
+      preview: query("user", byId, s.MailQuarantinePreview),
+      release: mutation("user", s.MailQuarantineReleaseInput, s.MailQuarantineItem),
+      delete: mutation("user", byId, s.Ok),
+    },
+    allowlist: {
+      list: query("user", z.object({ domainId: s.Id.optional() }).default({}), z.array(s.MailAllowEntry)),
+      add: mutation("user", s.MailAllowCreateInput, s.MailAllowEntry),
+      remove: mutation("user", byId, s.Ok),
+    },
+    trace: {
+      search: query("user", s.MailTraceSearchInput, s.MailTraceList),
+      get: query("user", byId, s.MailTraceDetail),
+    },
+    stats: query("user", s.MailStatsInput, s.MailStats),
   },
 
   admin: {

@@ -10,6 +10,9 @@
 {
 	auto_https off
 	admin unix//run/panel/caddy-admin.sock
+	# Geen autosave (/config/caddy/autosave.json): de config van de daemon bevat DNS-API-tokens. Caddy start
+	# altijd uit dit bestand (geen --resume) en de daemon zet de dynamische routes na een herstart opnieuw (Sync).
+	persist_config off
 	servers :80 {
 		name panel
 		# NPM (privé-adres) zet X-Forwarded-For/-Proto: doorgeven aan de sites (https, echte client-IP).
@@ -19,6 +22,8 @@
 }
 
 http://{$NODE_DOMAIN} {
+	# Security headers (defaults only), see global.d/headers/.
+	import /etc/caddy/global.d/headers/site*.caddyfile
 	reverse_proxy unix//run/panel/daemon.sock {
 		flush_interval -1
 		header_up -X-Panel-Site

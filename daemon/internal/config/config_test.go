@@ -116,3 +116,43 @@ func TestMailConfig(t *testing.T) {
 		t.Fatalf("%+v", c.Mail)
 	}
 }
+
+func TestEgressDefault(t *testing.T) {
+	c, err := Load(env(map[string]string{"NODE_TOKEN": "t", "NODE_DOMAIN": "node1.test", "PANEL_DOMAIN": "panel.test"}))
+	if err != nil || c.Egress.Enabled || len(c.Egress.Allow) != 0 {
+		t.Fatalf("testinstallatie: filter moet uit staan: %+v %v", c.Egress, err)
+	}
+	// Een domein dat niet op .test eindigt (hier een gereserveerde .invalid-naam): standaard aan.
+	c, err = Load(env(map[string]string{"NODE_TOKEN": "t", "NODE_DOMAIN": "node1.test.invalid", "PANEL_DOMAIN": "panel.test"}))
+	if err != nil || !c.Egress.Enabled {
+		t.Fatalf("filter moet standaard aan staan: %+v %v", c.Egress, err)
+	}
+}
+
+func TestEgressEnv(t *testing.T) {
+	base := map[string]string{"NODE_TOKEN": "t", "NODE_DOMAIN": "node1.test", "PANEL_DOMAIN": "panel.test"}
+	with := func(kv ...string) map[string]string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return m
+	}
+	c, err := Load(env(with("DOCKER_EGRESS_FILTER", "on", "DOCKER_EGRESS_ALLOW", "198.51.100.10, 203.0.113.0/24")))
+	if err != nil || !c.Egress.Enabled || len(c.Egress.Allow) != 2 || c.Egress.Allow[0].String() != "198.51.100.10/32" {
+		t.Fatalf("on + allow: %+v %v", c.Egress, err)
+	}
+	c, err = Load(env(with("NODE_DOMAIN", "node1.test.invalid", "DOCKER_EGRESS_FILTER", "OFF")))
+	if err != nil || c.Egress.Enabled {
+		t.Fatalf("off: %+v %v", c.Egress, err)
+	}
+	if _, err = Load(env(with("DOCKER_EGRESS_FILTER", "maybe"))); err == nil {
+		t.Fatal("ongeldige DOCKER_EGRESS_FILTER moet een fout geven")
+	}
+	if _, err = Load(env(with("DOCKER_EGRESS_ALLOW", "2001:db8::1"))); err == nil {
+		t.Fatal("IPv6 in DOCKER_EGRESS_ALLOW moet een fout geven")
+	}
+}

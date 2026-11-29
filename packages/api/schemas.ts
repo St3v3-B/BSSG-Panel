@@ -489,6 +489,23 @@ export type SslStatus = z.infer<typeof SslStatus>;
 export const DnsStatus = z.enum(["unchecked", "missing", "wrong_ip", "cloudflare_proxy", "ok"]);
 export type DnsStatus = z.infer<typeof DnsStatus>;
 
+// ---------- domeinverificatie (eigendom bewijzen) ----------
+
+/**
+ * Eigendomsbewijs van een domein van een niet-admin: TXT-record `name` (`_bssg-verify.<apex>`; ook
+ * `_bssg-verify.<hostnaam>` of elk tussenliggend niveau telt) met precies `value` (`bssg-verify=<token>`).
+ * Het token hoort bij de eigenaar van de server (één record dekt al zijn hostnamen onder dat domein).
+ * status: laatste controle (`unchecked` = nog niet gecontroleerd); actual: gevonden `bssg-verify=`-waarden.
+ */
+export const DomainVerification = z.object({
+  name: z.string(),
+  value: z.string(),
+  status: z.enum(["ok", "missing", "wrong", "unchecked"]),
+  actual: z.array(z.string()),
+  checkedAt: z.date().nullable(),
+});
+export type DomainVerification = z.infer<typeof DomainVerification>;
+
 export const Domain = z.object({
   id: Id,
   serverUuid: Uuid,
@@ -506,6 +523,13 @@ export const Domain = z.object({
   sslStatus: SslStatus,
   dnsStatus: DnsStatus,
   lastCheckedAt: z.date().nullable(),
+  /**
+   * Domeinverificatie. null = nog niet bewezen: geen Caddy-route, geen certificaat, geen relay en geen
+   * `applyDns` tot `domains.verify` slaagt. Ontbreekt het veld (oude mock/clients), dan geldt het als geverifieerd.
+   */
+  verifiedAt: z.date().nullable().optional(),
+  /** Alleen bij een ongeverifieerd domein: welk TXT-record nodig is en de laatste controle; anders null. */
+  verification: DomainVerification.nullable().optional(),
 });
 export type Domain = z.infer<typeof Domain>;
 
@@ -1854,4 +1878,6 @@ export type ServerAlarms = z.infer<typeof ServerAlarms>;
 export * from "./billing-schemas";
 export * from "./hostops-schemas";
 export * from "./mail-schemas";
+export * from "./dmarc-schemas";
+export * from "./mail-quarantine-schemas";
 export * from "./setup-schemas";

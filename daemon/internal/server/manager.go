@@ -46,7 +46,6 @@ type Config struct {
 	Instance    string
 	ExtraLabels map[string]string
 	UID, GID    int
-	NetworkMode string
 	// NetworkPool: hieruit krijgt elk netwerk dat de daemon maakt een eigen subnet
 	// (DOCKER_NETWORK_POOL). Ongeldig (nul) = Docker kiest uit zijn standaardpools.
 	NetworkPool    netip.Prefix
@@ -77,9 +76,6 @@ type Config struct {
 func (c *Config) defaults() {
 	if c.UID == 0 && c.GID == 0 {
 		c.UID, c.GID = 1000, 1000
-	}
-	if c.NetworkMode == "" {
-		c.NetworkMode = "bridge"
 	}
 	if c.StopTimeout == 0 {
 		c.StopTimeout = 30 * time.Second
@@ -143,6 +139,9 @@ type Manager struct {
 	// shells: open webterminal/SSH-shells (zie shell.go).
 	shellMu sync.Mutex
 	shells  map[*Shell]struct{}
+
+	// egress: het egress-filter (nil = uit), zie egress.go.
+	egress EgressAllower
 }
 
 // OnState registreert een functie die bij elke statuswijziging wordt aangeroepen (onder

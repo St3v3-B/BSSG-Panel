@@ -167,7 +167,7 @@ outer:
 				continue outer
 			}
 		}
-		ni := NetworkInfo{Name: name, Labels: n.Labels}
+		ni := NetworkInfo{Name: name, Labels: n.Labels, Subnet: n.Subnet}
 		for c := range n.Connected {
 			ni.Containers = append(ni.Containers, c)
 		}

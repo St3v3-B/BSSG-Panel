@@ -6,8 +6,13 @@
  * Webmail (zie server/webmail/site.ts): op het mail-domein wordt alles herschreven naar /webmail/… en zijn alleen
  * /webmail/**, /api/webmail/**, /_next/** en statische bestanden bereikbaar; panelroutes (ook /api/trpc) geven 404.
  * Op het panel-domein geven /webmail/** en /api/webmail/** 404.
+ *
+ * Mail-autoconfig (server/mail/autoconfig.ts): op `autoconfig.<domein>`/`autodiscover.<domein>` (routes van de daemon)
+ * zijn alleen de autoconfig-paden bereikbaar (herschreven naar /api/mail-autoconfig/*), al het andere 404. Op het
+ * mail-domein worden dezelfde paden herschreven vóór de webmail.
  */
 import { NextResponse, type NextRequest } from "next/server";
+import { autoconfigHostDomain, autoconfigTarget } from "./mail/autoconfig-paths";
 import { isWebmailRequest, webmailMockOpen } from "./webmail/site";
 
 // /manifest.webmanifest: de browser haalt het PWA-manifest ook zonder sessie op (de extensie is te lang voor de regex hieronder);
@@ -20,9 +25,16 @@ const WEBMAIL_STATIC = /^\/[A-Za-z0-9._/-]+\.(ico|png|svg|jpe?g|webp|woff2?)$/;
 
 const notFound = () => new NextResponse("Not Found", { status: 404, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
 
+function autoconfigRewrite(req: NextRequest): NextResponse | null {
+  const target = autoconfigTarget(req.nextUrl.pathname);
+  return target ? NextResponse.rewrite(new URL(`${target}${req.nextUrl.search}`, req.url)) : null;
+}
+
 /** Mail-domein: herschrijven of 404. */
 export function webmailProxy(req: NextRequest): NextResponse {
   const { pathname } = req.nextUrl;
+  const ac = autoconfigRewrite(req);
+  if (ac) return ac;
   if (under(pathname, "/_next") || under(pathname, "/api/webmail") || under(pathname, "/webmail")) return NextResponse.next();
   if (pathname.startsWith("/api/") || pathname === "/api") return notFound();
   if (pathname === "/manifest.webmanifest") return NextResponse.rewrite(new URL(`/webmail/manifest.webmanifest${req.nextUrl.search}`, req.url));
@@ -34,6 +46,8 @@ export function webmailProxy(req: NextRequest): NextResponse {
 export function authProxy(req: NextRequest): NextResponse {
   const { pathname, search } = req.nextUrl;
   if (isWebmailRequest(req.headers)) return webmailProxy(req);
+  // autoconfig.<domein> / autodiscover.<domein>: alleen de autoconfig-paden.
+  if (autoconfigHostDomain(req.headers.get("host"))) return autoconfigRewrite(req) ?? notFound();
   // Panel-domein: de webmail bestaat hier niet (behalve in mockmodus tijdens ontwikkeling).
   if ((under(pathname, "/webmail") || under(pathname, "/api/webmail")) && !webmailMockOpen()) return notFound();
   if (process.env.PANEL_MOCK === "1") return NextResponse.next();

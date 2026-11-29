@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createMock, mockSession } from "./mock";
 import { parseTemplate } from "./template-schema";
-import { buildRouter, checkAccess, createCallerFactory, notImplemented, procedurePaths, type Ctx, type SessionCtx } from "./trpc-builder";
+import { TRPCError } from "@trpc/server";
+import { buildRouter, checkAccess, DEFAULT_RETRY_AFTER_SECONDS, createCallerFactory, notImplemented, procedurePaths, type Ctx, type SessionCtx } from "./trpc-builder";
 
 const ctx = (session: SessionCtx | null): Ctx => ({ session, ip: "127.0.0.1", userAgent: "test", resHeaders: new Headers() });
 
@@ -43,6 +44,26 @@ describe("toegang", () => {
   it("niet-admin → NOT_ADMIN", () => expect(() => checkAccess("admin", ctx(mockSession("user")))).toThrow(/NOT_ADMIN/));
   it("geblokkeerd → BLOCKED", () => expect(() => checkAccess("pending", ctx({ ...admin, blocked: true }))).toThrow(/BLOCKED/));
   it("admin met 2FA mag", () => expect(() => checkAccess("admin", ctx(admin))).not.toThrow());
+  it("TOO_MANY_REQUESTS zet Retry-After (standaard, of wat de procedure zelf zette)", async () => {
+    const impl = notImplemented() as unknown as { auth: { branding: (o: { ctx: Ctx }) => unknown; me: (o: { ctx: Ctx }) => unknown } };
+    impl.auth.branding = () => {
+      throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "RATE_LIMITED" });
+    };
+    impl.auth.me = ({ ctx: c }) => {
+      c.resHeaders.set("retry-after", "900");
+      throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "TOO_MANY_ATTEMPTS" });
+    };
+    const call = createCallerFactory(buildRouter(impl as never));
+    const a = ctx(null);
+    await expect(call(a).auth.branding()).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+    expect(a.resHeaders.get("retry-after")).toBe(String(DEFAULT_RETRY_AFTER_SECONDS));
+    const b = ctx(null);
+    await expect(call(b).auth.me()).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+    expect(b.resHeaders.get("retry-after")).toBe("900");
+    const c = ctx(null);
+    await expect(call(c).auth.discordLoginUrl({})).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
+    expect(c.resHeaders.has("retry-after")).toBe(false);
+  });
 });
 
 describe("mock via de echte router (output-validatie)", () => {

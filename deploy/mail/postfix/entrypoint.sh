@@ -19,6 +19,19 @@ chmod 0640 /etc/postfix/pgsql/*.cf
 
 postconf -e "myhostname = $MAIL_HOSTNAME"
 mail_tls_find
+
+# DMARC aggregate reports: only dmarc-reports@$MAIL_HOSTNAME is accepted for the mail host itself (relay_domains +
+# relay_recipient_maps, so any other address there is rejected) and goes to the pipe transport `dmarc`
+# (master.cf, dmarc-store). The files stay in the spool volume until the panel has fetched them via the daemon.
+DMARC_RCPT="dmarc-reports@$MAIL_HOSTNAME"
+postconf -e "relay_domains = $MAIL_HOSTNAME" \
+  "relay_recipient_maps = inline:{ $DMARC_RCPT=ok }" \
+  "transport_maps = inline:{ $DMARC_RCPT=dmarc: }" \
+  "dmarc_destination_recipient_limit = 1"
+DMARC_DIR=/var/spool/postfix/dmarc-reports
+mkdir -p "$DMARC_DIR/tmp" "$DMARC_DIR/new"
+chown -R dmarc:dmarc "$DMARC_DIR"
+chmod 0700 "$DMARC_DIR" "$DMARC_DIR/tmp" "$DMARC_DIR/new"
 postconf -e "smtpd_tls_chain_files = $TLS_KEY, $TLS_CERT"
 
 # Port 10025 (auto-replies of Dovecot): trust the panel-mail subnet, never its gateway (= the host, and

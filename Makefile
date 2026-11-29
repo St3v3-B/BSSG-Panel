@@ -3,9 +3,9 @@ SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
 GO ?= go
 
-.PHONY: check install openapi ts go db-migrate-test upgrade-test uninstall-test dev integration e2e fmt
+.PHONY: check install openapi ts go db-migrate-test upgrade-test uninstall-test caddy-headers-test dev integration e2e fmt
 
-check: install openapi ts go db-migrate-test upgrade-test uninstall-test
+check: install openapi ts go db-migrate-test upgrade-test uninstall-test caddy-headers-test
 	@echo "make check: alles groen"
 
 install:
@@ -47,3 +47,7 @@ upgrade-test:
 
 uninstall-test:
 	bash deploy/test-uninstall.sh
+
+# Security-headers van Caddy (security-review 7): echte caddy:2 op een vrije poort, eigen test-labels.
+caddy-headers-test:
+	bash deploy/caddy/test-headers.sh

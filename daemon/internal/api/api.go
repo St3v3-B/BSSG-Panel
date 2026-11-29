@@ -192,6 +192,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("PUT /api/db/databases/{name}/import", p(a.dbImport))
 
 	a.mailRoutes(mux)
+	a.mailQuarantineRoutes(mux)
 	a.webmailRoutes(mux)
 
 	mux.Handle("GET /api/relay", p(a.relayState))

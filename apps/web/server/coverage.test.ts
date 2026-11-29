@@ -31,7 +31,7 @@ export const PHASE2 = [
 
 /** Fase 3. */
 export const PHASE3 = [
-  "domains.list", "domains.add", "domains.update", "domains.remove", "domains.check", "domains.lastCheck", "domains.target", "domains.applyDns",
+  "domains.list", "domains.add", "domains.update", "domains.remove", "domains.check", "domains.lastCheck", "domains.target", "domains.applyDns", "domains.verify", "domains.verificationValue",
   "admin.dnsProviders.list", "admin.dnsProviders.create", "admin.dnsProviders.delete", "admin.dnsProviders.refreshZones",
   "databases.list", "databases.create", "databases.resetPassword", "databases.delete", "databases.phpMyAdminInfo", "databases.phpMyAdminUrl",
   "admin.databaseHosts.list", "admin.databaseHosts.create", "admin.databaseHosts.update", "admin.databaseHosts.delete", "admin.databaseHosts.test",
@@ -118,12 +118,23 @@ export const MAIL = [
   "mail.mailboxes.list", "mail.mailboxes.create", "mail.mailboxes.update", "mail.mailboxes.setPassword", "mail.mailboxes.delete",
   "mail.aliases.list", "mail.aliases.create", "mail.aliases.update", "mail.aliases.delete",
   "mail.queue.list", "mail.queue.flush", "mail.queue.delete",
+  // quarantaine, toegestane afzenders, trace en statistieken (mail/quarantine.ts)
+  "mail.quarantine.list", "mail.quarantine.get", "mail.quarantine.preview", "mail.quarantine.release", "mail.quarantine.delete", "mail.quarantine.settings", "mail.quarantine.updateSettings",
+  "mail.allowlist.list", "mail.allowlist.add", "mail.allowlist.remove", "mail.trace.search", "mail.trace.get", "mail.stats",
+  "myMail.quarantine.list", "myMail.quarantine.get", "myMail.quarantine.preview", "myMail.quarantine.release", "myMail.quarantine.delete",
+  "myMail.allowlist.list", "myMail.allowlist.add", "myMail.allowlist.remove", "myMail.trace.search", "myMail.trace.get", "myMail.stats",
   // mailhosting voor klanten
   "mail.domains.markVerified", "mail.quotas.get", "mail.quotas.set", "mail.quotas.clear",
   "myMail.quota",
   "myMail.domains.list", "myMail.domains.get", "myMail.domains.create", "myMail.domains.delete", "myMail.domains.dnsRecords", "myMail.domains.checkDns", "myMail.domains.verify",
   "myMail.mailboxes.list", "myMail.mailboxes.create", "myMail.mailboxes.update", "myMail.mailboxes.setPassword", "myMail.mailboxes.delete",
   "myMail.aliases.list", "myMail.aliases.create", "myMail.aliases.update", "myMail.aliases.delete",
+];
+
+/** DMARC-rapporten (mail.dmarc, myMail.dmarc). */
+export const DMARC = [
+  "mail.dmarc.overview", "mail.dmarc.reports", "mail.dmarc.report", "mail.dmarc.authorizations", "mail.dmarc.fetchNow",
+  "myMail.dmarc.overview", "myMail.dmarc.reports", "myMail.dmarc.report",
 ];
 
 /** Installatiewizard en de gedeelde instellingen (Discord, functies, panel.env). */
@@ -135,7 +146,7 @@ export const SETUP = [
 describe("dekking fase 1 + 2 + 3", () => {
   it("elke fase-1-procedure is geïmplementeerd en bestaat in het contract", () => {
     const contract = new Set(procedurePaths().map((p) => p.path));
-    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...PUBLISH, ...MAIL, ...SETUP];
+    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...PUBLISH, ...MAIL, ...DMARC, ...SETUP];
     for (const p of all) expect(contract.has(p), p).toBe(true);
     expect(implementedPaths().sort()).toEqual(all.sort());
   });

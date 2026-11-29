@@ -274,6 +274,27 @@
       "when": 1795905846240,
       "tag": "0038_unique_titania",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1795909725700,
+      "tag": "0039_minor_snowbird",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1795911708571,
+      "tag": "0040_complete_satana",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795911829458,
+      "tag": "0041_cuddly_zarek",
+      "breakpoints": true
     }
   ]
 }

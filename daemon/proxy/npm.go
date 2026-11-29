@@ -727,6 +727,8 @@ func (n *NPM) Reconcile(ctx context.Context) error {
 			if npmErrState(err) == NPMStateLoginFailed {
 				return fail(err)
 			}
+			// NPM's foutmelding (certbot-uitvoer) mag het token nooit doorgeven aan status of log.
+			msg = redact(msg, []string{w.cf})
 			n.update(w.host, func(s *npmHostState) { s.certErr, s.certTried, s.certKey = shorten(msg), n.opt.Now(), w.cf })
 			continue
 		}
@@ -734,7 +736,7 @@ func (n *NPM) Reconcile(ctx context.Context) error {
 		b := n.body(s, w.host, int(cert.ID), int(cert.ID))
 		if _, err := cl.UpdateProxyHost(ctx, st.proxyID, b); err != nil {
 			n.update(w.host, func(s *npmHostState) {
-				s.certErr, s.certTried, s.certKey = "certificate issued but attaching it failed: "+shorten(err.Error()), n.opt.Now(), w.cf
+				s.certErr, s.certTried, s.certKey = "certificate issued but attaching it failed: "+shorten(redact(err.Error(), []string{w.cf})), n.opt.Now(), w.cf
 			})
 			continue
 		}

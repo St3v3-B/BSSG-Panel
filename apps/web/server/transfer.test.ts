@@ -128,7 +128,7 @@ describe("admin.servers.transfer", () => {
     const s = await admin.api.admin.servers.create({ name: "W", ownerId: player.id, nodeId: h.localNodeId, templateId: webId, limits, allocationIds: [], variables: {}, startOnInstall: false });
     h.daemon.servers.get(s.uuid)!.state = "offline";
     const [srv] = await getDb().select().from(schema.servers).where(eq(schema.servers.uuid, s.uuid));
-    await getDb().insert(schema.domains).values({ serverId: srv!.id, hostname: "klant.panel.test", targetPort: 8080 });
+    await getDb().insert(schema.domains).values({ serverId: srv!.id, hostname: "klant.panel.test", targetPort: 8080, verifiedAt: new Date() });
     h.daemon.routes.set("klant.panel.test", { host: "klant.panel.test", server_uuid: s.uuid });
     await admin.api.admin.servers.transfer({ uuid: s.uuid, nodeId: node2 });
     expect((await row(s.uuid)).nodeId).toBe(node2);

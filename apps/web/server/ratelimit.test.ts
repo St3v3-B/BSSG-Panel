@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyEnv, baseEnv } from "./test/harness";
 import { startRedis, type TestContainer } from "./test/docker";
-import { getLimiter, resetLimiter } from "./lib/ratelimit";
+import { getLimiter, MemoryLimiter, resetLimiter } from "./lib/ratelimit";
 
 let redis: TestContainer;
 
@@ -34,5 +34,25 @@ describe("rate limiter", () => {
     const l = getLimiter();
     expect(await l.hit("weg", 60)).toBe(1);
     expect(await l.hit("weg", 60)).toBe(2);
+  });
+});
+
+describe("geheugen-fallback", () => {
+  it("is begrensd: nooit meer dan maxKeys tellers, oudste eerst weg; bestaande tellers blijven tellen", async () => {
+    const l = new MemoryLimiter(100);
+    await l.hit("eerste", 60);
+    await l.hit("blijft", 60);
+    for (let i = 0; i < 1000; i++) await l.hit(`flood:${i}`, 60);
+    expect(l.size).toBeLessThanOrEqual(100);
+    expect(await l.get("eerste")).toBe(0);
+    expect(await l.get("flood:999")).toBe(1);
+    expect(await l.hit("flood:999", 60)).toBe(2);
+  });
+
+  it("verlopen tellers tellen niet en worden opgeruimd", async () => {
+    const l = new MemoryLimiter(10);
+    await l.hit("kort", 0);
+    expect(await l.get("kort")).toBe(0);
+    expect(await l.hit("kort", 60)).toBe(1);
   });
 });

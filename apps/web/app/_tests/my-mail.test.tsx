@@ -98,6 +98,13 @@ describe("wizard (klant)", () => {
     expect(screen.queryByTestId("dns-record-ptr")).toBeNull();
     expect(screen.queryByTestId("dns-record-a")).toBeNull();
     expect(screen.queryByTestId("dns-cloudflare")).toBeNull();
+    // Aanbevolen records voor mailprogramma's: apart, ook voor klanten, tellen niet mee in de voortgang.
+    const auto = screen.getByTestId("dns-autoconfig");
+    expect(auto.textContent).toContain("Automatisch instellen in mailprogramma's");
+    expect(within(auto).getByTestId("dns-record-autoconfig").textContent).toContain("autoconfig.winkel.test");
+    expect(within(auto).getByTestId("dns-record-srv_autodiscover").textContent).toContain("_autodiscover._tcp.winkel.test");
+    expect(within(auto).getByTestId("dns-record-srv_autodiscover").textContent).toContain("1 443 mail.panel.test");
+    expect(screen.getByTestId("dns-progress").textContent).not.toMatch(/van (9|10|11)\b/);
   });
 
   it("verboden domein: duidelijke fout", async () => {
@@ -142,6 +149,12 @@ describe("domeindetail (klant)", () => {
     asUser(<MailDomainDetailView id={4} />);
     fireEvent.click(await screen.findByRole("tab", { name: /Mailprogramma/ }));
     expect((await screen.findByTestId("mail-connection-info")).textContent).toContain("info@blokgenoot.test");
+    // Automatisch instellen + Apple-profiel (zonder wachtwoord) voor een ingevuld adres.
+    expect(screen.getByTestId("mail-autosetup").textContent).toContain("Outlook en Thunderbird vinden deze instellingen zelf");
+    expect((screen.getByTestId("mail-apple-download") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("mail-apple-email"), { target: { value: "Jan@Blokgenoot.test" } });
+    const link = await screen.findByRole("link", { name: /Profiel downloaden/ });
+    expect(link.getAttribute("href")).toBe("/api/mail-autoconfig/mobileconfig?email=jan%40blokgenoot.test");
   });
 });
 

@@ -19,6 +19,7 @@ import { dns } from "../lib/dns";
 import { lastReport, reportForEnable, requireMailHostname, runChecks } from "./checks";
 import { buildRecords, dnsStatusOf, generateDkimKey, hashMailPassword, lookupRecords, nextSelector, splitGoto, toStored, withStoredStatus, type RecordContext } from "./core";
 import { mailDaemon } from "./daemon";
+import { quarantineAdmin, quarantineCustomer } from "./quarantine";
 import { assertDomainAllowed, assertOwnerRoom, countsAsAlias, judgeVerification, newVerifyToken, ownerUsage, quotaOverview, requireMyMail, SYSTEM_LOCAL_PARTS, UNVERIFIED_TTL_MS, verifyName, verifyValue } from "./quota";
 
 type DomainRow = typeof schema.mailDomains.$inferSelect;
@@ -581,7 +582,9 @@ function sharedProcedures(scopeOf: ScopeOf): Shared {
 
 const adminShared = sharedProcedures(async () => ADMIN);
 
-export const mail: Implementation["mail"] = {
+export const mail: Omit<Implementation["mail"], "dmarc"> = {
+  // Quarantaine, toegestane afzenders, trace en statistieken: ./quarantine.ts.
+  ...quarantineAdmin,
   status: async () => {
     const env = getEnv();
     const db = getDb();
@@ -844,7 +847,8 @@ const customerScope: ScopeOf = async (ctx) => {
 };
 const customerShared = sharedProcedures(customerScope);
 
-export const myMail: Implementation["myMail"] = {
+export const myMail: Omit<Implementation["myMail"], "dmarc"> = {
+  ...quarantineCustomer,
   quota: async ({ ctx }) => {
     const o = await quotaOverview(ctx.session!.userId, totalUsedBytes);
     return o.enabled ? o : null;

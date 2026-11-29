@@ -4,6 +4,9 @@
  */
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
+import { domainVerifyEn } from "./domain-verify-en";
+import { dmarcEn } from "./dmarc-en";
+import { mailQuarantineEn } from "./mail-quarantine-en";
 
 export const en = {
   common: {
@@ -66,6 +69,7 @@ export const en = {
       blocked: { title: "Account blocked", text: "Your account has been blocked by an administrator. Get in touch if you think this is a mistake." },
       discord: { title: "Discord sign-in failed", text: "Discord returned an error. Please try again." },
       ratelimit: { title: "Too many attempts", text: "Too many sign-in attempts from your network. Wait a minute and try again." },
+      totp_locked: { title: "Too many wrong codes", text: "For your security you were signed out after too many wrong authenticator codes. Sign in again and wait 10 minutes before entering a code." },
       denied: { title: "Sign-in cancelled", text: "You declined access in Discord." },
       state: { title: "Sign-in session expired", text: "Signing in took too long or the link was invalid. Please try again." },
       discord_off: { title: "Discord sign-in is not set up", text: "An administrator can connect Discord in Admin > Settings. Sign in with your username and password instead." },
@@ -1276,6 +1280,7 @@ export const en = {
       MAIL_MAILBOX_NOT_FOUND: "This mailbox doesn't exist (anymore).",
       MAIL_ALIAS_NOT_FOUND: "This alias doesn't exist (anymore).",
       MAIL_QUEUE_ITEM_NOT_FOUND: "This message is no longer in the queue.",
+      DMARC_REPORT_NOT_FOUND: "This DMARC report doesn't exist (anymore).",
       MAIL_NOT_ENABLED: "Mail hosting isn't enabled for your account. Ask an administrator.",
       MAIL_QUOTA_DOMAINS: "The maximum number of mail domains has been reached.",
       MAIL_QUOTA_MAILBOXES: "The maximum number of mailboxes has been reached.",
@@ -1308,6 +1313,7 @@ export const en = {
       PHPMYADMIN_DISABLED: "phpMyAdmin isn't set up on this panel.",
       OWNER_ONLY: "Only the server owner can do this.",
       FILE_TOO_LARGE: "This file is too large to open in the editor.",
+      DOMAIN_UNVERIFIED: "Prove that this domain is yours first (TXT record _bssg-verify).",
       DOMAIN_TAKEN: "This domain is already used by another site.",
       REDIRECT_TO_SELF: "A domain can't redirect to itself.",
       WILDCARD_NEEDS_DNS_PROVIDER: "A wildcard domain needs a connected DNS provider.",
@@ -3100,7 +3106,14 @@ export const en = {
         dkim: "Public key that verifies the signature of outgoing mail",
         dmarc: "Policy for mail that fails SPF/DKIM; start with p=none",
         ptr: "Reverse DNS: the IP address must point back to the mail hostname",
+        autoconfig: "Thunderbird finds the settings by itself",
+        autodiscover: "Outlook finds the settings by itself",
+        srv_autodiscover: "Outlook: where the settings are",
+        srv_imaps: "Mail apps find the IMAP server (port 993)",
+        srv_submissions: "Mail apps find the SMTP server (port 465)",
       },
+      autoconfigTitle: "Automatic setup in mail apps",
+      autoconfigText: "Optional but handy: with these records Outlook, Thunderbird and other mail apps find the server, ports and user name by themselves. Mail also works without them.",
       copyName: (n: string) => `Copy name ${n}`,
       copyValue: (n: string) => `Copy value of ${n}`,
       cloudflare: (zone: string) => `The zone ${zone} is managed via Cloudflare. The panel can set MX, SPF, DKIM and DMARC for you.`,
@@ -3152,7 +3165,7 @@ export const en = {
     },
     detail: {
       back: "All domains",
-      tabs: { mailboxes: "Mailboxes", aliases: "Aliases", dns: "DNS", dkim: "DKIM", apps: "Mail apps" },
+      tabs: { mailboxes: "Mailboxes", aliases: "Aliases", dns: "DNS", dkim: "DKIM", apps: "Mail apps", dmarc: "DMARC" },
       tabsLabel: "Domain sections",
       active: "Domain active",
       activeHint: "Inactive: mail for this domain is refused.",
@@ -3301,6 +3314,12 @@ export const en = {
       security: "Security",
       alternative: "Or",
       login: (example: string) => `User name: the full e-mail address (for example ${example}). Password: the password of the mailbox. Sign-in is always required, also for sending.`,
+      autoTitle: "Automatic setup",
+      autoText: "Outlook and Thunderbird find these settings by themselves when you only enter your e-mail address and password. For that, the recommended records for mail apps must be in DNS (DNS records tab of the domain). If it does not work, enter the settings above by hand.",
+      appleTitle: "iPhone, iPad and Mac",
+      appleText: "Download a configuration profile for Apple Mail. The profile contains no password: your device asks for it during installation. Open the file on the device and install it via Settings > Profile Downloaded.",
+      appleEmail: "E-mail address",
+      appleDownload: "Download profile",
     },
     quota: {
       of: (max: string) => `of ${max}`,
@@ -3392,6 +3411,9 @@ export const en = {
   },
   webmail: webmailEn,
   setup: setupEn,
+  domainVerify: domainVerifyEn,
+  dmarc: dmarcEn,
+  mailq: mailQuarantineEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

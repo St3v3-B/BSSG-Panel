@@ -106,7 +106,8 @@ describe("database-hosts per node en een site met database die verhuist", () => 
       if (st === "install_failed") throw new Error("install_failed");
       return st === "online";
     }, 10 * 60_000, 3000);
-    await owner.api.domains.add.mutate({ uuid, hostname: SITE_DOMAIN });
+    const dom = await owner.api.domains.add.mutate({ uuid, hostname: SITE_DOMAIN });
+    await admin.api.domains.verify.mutate({ id: dom.id, force: true }); // domeinverificatie overslaan
     const d = await owner.api.databases.create.mutate({ uuid, name: "wp" });
     ({ name: dbName, username: dbUser, password: dbPass, host: dbHost } = d);
     expect(dbHost).toBe(MDB());

@@ -174,6 +174,18 @@ for mc in "" on; do
   fi
 done
 
+# Quarantine and message trace (docs/mail.md): long queue ids, Rspamd postfilter with the allowlist map.
+grep -qx 'enable_long_queue_ids = yes' "$DEPLOY/mail/postfix/main.cf" && grep -qx 'maillog_file = /dev/stdout' "$DEPLOY/mail/postfix/main.cf" \
+  && pass "postfix: long queue ids, log on stdout (message trace reads the Docker logs)" || fail "postfix main.cf: enable_long_queue_ids/maillog_file"
+L="$DEPLOY/mail/rspamd/rspamd.local.lua"
+grep -q "name = 'PANEL_QUARANTINE'" "$L" && grep -q "flags = 'empty,nostat,ignore_passthrough'" "$L" && grep -q "url = '/var/lib/rspamd/dkim/quarantine-allow.map'" "$L" \
+  && grep -q "action = 'quarantine'" "$L" && grep -q "PANEL_TRACE %s" "$L" \
+  && pass "rspamd: PANEL_QUARANTINE postfilter (also after pre-results), allowlist map, PANEL_TRACE log line" || fail "rspamd.local.lua: quarantine postfilter"
+grep -q 'milter = "quarantine";' "$DEPLOY/mail/rspamd/local.d/actions.conf" && grep -q 'flags = \["no_threshold"\];' "$DEPLOY/mail/rspamd/local.d/actions.conf" \
+  && pass "rspamd: custom action quarantine (no_threshold, milter quarantine)" || fail "rspamd local.d/actions.conf: action quarantine"
+grep -q 'quarantine-allow.map' "$DEPLOY/mail/rspamd/Dockerfile" && grep -q 'quarantine-allow.map' "$DEPLOY/mail/rspamd/entrypoint.sh" \
+  && pass "rspamd image/entrypoint create an empty quarantine-allow.map" || fail "quarantine-allow.map not created in the image"
+
 # deploy/mail.sh: switch COMPOSE_PROFILES in the env file (dry run: docker compose only printed).
 MS_ENV="$WORK/mailsh.env"
 grep -v '^COMPOSE_PROFILES=' "$MAIL_ENV" > "$MS_ENV"; echo 'COMPOSE_PROFILES=other' >> "$MS_ENV"; chmod 600 "$MS_ENV"

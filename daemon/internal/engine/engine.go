@@ -50,10 +50,12 @@ type ContainerConfig struct {
 	ReadOnlyRootfs bool
 	Tmpfs          map[string]string
 	CapDrop        []string
-	SecurityOpt    []string
-	Resources      Resources
-	Ports          []PortBinding
-	NetworkMode    string
+	// CapAdd: capabilities die na CapDrop terugkomen (alleen voor de install-container).
+	CapAdd      []string
+	SecurityOpt []string
+	Resources   Resources
+	Ports       []PortBinding
+	NetworkMode string
 	// Init: tini als PID 1, zodat signalen ook processen zonder eigen handler bereiken.
 	Init bool
 	// Tty: een pseudo-terminal (webterminal/SSH-shell); koppelen met TTY.AttachTTY.

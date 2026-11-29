@@ -4,8 +4,14 @@ Owner: web-hosting. Caddy is the only entry point for HTTP(S) on the node.
 
 | File | What |
 |---|---|
-| `Caddyfile` | Base config: `$PANEL_DOMAIN` → `panel:3000`, `$NODE_DOMAIN` → daemon socket, HTTP → HTTPS. Do not modify per installation. |
-| `global.d/` | Extra global options (`*.caddy`). **Empty** in production. Not committed. |
+| `Caddyfile` | Base config: `$PANEL_DOMAIN` → `panel:3000` (and `/phpmyadmin/*` → `phpmyadmin:80`), `$NODE_DOMAIN` → daemon socket, HTTP → HTTPS, admin API on the unix socket, `persist_config off`. Do not modify per installation. |
+| `Caddyfile.node` | The same for a remote node: only `$NODE_DOMAIN` → daemon socket. |
+| `Caddyfile.npm`, `Caddyfile.npm-panel` | HTTP-only variants behind Nginx Proxy Manager, see below. |
+| `relay-client.json` | Config of the `caddy-relay` service on a node whose HTTP(S) goes through another node (`HTTP_MODE=relay`). |
+| `mail/on-site.caddy` | Site for `MAIL_HOSTNAME` (webmail, mail autoconfig paths), imported only when compose sets `MAIL_CADDY=on`; see [docs/mail.md](../../docs/mail.md). |
+| `Dockerfile` | `panel-caddy:local`: Caddy with `caddy-dns/cloudflare` (versions pinned); its command deletes an old `autosave.json` and runs `caddy run` without `--resume`. |
+| `global.d/` | Extra global options (`*.caddy`). No `*.caddy` in production; those files are not committed (`.gitignore`). |
+| `global.d/headers/` | Security headers (defaults only) for the fixed sites, imported in their site blocks: `panel.caddyfile` (panel; phpMyAdmin frameable by the panel only), `site.caddyfile` (node, webmail). Committed; not `*.caddy`, so not read as global options. Customer sites are not affected. Test: `bash deploy/caddy/test-headers.sh`. |
 | `examples/local-certs.caddy` | `tls internal` for everything (local testing, no internet). |
 | `examples/le-staging.caddy` | Let's Encrypt **staging** (real ACME flow, untrusted certificate). |
 
@@ -17,7 +23,8 @@ Owner: web-hosting. Caddy is the only entry point for HTTP(S) on the node.
   `"@id": "panel-dyn-<host>"` after the static routes. Routes without that prefix are never
   touched by the daemon. They are gone after a Caddy restart; the daemon notices through the health check and
   re-adds them (`Sync`). Therefore **do not use `--resume`**: at startup the `Caddyfile` is
-  always the source of truth.
+  always the source of truth. Caddy keeps no autosave (`persist_config off`), because the daemon's config can
+  contain DNS API tokens.
 - HTTP → HTTPS (308) and certificates are handled by Caddy itself (automatic HTTPS), also for the
   dynamic hosts.
 
@@ -30,9 +37,14 @@ services:
     image: panel-caddy:local
     container_name: panel-caddy         # = CADDY_CONTAINER in panel.env
     restart: unless-stopped
-    env_file: /etc/panel/panel.env      # uses PANEL_DOMAIN, NODE_DOMAIN, ACME_EMAIL
-    # no command: the default command (caddy run --config /etc/caddy/Caddyfile
-    # --adapter caddyfile) is fine; do not add --resume.
+    environment:                        # only these, not the whole panel.env (no secrets)
+      PANEL_DOMAIN: ${PANEL_DOMAIN}
+      NODE_DOMAIN: ${NODE_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+      MAIL_HOSTNAME: ${MAIL_HOSTNAME:-}
+      MAIL_CADDY: ${MAIL_HOSTNAME:+on}  # imports mail/on-site.caddy
+    # no command: the image's command (delete an old autosave, then caddy run --config
+    # /etc/caddy/Caddyfile --adapter caddyfile) is fine; do not add --resume.
     ports:
       - "80:80"
       - "443:443"
@@ -40,25 +52,27 @@ services:
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./caddy/global.d:/etc/caddy/global.d:ro
+      - ./caddy/mail:/etc/caddy/mail:ro
       - /run/panel:/run/panel           # the directory, not the socket itself (it gets recreated)
       - caddy_data:/data                # certificates + ACME account: must persist
       - caddy_config:/config
-    networks: [default]                 # same network as the `panel` service
+    networks: [frontend, pma]           # frontend: the `panel` service; pma: phpmyadmin
     labels:
       panel.managed: "true"
       panel.instance: main
+      panel.role: infra
 
 volumes:
   caddy_data:
-    labels: { panel.managed: "true", panel.instance: main }
+    labels: { panel.managed: "true", panel.instance: main, panel.role: infra }
   caddy_config:
-    labels: { panel.managed: "true", panel.instance: main }
+    labels: { panel.managed: "true", panel.instance: main, panel.role: infra }
 ```
 
 Points that matter:
 
 - **The `panel` service** must be on the same network and listen on port 3000
-  (`reverse_proxy panel:3000`).
+  (`reverse_proxy panel:3000`). The real file is `deploy/docker-compose.yml`; this is a shortened version.
 - **Mount `/run/panel`** as a directory. The daemon (systemd, `RuntimeDirectory=panel`) creates
   `daemon.sock` there. Also set **`RuntimeDirectoryPreserve=yes`** in the unit: otherwise systemd removes
   the directory when the daemon restarts and the Caddy container no longer sees the new directory (and socket)

@@ -270,9 +270,15 @@ describe("Domeindetail", () => {
     const tab = await screen.findByRole("tab", { name: /Mailboxen/ });
     tab.focus();
     fireEvent.keyDown(tab, { key: "End" });
+    const traffic = screen.getByRole("tab", { name: /Verkeer/ });
+    expect(traffic.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(traffic, { key: "ArrowLeft" });
     const apps = screen.getByRole("tab", { name: /Mailprogramma/ });
     expect(apps.getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(apps, { key: "ArrowLeft" });
+    const dmarc = screen.getByRole("tab", { name: /DMARC/ });
+    expect(dmarc.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(dmarc, { key: "ArrowLeft" });
     expect(screen.getByRole("tab", { name: /DKIM/ }).getAttribute("aria-selected")).toBe("true");
     expect((await screen.findByTestId("dkim-selector")).textContent).toBe("dkim20260901");
     fireEvent.click(screen.getByTestId("dkim-rotate"));

@@ -6,8 +6,10 @@ eigen Redis voor Rspamd. Alles draait als containers in dezelfde compose-stack a
 compose-profiel `mail`, en staat standaard **uit**. Domeinen, mailboxen en aliassen beheer je in het panel; Postfix en
 Dovecot lezen ze direct uit de database van het panel, dus een nieuwe mailbox werkt meteen, zonder herstart.
 
-Er is een eigen webmail op `https://$MAIL_HOSTNAME/` (zie [Webmail](#webmail)). Autoconfig, quarantaine en
-DMARC-rapporten zitten (nog) niet in deze versie.
+Er is een eigen webmail op `https://$MAIL_HOSTNAME/` (zie [Webmail](#webmail)), een quarantaine met message trace
+(zie [Quarantaine en message trace](#quarantaine-en-message-trace)), mailprogramma's vinden de instellingen zelf (zie
+[Mailprogramma's automatisch instellen](#mailprogrammas-automatisch-instellen)) en het panel verwerkt
+[DMARC-rapporten](#dmarc-rapporten).
 
 ## Hoe het in elkaar zit
 
@@ -76,6 +78,9 @@ nooit in die bestanden: de entrypoints vullen ze bij de start in vanuit de omgev
    ```
 
    (Of in één keer: `sudo MAIL_HOSTNAME=mail.voorbeeld.nl deploy/install.sh --non-interactive`.)
+   Zonder shell kan het ook in het panel: de stap **Mail** van de installatiewizard of de kaart **Hostnaam van de mailserver** in
+   **Admin > Instellingen** schrijft `MAIL_HOSTNAME` (en `MAIL_PUBLIC_IPV4`/`MAIL_PUBLIC_IPV6`) via de daemon naar `panel.env`
+   (`deploy/panel-env-apply.sh` maakt panel en Caddy daarna opnieuw aan; het panel is even weg).
 3. Open in het panel **Admin > Mail** en draai de systeemcheck. Als alle verplichte checks groen zijn, zet je de
    mailserver aan. Het panel laat de daemon dan `deploy/mail.sh enable` uitvoeren.
 
@@ -109,9 +114,24 @@ Per maildomein (het panel toont ze met een kopieerknop en controleert ze live):
 | MX | `voorbeeld.nl` | `10 mail.voorbeeld.nl` |
 | TXT (SPF) | `voorbeeld.nl` | `v=spf1 mx -all` |
 | TXT (DKIM) | `dkim._domainkey.voorbeeld.nl` | `v=DKIM1; k=rsa; p=…` (het panel maakt de sleutel) |
-| TXT (DMARC) | `_dmarc.voorbeeld.nl` | `v=DMARC1; p=none; rua=mailto:dmarc@voorbeeld.nl` |
+| TXT (DMARC) | `_dmarc.voorbeeld.nl` | `v=DMARC1; p=none; rua=mailto:dmarc-reports@mail.voorbeeld.nl` |
 
-Begin DMARC met `p=none` en ga naar `p=quarantine` als alles een tijdje goed gaat.
+Begin DMARC met `p=none` en ga naar `p=quarantine` (en later `p=reject`) als de
+[DMARC-rapporten](#dmarc-rapporten) dat aanraden. Voor domeinen buiten het domein van `MAIL_HOSTNAME` is nog een
+autorisatierecord nodig; zie daar.
+
+Aanbevolen, niet verplicht (het panel toont ze apart onder "Automatisch instellen in mailprogramma's"; ze tellen niet
+mee voor de DNS-status of de verificatie):
+
+| Record | Naam | Waarde | Voor |
+|---|---|---|---|
+| CNAME | `autoconfig.voorbeeld.nl` | `mail.voorbeeld.nl` | Thunderbird |
+| CNAME | `autodiscover.voorbeeld.nl` | `mail.voorbeeld.nl` | Outlook |
+| SRV | `_autodiscover._tcp.voorbeeld.nl` | `0 1 443 mail.voorbeeld.nl` | Outlook (als `autodiscover.` niet werkt) |
+| SRV | `_imaps._tcp.voorbeeld.nl` | `0 1 993 mail.voorbeeld.nl` | RFC 6186 (o.a. Apple Mail, K-9) |
+| SRV | `_submissions._tcp.voorbeeld.nl` | `0 1 465 mail.voorbeeld.nl` | RFC 8314 |
+
+In plaats van een CNAME mag ook een A-record naar hetzelfde IP; het panel keurt beide goed.
 
 ## Poorten
 
@@ -130,6 +150,50 @@ Instellingen voor een mailprogramma: server `MAIL_HOSTNAME`, gebruikersnaam = he
 Beveiliging, kort: alleen TLS 1.2 en hoger; inloggen nooit zonder TLS; relayen alleen na inloggen
 (`mynetworks` is alleen loopback); je kunt alleen versturen als je eigen adres of een alias die naar jouw mailbox
 gaat (`smtpd_sender_login_maps` op `mail.v_senders`); wachtwoorden als Argon2id-hash.
+
+## Mailprogramma's automatisch instellen
+
+Vult iemand in Outlook of Thunderbird alleen zijn adres en wachtwoord in, dan haalt het programma de instellingen zelf
+op: IMAP 993 (SSL/TLS), SMTP 465 (SSL/TLS) of 587 (STARTTLS), server `MAIL_HOSTNAME`, gebruikersnaam het volledige
+adres. Alleen voor maildomeinen die **bestaan, actief zijn en geverifieerd**; voor elk ander domein antwoordt het panel
+precies hetzelfde als op een ongeldige vraag (404, of bij autodiscover één vaste foutmelding), zonder iets over het
+domein.
+
+| Programma | Waar | Wat |
+|---|---|---|
+| Thunderbird | `https://autoconfig.<domein>/mail/config-v1.1.xml?emailaddress=…` en `https://$MAIL_HOSTNAME/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=…` | `config-v1.1.xml` |
+| Outlook | `POST https://autodiscover.<domein>/autodiscover/autodiscover.xml` (ook `/Autodiscover/Autodiscover.xml`), en via SRV `_autodiscover._tcp` op `MAIL_HOSTNAME` | POX-autodiscover (schema `outlook/responseschema/2006a`; ActiveSync niet) |
+| Apple Mail (iOS/macOS) | `https://$MAIL_HOSTNAME/apple/mail.mobileconfig?email=…`, en in het panel bij **Mailprogramma's** | configuratieprofiel zonder wachtwoord (niet ondertekend; het apparaat vraagt het wachtwoord bij installeren) |
+
+Zo werkt het:
+
+- **Certificaten zonder on-demand TLS.** Het panel geeft de daemon elke scheduler-tik (bij een wijziging, en elk uur
+  opnieuw) de set actieve, geverifieerde domeinen waarvan bij de laatste DNS-controle `autoconfig.<domein>` of
+  `autodiscover.<domein>` naar deze server wees (`PUT /api/mail/autoconfig`; zonder dat record zou Caddy steeds
+  vergeefs een certificaat aanvragen). Via `MAIL_HOSTNAME` (well-known, SRV) werkt het ook zonder die records. De daemon bewaart hem
+  (`$DATA_DIR/state/mail-autoconfig.json`) en zet per domein twee dynamische Caddy-routes, `autoconfig.<domein>` en
+  `autodiscover.<domein>`, naar het panel (`panel:3000`). Caddy haalt alleen voor die hostnamen een certificaat. Een
+  domein dat wegvalt (verwijderd, inactief) verliest zijn routes. Heeft een website al een route op zo'n hostnaam, dan
+  gaat die voor.
+- **Alleen `HTTP_MODE=direct`.** Achter Nginx Proxy Manager of een relay haalt deze Caddy geen certificaten; de daemon
+  bewaart de set dan wel, maar zet geen routes. `MAIL_HOSTNAME` zelf werkt altijd (de webmail-site,
+  `deploy/caddy/mail/on-site.caddy`): daar gaan de autoconfig-paden voor de webmail.
+- **Alleen deze paden.** Op `autoconfig.<domein>`/`autodiscover.<domein>` geeft het panel voor alles behalve de
+  autoconfig-paden 404 (`apps/web/server/proxy.ts`); panel, API en webmail zijn daar niet bereikbaar.
+- **Veilig parsen.** De autodiscover-body is maximaal 16 KB (groter: 413). Er is geen XML-parser met entiteiten: een
+  vraag met `DOCTYPE`, `ENTITY`, `CDATA` of processing instructions wordt geweigerd, en alleen het element
+  `EMailAddress` wordt gelezen.
+- Antwoorden over een domein worden een minuut gecachet; een net geverifieerd domein werkt dus na hooguit een minuut.
+  De routes volgen na de DNS-controle (elk uur, of direct met "Opnieuw controleren") en de volgende tik, plus de
+  certificaatuitgifte.
+
+Testen vanaf een andere machine:
+
+```
+curl -s 'https://autoconfig.voorbeeld.nl/mail/config-v1.1.xml?emailaddress=info@voorbeeld.nl'
+curl -s -X POST -H 'Content-Type: text/xml' https://mail.voorbeeld.nl/autodiscover/autodiscover.xml --data \
+  '<Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/requestschema/2006"><Request><EMailAddress>info@voorbeeld.nl</EMailAddress><AcceptableResponseSchema>http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a</AcceptableResponseSchema></Request></Autodiscover>'
+```
 
 ## Webmail
 
@@ -244,11 +308,159 @@ domeinen die al bestaan kan een klant niet toevoegen.
 Admin > Mail > Domeinen toont de eigenaar per domein, filtert erop en kan hem wijzigen (het domein moet dan met inhoud
 in de quota van de nieuwe eigenaar passen).
 
+## DMARC-rapporten
+
+Ontvangende mailservers (Gmail, Outlook, …) sturen dagelijks een **aggregaterapport** (RFC 7489, `rua`) naar het adres
+in het DMARC-record: welke IP's mail verstuurden namens het domein, hoeveel, en of SPF en DKIM slaagden en "aligned"
+waren. Het panel raadt per domein `rua=mailto:dmarc-reports@$MAIL_HOSTNAME` aan, verwerkt de rapporten en toont ze als
+grafieken met advies: in **Admin > Mail > DMARC-rapporten** (alle domeinen of één, met "Nu ophalen") en op het tabblad
+**DMARC** van elk maildomein (ook voor klanten, alleen hun eigen domeinen).
+
+### Hoe de rapporten bij het panel komen
+
+```
+ontvanger ──25──▶ panel-postfix ── transport_maps: dmarc-reports@$MAIL_HOSTNAME → pipe "dmarc" (user dmarc)
+                                     └─▶ dmarc-store: één bestand per bericht in
+                                         /var/spool/postfix/dmarc-reports/new   (volume panel-postfix-spool)
+panel (elke 5 min) ──▶ daemon GET /api/mail/dmarc/reports ── docker exec ls/cat + parsen (Go)
+                   ──▶ opslaan in mail.dmarc_reports / mail.dmarc_records ──▶ POST …/ack (daemon verwijdert de bestanden)
+```
+
+Gekozen omdat er zo **geen nieuwe poort, geen extra wachtwoord en geen mailbox** bij komt: Postfix accepteert op
+`MAIL_HOSTNAME` alleen dat ene adres (`relay_domains` + `relay_recipient_maps`, elk ander adres krijgt 550), de pipe
+draait als de onbevoegde gebruiker `dmarc`, en de daemon gebruikt dezelfde `docker exec`-koppeling als de rest van
+de mailmodule. Het panel bevestigt pas **na** het opslaan; valt het tussendoor weg, dan komt hetzelfde bericht
+opnieuw en vangt de unieke index op (rapporteur, report-id) het dubbele op. Blijven de rapporten liggen (panel uit),
+dan stelt Postfix boven 5000 wachtende berichten de aflevering uit (de ontvangers proberen het later opnieuw).
+
+### Veilig verwerken
+
+De daemon parst (`daemon/internal/mail/dmarc.go`), alleen met de standaardbibliotheek:
+
+| Grens | Waarde |
+|---|---|
+| Bericht | max. 6 MiB (dmarc-store gooit grotere weg, zonder bounce), de parser weigert boven 8 MiB |
+| Bijlage (gedecodeerd) | max. 8 MiB; MIME max. 64 delen en 5 niveaus diep |
+| Formaten | `.xml`, `.xml.gz` (gzip), `.zip`, herkend aan de eerste bytes |
+| Uitgepakt | max. 20 MiB per bericht, zelf geteld (een zip-header die liegt helpt niet) |
+| Zip | max. 16 entries; alleen `*.xml` wordt gelezen |
+| XML | strikt; elke `DOCTYPE`/`ENTITY`-declaratie wordt geweigerd (geen externe entities, geen "billion laughs"); max. 20 000 records, max. 8 rapporten per bericht |
+| Inhoud | IP's moeten geldig zijn, tellers 0–10⁸, periode max. 62 dagen, vrije tekst wordt ingekort en ontdaan van stuurtekens |
+
+Het panel bewaart alleen rapporten voor **geverifieerde maildomeinen** uit de eigen database (andere worden
+weggegooid en geteld als "onbekend"), dedupliceert op rapporteur (`org_name`) + `report_id`, en verwijdert ze
+**180 dagen** na het einde van de rapportperiode (elk uur gecontroleerd). Een domein verwijderen verwijdert ook zijn
+rapporten. Let op: DMARC-rapporten zijn niet ondertekend; iedereen kan er een sturen. Het panel toont ze daarom alleen
+als informatie en doet er zelf niets automatisch mee.
+
+### Autorisatie van het rapportadres (RFC 7489 §7.1)
+
+Staat het rapportadres in een ander domein dan het beleidsdomein (bv. `klant.nl` met rapporten naar
+`dmarc-reports@mail.voorbeeld.nl`), dan sturen ontvangers alleen rapporten als de zone van `MAIL_HOSTNAME` dat
+toestaat:
+
+| Record | Naam | Waarde |
+|---|---|---|
+| TXT | `klant.nl._report._dmarc.mail.voorbeeld.nl` | `v=DMARC1` |
+
+Admin > Mail > DMARC-rapporten toont per geverifieerd domein of dit record nodig is en of het gezet is (live
+gecontroleerd). Niet nodig voor het domein van `MAIL_HOSTNAME` zelf (`voorbeeld.nl` bij `mail.voorbeeld.nl`). Een
+wildcard (`*._report._dmarc.mail.voorbeeld.nl`) werkt ook, maar staat rapporten voor élk domein toe; het panel bewaart
+toch alleen die van eigen domeinen.
+
+### Advies
+
+| Advies | Wanneer |
+|---|---|
+| Rapporten komen niet bij het panel | Het laatst gecontroleerde `_dmarc`-record bevat het rapportadres niet. |
+| Nog geen rapporten | Geen rapporten in de gekozen periode. |
+| Mail die niet door DMARC komt | Bronnen die op DKIM én SPF falen: eigen dienst → SPF aanvullen (`include:`/`ip4:`) of DKIM laten ondertekenen; onbekend → waarschijnlijk vervalsing. |
+| Doorgestuurde mail | DKIM slaagt, SPF niet (doorsturen, mailinglijsten); geen actie nodig. |
+| Klaar voor `p=quarantine` | `p=none`, ≥ 98% slaagt, ≥ 14 dagen gegevens en ≥ 100 berichten. |
+| Klaar voor `p=reject` | `p=quarantine`, ≥ 99% slaagt, ≥ 30 dagen gegevens en ≥ 100 berichten. |
+| Beleid geldt voor een deel | `pct` < 100. |
+
+"Geslaagd" is wat de ontvanger rapporteert (`policy_evaluated`): DKIM- of SPF-alignment geslaagd. De dagen in de
+grafiek zijn UTC-dagen (zo rapporteren de ontvangers).
+
+### Met de hand
+
+```
+docker exec panel-postfix ls /var/spool/postfix/dmarc-reports/new     # wachtende rapporten
+docker exec panel-postfix postconf relay_domains transport_maps         # dmarc-reports@$MAIL_HOSTNAME → dmarc:
+docker logs panel-postfix 2>&1 | grep 'relay=dmarc'                     # afleveringen aan de pipe
+```
+
+## Quarantaine en message trace
+
+**Wat er in quarantaine gaat.** Binnenkomende mail (niet ingelogd, niet via de interne poort 10025) die Rspamd zou
+weigeren (actie `reject`, standaard vanaf score 15) of waarin ClamAV een virus vindt (`CLAM_VIRUS`), wordt niet
+geweigerd maar vastgehouden: de postfilter `PANEL_QUARANTINE` in `rspamd/rspamd.local.lua` geeft de milter-actie
+`quarantine` (eigen actie in `rspamd/local.d/actions.conf`: `no_threshold`, `milter = "quarantine"`), en Postfix zet het
+bericht in zijn **hold-queue** (`milter-hold` in de log). Rspamd zet er de kopregel
+`X-Panel-Quarantine: reason=<spam|virus>; score=…; symbols=…; virus=…` bij (een binnenkomende kopregel met die naam wordt
+altijd verwijderd). Mail van ingelogde gebruikers wordt bij `reject` nog steeds geweigerd. De quarantaine is dus gewoon de
+hold-queue: geen eigen opslag, en `postqueue -p` toont de berichten met een `!`.
+
+**Vrijgeven en verwijderen.** De daemon doet uitsluitend (in `panel-postfix`):
+
+```
+postqueue -j                          # welke berichten op hold staan
+postcat -e -h -q <id> …               # kopregels voor de lijst (gecachet per queue-id)
+postcat -b -h -q <id>                 # voorvertoning; de daemon maakt er tekst van (nooit HTML, nooit bijlagen)
+postsuper -H <id> && postqueue -i <id>   # vrijgeven: afleveren zonder nieuwe scan
+postsuper -d <id> hold                # verwijderen, alleen uit de hold-queue
+postsuper -d - hold                   # opruimen (ids op stdin)
+```
+
+Elke handeling controleert eerst met `postqueue -j` dat het bericht echt op hold staat; een bericht in een andere wachtrij
+raakt de quarantaine nooit aan.
+
+**Toegestane afzenders.** Per maildomein een lijst adressen (`naam@voorbeeld.nl`) of hele domeinen (`@voorbeeld.nl`).
+Het panel geeft ze aan de daemon, die ze als Rspamd-map schrijft: `/var/lib/rspamd/dkim/quarantine-allow.map` (volume
+`panel-mail-dkim`, regels `<ontvangend domein>:<afzender>`). Rspamd leest de map zelf opnieuw in. Spam van een toegestane
+afzender (envelope of From) wordt afgeleverd met spamkenmerk; virussen gaan altijd in quarantaine. Let op: afzenders zijn
+te vervalsen, sta dus geen grote freemail-domeinen toe.
+
+**Message trace.** Postfix logt naar stdout (`maillog_file = /dev/stdout`) met lange queue-id's
+(`enable_long_queue_ids = yes`, uniek in de tijd); Rspamd schrijft per gescand bericht één regel
+`PANEL_TRACE {"qid":…,"action":…,"score":…,"symbols":[…],"subject":…,"from":…,"rcpts":[…],"msgid":…,"auth":…}`. De daemon
+leest beide via de Docker-logs (`GET /api/mail/events?since=<cursor>`) en geeft gestructureerde gebeurtenissen terug
+(ontvangen, gescand, in de wachtrij, afgeleverd, uitgesteld, teruggestuurd, geweigerd, op hold, vrijgegeven, verwijderd).
+Het panel haalt ze elke minuut op en bewaart per bericht de route in `mail.trace_messages` / `mail.trace_events`, en tellers
+per uur en domein in `mail.trace_stats` (400 dagen). De Docker-logs zelf roteren (3 × 10 MB per container); wat het panel
+nog niet had opgehaald toen de log roteerde, ontbreekt in de trace.
+
+**Bewaartermijn.** Admin > Mail > Quarantaine: bewaartermijn (standaard 14 dagen, voor quarantaine én trace) en maximale
+omvang van de quarantaine (standaard 1024 MB). Elk uur ruimt het panel op: de daemon verwijdert berichten op hold die ouder
+zijn dan de termijn, en daarna de oudste tot de totale omvang eronder zit; het panel verwijdert trace-gegevens en afgehandelde
+quarantaine-rijen ouder dan de termijn.
+
+**Wie ziet wat.** De admin ziet alles. Een klant (pagina Mail) ziet alleen binnenkomende berichten met een ontvanger in een
+eigen domein (en daarvan alleen de eigen ontvangers) en uitgaande berichten van een eigen afzender; een ander id geeft
+NOT_FOUND. Een bericht in quarantaine dat ook voor andere domeinen was, kan een klant wel bekijken maar niet vrijgeven of
+verwijderen (`MAIL_QUARANTINE_SHARED`). Vrijgeven, verwijderen en de lijst toegestane afzenders staan in het
+activiteitenlog (`admin.mail.quarantine.*`, `mail.quarantine.*`, `…allowlist.*`).
+
+**Grafieken.** Afgeleverd, spam (afgeleverd met kenmerk), quarantaine, geweigerd en teruggestuurd per uur (24 uur), per 6 uur
+(7 dagen) of per dag in Europe/Amsterdam (30 dagen): op het mailoverzicht, de trace-pagina en per domein (tab Verkeer). Een
+bericht telt één keer, in de categorie waarin het eerst eindigde.
+
+Met de hand:
+
+```
+docker exec panel-postfix postqueue -p | grep '!'          # berichten in quarantaine
+docker exec panel-postfix postcat -h -q <id> | grep X-Panel-Quarantine
+docker exec panel-postfix postsuper -H <id>                # vrijgeven
+docker logs panel-rspamd 2>&1 | grep PANEL_TRACE | tail
+```
+
 ## Back-up
 
-Belangrijk zijn de volumes `panel-vmail` (alle mail), `panel-mail-dkim` (DKIM-sleutels; zonder deze kloppen de
+Belangrijk zijn de volumes `panel-vmail` (alle mail), `panel-postfix-spool` (wachtrij en nog niet opgehaalde DMARC-rapporten), `panel-mail-dkim` (DKIM-sleutels; zonder deze kloppen de
 DNS-records niet meer) en de Postgres-database van het panel (domeinen, mailboxen, wachtwoorden).
-`panel-rspamd-data`, `panel-mail-redis` en `panel-clamav-db` zijn te herbouwen. Let op:
+`panel-rspamd-data`, `panel-mail-redis` en `panel-clamav-db` zijn te herbouwen. Berichten in quarantaine staan in
+`panel-postfix-spool` (hold-queue). Let op:
 `deploy/uninstall.sh --purge` verwijdert ook de mailvolumes.
 
 ## Probleemoplossing
@@ -265,6 +477,7 @@ Logs: `docker logs panel-postfix` (en `panel-dovecot`, `panel-rspamd`, `panel-cl
 | Mail van ons komt bij anderen in spam | PTR = `MAIL_HOSTNAME`, SPF, DKIM en DMARC in het panel groen; IP niet op een blacklist (systeemcheck). |
 | `Relay access denied` bij versturen | Het mailprogramma logt niet in of gebruikt poort 25: gebruik 465 of 587 met inloggen. |
 | `Sender address rejected: not owned by user` | Je verstuurt als een adres dat niet van jouw mailbox is. Maak een alias naar je mailbox. |
+| Outlook/Thunderbird vindt de instellingen niet | Is het domein geverifieerd en actief? Staan de aanbevolen records (CNAME `autoconfig.`/`autodiscover.`, SRV)? Test met `curl` (zie [Mailprogramma's automatisch instellen](#mailprogrammas-automatisch-instellen)); `curl -s --unix-socket /run/panel/daemon.sock -H "Authorization: Bearer $NODE_TOKEN" http://d/api/mail/autoconfig` toont de domeinen met routes. |
 | Mailbox vol | Quota in het panel verhogen; `docker exec panel-dovecot doveadm quota get -u adres@domein`. |
 | Rspamd zonder blacklists | `docker logs panel-rspamd` moet beginnen met `rspamd: DNS resolver unbound (…)`. Draait `panel-unbound`? |
 | Virusscanner traag bij de start | ClamAV laadt eerst zijn definities (enkele minuten, ~1,5 GB RAM). Tot dan levert Rspamd mail af met een melding in de log. |
@@ -287,5 +500,15 @@ aflevering via SMTP, IMAPS met een Argon2id-wachtwoord, geen open relay, submiss
 controle op het afzenderadres, catch-all, DKIM-ondertekening, quota uit SQL en `mail-reload`, en daarna de webmail:
 master-login via IMAP en SMTP (goed/fout wachtwoord, ander netwerk, afzender van een ander), de speciale mappen,
 `rspamc learn_spam/learn_ham` via `docker exec`, een Sieve-afwezigheidsmelding met automatisch antwoord en de
-afzendernaam uit het panel in From (met een eigen DKIM-controle van het afgeleverde bericht). Daarna
+afzendernaam uit het panel in From (met een eigen DKIM-controle van het afgeleverde bericht), en een DMARC-rapport
+naar `dmarc-reports@$MAIL_HOSTNAME` (bestand in de spoolmap, eigenaar `dmarc`; andere adressen daar geweigerd). Daarna
 ruimt het alles op. `deploy/test.sh` controleert de compose-configuratie van het profiel, de Caddy-import en `deploy/mail.sh`.
+afzendernaam uit het panel in From (met een eigen DKIM-controle van het afgeleverde bericht). Daarna
+ruimt het alles op. `deploy/test.sh` controleert de compose-configuratie van het profiel, de Caddy-import, `deploy/mail.sh` en de quarantaine-onderdelen
+(lange queue-id's, postfilter, map). `mail-stack.sh` test ook de quarantaine: spam van buiten met een echte score ≥ 15 (een test-multimapregel) en een
+virus-pre-result (een testregel `CLAM_VIRUS` met actie reject, zoals de antivirusmodule) gaan op hold (`milter-hold`, lange queue-id's,
+`PANEL_TRACE`-regels), de daemon-functies draaien tegen de testcontainers (`TestRealStack` in `daemon/internal/mail`:
+lijst, voorvertoning, gebeurtenissen, vrijgeven, verwijderen, opruimen, toegestane afzenders), het vrijgegeven bericht
+komt aan, spam van een toegestane afzender wordt afgeleverd en een binnengesmokkelde `X-Panel-Quarantine` verdwijnt.
+ClamAV zelf staat in die test uit. GTUBE is als testmiddel ongeschikt: Rspamd stopt dan de hele scan (ook de
+postfilters), dus zo'n bericht wordt geweigerd in plaats van vastgehouden.

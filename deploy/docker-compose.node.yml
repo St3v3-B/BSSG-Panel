@@ -51,7 +51,8 @@ services:
     profiles: ["caddy-relay"]
     restart: unless-stopped
     labels: *labels
-    command: ["caddy", "run", "--config", "/etc/caddy/relay-client.json"]
+    # Een oude autosave.json (van vóór persist_config off) kan DNS-tokens bevatten: bij elke start weg (security-review 10).
+    command: ["/bin/sh", "-c", "rm -f /config/caddy/autosave.json && exec caddy run --config /etc/caddy/relay-client.json"]
     volumes:
       - ./caddy/relay-client.json:/etc/caddy/relay-client.json:ro
       - caddy_config:/config
@@ -77,6 +78,8 @@ services:
     labels: *labels
     environment:
       NODE_DOMAIN: ${NODE_DOMAIN:?NODE_DOMAIN ontbreekt in het env-bestand}
+    # Zoals caddy-relay: een oude autosave.json bij elke start weg.
+    command: ["/bin/sh", "-c", "rm -f /config/caddy/autosave.json && exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"]
     ports:
       - "${NPM_CADDY_ADDR:-172.17.0.1:8081}:80"
     volumes:

@@ -129,6 +129,9 @@ type Server struct {
 	restartCancel context.CancelFunc
 	playerMatch   *PlayerMatcher    // speleractiviteit (spec.player_events), nil = uit
 	pendingUUIDs  map[string]string // naam (klein) → uuid uit de UUID-regel, tot de join
+
+	// wakeLimit begrenst het wekken uit de slaapstand; blijft over slaapcycli heen (sleep.go).
+	wakeLimit *mcproto.Limiter
 }
 
 func (s *Server) UUID() string { return s.uuid }

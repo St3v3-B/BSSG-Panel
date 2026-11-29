@@ -191,7 +191,8 @@ func (s *searcher) walk(dirfd int, dirRel string, depth int) error {
 
 // grep zoekt de needle (hoofdletterongevoelig) per regel in een tekstbestand.
 func (s *searcher) grep(dirfd int, name string) []SearchMatch {
-	fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	var st unix.Stat_t
+	fd, err := openRegularAt(dirfd, name, &st)
 	if err != nil {
 		return nil
 	}

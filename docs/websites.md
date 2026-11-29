@@ -26,7 +26,33 @@ Open the **Domains** tab and add a domain. The panel then:
 
 Certificates come from Let's Encrypt through Caddy. You can redirect `www` to the apex or the other way around.
 
-**Cloudflare (optional).** An admin adds an API token under **Admin, Settings**. After that the panel can create the records with one click and
+**Proving ownership.** Before the panel creates a route (and so requests a certificate), forwards the host name through an
+HTTP(S) relay or sets records through a DNS provider, the server's owner must prove the domain is theirs with a TXT record:
+
+| Name | Value |
+|---|---|
+| `_bssg-verify.<domain>` (for example `_bssg-verify.example.com`) | `bssg-verify=<token>` (shown on the Domains tab) |
+
+- The token belongs to the **owner of the server**, not to one domain: one record on the main domain covers every host name
+  under it, on all of that owner's servers. A record directly on the host name, or on a level in between, works too
+  (`_bssg-verify.shop.example.com`). It is the same kind of record as for [mail domains](mail.md), so one record can serve both.
+- Click **Check now** after adding the record (DNS can take a few minutes). If the record is already there when you add the
+  domain, the domain is active right away. The value can be fetched in advance with `domains.verificationValue`.
+- Not needed: for an admin (with 2FA in that session), who can also mark a pending domain as verified; for a host name equal to
+  or under a domain the same owner already verified (web domain or verified mail domain), such as `www.` or `shop.`.
+- Until verified, the domain is stored but does nothing: no Caddy route, no certificate, no relay host, and **Apply records**
+  answers `DOMAIN_UNVERIFIED`. The A-record check still works, so you can prepare DNS meanwhile.
+- **Two customers, one domain.** A verified domain belongs to one owner (`DOMAIN_TAKEN` for everyone else). An unverified claim
+  does not block the real owner: whoever adds the domain with a matching TXT record for themselves takes it over, and the other
+  (unverified) row is removed. A subdomain of someone else's verified domain needs its own proof.
+- **Upgrade.** Domains that existed before this feature are marked verified (`verified_at = created_at`, migration 0039):
+  they already have a route and a certificate and serve live sites; unverifying them would take those sites offline until every
+  customer adds a record, and the panel cannot tell a squatted name from a real one after the fact. An admin who doubts one can
+  remove it and have the customer add it again.
+- Not done: an HTTP challenge (`/.well-known/...`) as an alternative, and automatic re-checking of verified domains
+  (a domain that changes hands keeps its verification; an admin removes it).
+
+**Cloudflare (optional).** An admin adds an API token under **Admin, Settings, DNS providers**. After that the panel can create the records with one click and
 Caddy can issue **wildcard certificates** through the DNS-01 challenge.
 
 ## PHP settings
@@ -125,5 +151,5 @@ Passwords are stored encrypted and can be reset.
 
 ## Files and logs
 
-Use the file manager or SFTP (`<name>.<shortId>` on port 2022). The **Logs** tab is read-only with filter, pause/follow and colour-coded errors,
+Use the file manager or SFTP (`<name>.<shortId>` on port 2022, with the SFTP password from the **Settings** tab or an API key). The **Logs** tab is read-only with filter, pause/follow and colour-coded errors,
 and downloads as a `.txt` file.

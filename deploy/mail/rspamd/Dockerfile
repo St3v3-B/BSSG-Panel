@@ -5,10 +5,12 @@
 FROM rspamd/rspamd:4.3.1
 USER root
 RUN mkdir -p /var/lib/rspamd/dkim && chown 11333:11333 /var/lib/rspamd/dkim && chmod 0750 /var/lib/rspamd/dkim \
-    && touch /var/lib/rspamd/dkim/selectors.map && chown 11333:11333 /var/lib/rspamd/dkim/selectors.map
+    && touch /var/lib/rspamd/dkim/selectors.map /var/lib/rspamd/dkim/quarantine-allow.map \
+    && chown 11333:11333 /var/lib/rspamd/dkim/selectors.map /var/lib/rspamd/dkim/quarantine-allow.map
 COPY rspamd/entrypoint.sh /usr/local/bin/mail-entrypoint
 COPY rspamd/mail-reload.sh /usr/local/bin/mail-reload
-# Display name from the panel in From (prefilter, before DKIM signing); loaded by rules/rspamd.lua.
+# Display name from the panel in From (prefilter, before DKIM signing) and the quarantine/trace postfilter;
+# loaded by rules/rspamd.lua.
 COPY rspamd/rspamd.local.lua /etc/rspamd/rspamd.local.lua
 RUN chmod 755 /usr/local/bin/mail-entrypoint /usr/local/bin/mail-reload && chmod 644 /etc/rspamd/rspamd.local.lua
 USER 11333:11333

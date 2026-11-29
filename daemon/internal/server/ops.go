@@ -46,17 +46,19 @@ func (m *Manager) MariaDBName() string { return m.cfg.MariaDB }
 // TempLabels geeft de labels voor een tijdelijke container van server uuid (role=install).
 func (m *Manager) TempLabels(uuid string) map[string]string { return m.labels(uuid, RoleInstall) }
 
-// DBNetwork geeft het netwerk waarop een tijdelijke container de databasehost mariaHost
-// bereikt. Voor de lokale MariaDB is dat het site-netwerk van de website; anders het
-// standaardnetwerk (externe hosts).
+// DBNetwork geeft het netwerk waarop een tijdelijke container de databasehost host bereikt:
+// altijd het eigen netwerk panel-site-<uuid> van de server (nooit de gedeelde standaardbridge).
+// Voor de lokale MariaDB koppelt ensureSiteNetwork die eraan; een externe host bereikt de
+// container via NAT (en, met het egress-filter aan, alleen als hij is toegestaan).
 func (m *Manager) DBNetwork(ctx context.Context, s *Server, host string) (string, error) {
+	ensure := m.ensureServerNetwork
 	if host == m.cfg.MariaDB && s.IsWeb() {
-		if err := m.ensureSiteNetwork(ctx, s.uuid); err != nil {
-			return "", fmt.Errorf("site network: %w", err)
-		}
-		return SiteNetwork(s.uuid), nil
+		ensure = m.ensureSiteNetwork
 	}
-	return m.cfg.NetworkMode, nil
+	if err := ensure(ctx, s.uuid); err != nil {
+		return "", fmt.Errorf("server network: %w", err)
+	}
+	return SiteNetwork(s.uuid), nil
 }
 
 // Publish stuurt een bericht naar alle websockets van de server.

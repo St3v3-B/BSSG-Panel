@@ -20,11 +20,12 @@ Eén zelfgebouwd panel waarin je zowel game-servers (Minecraft en andere) als we
 
 ### Niet in v1
 
-- E-mailhosting (spam, reputatie en DKIM; later of extern)
-- Facturatie, registratie en klantportaal
+- Publieke registratie
 - Eigen DNS-server (nameservers); het panel helpt wel met DNS, zie DNS-hulp
-- Migratie vanuit Pelican of aaPanel (niet nodig)
+- Migratie vanuit aaPanel (import uit Pterodactyl/Pelican bestaat wel, alleen lezen)
 - IPv6
+
+Later toegevoegd: mailmodule (`docs/mail.md`), optionele pakketten en facturatie.
 
 ## Architectuur
 
@@ -53,7 +54,7 @@ Domeinen en andere installatiekeuzes staan niet in de code of de database, maar 
 | `NODE_DOMAIN` | ja | domein van de daemon op deze node, bijvoorbeeld `node1.example.nl` |
 | `NODE_PUBLIC_IP` | nee | IPv4 dat in de DNS-instructies staat; standaard automatisch gedetecteerd |
 | `ACME_EMAIL` | ja | e-mailadres voor Let's Encrypt |
-| `OWNER_DISCORD_ID` | ja | Discord-ID van de eigenaar, wordt bij de eerste start in `admin_discord_ids` gezet |
+| `OWNER_DISCORD_ID` | nee | Discord-ID van de eigenaar, wordt bij elke start in `admin_discord_ids` gezet (de eerste admin kan ook via de installatiewizard) |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | ja | Discord OAuth2-app; de redirect-URI is `https://$PANEL_DOMAIN/api/auth/discord/callback` |
 | `PANEL_ENCRYPTION_KEY` | ja | 32 bytes (base64) voor AES-GCM; het installscript genereert hem |
 | `DATABASE_URL`, `REDIS_URL` | nee | standaard de containers uit docker-compose |
@@ -120,7 +121,7 @@ Een website is hetzelfde servertype met een webtemplate: nginx + PHP-FPM (8.2, 8
 
 - Elke site krijgt een **eigen intern Docker-netwerk**, zonder uitgang naar andere containers. Caddy wordt door de daemon aan dat netwerk gekoppeld bij het aanmaken van de site en weer losgekoppeld bij verwijderen.
 - Een site heeft geen allocation (publieke poort) nodig; verkeer komt alleen binnen via Caddy.
-- Sites die een database gebruiken, worden ook gekoppeld aan het netwerk van de MariaDB-host (alleen poort 3306).
+- Voor sites met een database koppelt de daemon `panel-mariadb` aan het eigen netwerk `panel-site-<uuid>` (alleen poort 3306); er is geen gedeeld databasenetwerk.
 
 ### Domeinen en SSL
 
@@ -176,8 +177,8 @@ PostgreSQL 16 als panel-database. Kerntabellen (Drizzle-schema in `packages/db/s
 
 | Tabel | Belangrijkste velden | Relaties |
 |---|---|---|
-| users | id, discord_id (uniek), naam, avatar, totp_secret (versleuteld), totp_enabled, blocked, is_emergency, password_hash (alleen noodaccount), created_at, last_login_at | heeft servers, is subuser van servers |
-| admin_discord_ids | discord_id, toegevoegd_door, toegevoegd_op | **enige bron voor admin-schap**; er is geen `is_admin`-kolom |
+| users | id, discord_id (uniek), naam, avatar, totp_secret (versleuteld), totp_enabled, blocked, is_emergency, password_hash (alleen noodaccount), login_username, is_admin, created_at, last_login_at | heeft servers, is subuser van servers |
+| admin_discord_ids | discord_id, toegevoegd_door, toegevoegd_op | bron voor admin-schap, naast `users.is_admin` (admin zonder Discord-ID uit de installatiewizard) |
 | sessions | id, user_id, token_hash, ip, user_agent, expires_at | hoort bij user |
 | nodes | id, naam, fqdn, daemon_port, sftp_port, token_hash, max_ram_mb, max_disk_mb, s3_target_id, disk_quota_mode (xfs/soft) | heeft allocations, servers |
 | allocations | id, node_id, ip, poort, server_id (leeg = vrij) | hoort bij node, optioneel bij server |
@@ -201,11 +202,11 @@ PostgreSQL 16 als panel-database. Kerntabellen (Drizzle-schema in `packages/db/s
 
 Ook met vertrouwde gebruikers moet een gehackte WordPress-plugin of Minecraft-plugin niet bij de rest kunnen komen.
 
-- **Containers**: niet-root user, geen privileged mode, alle Linux-capabilities eruit behalve wat nodig is, `no-new-privileges`, read-only root waar het kan (met tmpfs voor `/tmp` en runtime-mappen). Websites in een eigen intern netwerk (zie Websites).
+- **Containers**: niet-root user, geen privileged mode, alle Linux-capabilities eruit behalve wat nodig is, `no-new-privileges`, read-only root waar het kan (met tmpfs voor `/tmp` en runtime-mappen). Websites in een eigen intern netwerk (zie Websites). Containers in de netwerkpool van de daemon bereiken de host en privé-netwerken niet (egress-filter, eigen iptables-keten `PANEL-EGRESS-<instance>`; uitzonderingen via `DOCKER_EGRESS_ALLOW`).
 - **Panel ↔ daemon**: alleen HTTPS, per node een eigen token (in het panel gehasht opgeslagen). De daemon accepteert alleen verzoeken met dat token. Browsertokens voor console en bestanden zijn JWT's die na 10 minuten verlopen, aan één server en één gebruiker gebonden zijn en de rechten bevatten. De daemon controleert die rechten zelf.
 - **Inloggen**:
-  - Discord-login (OAuth2) is verplicht voor iedereen; een account hangt aan het Discord-ID.
-  - Admin is wie in `admin_discord_ids` staat. Bij de eerste installatie zet de installer `OWNER_DISCORD_ID` erin; daarna beheer je de lijst in /admin → Admins. De eigenaar kan zichzelf niet verwijderen. De API controleert de lijst bij elk admin-verzoek.
+  - Discord-login (OAuth2) is de standaard; daarnaast passkeys en een optionele backup-login (gebruikersnaam + wachtwoord). De eerste admin maakt de installatiewizard (/setup, setup-code), zonder Discord.
+  - Admin is wie in `admin_discord_ids` staat. `OWNER_DISCORD_ID` (optioneel) zet het panel bij elke start erin; daarna beheer je de lijst in /admin → Admins. De eigenaar kan zichzelf niet verwijderen. De API controleert de lijst bij elk admin-verzoek.
   - Admins moeten 2FA (TOTP) aanzetten voordat /admin opengaat.
   - Er is één noodaccount met wachtwoord (Argon2id) **én verplichte TOTP**, voor als Discord plat ligt. Inloggen daarmee komt altijd in het activiteitenlog en geeft een melding op het dashboard.
 - **Rechten**: rollen admin en gebruiker. Per server een lijst van rechten voor subusers: `console.read`, `console.write`, `files.read`, `files.write`, `backup.create`, `backup.restore`, `database.manage`, `domain.manage`, `schedule.manage`, `power`. De eigenaar van een server heeft alle rechten.
@@ -361,7 +362,7 @@ Na elke fase start je de orchestrator opnieuw met de volgende fase; zo blijft el
 
 Er is geen aparte test-VM, dus bouwen, testen en productie gebeuren op dezelfde machine. Om dat veilig te houden:
 
-- **Alles van het panel staat op vaste plekken:** `/etc/panel`, `/var/lib/panel`, de systemd-unit `panel-daemon` en Docker-objecten met het label `panel.managed=true`. De daemon raakt nooit containers, netwerken of volumes zonder dat label aan; `uninstall.sh` ruimt alleen die op.
+- **Alles van het panel staat op vaste plekken:** `/etc/panel`, `/var/lib/panel`, de systemd-unit `panel-daemon` Docker-objecten met het label `panel.managed=true` en de iptables-keten `PANEL-EGRESS-<instance>`. De daemon raakt nooit containers, netwerken of volumes zonder dat label aan; `uninstall.sh` ruimt alleen die op.
 - **Agents draaien hun tests zonder de echte machine te raken:** unit-tests met fakes, integratietests tegen een eigen Docker-netwerk met containers die het label `panel.test=true` krijgen en na afloop worden opgeruimd, en Caddy-tests op een aparte admin-poort met de staging-omgeving van Let's Encrypt.
 - **Alleen de orchestrator draait de mijlpaaltest op de echte installatie,** na het mergen.
 - De poorten zijn via env instelbaar (`SFTP_PORT`, `DAEMON_PORT`), zodat ze niet botsen met wat er al draait.
@@ -371,8 +372,8 @@ Er is geen aparte test-VM, dus bouwen, testen en productie gebeuren op dezelfde 
 - Panelnaam is instelbaar in de admin-instellingen.
 - Claude Code bouwt het, met de agent-opzet hierboven.
 - Eén machine voor panel en node.
-- Discord-login is verplicht. Admin-toegang bepaalt de eigenaar via de tabel `admin_discord_ids`; er is geen aparte `is_admin`-vlag.
-- Geen migratie vanuit Pelican of aaPanel; geen IPv6.
+- Discord-login is de standaard (plus passkeys/backup-login). Admin = `admin_discord_ids` of `users.is_admin`, altijd met TOTP.
+- Import uit Pterodactyl/Pelican; geen migratie vanuit aaPanel; geen IPv6.
 - DNS-provider: Cloudflare.
 - Domeinen en installatiekeuzes komen uit `/etc/panel/panel.env`, niet uit code of database.
 - Disk-limieten: softe limiet als standaard; XFS project quota alleen als de daemon het detecteert. `/var/lib/panel` krijgt geen eigen partitie.

@@ -33,6 +33,7 @@ DAEMON_BIN_SRC="${PANEL_DAEMON_BIN:-}"
 SKIP_START=0
 NODE_ONLY=0
 SET_EMERGENCY=0
+DISABLE_EMERGENCY=0
 RESET_SETUP_CODE=0
 
 usage() {
@@ -47,6 +48,8 @@ Usage: install.sh [options]
   --set-emergency-password
                       set the password + TOTP of the emergency account (for when Discord is down) in the
                       running panel container; prints a QR code once. Changes nothing else.
+  --disable-emergency turn the emergency account off (password and TOTP removed, account blocked, sessions
+                      ended) in the running panel container. Changes nothing else.
   --reset-setup-code  print a new setup code for the installation wizard (https://$PANEL_DOMAIN/setup); only while
                       the wizard is not finished. Changes nothing else.
   --node-only         install a remote node only: daemon + systemd unit + Caddy + its own MariaDB (docker-compose.node.yml).
@@ -73,6 +76,7 @@ while [ $# -gt 0 ]; do
     --no-start) SKIP_START=1 ;;
     --node-only) NODE_ONLY=1 ;;
     --set-emergency-password) SET_EMERGENCY=1 ;;
+    --disable-emergency) DISABLE_EMERGENCY=1 ;;
     --reset-setup-code) RESET_SETUP_CODE=1 ;;
     --panel-url) export PANEL_URL="${2:?--panel-url needs a value}"; shift ;;
     --node-domain) export NODE_DOMAIN="${2:?--node-domain needs a value}"; shift ;;
@@ -704,6 +708,20 @@ set_emergency_password() {
   docker exec -it panel-web node apps/web/emergency-cli.mjs
 }
 
-if [ "$SET_EMERGENCY" = 1 ]; then set_emergency_password
+disable_emergency() {
+  [ "$NODE_ONLY" = 1 ] && die "--disable-emergency is for the panel host, not for --node-only"
+  [ -f "$ENV_FILE" ] || die "$ENV_FILE not found: install the panel first"
+  command -v docker >/dev/null || die "docker is missing"
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '[dry-run] docker exec panel-web node apps/web/emergency-cli.mjs --disable\n'
+    return 0
+  fi
+  log "disabling the emergency account (panel-web container)"
+  docker exec panel-web node apps/web/emergency-cli.mjs --disable
+}
+
+if [ "$SET_EMERGENCY" = 1 ] && [ "$DISABLE_EMERGENCY" = 1 ]; then die "use --set-emergency-password or --disable-emergency, not both"
+elif [ "$SET_EMERGENCY" = 1 ]; then set_emergency_password
+elif [ "$DISABLE_EMERGENCY" = 1 ]; then disable_emergency
 elif [ "$RESET_SETUP_CODE" = 1 ]; then reset_setup_code
 elif [ "$NODE_ONLY" = 1 ]; then node_main; else main; fi

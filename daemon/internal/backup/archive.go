@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -119,7 +120,9 @@ func writeTar(ctx context.Context, tw *tar.Writer, root *os.Root, ig *Ignore, du
 			clean(h)
 			return tw.WriteHeader(h)
 		case d.Type().IsRegular():
-			f, err := root.Open(p)
+			// O_NONBLOCK: is het bestand tussendoor door een FIFO vervangen, dan blokkeert open()
+			// niet (geen schrijver); Stat hieronder slaat alles behalve gewone bestanden over.
+			f, err := root.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 			if err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
 					return nil
@@ -323,9 +326,14 @@ func mkParent(root *os.Root, name string, uid, gid int) error {
 }
 
 func writeFile(root *os.Root, name string, r io.Reader, mode fs.FileMode, uid, gid int) error {
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	// O_NONBLOCK: een FIFO op die plek blokkeert open() dan niet (ENXIO zonder lezer).
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0o600)
 	if err != nil {
 		return err
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		f.Close()
+		return fmt.Errorf("%s: geen gewoon bestand", name)
 	}
 	_, err = io.Copy(f, r)
 	if err == nil {

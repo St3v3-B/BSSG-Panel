@@ -115,6 +115,9 @@ let running = false;
  * de stack aan staat.
  */
 export async function mailTick(now = new Date()): Promise<void> {
+  // Autoconfig-routes bij de daemon bijhouden (alleen bij een wijziging; zonder MAIL_HOSTNAME de lege set).
+  const { syncAutoconfig } = await import("./autoconfig");
+  await syncAutoconfig(now.getTime()).catch((e) => console.warn(`[mail] autoconfig: ${(e as Error).message}`));
   if (running || !getEnv().MAIL_HOSTNAME) return;
   running = true;
   try {
@@ -124,6 +127,8 @@ export async function mailTick(now = new Date()): Promise<void> {
     await recheckStaleDomains(now).catch((e) => console.warn(`[mail] dns: ${(e as Error).message}`));
     await purgeUnverifiedDomains(now).catch((e) => console.warn(`[mail] unverified: ${(e as Error).message}`));
     await dailyReload(now).catch((e) => console.warn(`[mail] reload: ${(e as Error).message}`));
+    const { quarantineTick } = await import("./trace");
+    await quarantineTick(now).catch((e) => console.warn(`[mail] quarantine: ${(e as Error).message}`));
   } finally {
     running = false;
   }

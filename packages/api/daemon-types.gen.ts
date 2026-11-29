@@ -1529,6 +1529,214 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mail/autoconfig": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Maildomeinen met autoconfig-/autodiscover-routes */
+        get: operations["getMailAutoconfig"];
+        /**
+         * Set maildomeinen voor autoconfig/autodiscover vervangen
+         * @description Het panel geeft de volledige set **geverifieerde, actieve** maildomeinen. De daemon bewaart hem
+         *     (`$DATA_DIR/state/mail-autoconfig.json`) en zet per domein twee dynamische routes, `autoconfig.<domein>` en
+         *     `autodiscover.<domein>`, met als upstream het panel (`panel:3000`, dial; Caddy haalt het certificaat
+         *     zoals voor elke dynamische route). Weggevallen domeinen verliezen hun routes. Een eigen route (website)
+         *     op dezelfde hostnaam gaat voor. Ongeldige of dubbele namen: 400 en er verandert niets. Hoogstens 10000.
+         *     Routes alleen als deze node zelf certificaten haalt (`HTTP_MODE=direct`); anders wordt de set alleen bewaard.
+         *     Wordt een eigen route op zo'n hostnaam verwijderd, dan komt de autoconfig-route terug.
+         */
+        put: operations["putMailAutoconfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/dmarc/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ontvangen DMARC-aggregaterapporten ophalen (RFC 7489), geparst
+         * @description Postfix levert `dmarc-reports@<MAIL_HOSTNAME>` af via de pipe-dienst `dmarc` aan `dmarc-store`, dat elk
+         *     bericht als los bestand in `/var/spool/postfix/dmarc-reports/new` zet (volume `panel-postfix-spool`). Dit
+         *     endpoint leest de oudste `limit` berichten (`docker exec panel-postfix ls/cat`) en parst ze met strikte
+         *     limieten: `.xml`, `.xml.gz` en `.zip` (max. 16 entries), bericht en bijlage max. 8 MiB, uitgepakt max. 20 MiB,
+         *     max. 20 000 records, geen DOCTYPE/ENTITY. Berichten zonder geldig rapport komen terug met `error`. Het panel
+         *     slaat de rapporten op en bevestigt daarna **alle** teruggegeven ids met `POST /api/mail/dmarc/reports/ack`
+         *     (pas dan verdwijnen de bestanden). Ontbreekt de map (oud image), dan is de lijst leeg.
+         */
+        get: operations["getMailDmarcReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/dmarc/reports/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verwerkte DMARC-berichten verwijderen */
+        post: operations["ackMailDmarcReports"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/quarantine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Quarantaine = de hold-queue van Postfix (`postqueue -j` + kopregels via `postcat -e -h -q`)
+         * @description Rspamd zet binnenkomende (niet-ingelogde) mail met actie `reject` of een virus (`CLAM_VIRUS`) op hold
+         *     (milter-actie quarantine) in plaats van hem te weigeren, met de kopregel
+         *     `X-Panel-Quarantine: reason=<spam|virus>; score=<n>; symbols=<A,B>; virus=<naam>`. Berichten zonder die
+         *     kopregel (met de hand op hold gezet) krijgen `reason: other`. Oudste eerst.
+         */
+        get: operations["getMailQuarantine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/quarantine/{queue_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Veilige weergave van een bericht in quarantaine (`postcat -b -h -q`, geparseerd door de daemon)
+         * @description Alleen tekst: de text/plain-delen (of de HTML zonder tags als er geen tekst is), max 200 kB, een vaste selectie
+         *     gedecodeerde kopregels en de namen van de bijlagen. Nooit HTML, nooit de bijlagen zelf.
+         */
+        get: operations["previewMailQuarantine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/quarantine/{queue_id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Vrijgeven (`postsuper -H <id>` en `postqueue -i <id>`); het bericht wordt afgeleverd zonder nieuwe scan */
+        post: operations["releaseMailQuarantine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/quarantine/{queue_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Verwijderen uit de hold-queue (`postsuper -d <id> hold`; nooit uit een andere wachtrij) */
+        delete: operations["deleteMailQuarantine"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/quarantine/prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Opruimen volgens bewaartermijn en omvang (`postsuper -d - hold`, oudste eerst) */
+        post: operations["pruneMailQuarantine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/quarantine/allowlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Toegestane afzenders vervangen (map `<MAIL_DKIM_DIR>/quarantine-allow.map` in panel-rspamd, regels `<domein>:<afzender>`)
+         * @description Rspamd leest de map zelf opnieuw in; spam van een toegestane afzender wordt afgeleverd met spamkenmerk, virussen gaan altijd in quarantaine.
+         */
+        put: operations["putMailAllowlist"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mail/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gebeurtenissen uit de logs van panel-postfix en panel-rspamd (Docker-logs), voor de message trace
+         * @description Geparseerde regels met een Docker-tijdstempel strikt na `since`, op tijd gesorteerd, max `limit`.
+         *     `cursor` = tijdstempel van de laatste gelezen regel (ook als die niets opleverde); `more` = er is meer, vraag
+         *     opnieuw met `since=cursor`. Zonder `since`: de laatste 24 uur. Een container die niet bestaat wordt
+         *     overgeslagen. Rspamd schrijft per bericht één regel `PANEL_TRACE {json}` (deploy/mail/rspamd/rspamd.local.lua).
+         */
+        get: operations["getMailEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/webmail/folders": {
         parameters: {
             query?: never;
@@ -2036,6 +2244,10 @@ export interface components {
             selector: string;
             private_key_pem: string;
         };
+        MailAutoconfig: {
+            /** @description Maildomeinen (lowercase, zonder punt aan het eind) */
+            domains: string[];
+        };
         MailQuotaRequest: {
             addresses: string[];
         };
@@ -2053,6 +2265,165 @@ export interface components {
         };
         MailQuota: {
             items: components["schemas"]["MailQuotaItem"][];
+        };
+        MailDmarcRecord: {
+            /** @description IPv4 of IPv6 (IPv4-mapped wordt IPv4) */
+            source_ip: string;
+            /** Format: int64 */
+            count: number;
+            /** @description none, quarantine of reject (policy_evaluated) */
+            disposition: string;
+            /** @description policy_evaluated/dkim = pass */
+            dkim_aligned: boolean;
+            /** @description policy_evaluated/spf = pass */
+            spf_aligned: boolean;
+            header_from: string;
+            envelope_from?: string;
+            envelope_to?: string;
+            /** @description Eerste geslaagde DKIM-handtekening, anders de eerste */
+            dkim_domain?: string;
+            dkim_selector?: string;
+            dkim_result?: string;
+            spf_domain?: string;
+            spf_result?: string;
+            reasons: string[];
+        };
+        MailDmarcReport: {
+            org_name: string;
+            org_email?: string;
+            report_id: string;
+            /** Format: date-time */
+            begin: string;
+            /** Format: date-time */
+            end: string;
+            /** @description policy_published/domain (lowercase) */
+            domain: string;
+            adkim?: string;
+            aspf?: string;
+            p: string;
+            sp?: string;
+            pct?: number;
+            errors: string[];
+            records: components["schemas"]["MailDmarcRecord"][];
+        };
+        MailDmarcMessage: {
+            /** @description Bestandsnaam (voor ack) */
+            id: string;
+            reports: components["schemas"]["MailDmarcReport"][];
+            /** @description Gezet als het bericht geen geldig rapport bevatte */
+            error?: string;
+        };
+        MailDmarcBatch: {
+            messages: components["schemas"]["MailDmarcMessage"][];
+            /** @description Aantal berichten dat nog wacht */
+            remaining: number;
+        };
+        MailQuarantineItem: {
+            queue_id: string;
+            /** Format: date-time */
+            arrival_time: string;
+            /** Format: int64 */
+            size: number;
+            /** @description Envelope-afzender (leeg bij een bounce) */
+            sender: string;
+            recipients: string[];
+            /** @description From-kopregel (gedecodeerd, max 300 tekens) */
+            from?: string;
+            /** @description Onderwerp (gedecodeerd, max 300 tekens) */
+            subject?: string;
+            message_id?: string;
+            /** @enum {string} */
+            reason: "spam" | "virus" | "other";
+            score?: number;
+            symbols: string[];
+            virus?: string;
+        };
+        MailQuarantine: {
+            items: components["schemas"]["MailQuarantineItem"][];
+            /** Format: int64 */
+            total_bytes: number;
+        };
+        MailMessagePreview: {
+            headers: {
+                name: string;
+                value: string;
+            }[];
+            text: string;
+            truncated: boolean;
+            /** @description Er was geen text/plain; text is de HTML zonder tags */
+            from_html: boolean;
+            attachments: {
+                filename: string;
+                content_type: string;
+                /**
+                 * Format: int64
+                 * @description Gedecodeerde grootte (bij benadering)
+                 */
+                size: number;
+            }[];
+        };
+        MailQuarantinePrune: {
+            /** Format: int64 */
+            max_age_seconds: number;
+            /** Format: int64 */
+            max_bytes: number;
+        };
+        MailQuarantinePruned: {
+            deleted: string[];
+        };
+        MailAllowlist: {
+            entries: {
+                /** @description Ontvangend maildomein */
+                domain: string;
+                /** @description Adres of `@domein` */
+                sender: string;
+            }[];
+        };
+        MailEvent: {
+            /** Format: date-time */
+            time: string;
+            /** @enum {string} */
+            source: "postfix" | "rspamd";
+            /**
+             * @description postfix: `connect` (client=…, met `authenticated`), `pickup`, `message_id`, `queued` (from=, size=, nrcpt=),
+             *     `delivered` / `deferred` / `bounced` (per ontvanger: to=, relay=, dsn=, status-tekst in `detail`),
+             *     `expired`, `rejected` (NOQUEUE of milter-reject), `held` (milter-hold), `discarded`, `released`
+             *     (postsuper -H), `deleted` (postsuper -d), `removed`, `bounce_notice` (`new_queue_id` = queue-id van de
+             *     bounce). rspamd: `scanned` (action, score, symbols, subject, recipients, authenticated, virus).
+             * @enum {string}
+             */
+            kind: "connect" | "pickup" | "message_id" | "queued" | "delivered" | "deferred" | "bounced" | "expired" | "rejected" | "held" | "discarded" | "released" | "deleted" | "removed" | "bounce_notice" | "scanned";
+            queue_id?: string;
+            /** @description smtpd, submission, submissions, internal, pickup, … (syslog-naam zonder postfix/) */
+            service?: string;
+            /** @description naam[ip] */
+            client?: string;
+            authenticated?: boolean;
+            message_id?: string;
+            sender?: string;
+            recipient?: string;
+            orig_to?: string;
+            relay?: string;
+            dsn?: string;
+            /** @description Antwoord van de server of reden (max 500 tekens) */
+            detail?: string;
+            /** Format: int64 */
+            size?: number;
+            nrcpt?: number;
+            new_queue_id?: string;
+            /** @description Rspamd-actie: no action, add header, rewrite subject, greylist, soft reject, reject, quarantine, discard */
+            action?: string;
+            score?: number;
+            symbols?: string[];
+            subject?: string;
+            recipients?: string[];
+            virus?: string;
+        };
+        MailEvents: {
+            events: components["schemas"]["MailEvent"][];
+            /** Format: date-time */
+            cursor: string;
+            more: boolean;
         };
         WebmailAddress: {
             name?: string;
@@ -3012,6 +3383,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Postfix-queue-id; `ALL` wordt geweigerd */
+        MailQueueIdPath: string;
         Uuid: string;
         /** @description Pad binnen de serverdata, begint met `/`. `..` buiten de root → 400. */
         Path: string;
@@ -5302,6 +5675,315 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["MailNotLocal"];
             409: components["responses"]["MailNotRunning"];
+        };
+    };
+    getMailAutoconfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description De huidige set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailAutoconfig"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+        };
+    };
+    putMailAutoconfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailAutoconfig"];
+            };
+        };
+        responses: {
+            /** @description Gezet */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+        };
+    };
+    getMailDmarcReports: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Berichten met hun rapporten */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailDmarcBatch"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+        };
+    };
+    ackMailDmarcReports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Verwijderd (of bestond al niet) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+        };
+    };
+    getMailQuarantine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Berichten in quarantaine */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailQuarantine"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    previewMailQuarantine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Postfix-queue-id; `ALL` wordt geweigerd */
+                queue_id: components["parameters"]["MailQueueIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Voorvertoning */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailMessagePreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description `not_found` (niet in de hold-queue) of `not_local` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: components["responses"]["MailNotRunning"];
+        };
+    };
+    releaseMailQuarantine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Postfix-queue-id; `ALL` wordt geweigerd */
+                queue_id: components["parameters"]["MailQueueIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Vrijgegeven */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description `not_found` (niet in de hold-queue) of `not_local` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: components["responses"]["MailNotRunning"];
+        };
+    };
+    deleteMailQuarantine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Postfix-queue-id; `ALL` wordt geweigerd */
+                queue_id: components["parameters"]["MailQueueIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verwijderd */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description `not_found` (niet in de hold-queue) of `not_local` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: components["responses"]["MailNotRunning"];
+        };
+    };
+    pruneMailQuarantine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailQuarantinePrune"];
+            };
+        };
+        responses: {
+            /** @description Verwijderde queue-id's */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailQuarantinePruned"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    putMailAllowlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailAllowlist"];
+            };
+        };
+        responses: {
+            /** @description Opgeslagen */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            409: components["responses"]["MailNotRunning"];
+            502: components["responses"]["MailCommandFailed"];
+        };
+    };
+    getMailEvents: {
+        parameters: {
+            query?: {
+                /** @description RFC 3339 met nanoseconden */
+                since?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gebeurtenissen */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailEvents"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
         };
     };
     webmailFolders: {

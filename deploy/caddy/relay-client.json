@@ -1,5 +1,5 @@
 {
-  "admin": {"listen": "unix//run/panel/caddy-admin.sock"},
+  "admin": {"listen": "unix//run/panel/caddy-admin.sock", "config": {"persist": false}},
   "apps": {
     "http": {
       "servers": {

@@ -75,6 +75,9 @@ export function checkAccess(access: Access, ctx: Ctx): void {
 
 // ---------- runtime ----------
 
+/** Retry-After (seconden) bij TOO_MANY_REQUESTS als de procedure er zelf geen zette. */
+export const DEFAULT_RETRY_AFTER_SECONDS = 60;
+
 function isProc(v: unknown): v is ProcDef {
   return typeof v === "object" && v !== null && "kind" in v && "access" in v && "input" in v;
 }
@@ -88,9 +91,14 @@ function build(def: Record<string, unknown>, impl: Record<string, unknown>, path
       if (typeof handler !== "function") throw new Error(`implementation missing for ${p}`);
       const access = node.access;
       const proc = t.procedure
-        .use(({ ctx, next }) => {
+        .use(async ({ ctx, next }) => {
           checkAccess(access, ctx);
-          return next();
+          const r = await next();
+          // Rate limits: een 429 over HTTP krijgt altijd Retry-After (een procedure mag zelf een waarde zetten).
+          if (!r.ok && r.error.code === "TOO_MANY_REQUESTS" && ctx.resHeaders && !ctx.resHeaders.has("retry-after")) {
+            ctx.resHeaders.set("retry-after", String(DEFAULT_RETRY_AFTER_SECONDS));
+          }
+          return r;
         })
         .input(node.input)
         .output(node.output);

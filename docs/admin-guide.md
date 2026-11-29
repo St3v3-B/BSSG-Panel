@@ -12,6 +12,7 @@ Examples use `panel.example.com`, `node1.example.com` and `node2.example.com`.
 - [Backups and S3](#backups-and-s3)
 - [Network isolation](#network-isolation)
 - [Emergency login](#emergency-login)
+- [Rate limits](#rate-limits)
 - [Uninstalling](#uninstalling)
 - [Troubleshooting](#troubleshooting)
 
@@ -25,17 +26,33 @@ cd BSSG-Panel
 sudo deploy/install.sh
 ```
 
-The installer asks for the panel and node domains, an e-mail address for Let's Encrypt, your Discord user ID and the
-Discord OAuth2 client ID and secret. It writes `/etc/panel/panel.env` (mode 600, all keys generated), builds and installs the
-daemon with its systemd unit `panel-daemon`, and starts the Compose stack (panel, PostgreSQL, Redis, MariaDB, phpMyAdmin, Caddy).
-Running it again is safe: existing values and generated secrets are kept.
+The installer asks for the panel and node domains and an e-mail address for Let's Encrypt. It writes `/etc/panel/panel.env`
+(mode 600, all keys generated), builds and installs the daemon with its systemd unit `panel-daemon`, starts the Compose stack
+(panel, PostgreSQL, Redis, MariaDB, phpMyAdmin, Caddy) and prints a setup code. Running it again is safe: existing values and
+generated secrets are kept.
 
-Then sign in with Discord, enable 2FA under **Account**, open **Admin, Nodes**, add port ranges to the local node and create your first
-server. Requirements, all options (`--non-interactive`, `--dry-run`, `--daemon-bin`) and the configuration variables are in
-[installation.md](installation.md).
+Then open `https://panel.example.com/setup`. The **installation wizard** asks for the setup code, creates the first admin (username,
+password and mandatory TOTP, with recovery codes), optionally connects Discord, lets you switch features off and sets the mail host name.
+Until it is finished every page leads to `/setup` and only the wizard and sign-in work; afterwards `/setup` is a 404. Lost the code:
+`sudo deploy/install.sh --reset-setup-code`. With `OWNER_DISCORD_ID` in `panel.env` (or an existing admin) there is no wizard: sign in with
+Discord and enable 2FA under **Account**.
+
+Then open **Admin, Nodes**, add port ranges to the local node and create your first server. Requirements, all options
+(`--non-interactive`, `--dry-run`, `--daemon-bin`, ...) and the configuration variables are in [installation.md](installation.md).
 
 Optional: an own mail server (Postfix, Dovecot, Rspamd, ClamAV) on the panel machine, off by default. Requirements,
 DNS, ports and troubleshooting: [mail.md](mail.md) (Dutch).
+
+**Mail quarantine and message trace** (Admin, Mail): incoming mail that Rspamd would reject (spam score) or in which
+ClamAV finds a virus is held instead of rejected. Under **Quarantine** you see everything that was held (filter on
+status, reason, domain, search), read a safe text-only preview (no HTML, images or external content), and release
+(optionally allowing the sender for the receiving domains) or delete a message. Retention (default 14 days, also for the
+trace) and the maximum size of the quarantine are set on the same page; cleaning up runs every hour. **Message trace**
+searches by sender, recipient, message ID or queue ID, period and status and shows the route of a message (received,
+spam check, queued, delivered/deferred/bounced, with relay and DSN). The traffic chart (delivered, spam, quarantined,
+rejected, bounced over 24 hours, 7 days or 30 days) is on the mail overview, the trace page and per domain (tab
+**Traffic**). Every release, delete and allowlist change is in the activity log (`admin.mail.quarantine.*`,
+`admin.mail.allowlist.*`). Details: [mail.md](mail.md#quarantaine-en-message-trace).
 
 ## The admin area
 
@@ -45,8 +62,9 @@ server for every admin call, not just hidden in the interface.
 
 ### Admins
 
-The owner (`OWNER_DISCORD_ID`) is always an admin and cannot be removed. Add or remove other admins under
-**Admin, Users**. There is no `is_admin` flag on user rows, so there is nothing to forget to check.
+The owner (`OWNER_DISCORD_ID`) is always an admin and cannot be removed. Add or remove other admins by Discord ID under
+**Admin, Users**. The admin created by the installation wizard has no Discord ID; it is an admin through the `is_admin` flag on its
+user row. Both kinds need TOTP, verified in the current session, for the admin area.
 
 ### Dashboard
 
@@ -58,6 +76,9 @@ Shows counts and alerts: emergency login used, node offline, failed installs, fa
 - Approve pending accounts, block users, reset their 2FA (for example when they lost phone and recovery codes), manage admins.
 - Set a **quota** per user (total RAM, disk and CPU, number of servers and databases, allowed templates and nodes,
   ports per server). Users with a quota can create their own servers within it. See the usage overview under **Quotas**.
+- Turn on a **backup login** (username and password) for a user: the panel generates a password that is shown once; the user should
+  change it on their account page. Delete all **passkeys** of a user (for example after a lost device) or end all their sessions.
+- **Mail**: give a user mail hosting with their own limits (domains, mailboxes, aliases, storage), see [mail.md](mail.md#mailhosting-voor-klanten) (Dutch).
 
 ### Servers
 
@@ -314,15 +335,18 @@ imported.
 
 | Section | What |
 |---|---|
-| General | Panel name, logo URL and accent colour; default limits for new servers; data retention of the activity log; a Discord webhook for admin-wide notifications |
+| General | Panel name, logo URL and accent colour; default limits for new servers; data retention of the activity log; **features** (switched-off features disappear from the menus and the server refuses them); **Discord** sign-in (OAuth2 app and bot token, these take precedence over `panel.env`); the **mail host name** (written to `panel.env` through the daemon, the panel restarts briefly); the web terminal; a Discord webhook for admin-wide notifications; default usage alarms |
 | Database hosts | The local MariaDB is registered at startup (`local`, host `panel-mariadb`); add and test more hosts |
 | DNS providers | Cloudflare API tokens, so the panel can create DNS records and issue wildcard certificates |
 | Backup storage | S3 targets, see [Backups and S3](#backups-and-s3) |
 | Image updates | Global policy `auto`, `notify` or `off` and a maintenance window; owners can override it per server. The daemon checks every `IMAGE_CHECK_INTERVAL` (default `24h`) |
+| E-mail | The SMTP server for notification e-mails and confirmation links (password stored encrypted) |
 | Updates | Panel updates from GitHub, see below |
+| Billing | Optional plans and payments (Stripe or Mollie), off by default |
 
-Install-specific settings (domains, Discord, keys, ports) live in `/etc/panel/panel.env`, not in the database. After changing that file:
-`systemctl restart panel-daemon` and bring the Compose stack up again. Reference: [`deploy/panel.env.example`](../deploy/panel.env.example).
+Install-specific settings (domains, keys, ports) live in `/etc/panel/panel.env`, not in the database. Discord values there are a fallback for the
+ones set in the panel. After changing that file: `systemctl restart panel-daemon` and bring the Compose stack up again. Reference:
+[`deploy/panel.env.example`](../deploy/panel.env.example).
 
 ## Updates and upgrades
 
@@ -386,11 +410,63 @@ The subnets come from `DOCKER_NETWORK_POOL` in `panel.env`:
 The block must not overlap with your LAN, VPN or other Docker networks. After changing it, restart the daemon; existing networks keep their
 subnet until the server is recreated.
 
+**Egress filter.** The daemon adds an iptables chain `PANEL-EGRESS-<PANEL_INSTANCE>`, jumped to from `DOCKER-USER` and `INPUT` only for
+traffic from the network pool. Containers of servers (and their install, deploy, backup and terminal containers) can still reach the
+internet, published ports (also through the host's IP, so a Velocity proxy reaches its backends), DNS and their own network, but not the
+host itself or private ranges (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, `169.254/16`). For a restic backup to an S3 target or an
+external database host on a private address the daemon opens a temporary rule. Other containers on the machine are not affected. The
+filter is on by default and off on test installations (`NODE_DOMAIN` ending in `.test`). In `panel.env`: `DOCKER_EGRESS_FILTER=off`
+turns it off (`on` forces it on), and `DOCKER_EGRESS_ALLOW` lists IPv4 addresses or prefixes that stay reachable, comma-separated
+(for example a database host or Git server on your LAN); restart the daemon after a change. `uninstall.sh` removes the chain.
+IPv4 only, as the daemon's networks have no IPv6.
+
 ## Emergency login
 
-For the case that Discord itself is unavailable, the panel has an emergency account with a password and a mandatory
-authenticator code. Set it on the panel host with `sudo deploy/install.sh --set-emergency-password` (prints a QR code once). Using it raises
-an alert on the admin dashboard. Treat it as a break-glass account.
+For the case that Discord itself is unavailable, the panel has one emergency account with a password (Argon2id) and a
+mandatory authenticator code (TOTP). Treat it as a break-glass account.
+
+- **Set or reset** it on the panel host: `sudo deploy/install.sh --set-emergency-password`. It asks for a password
+  (at least 14 characters) and prints a new QR code and secret once; scan it right away. Running it again replaces the
+  password and the TOTP secret, ends the account's sessions and lifts a global lockout (see below).
+- **Disable** it: `sudo deploy/install.sh --disable-emergency` (or `docker exec panel-web node apps/web/emergency-cli.mjs --disable`) (removes password and secret,
+  blocks the account, ends its sessions). Setting a password again enables it.
+- **Log in** through the small *Emergency login* link on the login page: password and the 6-digit code together.
+  The session counts as admin with 2FA verified, under the same rules as any admin session.
+- **Audit**: every attempt, good or bad, is in the activity log (`auth.emergency_login`, `auth.emergency_login.failed`,
+  `emergency.credentials.set`, `emergency.credentials.disabled`), and a successful login is shown as an alert on the
+  admin dashboard for 7 days.
+- **Lockout**: 5 failed attempts per IP, and 20 over all IPs, within 15 minutes lock the login (`TOO_MANY_ATTEMPTS`,
+  `Retry-After: 900`). The global limit stops a slow distributed guess; resetting the password on the host lifts it.
+
+There is deliberately no panel page or admin button to create or reset it: the account exists for when the normal login is
+broken, and someone who took over an admin session must not be able to plant a lasting password backdoor with it.
+Shell access to the panel host is the proof of ownership.
+
+## Rate limits
+
+Counters live in Redis (shared between panel processes); if Redis is unreachable the panel counts in memory (at most
+50,000 counters, oldest dropped first), so a Redis outage never blocks logins. All windows are fixed; an HTTP 429 always
+carries `Retry-After` (in seconds), a tRPC error has code `TOO_MANY_REQUESTS`.
+
+| What | Limit |
+|---|---|
+| tRPC, signed in (session or API key) | 1,200 requests/min per user, of which 300 mutations/min |
+| tRPC, not signed in | 300 requests/min per IP |
+| API key (tRPC and REST `/api/v1` together) | 120 requests/min per key |
+| Invalid API key (Bearer) | 30/min per IP, then 429 |
+| TOTP / recovery code | 5 failures per 10 min per user and per IP; after 5 failures a not yet verified session is ended (sign in again) |
+| Emergency login | 5 failures per IP and 20 globally per 15 min |
+| Password login | 10 failures per IP, 5 per username per 15 min |
+| Passkey login | 10 failures per IP per 15 min; 30 option requests per IP per 15 min |
+| Setup code (installation wizard) | 5 failures per IP and 30 globally per 15 min |
+| Discord login start and callback, test login | 20/min per IP |
+| Node tokens on `/api/remote/*` | only invalid tokens count, 60/min per IP; a valid node is never limited |
+| Payment webhooks (Stripe, Mollie) | 120/min per IP |
+| Git deploy webhooks | 60/min per IP and 20/min per site |
+| SFTP authentication | 10 failures per username and IP, 30 per IP per 10 min (the daemon also allows at most 64 unauthenticated connections, 8 per IP) |
+
+The client IP is the first `X-Forwarded-For` entry set by Caddy (or `X-Real-IP`). Users behind one NAT share the
+per-IP counters only while not signed in.
 
 ## Uninstalling
 

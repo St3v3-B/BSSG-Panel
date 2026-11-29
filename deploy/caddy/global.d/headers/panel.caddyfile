@@ -1,0 +1,33 @@
+# Security headers for what Caddy serves on $PANEL_DOMAIN itself (security review, finding 7). Imported in the site
+# block of the Caddyfile (and Caddyfile.npm-panel) as /etc/caddy/global.d/headers/panel*.caddyfile.
+#
+# - Only defaults (`?`): a header the upstream already sets wins. The panel (Next) sets its own CSP with a nonce,
+#   X-Frame-Options, Referrer-Policy and HSTS (apps/web/proxy.ts, next.config.ts); these lines only cover Caddy's own
+#   responses (redirects such as /phpmyadmin -> /phpmyadmin/) and upstreams that forget one.
+# - phpMyAdmin (/phpmyadmin/*) is embedded on the panel page /databases (same origin): SAMEORIGIN instead of DENY, and
+#   an extra CSP that only says frame-ancestors 'self' (a second policy is enforced on top of the one phpMyAdmin sends,
+#   it does not replace it), also on its static pages (panel-return.html, panel-unreachable.php).
+# - `-Server` hides "Caddy" and the Apache version of phpMyAdmin.
+# - HSTS without includeSubDomains: customer domains may live under the same parent domain. Browsers ignore HSTS on
+#   plain http (RFC 6797 8.1), so this is also correct behind Nginx Proxy Manager (TLS at NPM).
+@panel_hdr_pma path /phpmyadmin /phpmyadmin/*
+@panel_hdr_other not path /phpmyadmin /phpmyadmin/*
+
+header {
+	defer
+	-Server
+	?X-Content-Type-Options nosniff
+	?Referrer-Policy same-origin
+	?Strict-Transport-Security "max-age=31536000"
+}
+
+header @panel_hdr_pma {
+	defer
+	?X-Frame-Options SAMEORIGIN
+	+Content-Security-Policy "frame-ancestors 'self'"
+}
+
+header @panel_hdr_other {
+	defer
+	?X-Frame-Options DENY
+}

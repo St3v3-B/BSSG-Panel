@@ -1,5 +1,5 @@
 "use client";
-import { AlertTriangle, CheckCircle2, CircleDashed, Cloud, RefreshCw, Server, ShieldCheck, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleDashed, Cloud, MonitorSmartphone, RefreshCw, Server, ShieldCheck, XCircle } from "lucide-react";
 import { useEffect, useRef } from "react";
 import type { MailDnsRecord, MailDnsRecords, MailVerification } from "@panel/api";
 import { trpc } from "@/lib/trpc";
@@ -22,6 +22,8 @@ const TYPE_STYLE: Record<MailDnsRecord["type"], string> = {
   A: "bg-success/12 text-success ring-success/25",
   AAAA: "bg-success/12 text-success ring-success/25",
   PTR: "bg-warning/12 text-warning ring-warning/25",
+  CNAME: "bg-muted text-muted-foreground ring-border",
+  SRV: "bg-muted text-muted-foreground ring-border",
 };
 
 export const AUTO_CHECK_MS = 20_000;
@@ -262,9 +264,11 @@ export function DnsRecords({ domainId, auto = true, compact = false }: { domainI
   const just = useJustOk(data);
   const unverified = !!data?.verification;
   // Klanten zien alleen de records van hun eigen domein; A/AAAA/PTR van de mailserver zijn zaak van de beheerder.
-  const visible = data?.records.filter((r) => isAdmin || r.required) ?? [];
-  const dnsRecs = visible.filter((r) => r.where === "dns");
-  const hostRecs = visible.filter((r) => r.where === "hosting");
+  // De aanbevolen records voor mailprogramma's (section "autoconfig") staan apart en tellen niet mee in de voortgang.
+  const visible = data?.records.filter((r) => isAdmin || r.required || r.section === "autoconfig") ?? [];
+  const autoRecs = visible.filter((r) => r.section === "autoconfig");
+  const dnsRecs = visible.filter((r) => r.where === "dns" && r.section !== "autoconfig");
+  const hostRecs = visible.filter((r) => r.where === "hosting" && r.section !== "autoconfig");
   const okCount = dnsRecs.filter((r) => r.status === "ok").length;
   const allOk = dnsRecs.length > 0 && okCount === dnsRecs.length;
 
@@ -373,6 +377,21 @@ export function DnsRecords({ domainId, auto = true, compact = false }: { domainI
           </div>
           <ul className="space-y-2.5">
             {hostRecs.map((r) => (
+              <RecordCard key={r.id} r={r} justOk={just.has(r.id)} />
+            ))}
+          </ul>
+        </section>
+      )}
+      {autoRecs.length > 0 && (
+        <section className="space-y-2.5" data-testid="dns-autoconfig">
+          <div>
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+              <MonitorSmartphone className="size-4 text-muted-foreground" aria-hidden /> {t.autoconfigTitle}
+            </h3>
+            <p className="text-xs text-muted-foreground">{t.autoconfigText}</p>
+          </div>
+          <ul className="space-y-2.5">
+            {autoRecs.map((r) => (
               <RecordCard key={r.id} r={r} justOk={just.has(r.id)} />
             ))}
           </ul>
