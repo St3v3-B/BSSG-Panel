@@ -104,7 +104,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
   const quotas = new Map<number, s.MailQuotaLimits & { enabled: boolean }>([[2, { enabled: true, maxDomains: 3, maxMailboxes: 10, maxAliases: 20, maxStorageMb: 10_240 }]]);
   const mb = (id: number, domainId: number, localPart: string, name: string, quotaMb: number, usedPct: number | null, lastLogin: Date | null, active = true, created = 60 * D): MockMailbox => {
     const dom = domains.find((x) => x.id === domainId)!;
-    return { id, domainId, localPart, address: `${localPart}@${dom.domain}`, name, quotaMb, usedBytes: usedPct === null ? null : Math.round(quotaMb * 1024 * 1024 * usedPct), lastLogin, active, createdAt: ago(created) };
+    return { id, domainId, localPart, address: `${localPart}@${dom.domain}`, name, quotaMb, usedBytes: usedPct === null ? null : Math.round(quotaMb * 1024 * 1024 * usedPct), lastLogin, active, createdAt: ago(created), sendBlockedAt: id === 2 ? ago(2 * H) : null };
   };
   const mailboxes: MockMailbox[] = [
     mb(1, 1, "sanne", "Sanne", 10_240, 0.42, ago(12 * 60_000), true, 120 * D),
@@ -305,7 +305,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
           room(dom.ownerUserId, { mailboxes: 1, storageMb: input.quotaMb });
           if (dom.maxMailboxes > 0 && mailboxes.filter((m) => m.domainId === dom.id).length >= dom.maxMailboxes) fail("PRECONDITION_FAILED", "MAIL_MAILBOX_LIMIT");
           checkQuota(dom, input.quotaMb);
-          const m: MockMailbox = { id: d.id(), domainId: dom.id, localPart: input.localPart, address, name: input.name, quotaMb: input.quotaMb, usedBytes: null, lastLogin: null, active: input.active, createdAt: new Date() };
+          const m: MockMailbox = { id: d.id(), domainId: dom.id, localPart: input.localPart, address, name: input.name, quotaMb: input.quotaMb, usedBytes: null, lastLogin: null, active: input.active, createdAt: new Date(), sendBlockedAt: null };
           mailboxes.push(m);
           for (const lp of ["postmaster", "abuse"]) {
             const a = `${lp}@${dom.domain}`;
@@ -462,7 +462,7 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
         if (input.firstMailbox) {
           const f = input.firstMailbox;
           target = `${f.localPart}@${x.domain}`;
-          mailboxes.push({ id: d.id(), domainId: x.id, localPart: f.localPart, address: target, name: f.name, quotaMb: f.quotaMb, usedBytes: null, lastLogin: null, active: true, createdAt: new Date() });
+          mailboxes.push({ id: d.id(), domainId: x.id, localPart: f.localPart, address: target, name: f.name, quotaMb: f.quotaMb, usedBytes: null, lastLogin: null, active: true, createdAt: new Date(), sendBlockedAt: null });
         }
         for (const lp of ["postmaster", "abuse"]) if (lp !== input.firstMailbox?.localPart) aliases.push({ id: d.id(), domainId: x.id, address: `${lp}@${x.domain}`, catchAll: false, goto: [target], active: true, createdAt: new Date() });
         return detail(x);

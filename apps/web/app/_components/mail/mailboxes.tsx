@@ -1,5 +1,5 @@
 "use client";
-import { CheckCircle2, KeyRound, MoreHorizontal, Pencil, Plus, Search, Trash2, Users } from "lucide-react";
+import { Ban, CheckCircle2, KeyRound, MoreHorizontal, Pencil, Plus, Search, Shield, Trash2, Users } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { MailDomainDetail, MailMailbox } from "@panel/api";
 import { MailLocalPart } from "@panel/api/schemas";
@@ -19,6 +19,7 @@ import { formatBytes, formatMb } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 import { cn } from "@/lib/utils";
 import { FormDialog, PasswordField, TypeToConfirmDialog } from "./forms";
+import { MailboxSecurityDialog } from "./mailbox-security";
 import { CopyPill, QuotaBar, RelativeTime, Switch } from "./primitives";
 
 const MB = 1024 * 1024;
@@ -36,8 +37,9 @@ function Avatar({ text, muted }: { text: string; muted?: boolean }) {
   );
 }
 
-function MailboxRow({ m, onEdit, onReset, onDelete }: { m: MailMailbox; onEdit: () => void; onReset: () => void; onDelete: () => void }) {
-  const t = useT().mail.mailboxes;
+function MailboxRow({ m, onEdit, onReset, onSecurity, onDelete }: { m: MailMailbox; onEdit: () => void; onReset: () => void; onSecurity: () => void; onDelete: () => void }) {
+  const all = useT();
+  const t = all.mail.mailboxes;
   const { api, u: mu, invalidateSummary } = useMailScope();
   const update = api.mailboxes.update.useMutation({
     onMutate: async ({ active }) => {
@@ -53,7 +55,10 @@ function MailboxRow({ m, onEdit, onReset, onDelete }: { m: MailMailbox; onEdit: 
       <div className="flex min-w-0 items-center gap-3">
         <Avatar text={m.localPart} muted={!m.active} />
         <div className="min-w-0">
-          <div className={cn("truncate font-medium", m.active && "text-foreground")}>{m.address}</div>
+          <div className={cn("flex items-center gap-1.5 truncate font-medium", m.active && "text-foreground")}>
+            <span className="truncate">{m.address}</span>
+            {m.sendBlockedAt && <Ban className="size-3.5 shrink-0 text-destructive" aria-label={all.mailsec.mailbox.blockedTitle} data-testid="mailbox-blocked-icon" />}
+          </div>
           {m.name && <div className="truncate text-xs text-muted-foreground">{m.name}</div>}
         </div>
       </div>
@@ -81,6 +86,9 @@ function MailboxRow({ m, onEdit, onReset, onDelete }: { m: MailMailbox; onEdit: 
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={onReset}>
             <KeyRound /> {t.resetPassword}
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onSecurity} data-testid="mailbox-security-open">
+            <Shield /> {all.mailsec.mailbox.menu}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={onDelete} className="text-destructive [&_svg]:text-destructive" data-testid="mailbox-delete">
@@ -262,6 +270,7 @@ export function MailboxesPanel({ domain }: { domain: MailDomainDetail }) {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<MailMailbox | null>(null);
   const [resetting, setResetting] = useState<MailMailbox | null>(null);
+  const [securing, setSecuring] = useState<MailMailbox | null>(null);
   const [deleting, setDeleting] = useState<MailMailbox | null>(null);
   const del = api.mailboxes.delete.useMutation({
     onSuccess: () => {
@@ -329,7 +338,7 @@ export function MailboxesPanel({ domain }: { domain: MailDomainDetail }) {
           </div>
           <ul className="divide-y divide-border" data-testid="mailbox-table" aria-label={t.address}>
             {list.map((m) => (
-              <MailboxRow key={m.id} m={m} onEdit={() => setEditing(m)} onReset={() => setResetting(m)} onDelete={() => (del.reset(), setDeleting(m))} />
+              <MailboxRow key={m.id} m={m} onEdit={() => setEditing(m)} onReset={() => setResetting(m)} onSecurity={() => setSecuring(m)} onDelete={() => (del.reset(), setDeleting(m))} />
             ))}
           </ul>
         </Card>
@@ -337,6 +346,15 @@ export function MailboxesPanel({ domain }: { domain: MailDomainDetail }) {
       <CreateMailboxDialog domain={domain} open={creating} onOpenChange={setCreating} />
       {editing && <EditMailboxDialog m={editing} onClose={() => setEditing(null)} />}
       {resetting && <ResetPasswordDialog m={resetting} onClose={() => setResetting(null)} />}
+      {securing && (
+        <MailboxSecurityDialog
+          m={securing}
+          onClose={() => {
+            setSecuring(null);
+            void mu.mailboxes.list.invalidate({ domainId: domain.id });
+          }}
+        />
+      )}
       <TypeToConfirmDialog
         open={deleting !== null}
         onOpenChange={(o) => !o && setDeleting(null)}

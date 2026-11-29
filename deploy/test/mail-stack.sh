@@ -601,7 +601,7 @@ before="$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mai
 ( cd "$REPO/daemon" && MAIL_STACK_INSTANCE="$INSTANCE" MAIL_STACK_GATEWAY="$GW" MAIL_STACK_SUBMISSION_PORT="$P587" MAIL_STACK_ALICE_PW="$ALICE_PW" go test -count=1 -run TestRealStack -v ./internal/mail/ ) > "$WORK/stack-go.log" 2>&1 \
   || { cat "$WORK/stack-go.log" >&2; fail "daemon functions against the real stack (TestRealStack)"; }
 grep -q -- '--- PASS: TestRealStack' "$WORK/stack-go.log" || { cat "$WORK/stack-go.log" >&2; fail "TestRealStack did not run"; }
-pass "daemon: list (postqueue + postcat headers), safe preview, events from docker logs, release, delete, prune, allowlist ($(grep -m1 'held:' "$WORK/stack-go.log" | sed 's/^ *//'))"
+pass "daemon: list (postqueue + postcat headers), safe preview, events from docker logs, release, delete, prune, allowlist, limits map, postscreen list, relay host with a real delivery through a fake relay ($(grep -m1 'held:' "$WORK/stack-go.log" | sed 's/^ *//'))"
 for _ in $(seq 1 30); do
   [ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'quarantine test A' | wc -l)" = 1 ] && break; sleep 1
 done
@@ -659,9 +659,13 @@ grep -Eq '^refused 4[0-9][0-9] ' <<<"$(sed -n 2p <<<"$out")" || fail "the messag
 [ "$(sed -n 3p <<<"$out")" = ok ] || fail "a message that fits after a refusal was refused: $out"
 for _ in $(seq 1 10); do
   rlog="$(docker logs "$INSTANCE-rspamd" 2>&1)"
-  grep -q 'PANEL_RATELIMIT {.*"user":"carol@panel.test".*"window":"hour"' <<<"$rlog" && break; sleep 1
+  rl="$(grep 'PANEL_RATELIMIT {.*"user":"carol@panel.test"' <<<"$rlog" | tail -1)"
+  [ -n "$rl" ] && break; sleep 1
 done
-grep -q 'PANEL_RATELIMIT {.*"user":"carol@panel.test".*"window":"hour".*"limit":3' <<<"$rlog" || fail "no PANEL_RATELIMIT line: $(grep -m2 PANEL_RATELIMIT <<<"$rlog")"
+# (Rspamd orders the JSON keys itself.)
+for k in '"window":"hour"' '"limit":3' '"hour":2' '"n":2'; do
+  grep -qF "$k" <<<"$rl" || fail "PANEL_RATELIMIT line without $k: $rl"
+done
 pass "limit 3 recipients/hour for carol: 2 sent, 2 more refused with $(sed -n 2p <<<"$out" | cut -c9-11) (PANEL_RATELIMIT logged), 1 more fits"
 
 printf '\nmail stack: all checks passed\n'

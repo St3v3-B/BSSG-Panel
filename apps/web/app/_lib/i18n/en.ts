@@ -7,6 +7,7 @@ import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
 import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
+import { mailSecurityEn } from "./mail-security-en";
 
 export const en = {
   common: {
@@ -2397,6 +2398,7 @@ export const en = {
       maintenance: "Node maintenance and server moves",
       deploy_failed: "Deploy failed",
       deploy_succeeded: "Deploy succeeded",
+      mail_security: "Mail security: limit, block, brute force (admin)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail" },
     prefsTitle: "Notifications",
@@ -3439,6 +3441,7 @@ export const en = {
   domainVerify: domainVerifyEn,
   dmarc: dmarcEn,
   mailq: mailQuarantineEn,
+  mailsec: mailSecurityEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

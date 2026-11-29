@@ -7,6 +7,7 @@ import { errorInfo } from "@/app/_lib/errors";
 import { useLocale, useT } from "@/app/_lib/i18n";
 import { cn } from "@/lib/utils";
 import { EditorArea, Toolbar, useMailEditor } from "./editor";
+import { AccountSecurity } from "./security";
 import { THEME_ICONS, useWebmailTheme, type WebmailThemeChoice } from "./theme";
 import { useToast } from "./toasts";
 import { wm } from "./trpc";
@@ -69,7 +70,12 @@ export function SettingsDialog({ open, onOpenChange, me, initialTab = "general" 
             {tab === "general" && <GeneralTab me={me} />}
             {tab === "signatures" && <SignaturesTab />}
             {tab === "vacation" && <VacationTab />}
-            {tab === "security" && <SecurityTab />}
+            {tab === "security" && (
+              <>
+                <SecurityTab />
+                <AccountSecurity />
+              </>
+            )}
             {tab === "images" && <ImagesTab />}
           </div>
         </DialogPrimitive.Content>

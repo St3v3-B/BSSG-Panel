@@ -326,7 +326,7 @@ async function checkDomainLimits(tx: Tx, d: DomainRow, o: { addMailbox: boolean;
 const isUnique = (e: unknown) => (e as { code?: string })?.code === "23505" || (e as { cause?: { code?: string } })?.cause?.code === "23505";
 
 function toMailbox(m: MailboxRow, usedBytes: number | null = null): MailMailbox {
-  return { id: m.id, domainId: m.domainId, localPart: m.localPart, address: m.address, name: m.name, quotaMb: m.quotaMb, usedBytes, lastLogin: m.lastLogin, active: m.active, createdAt: m.createdAt };
+  return { id: m.id, domainId: m.domainId, localPart: m.localPart, address: m.address, name: m.name, quotaMb: m.quotaMb, usedBytes, lastLogin: m.lastLogin, active: m.active, createdAt: m.createdAt, sendBlockedAt: m.sendBlockedAt };
 }
 
 function toAlias(a: AliasRow): MailAlias {

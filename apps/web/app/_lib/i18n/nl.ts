@@ -4,6 +4,7 @@ import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
 import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
+import { mailSecurityNl } from "./mail-security-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -2396,6 +2397,7 @@ export const nl: Dict = {
       maintenance: "Node-onderhoud en verhuizingen",
       deploy_failed: "Deploy mislukt",
       deploy_succeeded: "Deploy geslaagd",
+      mail_security: "Mailbeveiliging: limiet, blokkade, brute force (admin)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail" },
     prefsTitle: "Meldingen",
@@ -3438,5 +3440,6 @@ export const nl: Dict = {
   domainVerify: domainVerifyNl,
   dmarc: dmarcNl,
   mailq: mailQuarantineNl,
+  mailsec: mailSecurityNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };
