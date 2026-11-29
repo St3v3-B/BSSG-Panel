@@ -30,8 +30,6 @@ jobs:
 
       # get.sh (curl | sudo bash) in een kale Debian-container met nep-systemctl/docker; draait ook in make check,
       # hier apart zodat een fout in de installer meteen zichtbaar is.
-      - name: get.sh in Debian (dry-run)
-        run: make get-test
 
       # db-migrate-test draait een lege Postgres via Docker (aanwezig op GitHub-runners).
       # De daemon draait in productie als root (chown naar uid 1000, Docker-socket); de Go-tests
