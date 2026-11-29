@@ -38,12 +38,13 @@ make check          # what CI runs
 ```
 
 `make check` runs `pnpm install`, the OpenAPI lint, typecheck and tests for all TypeScript packages, `gofmt`, `go vet`, `go build`, `go test`
-for the daemon, and a migration run on an empty PostgreSQL. Other useful commands:
+for the daemon, a migration run on an empty PostgreSQL and the sandbox tests of `deploy/upgrade.sh` and `deploy/uninstall.sh`. Other useful commands:
 
 ```bash
 pnpm --filter @panel/api gen         # regenerate TS types after editing openapi.yaml
 pnpm --filter @panel/db generate     # new migration after editing schema.ts
 deploy/test.sh                       # shellcheck, compose validation, template smoke tests
+deploy/test/mail-stack.sh            # mail stack end to end (own Postgres, test labels, random ports)
 make e2e                             # browser tests: real panel + daemon + Docker
 make integration                     # real panel + daemon + Docker, API level
 ```

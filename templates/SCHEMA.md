@@ -22,6 +22,7 @@ stored version. Admins can also import or edit templates in /admin.
 | `stop` | yes | `{type: command, value: stop}` or `{type: signal, value: SIGTERM}`; optional `timeout` (seconds, 5-600, default 30) before the daemon kills the container |
 | `ready_pattern` | yes | RE2 regex on stdout; first match sets status to *online* |
 | `http_port` | web only | port in the container where Caddy delivers the traffic |
+| `sleep_capable` | no | `true` for a Minecraft Java server the daemon may put to sleep (status ping and login on the primary port); default `false` |
 | `variables` | no | list of `{key, name, description?, default, user_editable, pattern?}` |
 | `install` | yes | `{image, script}`; the script runs with `/bin/sh` and the same `/home/container`; optional `timeout_minutes` (1-720, default 30) |
 | `image_version_env` | no | name of an env variable in the image config (e.g. `PHP_VERSION`) whose major.minor must stay the same for an automatic image update; if it differs the server needs a reinstall and the daemon only reports it |
@@ -94,8 +95,10 @@ string. An existing key keeps its type. Keys with dots go into the nested table/
 
 An init process (PID 1, forwards signals), non-root, not privileged, all capabilities dropped, `no-new-privileges`, PID limit, label
 `panel.managed=true`. The server data lives in `/home/container`; install everything there.
-The install script runs as root in a temporary container (with network), after which the
-daemon sets the owner of `/home/container` to uid 1000.
+The install script runs as root in a temporary container with network access, but with all capabilities dropped except
+`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID` and `SETGID`, `no-new-privileges`, an init process and the PID limit of the server,
+on the server's own network (`panel-site-<uuid>`, behind the daemon's egress filter: no access to the host or private ranges).
+Afterwards the daemon sets the owner of `/home/container` to uid 1000.
 
 ## Example
 
