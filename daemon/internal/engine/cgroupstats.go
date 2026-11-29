@@ -54,6 +54,7 @@ type cgroupReader struct {
 	lastAt    time.Time
 	buf       []byte
 	files     map[string]*os.File
+	clock     func() time.Time // tests; nil = time.Now
 }
 
 // cgroupPath leest het cgroup-v2-pad van pid ("0::/system.slice/docker-<id>.scope").
@@ -190,6 +191,9 @@ func (r *cgroupReader) usage() (int64, time.Time, error) {
 		return 0, time.Time{}, err
 	}
 	now := time.Now()
+	if r.clock != nil {
+		now = r.clock()
+	}
 	v, ok := field(b, "usage_usec")
 	if !ok {
 		return 0, now, errors.New("cpu.stat without usage_usec")

@@ -74,12 +74,13 @@ func TestCgroupReaderFake(t *testing.T) {
 	if err != nil || s.CPUPct != 0 || s.MemoryBytes != 200000000 || s.MemoryLimit != 8000000*1024 || s.RxBytes != 1005 || s.TxBytes != 2007 {
 		t.Fatalf("eerste sample: %+v %v", s, err)
 	}
-	// 0,5 s CPU in ~1 s wandklok ≈ 50 %.
-	r.lastAt = r.lastAt.Add(-time.Second)
+	// 0,5 s CPU in 1 s wandklok = 50 % (vaste klok: geen last van een drukke machine).
+	at := r.lastAt.Add(time.Second)
+	r.clock = func() time.Time { return at }
 	w(filepath.Join(dir, "cpu.stat"), "usage_usec 1500000\n")
 	w(filepath.Join(dir, "memory.max"), "268435456\n")
 	s, err = r.sample()
-	if err != nil || math.Abs(s.CPUPct-50) > 2 || s.MemoryLimit != 268435456 {
+	if err != nil || math.Abs(s.CPUPct-50) > 0.01 || s.MemoryLimit != 268435456 {
 		t.Fatalf("tweede sample: %+v %v", s, err)
 	}
 	// Via de hub: samples komen binnen; container weg → watch stopt zonder fout.
