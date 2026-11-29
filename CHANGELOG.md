@@ -6,6 +6,24 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-11-29
+
+### Added
+
+- **Choose your nameserver names**: Admin, Settings, DNS server, Nameservers lists the primary and all secondaries with
+  host name, IP addresses, on/off and order, a helper that fills in `ns1.<domain>`, `ns2.<domain>`, … and a summary of
+  what to change at the registrar (nameservers and glue). The panel is the source; `DNS_PRIMARY_*` in panel.env is only
+  the starting value (or an explicit override with `DNS_PRIMARY_OVERRIDE=1`).
+- Clear status when the primary DNS server is off or has no IP address: secondaries show "waiting for the primary"
+  instead of "unreachable", with a warning on the dashboard and suggested IP addresses.
+
+### Fixed
+
+- Switching on the DNS server failed with "address already in use" on machines where systemd-resolved holds port 53:
+  `dns-primary.sh` and `dns.sh` now publish port 53 on the public IP by themselves (`DNS_BIND_ADDR`).
+- Scripts started by the daemon (DNS, mail, panel.env changes) read panel.env fresh, so a value changed after the daemon
+  started is no longer overridden by its stale copy.
+
 ### Security
 
 - Dependency updates for open Dependabot alerts: `decode-uri-component` 0.5.1 and `stream-json` 3.9.0 (both via
@@ -186,7 +204,8 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.4.0...v0.5.0
