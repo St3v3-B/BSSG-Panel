@@ -47,6 +47,7 @@ export function loginUrl(redirectTo?: string): string {
 }
 
 export async function startLogin(req: Request): Promise<Response> {
+  if (!(await allowPerIp(req, "discord-login"))) return redirect("/login?error=ratelimit", []);
   const cfg = await getDiscordConfig();
   // Discord nog niet gekoppeld (wizard overgeslagen): terug naar de loginpagina met een melding.
   if (!discordLoginConfigured(cfg)) return redirect("/login?error=discord_off", []);

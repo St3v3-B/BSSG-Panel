@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import { ensureBooted } from "./boot";
 import { checkWebhook, pushedBranch, startDeploy } from "./deploy";
 import { getDb, schema } from "./db";
-import { allowPerIp } from "./http-limits";
+import { allowPerIp, tooManyResponse } from "./http-limits";
 import { decrypt } from "./lib/crypto";
 import { getLimiter } from "./lib/ratelimit";
 import { fetchServerByUuid } from "./servers-data";
@@ -34,7 +34,7 @@ function parseBody(raw: Buffer, contentType: string): unknown {
 
 export async function deployWebhook(req: Request, { params }: { params: Promise<{ hook: string }> }): Promise<Response> {
   await ensureBooted();
-  if (!(await allowPerIp(req, "deploy-webhook", WEBHOOK_LIMITS.perIp, WEBHOOK_LIMITS.windowSeconds))) return json(429, { error: "rate_limited" });
+  if (!(await allowPerIp(req, "deploy-webhook", WEBHOOK_LIMITS.perIp, WEBHOOK_LIMITS.windowSeconds))) return tooManyResponse(WEBHOOK_LIMITS.windowSeconds);
   const { hook } = await params;
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(hook)) return json(404, { error: "not_found" });
   const len = Number(req.headers.get("content-length") ?? "0");

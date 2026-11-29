@@ -69,8 +69,9 @@ export function keyAllowsServer(ctx: Ctx | null | undefined, serverId: number): 
 }
 
 /** Rate limit per sleutel; gooit TOO_MANY_REQUESTS `RATE_LIMITED` (REST: 429 met Retry-After). */
-export async function limitApiKey(key: ApiKeyInfo): Promise<void> {
+export async function limitApiKey(key: ApiKeyInfo, resHeaders: Headers | null = null): Promise<void> {
   if ((await getLimiter().hit(`apikey:${key.id}`, 60)) > API_KEY_REQUESTS_PER_MINUTE) {
+    resHeaders?.set("retry-after", "60");
     throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "RATE_LIMITED" });
   }
 }
