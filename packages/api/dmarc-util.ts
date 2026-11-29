@@ -41,6 +41,7 @@ export interface DmarcAdviceInput {
   domain: string;
   policy: { p: DmarcPolicy; pct: number | null } | null;
   totals: DmarcTotals;
+  /** Bronnen voor de IP's in het advies (top op volume, en bij voorkeur ook de top van falende/doorgestuurde). */
   sources: DmarcSource[];
   /** Hoeveel dagen gegevens er zijn (oudste rapport in de periode tot nu). */
   coverageDays: number;
@@ -60,9 +61,11 @@ export function dmarcAdvice(x: DmarcAdviceInput): DmarcAdvice[] {
     return out;
   }
   const failing = x.sources.filter((s) => s.failed > 0).sort((a, b) => b.failed - a.failed);
-  if (failing.length) out.push({ id: "fix_sources", level: "warning", params: { ips: failing.slice(0, 5).map((s) => s.ip), messages: failing.reduce((n, s) => n + s.failed, 0) } });
+  // Aantallen uit de totalen (alle bronnen), de IP's uit de meegegeven bronnen.
+  if (x.totals.failed > 0) out.push({ id: "fix_sources", level: "warning", params: { ips: failing.slice(0, 5).map((s) => s.ip), messages: x.totals.failed } });
   const fwd = x.sources.filter((s) => s.passed - s.spfAligned > 0).sort((a, b) => b.passed - b.spfAligned - (a.passed - a.spfAligned));
-  if (fwd.length) out.push({ id: "forwarding", level: "info", params: { ips: fwd.slice(0, 5).map((s) => s.ip), messages: fwd.reduce((n, s) => n + s.passed - s.spfAligned, 0) } });
+  const forwarded = x.totals.passed - x.totals.spfAligned;
+  if (forwarded > 0) out.push({ id: "forwarding", level: "info", params: { ips: fwd.slice(0, 5).map((s) => s.ip), messages: forwarded } });
 
   const passPct = pctOf(x.totals.passed, total);
   const p = x.policy?.p ?? "none";
