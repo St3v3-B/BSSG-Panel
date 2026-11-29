@@ -372,6 +372,38 @@ func TestDockerCaddy(t *testing.T) {
 		if !strings.Contains(body, "Name: site1-echo") {
 			t.Fatalf("site antwoordt niet: %s", body)
 		}
+		// Compressie (encode.go): tekst vanaf 1 KiB met zstd of gzip volgens Accept-Encoding, kleine antwoorden niet.
+		// /api van whoami: JSON met Content-Length, groot gemaakt met een lange header. (Een gestreamd antwoord
+		// waarvan het eerste stuk kleiner is dan minimum_length en direct geflusht wordt, zoals /data, comprimeert
+		// Caddy terecht niet.)
+		enc := func(path, accept string) (string, int) {
+			req, _ := http.NewRequest("GET", "https://site.test"+path, nil)
+			if accept != "" {
+				req.Header.Set("Accept-Encoding", accept)
+			}
+			if strings.HasPrefix(path, "/api") {
+				req.Header.Set("X-Pad", strings.Repeat("abcdefgh", 400))
+			}
+			resp, err := e.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			return resp.Header.Get("Content-Encoding"), len(b)
+		}
+		if ce, n := enc("/api", "zstd, gzip"); ce != "zstd" || n >= 3000 {
+			t.Errorf("zstd: %q, %d bytes", ce, n)
+		}
+		if ce, n := enc("/api", "gzip"); ce != "gzip" || n >= 3000 {
+			t.Errorf("gzip: %q, %d bytes", ce, n)
+		}
+		if ce, _ := enc("/api", "identity"); ce != "" {
+			t.Errorf("zonder Accept-Encoding toch %q", ce)
+		}
+		if ce, _ := enc("/data?size=200", "zstd"); ce != "" {
+			t.Errorf("klein antwoord toch %q", ce)
+		}
 		if err := c.SetRoute(ctx, Route{Host: "www.site.test", RedirectTo: "site.test"}); err != nil {
 			t.Fatal(err)
 		}

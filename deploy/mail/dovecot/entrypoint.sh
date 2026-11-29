@@ -9,7 +9,9 @@ mail_env_check
 SRC=/etc/panel-mail
 mkdir -p /etc/dovecot
 mail_render "$SRC/dovecot.conf" /etc/dovecot/dovecot.conf
-for f in dovecot-sql.conf.ext dovecot-import.conf.ext; do
+# Main passdb/userdb, the IP-block deny passdb, the app passwords and the mail-import logins (all with the
+# database password).
+for f in dovecot-sql.conf.ext dovecot-sql-deny.conf.ext dovecot-sql-app.conf.ext dovecot-import.conf.ext; do
   mail_render "$SRC/$f" "/etc/dovecot/$f"
   chown root:root "/etc/dovecot/$f"
   chmod 0600 "/etc/dovecot/$f"

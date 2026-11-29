@@ -1,5 +1,5 @@
 "use client";
-import { Activity, BookOpen, Database, FileCode2, Globe, Import, Inbox, LayoutDashboard, Mail, Package, Receipt, Route, Server, Settings, ShieldAlert, Users, type LucideIcon } from "lucide-react";
+import { Activity, BookOpen, Gauge, Database, FileCode2, Globe, Import, Inbox, LayoutDashboard, Mail, Package, Receipt, Route, Server, Settings, ShieldAlert, Users, type LucideIcon } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { usePathname } from "next/navigation";
 import { usePhpMyAdmin } from "@/app/_hooks/use-phpmyadmin";
@@ -62,6 +62,7 @@ export function useNav(isAdmin: boolean) {
   const pma = usePhpMyAdmin();
   const panelItems: NavItem[] = [{ ...mk("/", t.nav.myServers, Server, pathname === "/" || under("/servers")), current: pathname === "/" }];
   if (features.statusPages) panelItems.push(mk("/status-pages", t.statusPage.navTitle, Globe, under("/status-pages")));
+  panelItems.push(mk("/usage", t.rt.usage.nav, Gauge, under("/usage")));
   panelItems.push(mk("/developers", t.devaccess.developers.nav, BookOpen, under("/developers")));
   if (pma.info?.visible && features.databases) {
     panelItems.push(mk("/databases", t.phpmyadmin.nav, Database, under("/databases")));
@@ -84,6 +85,7 @@ export function useNav(isAdmin: boolean) {
         mk("/admin/servers", n.servers, Server, under("/admin/servers")),
         { ...mk("/admin/nodes", n.nodes, Server, under("/admin/nodes")), dot: dot((upd?.outdatedNodes.length ?? 0) > 0) },
         mk("/admin/users", n.users, Users, under("/admin/users")),
+        mk("/admin/usage", t.rt.usage.adminNav, Gauge, under("/admin/usage")),
         mk("/admin/templates", n.templates, FileCode2, under("/admin/templates")),
         mk("/admin/import", t.hostops.imp.nav, Import, under("/admin/import")),
         ...(b?.plansEnabled ? [mk("/admin/plans", t.billing.nav.adminPlans, Package, under("/admin/plans"))] : []),

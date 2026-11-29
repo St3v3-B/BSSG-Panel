@@ -44,6 +44,12 @@ import { passwordLoginAccount, passwordLoginAdmin, passwordLoginAuth } from "./p
 import { passkeyAccount, passkeyAdmin, passkeyAuth } from "./passkeys";
 import { withGuards } from "./setup/guard";
 import { setup, setupSettings } from "./setup/router";
+import { search } from "./routers/search";
+import { invalidateAccess } from "./realtime/bus";
+import { pushAccount, usage, usageAdmin } from "./routers/usage-push";
+import { bluemap } from "./bluemap";
+import { curseforgeSettings } from "./curseforge-settings";
+import { restarts } from "./routers/restarts";
 
 export { createContext } from "./context";
 
@@ -58,7 +64,21 @@ function merge(base: Tree, over: Tree): Tree {
   return out;
 }
 
-const phase1 = { setup, mail: { ...mail, dmarc: mailDmarc, tlsrpt: mailTlsRpt, imports: mailImports, backups: mailBoxBackups, dav: mailDav }, myMail: { ...myMail, dmarc: myMailDmarc, tlsrpt: myMailTlsRpt, imports: myMailImports, backups: myMailBackups }, deploy, publish: publishProcedures, billing, inbox, statusPages, apps, auth: { ...auth, verifyEmail, ...passwordLoginAuth, ...passkeyAuth }, backups, schedules, siteSettings, account: { ...account, ...credentials, ...quotaAccount, ...notificationsAccount, ...notifyAccount, ...passwordLoginAccount, passkeys: passkeyAccount }, servers: { ...servers, ...stats, ...network, ...bedrock, ...quotaServers, ...notificationsServer, ...cloneProcedures, ...alarmProcedures }, files, content, players, playerActivity, subusers, domains, databases, admin: { ...admin, ...billingAdmin, alarms: alarmAdmin, notifications: notificationsAdmin, smtp: smtpAdmin, users: { ...admin.users, ...quotaAdmin.users, ...passwordLoginAdmin, ...passkeyAdmin }, quotas: quotaAdmin.quotas, nodes: { ...admin.nodes, ...nodeMutations }, maintenance, importer, databaseHosts, dnsProviders, s3Targets, settings: { ...admin.settings, ...setupSettings } } };
+/** Na wijzigingen in wie bij een server mag: rechten van realtime-verbindingen opnieuw bepalen. */
+function afterAccessChange<T extends Record<string, unknown>>(procs: T, names: string[]): T {
+  const out: Record<string, unknown> = { ...procs };
+  for (const n of names) {
+    const fn = procs[n] as ((o: unknown) => unknown) | undefined;
+    if (typeof fn === "function") out[n] = async (o: unknown) => {
+      const r = await fn(o);
+      invalidateAccess();
+      return r;
+    };
+  }
+  return out as T;
+}
+
+const phase1 = { setup, mail: { ...mail, dmarc: mailDmarc, tlsrpt: mailTlsRpt, imports: mailImports, backups: mailBoxBackups, dav: mailDav }, myMail: { ...myMail, dmarc: myMailDmarc, tlsrpt: myMailTlsRpt, imports: myMailImports, backups: myMailBackups }, deploy, publish: publishProcedures, billing, inbox, statusPages, apps, auth: { ...auth, verifyEmail, ...passwordLoginAuth, ...passkeyAuth }, backups, schedules, restarts, bluemap, siteSettings, account: { ...account, ...credentials, ...quotaAccount, ...notificationsAccount, ...notifyAccount, ...passwordLoginAccount, passkeys: passkeyAccount, push: pushAccount }, search, usage, servers: { ...servers, ...stats, ...network, ...bedrock, ...quotaServers, ...notificationsServer, ...cloneProcedures, ...alarmProcedures }, files, content, players, playerActivity, subusers: afterAccessChange(subusers, ["invite", "update", "remove"]), domains, databases, admin: { ...admin, ...billingAdmin, servers: afterAccessChange(admin.servers, ["updateOwner", "delete"]), alarms: alarmAdmin, usage: usageAdmin, notifications: notificationsAdmin, smtp: smtpAdmin, users: { ...admin.users, ...quotaAdmin.users, ...passwordLoginAdmin, ...passkeyAdmin }, quotas: quotaAdmin.quotas, nodes: { ...admin.nodes, ...nodeMutations }, maintenance, importer, databaseHosts, dnsProviders, s3Targets, settings: { ...admin.settings, ...setupSettings, ...curseforgeSettings } } };
 
 /** Paden die echt geïmplementeerd zijn (de rest is NOT_IMPLEMENTED). */
 export function implementedPaths(tree: Tree = phase1 as unknown as Tree, prefix = ""): string[] {

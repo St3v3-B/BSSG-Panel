@@ -530,6 +530,8 @@ export const Domain = z.object({
   verifiedAt: z.date().nullable().optional(),
   /** Alleen bij een ongeverifieerd domein: welk TXT-record nodig is en de laatste controle; anders null. */
   verification: DomainVerification.nullable().optional(),
+  /** Alleen-lezen route: Caddy laat alleen GET en HEAD door (405 voor de rest). Gezet voor de BlueMap-kaart. */
+  readOnly: z.boolean().default(false),
 });
 export type Domain = z.infer<typeof Domain>;
 
@@ -826,6 +828,47 @@ export type BackupProgress = z.infer<typeof BackupProgress>;
 // ---------- schema's ----------
 
 export const ScheduleAction = z.enum(["restart", "command", "backup", "exec"]);
+
+/**
+ * Herstart met aftelberichten (Minecraft: Paper/Folia/Fabric/generiek Java en Velocity). `warnings` zijn seconden
+ * vóór de herstart (bv. 600, 300, 60, 10). `message` = eigen tekst met `{time}` (null = standaardtekst in `language`).
+ * `onlyWithPlayers`: is er bij de start niemand online, dan meteen herstarten zonder berichten (en berichten
+ * overslaan zolang niemand online is). Java: `tellraw @a`; Velocity: `tellraw @a` op de draaiende backends van het netwerk.
+ */
+export const CountdownLanguage = z.enum(["nl", "en"]);
+export const RestartCountdownConfig = z.object({
+  warnings: z
+    .array(z.number().int().min(1).max(3600))
+    .min(1)
+    .max(10)
+    .refine((w) => new Set(w).size === w.length, { message: "DUPLICATE_WARNINGS" }),
+  message: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .refine((m) => !/[\u0000-\u001f\u007f]/.test(m), { message: "MESSAGE_CONTROL_CHARS" })
+    .nullable()
+    .default(null),
+  language: CountdownLanguage.default("nl"),
+  onlyWithPlayers: z.boolean().default(true),
+});
+export type RestartCountdownConfig = z.infer<typeof RestartCountdownConfig>;
+export const DEFAULT_COUNTDOWN_WARNINGS = [600, 300, 60, 10] as const;
+
+/** Lopende aftelling op een server; null = er loopt niets. */
+export const RestartCountdownStatus = z.object({
+  restartAt: z.date(),
+  /** Seconden vóór de herstart, aflopend. */
+  warnings: z.array(z.number().int()),
+  /** Volgende waarschuwing (null = alleen de herstart nog). */
+  nextWarningAt: z.date().nullable(),
+  /** Gestart door een schema (id) of met de hand (null). */
+  scheduleId: Id.nullable(),
+  startedAt: z.date(),
+});
+export type RestartCountdownStatus = z.infer<typeof RestartCountdownStatus>;
+
 export const Schedule = z.object({
   id: Id,
   serverUuid: Uuid,
@@ -839,6 +882,11 @@ export const Schedule = z.object({
   lastResult: z.string().nullable(),
   /** Laatste 4 KiB uitvoer van de laatste run (alleen action=exec). */
   lastOutput: z.string().nullable(),
+  /**
+   * Alleen bij action=restart: aftelberichten. De aftelling begint zo dat de herstart op het cron-tijdstip valt
+   * (de eerste waarschuwing gaat `max(warnings)` seconden eerder). null = direct herstarten.
+   */
+  countdown: RestartCountdownConfig.nullable().default(null),
 });
 export type Schedule = z.infer<typeof Schedule>;
 
@@ -848,6 +896,8 @@ export const ScheduleInput = z.object({
   action: ScheduleAction,
   payload: z.string().max(1000).nullable(),
   active: z.boolean(),
+  /** Alleen bij action=restart (anders BAD_REQUEST `COUNTDOWN_RESTART_ONLY`); Minecraft-templates (`COUNTDOWN_NOT_SUPPORTED`). */
+  countdown: RestartCountdownConfig.nullable().default(null),
 });
 
 // ---------- website-instellingen (PHP) ----------
@@ -1209,7 +1259,7 @@ export const S3Target = z.object({
   ftpTls: z.boolean(),
   /** SFTP: vingerafdruk (SHA256:…) van de vastgelegde host-sleutel; null = nog niet getest. */
   hostKeyFingerprint: z.string().nullable(),
-  /** Incrementele (restic) backups kunnen alleen naar S3. */
+  /** Incrementele (restic) backups: S3, SFTP (met vastgelegde host-sleutel), FTP en SMB (via rclone op de node). */
   supportsIncremental: z.boolean(),
 });
 const RemoteHost = z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.:\[\]-]+$/, "host name or IP address");
@@ -1402,7 +1452,7 @@ export const DashboardAlert = z.object({
 
 // ---------- Minecraft: plugins, mods, modpacks, versiekiezer ----------
 
-export const ContentSource = z.enum(["modrinth", "hangar"]);
+export const ContentSource = z.enum(["modrinth", "hangar", "curseforge"]);
 export type ContentSource = z.infer<typeof ContentSource>;
 /** Plugin (`plugins/`) of mod (`mods/`). */
 export const ContentKind = z.enum(["plugin", "mod"]);
@@ -1421,6 +1471,11 @@ export const ContentInfo = z.object({
   gameVersion: z.string().nullable(),
   /** Modpacks (.mrpack) importeren kan alleen op Fabric. */
   modpacks: z.boolean(),
+  /**
+   * CurseForge staat in `sources` als de template het ondersteunt; `curseforgeEnabled` is false zolang de admin geen
+   * API-sleutel heeft ingesteld (dan geeft elke CurseForge-aanroep PRECONDITION_FAILED `CURSEFORGE_DISABLED`).
+   */
+  curseforgeEnabled: z.boolean().default(false),
 });
 export type ContentInfo = z.infer<typeof ContentInfo>;
 
@@ -1480,6 +1535,11 @@ export const ModpackSource = z.discriminatedUnion("type", [
   z.object({ type: z.literal("modrinth"), projectId: z.string().min(1).max(64), versionId: z.string().min(1).max(64).optional() }),
   /** Een `.mrpack` dat al in de bestanden van de server staat (max 5 MB; groter: kies de Modrinth-bron). */
   z.object({ type: z.literal("file"), path: FilePath }),
+  /**
+   * CurseForge-modpack (numerieke project-id, optioneel file-id). Heeft het bestand een server-pack, dan wordt dat
+   * gebruikt; anders de mods uit manifest.json plus `overrides/`. Alleen Fabric-packs.
+   */
+  z.object({ type: z.literal("curseforge"), projectId: z.string().regex(/^\d{1,12}$/), fileId: z.string().regex(/^\d{1,12}$/).optional() }),
 ]);
 export type ModpackSource = z.infer<typeof ModpackSource>;
 
@@ -1492,6 +1552,13 @@ export const ModpackResult = z.object({
   filesSkipped: z.number().int(),
   overridesApplied: z.number().int(),
   reinstalled: z.boolean(),
+  /** CurseForge: het server-pack van de auteur is gebruikt in plaats van de losse mods. */
+  serverPack: z.boolean().default(false),
+  /**
+   * CurseForge: mods die de auteur niet via de API laat downloaden (of die niet meer bestaan). Ze zijn niet
+   * geïnstalleerd; zet ze zelf in de map (`path`) via SFTP of de bestandsbeheerder.
+   */
+  notDownloadable: z.array(z.object({ name: z.string(), filename: z.string().nullable(), path: z.string(), url: z.string().nullable() })).default([]),
 });
 export type ModpackResult = z.infer<typeof ModpackResult>;
 
@@ -1580,34 +1647,44 @@ export const NotificationEvent = z.enum([
   "maintenance",
   "deploy_failed",
   "deploy_succeeded",
+  /** Admin: een nieuwe panelversie is beschikbaar. */
+  "panel_update",
+  /** Admin: mailserver, uitgaande limiet overschreden / mailbox geblokkeerd, IP geblokkeerd na brute force. */
+  "mail_security",
 ]);
 export type NotificationEvent = z.infer<typeof NotificationEvent>;
-export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update"];
-export const NotificationChannel = z.enum(["panel", "discord", "email"]);
+export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "panel_update", "mail_security"];
+/** `push`: Web Push naar de browsers/apparaten van de gebruiker (account.push). */
+export const NotificationChannel = z.enum(["panel", "discord", "email", "push"]);
 export type NotificationChannel = z.infer<typeof NotificationChannel>;
-export const ChannelPrefs = z.object({ panel: z.boolean(), discord: z.boolean(), email: z.boolean() });
+/** `push` ontbreekt bij oudere clients en opgeslagen voorkeuren: dan uit. */
+export const ChannelPrefs = z.object({ panel: z.boolean(), discord: z.boolean(), email: z.boolean(), push: z.boolean().default(false) });
 export type ChannelPrefs = z.infer<typeof ChannelPrefs>;
 /** Volledige tabel: elke gebeurtenis heeft een rij. */
 export const NotificationPrefs = z.record(NotificationEvent, ChannelPrefs);
 export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
 
 /** Standaard: overal het panel en Discord; e-mail voor wat echt aandacht vraagt. */
+/** Push staat standaard aan voor crash, onbereikbaar, volle schijf, mislukte backup, offline node en updates (alleen als er een apparaat is aangemeld). */
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
-  server_crashed: { panel: true, discord: true, email: true },
-  server_unreachable: { panel: true, discord: true, email: true },
-  disk: { panel: true, discord: true, email: true },
-  backup_failed: { panel: true, discord: true, email: true },
-  backup_completed: { panel: false, discord: false, email: false },
-  install_failed: { panel: true, discord: true, email: false },
-  ssl_failed: { panel: true, discord: true, email: true },
-  login_new_ip: { panel: true, discord: false, email: true },
-  node_offline: { panel: true, discord: true, email: true },
-  image_update: { panel: true, discord: false, email: false },
-  usage_alarm: { panel: true, discord: true, email: false },
-  server_cloned: { panel: true, discord: false, email: false },
-  maintenance: { panel: true, discord: true, email: true },
-  deploy_failed: { panel: true, discord: true, email: true },
-  deploy_succeeded: { panel: false, discord: false, email: false },
+  server_crashed: { panel: true, discord: true, email: true, push: true },
+  server_unreachable: { panel: true, discord: true, email: true, push: true },
+  disk: { panel: true, discord: true, email: true, push: true },
+  backup_failed: { panel: true, discord: true, email: true, push: true },
+  backup_completed: { panel: false, discord: false, email: false, push: false },
+  install_failed: { panel: true, discord: true, email: false, push: false },
+  ssl_failed: { panel: true, discord: true, email: true, push: false },
+  login_new_ip: { panel: true, discord: false, email: true, push: false },
+  node_offline: { panel: true, discord: true, email: true, push: true },
+  image_update: { panel: true, discord: false, email: false, push: true },
+  usage_alarm: { panel: true, discord: true, email: false, push: false },
+  server_cloned: { panel: true, discord: false, email: false, push: false },
+  maintenance: { panel: true, discord: true, email: true, push: false },
+  deploy_failed: { panel: true, discord: true, email: true, push: false },
+  deploy_succeeded: { panel: false, discord: false, email: false, push: false },
+  panel_update: { panel: true, discord: false, email: false, push: true },
+  /** Mailserver: uitgaande limiet overschreden / mailbox geblokkeerd, IP geblokkeerd na brute force (alleen admins). */
+  mail_security: { panel: true, discord: true, email: true, push: true },
 };
 
 export const EmailAddress = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -1920,6 +1997,133 @@ export const ServerAlarms = z.object({
 });
 export type ServerAlarms = z.infer<typeof ServerAlarms>;
 
+// ---------- Web Push (PWA) ----------
+
+/** Base64url zonder opvulling (zoals PushSubscription.toJSON() de sleutels geeft). */
+const B64Url = z.string().regex(/^[A-Za-z0-9_-]+$/);
+/** Abonnement uit de browser (PushSubscription.toJSON()). Alleen https-eindpunten van bekende pushdiensten (anders BAD_REQUEST `PUSH_ENDPOINT_NOT_ALLOWED`). */
+export const PushSubscriptionInput = z.object({
+  endpoint: z.string().url().max(2000).startsWith("https://"),
+  keys: z.object({ p256dh: B64Url.min(80).max(100), auth: B64Url.min(16).max(32) }),
+  /** Naam van het apparaat (bv. "Firefox op Linux"); standaard afgeleid van de user-agent. */
+  name: z.string().trim().max(100).optional(),
+});
+export type PushSubscriptionInput = z.infer<typeof PushSubscriptionInput>;
+export const PushDevice = z.object({
+  id: Id,
+  name: z.string(),
+  /** Host van de pushdienst (bv. fcm.googleapis.com), nooit het volledige eindpunt. */
+  service: z.string(),
+  createdAt: z.date(),
+  lastUsedAt: z.date().nullable(),
+  /** Laatste fout bij bezorgen (null = goed). Na herhaalde fouten of 404/410 ruimt het panel het abonnement op. */
+  lastError: z.string().nullable(),
+});
+export type PushDevice = z.infer<typeof PushDevice>;
+export const PushConfig = z.object({
+  /** Publieke VAPID-sleutel (base64url, applicationServerKey). Het panel maakt het sleutelpaar zelf. */
+  publicKey: z.string(),
+  devices: z.array(PushDevice),
+});
+export type PushConfig = z.infer<typeof PushConfig>;
+export const PushTestResult = z.object({ sent: z.number().int(), failed: z.number().int() });
+export type PushTestResult = z.infer<typeof PushTestResult>;
+
+// ---------- zoeken (commandopalet) ----------
+
+export const SearchKind = z.enum(["server", "website", "database", "domain", "mailbox", "user"]);
+export type SearchKind = z.infer<typeof SearchKind>;
+export const SearchInput = z.object({
+  q: z.string().trim().min(1).max(100),
+  /** Per soort. */
+  limit: z.number().int().min(1).max(20).default(6),
+});
+export const SearchHit = z.object({
+  kind: SearchKind,
+  /** Uniek binnen de soort (uuid of id als tekst). */
+  id: z.string(),
+  title: z.string(),
+  subtitle: z.string().nullable(),
+  /** Pad in het panel. */
+  href: z.string().startsWith("/"),
+  /** Server waar de hit bij hoort (servers, websites, databases, domeinen). */
+  serverUuid: Uuid.nullable(),
+  status: ServerStatus.nullable(),
+  /** Rechten van de zoekende gebruiker op die server (voor acties in het palet); leeg bij andere soorten. */
+  permissions: z.array(Permission),
+});
+export type SearchHit = z.infer<typeof SearchHit>;
+export const SearchResults = z.object({ hits: z.array(SearchHit) });
+export type SearchResults = z.infer<typeof SearchResults>;
+
+// ---------- verbruik per gebruiker ----------
+
+export const UsageRange = z.enum(["24h", "7d", "30d"]);
+export type UsageRange = z.infer<typeof UsageRange>;
+/** Eén stap: som over alle servers van de gebruiker (null = geen enkele meting). */
+export const UsagePoint = z.object({
+  t: z.date(),
+  cpuPct: z.number().nullable(),
+  memoryBytes: z.number().nullable(),
+  diskBytes: z.number().nullable(),
+});
+export type UsagePoint = z.infer<typeof UsagePoint>;
+/** Backupopslag per dag (dagelijkse momentopname, 90 dagen bewaard). */
+export const UsageBackupPoint = z.object({ t: z.date(), bytes: z.number() });
+export const UsageServer = z.object({
+  uuid: Uuid,
+  name: z.string(),
+  type: ServerType,
+  status: ServerStatus,
+  /** Gemiddelde en piek over de periode; null = geen metingen. */
+  cpuAvgPct: z.number().nullable(),
+  cpuMaxPct: z.number().nullable(),
+  memoryAvgBytes: z.number().nullable(),
+  memoryMaxBytes: z.number().nullable(),
+  /** Laatste meting. */
+  diskBytes: z.number().nullable(),
+  backupBytes: z.number(),
+  backupCount: z.number().int(),
+  cpuLimitPct: z.number(),
+  memoryLimitBytes: z.number(),
+  diskLimitBytes: z.number(),
+});
+export type UsageServer = z.infer<typeof UsageServer>;
+export const UsageTotals = z.object({
+  servers: z.number().int(),
+  cpuAvgPct: z.number().nullable(),
+  memoryAvgBytes: z.number().nullable(),
+  diskBytes: z.number().nullable(),
+  backupBytes: z.number(),
+  cpuLimitPct: z.number(),
+  memoryLimitBytes: z.number(),
+  diskLimitBytes: z.number(),
+});
+export type UsageTotals = z.infer<typeof UsageTotals>;
+export const UsageReport = z.object({
+  range: UsageRange,
+  stepSeconds: z.number().int(),
+  from: z.date(),
+  to: z.date(),
+  user: UserPublic,
+  totals: UsageTotals,
+  points: z.array(UsagePoint),
+  backupPoints: z.array(UsageBackupPoint),
+  /** Alleen servers waarvan de gebruiker eigenaar is. */
+  servers: z.array(UsageServer),
+});
+export type UsageReport = z.infer<typeof UsageReport>;
+export const UsageSort = z.enum(["cpu", "memory", "disk", "backup", "servers"]);
+export const UserUsageRow = z.object({
+  user: UserPublic,
+  servers: z.number().int(),
+  cpuAvgPct: z.number().nullable(),
+  memoryAvgBytes: z.number().nullable(),
+  diskBytes: z.number().nullable(),
+  backupBytes: z.number(),
+});
+export type UserUsageRow = z.infer<typeof UserUsageRow>;
+
 // ---------- pakketten en facturatie ----------
 export * from "./billing-schemas";
 export * from "./hostops-schemas";
@@ -1927,4 +2131,35 @@ export * from "./mail-schemas";
 export * from "./dmarc-schemas";
 export * from "./mail-quarantine-schemas";
 export * from "./mail-features-schemas";
+export * from "./mail-security-schemas";
 export * from "./setup-schemas";
+
+// ---------- Minecraft: BlueMap ----------
+
+/** Poort van de BlueMap-webserver in de container (nooit gepubliceerd; Caddy bereikt hem via panel-site-<uuid>). */
+export const BLUEMAP_PORT = 8100;
+
+/**
+ * BlueMap (3D-kaart) op Paper/Folia/Fabric. `supported: false` met `reason`: `NOT_SUPPORTED` (andere template),
+ * `DOMAINS_NOT_ALLOWED` (admin heeft domeinen voor deze server niet toegestaan), `NODE_HAS_NO_DOMAINS`.
+ */
+export const BlueMapStatus = z.object({
+  supported: z.boolean(),
+  reason: z.enum(["NOT_SUPPORTED", "DOMAINS_NOT_ALLOWED", "NODE_HAS_NO_DOMAINS"]).nullable(),
+  enabled: z.boolean(),
+  /** Geïnstalleerde BlueMap-versie (uit de Plugins/Mods-lijst). */
+  version: z.string().nullable(),
+  /** Het (alleen-lezen) domein van de kaart; verificatie en SSL zoals bij elk domein. */
+  domain: Domain.nullable(),
+  /** https://<hostname>/ zodra het domein geverifieerd is, anders null. */
+  url: z.string().nullable(),
+  port: z.number().int(),
+});
+export type BlueMapStatus = z.infer<typeof BlueMapStatus>;
+
+// ---------- CurseForge (admin) ----------
+
+export const CurseforgeSettings = z.object({ keySet: z.boolean() });
+export type CurseforgeSettings = z.infer<typeof CurseforgeSettings>;
+/** `apiKey: null` wist de sleutel (CurseForge uit). De sleutel wordt bij het opslaan bij CurseForge gecontroleerd. */
+export const CurseforgeSettingsInput = z.object({ apiKey: z.string().trim().min(20).max(200).regex(/^[A-Za-z0-9$./+=_-]+$/).nullable() });

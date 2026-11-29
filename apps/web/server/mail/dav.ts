@@ -4,11 +4,11 @@
  *
  * - Inloggen: Caddy stuurt elk DAV-verzoek eerst naar `GET /api/dav/auth` (forward_auth, header `X-Panel-Site: dav`
  *   die alleen de mailsite van Caddy zet). Die controleert de Basic-gegevens (mailboxadres + wachtwoord, net als IMAP)
- *   en antwoordt met `X-Remote-User: <adres>`; Radicale vertrouwt alleen die header. Gedeelde mailboxen kunnen niet
- *   inloggen. Een geslaagde controle wordt 5 minuten in het geheugen bewaard (SHA-256 van adres + wachtwoord), anders zou
+ *   en antwoordt met `X-Remote-User: <adres>`; Radicale vertrouwt alleen die header. Net als Dovecot: het hoofdwachtwoord
+ *   (niet bij webmail_only) of een app-wachtwoord; geblokkeerde IP's niet; mislukte pogingen tellen mee voor de
+ *   brute-force-blokkade. Gedeelde mailboxen kunnen niet inloggen. Een geslaagde controle wordt 5 minuten in het geheugen bewaard (SHA-256 van adres + wachtwoord), anders zou
  *   elke DAV-aanvraag een Argon2-controle kosten. Mislukte pogingen tellen per IP en per adres (zelfde limieten als de
- *   webmail). `verifyDavLogin` is de enige plek waar het wachtwoord gecontroleerd wordt: app-wachtwoorden kunnen daar
- *   later bij (een extra controle naast verifyMailPassword).
+ *   webmail). `verifyDavLogin` is de enige plek waar het wachtwoord gecontroleerd wordt.
  * - Webmail: het panel leest de agenda's en adresboeken van de ingelogde mailbox rechtstreeks bij Radicale
  *   (MAIL_DAV_URL, X-Remote-User = het adres uit de sessie) en toont ze alleen-lezen; bewerken gaat met een
  *   CalDAV/CardDAV-programma (keuze: geen tweede agenda-editor bouwen, wel laten zien wat er is).
@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import type { Implementation } from "@panel/api";
 import type { WebmailDavContact, WebmailDavEvent } from "@panel/api/webmail";
 import { TRPCError } from "@trpc/server";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { logActivity } from "../activity";
 import { getDb, schema } from "../db";
 import { getEnv } from "../env";
@@ -25,6 +25,7 @@ import { getLimiter } from "../lib/ratelimit";
 import { clientIp } from "../login";
 import { verifyMailPassword } from "./core";
 import { mailDaemon } from "./daemon";
+import { appPasswordLookup, isIpBlocked, recordWebmailFailure } from "./security";
 import { DAV_SETTING, daemonCall, log } from "./router";
 
 export const DAV_FAIL_MAX_IP = 20;
@@ -86,18 +87,30 @@ export function clearDavCache(): void {
   okCache.clear();
 }
 
-/** Adres + wachtwoord van een actieve (niet-gedeelde) mailbox in een actief, geverifieerd domein? */
+/**
+ * Adres + wachtwoord van een actieve (niet-gedeelde) mailbox in een actief, geverifieerd domein? Zoals Dovecot: het
+ * hoofdwachtwoord (niet bij webmail_only: dan alleen de webmail) of een app-wachtwoord (mail.app_passwords).
+ */
 export async function verifyDavLogin(address: string, password: string, now = Date.now()): Promise<boolean> {
   const key = cacheKey(address, password).toString("hex");
   const hit = okCache.get(key);
   if (hit && hit > now) return true;
   const [m] = await getDb()
-    .select({ hash: schema.mailMailboxes.passwordHash, active: schema.mailMailboxes.active, shared: schema.mailMailboxes.shared, domainActive: schema.mailDomains.active, verified: schema.mailDomains.verifiedAt })
+    .select({ id: schema.mailMailboxes.id, hash: schema.mailMailboxes.passwordHash, active: schema.mailMailboxes.active, shared: schema.mailMailboxes.shared, webmailOnly: schema.mailMailboxes.webmailOnly, domainActive: schema.mailDomains.active, verified: schema.mailDomains.verifiedAt })
     .from(schema.mailMailboxes)
     .innerJoin(schema.mailDomains, eq(schema.mailDomains.id, schema.mailMailboxes.domainId))
     .where(eq(schema.mailMailboxes.address, address));
   if (!m || !m.active || m.shared || !m.domainActive || !m.verified) return false;
-  if (!(await verifyMailPassword(m.hash, password))) return false;
+  let ok = !m.webmailOnly && (await verifyMailPassword(m.hash, password));
+  if (!ok) {
+    const [app] = await getDb()
+      .select({ id: schema.mailAppPasswords.id, hash: schema.mailAppPasswords.passwordHash })
+      .from(schema.mailAppPasswords)
+      .where(and(eq(schema.mailAppPasswords.mailboxId, m.id), eq(schema.mailAppPasswords.lookup, appPasswordLookup(password))));
+    ok = !!app && (await verifyMailPassword(app.hash, password));
+    if (ok) await getDb().update(schema.mailAppPasswords).set({ lastUsedAt: new Date(now) }).where(eq(schema.mailAppPasswords.id, app!.id));
+  }
+  if (!ok) return false;
   if (okCache.size > 10_000) okCache.clear();
   okCache.set(key, now + DAV_CACHE_MS);
   return true;
@@ -132,13 +145,15 @@ export async function handleDavAuth(req: Request): Promise<Response> {
   const l = getLimiter();
   const ipKey = `dav:fail:ip:${ip}`;
   const addrKey = `dav:fail:a:${cred.user}`;
-  if ((await l.get(ipKey)) >= DAV_FAIL_MAX_IP || (await l.get(addrKey)) >= DAV_FAIL_MAX_ADDRESS) {
+  if ((await l.get(ipKey)) >= DAV_FAIL_MAX_IP || (await l.get(addrKey)) >= DAV_FAIL_MAX_ADDRESS || (await isIpBlocked(ip))) {
     return new Response("too many attempts\n", { status: 429, headers: { "retry-after": String(DAV_FAIL_WINDOW_SECONDS), "cache-control": "no-store" } });
   }
   if (!(await verifyDavLogin(cred.user, cred.password))) {
     await l.hit(ipKey, DAV_FAIL_WINDOW_SECONDS);
     await l.hit(addrKey, DAV_FAIL_WINDOW_SECONDS);
     await logActivity({ action: "dav.login.failed", ip, metadata: { address: cred.user } });
+    // Telt mee voor de brute-force-blokkade van de mailmodule (Admin > Mail > Beveiliging).
+    await recordWebmailFailure(ip === "unknown" ? null : ip, cred.user).catch(() => undefined);
     return unauthorized();
   }
   return new Response(null, { status: 200, headers: { "x-remote-user": cred.user, "cache-control": "no-store" } });

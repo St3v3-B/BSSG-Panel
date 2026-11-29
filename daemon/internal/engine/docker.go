@@ -23,6 +23,9 @@ import (
 // Docker is de echte Engine via de Docker SDK.
 type Docker struct {
 	cli *client.Client
+	// StreamStats: altijd de stats-stream van Docker (anders eerst cgroup v2, zie cgroupstats.go).
+	StreamStats bool
+	hub         *statsHub
 }
 
 var _ Engine = (*Docker)(nil)
@@ -33,7 +36,7 @@ func NewDocker() (*Docker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Docker{cli: cli}, nil
+	return &Docker{cli: cli, hub: &statsHub{}}, nil
 }
 
 func wrap(err error) error {
@@ -263,7 +266,29 @@ func (d *Docker) Wait(ctx context.Context, id string) (int, error) {
 	}
 }
 
+// Stats levert samples van een draaiende container: uit cgroup v2 en /proc als dat kan (zuiniger, zie
+// cgroupstats.go), anders uit de stats-stream van Docker.
 func (d *Docker) Stats(ctx context.Context, id string, fn func(StatsSample)) error {
+	if !d.StreamStats && d.hub != nil {
+		if r, err := d.cgroupStats(ctx, id); err == nil {
+			return d.hub.watch(ctx, r, fn)
+		}
+	}
+	return d.streamStats(ctx, id, fn)
+}
+
+func (d *Docker) cgroupStats(ctx context.Context, id string) (*cgroupReader, error) {
+	c, err := d.cli.ContainerInspect(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if c.State == nil || !c.State.Running {
+		return nil, errors.New("container not running")
+	}
+	return newCgroupReader(c.ID, c.State.Pid)
+}
+
+func (d *Docker) streamStats(ctx context.Context, id string, fn func(StatsSample)) error {
 	resp, err := d.cli.ContainerStats(ctx, id, true)
 	if err != nil {
 		return wrap(err)

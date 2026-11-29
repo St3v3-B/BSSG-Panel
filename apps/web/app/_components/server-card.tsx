@@ -20,6 +20,7 @@ import { formatBytes, formatCpuLimit, formatMb, formatPct, isRunning, usagePct }
 import { useT } from "@/app/_lib/i18n";
 import { applyOptimisticPower } from "@/app/_lib/optimistic-power";
 import { cn } from "@/lib/utils";
+import { useLiveInterval } from "@/app/_lib/realtime/provider";
 
 const STATUS_TONE: Record<ServerSummary["status"], string> = {
   installing: "var(--info)",
@@ -36,7 +37,9 @@ const STATUS_TONE: Record<ServerSummary["status"], string> = {
 export function ServerCard({ server, sparkline }: { server: ServerSummary; sparkline?: StatsSparkline }) {
   const t = useT();
   const running = isRunning(server.status);
-  const stats = trpc.servers.stats.useQuery({ uuid: server.uuid }, { enabled: running, refetchInterval: running ? 10_000 : false, retry: false });
+  // Met het realtime-kanaal pusht het panel de stats elke 10 s; dan alleen een traag vangnet.
+  const statsEvery = useLiveInterval(10_000, 60_000);
+  const stats = trpc.servers.stats.useQuery({ uuid: server.uuid }, { enabled: running, refetchInterval: running ? statsEvery : false, retry: false });
   const s = running ? stats.data : null;
   const utils = trpc.useUtils();
   const start = trpc.servers.power.useMutation({

@@ -18,6 +18,14 @@
 # Waarden: bij --non-interactive uit omgevingsvariabelen met dezelfde naam als in
 # panel.env (een gezette variabele wint van de bestaande waarde); anders vraagt het script,
 # met de bestaande waarde als standaard.
+#
+# Kant-en-klaar (release) of zelf bouwen: staat de checkout precies op een release (tag v<versie uit VERSION.md>
+# wijst naar HEAD, geen lokale wijzigingen aan getrackte bestanden) en is PANEL_PREBUILT niet 0, dan haalt het script
+# de images <PANEL_IMAGE_REGISTRY>/bssg-panel-<naam>:<versie> (docker compose pull, daarna up --no-build) en de
+# daemon-binary van de GitHub-release (gecontroleerd met SHA256SUMS). Mislukt een van beide, dan valt alleen dat
+# onderdeel terug op zelf bouwen (met een waarschuwing). Anders: alles lokaal bouwen zoals voorheen. --dry-run toont de
+# gekozen route. Alleen voor tests: PANEL_RELEASE_BASE_URL (in plaats van de GitHub-downloads) en, alleen bij
+# --dry-run, PANEL_TEST_PULL_FAIL=1 (doet alsof de pull mislukt).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,6 +38,8 @@ DRY_RUN=0
 NON_INTERACTIVE=0
 ROOT=""
 DAEMON_BIN_SRC="${PANEL_DAEMON_BIN:-}"
+# Image settings for compose are chosen by this script (choose_route), never taken from the environment.
+unset PANEL_IMAGE_PREFIX PANEL_IMAGE_TAG
 SKIP_START=0
 NODE_ONLY=0
 SET_EMERGENCY=0
@@ -44,6 +54,7 @@ Usage: install.sh [options]
                       temporary directory), print docker/systemctl commands instead of running them
   --root DIR          (only with --dry-run) target directory instead of /
   --daemon-bin PATH   use a prebuilt panel-daemon instead of building with Go
+                      (wins over the download of a release; see PANEL_PREBUILT)
   --no-start          do not (re)start the unit and compose
   --set-emergency-password
                       set the password + TOTP of the emergency account (for when Discord is down) in the
@@ -62,6 +73,9 @@ Usage: install.sh [options]
                       (panel machine, --http-mode npm) first NPM login for the panel, so it can create its own proxy
                       hosts before anyone can log in; imported once into Admin > Nodes (NPM_URL/NPM_EMAIL/NPM_PASSWORD)
   -h, --help          this help
+Prebuilt: on a checkout that is exactly a release (tag v<VERSION.md> on HEAD, no local changes) the images
+  (PANEL_IMAGE_REGISTRY, default ghcr.io/st3v3-b) and the daemon of that release are downloaded instead of built;
+  whatever fails is built locally. PANEL_PREBUILT=0 always builds. --dry-run prints the chosen route.
 EOF
 }
 
@@ -133,20 +147,146 @@ export_version() {
 }
 export_version
 
+# ---------------------------------------------------------------- prebuilt release or local build
+RELEASE_BASE_URL="${PANEL_RELEASE_BASE_URL:-https://github.com/St3v3-B/BSSG-Panel/releases/download}"
+ROUTE=build      # build | prebuilt
+ROUTE_WHY=""     # why build (for the log)
+RELEASE=""       # version of the prebuilt release
+IMAGE_PREFIX=""  # <registry>/bssg-panel-
+git_() { git -C "$REPO" -c safe.directory="$REPO" "$@"; }
+
+# 0 when HEAD is exactly release v$PANEL_VERSION (tag v<version> points to HEAD, no local changes); otherwise prints why.
+release_check() {
+  local tag sha
+  [ -n "$PANEL_VERSION" ] || { echo "no version in VERSION.md"; return 1; }
+  [ "$PANEL_COMMIT" != unknown ] || { echo "not a git checkout"; return 1; }
+  [ -z "$(git_ status --porcelain --untracked-files=no 2>/dev/null)" ] || { echo "the checkout has local changes"; return 1; }
+  tag="v$PANEL_VERSION"
+  sha="$(git_ rev-parse -q --verify "refs/tags/$tag^{commit}" 2>/dev/null || true)"
+  if [ -z "$sha" ] && git_ remote get-url origin >/dev/null 2>&1; then
+    # Tag not fetched (yet): ask origin, read-only and briefly. For an annotated tag the peeled (^{}) line wins.
+    sha="$(GIT_TERMINAL_PROMPT=0 timeout 20 git -C "$REPO" -c safe.directory="$REPO" ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" 2>/dev/null \
+      | awk '$2 ~ /\^\{\}$/ {p=$1} $2 !~ /\^\{\}$/ && t == "" {t=$1} END {print (p != "" ? p : t)}' || true)"
+  fi
+  [ -n "$sha" ] || { echo "no tag $tag (not a release)"; return 1; }
+  [ "$sha" = "$PANEL_COMMIT" ] || { printf 'HEAD %.8s is not release %s (%.8s)\n' "$PANEL_COMMIT" "$tag" "$sha"; return 1; }
+}
+
+# Chooses the route once, after read_existing (PANEL_PREBUILT and PANEL_IMAGE_REGISTRY: environment > panel.env > example).
+choose_route() {
+  local pre reg err
+  pre="${PANEL_PREBUILT:-${OLD[PANEL_PREBUILT]:-}}"
+  reg="${PANEL_IMAGE_REGISTRY:-${OLD[PANEL_IMAGE_REGISTRY]:-$(example_default PANEL_IMAGE_REGISTRY)}}"
+  err=$(validate PANEL_PREBUILT "$pre") || die "PANEL_PREBUILT: $err"
+  err=$(validate PANEL_IMAGE_REGISTRY "$reg") || die "PANEL_IMAGE_REGISTRY: $err"
+  ROUTE=build
+  if [ "$pre" = 0 ]; then ROUTE_WHY="PANEL_PREBUILT=0"
+  elif ROUTE_WHY="$(release_check)"; then ROUTE=prebuilt RELEASE="$PANEL_VERSION" IMAGE_PREFIX="${reg%/}/bssg-panel-"
+  fi
+  if [ "$ROUTE" = prebuilt ]; then
+    log "route: prebuilt release $RELEASE (images ${IMAGE_PREFIX}<name>:$RELEASE, daemon from $RELEASE_BASE_URL/v$RELEASE)"
+  else
+    log "route: build locally ($ROUTE_WHY)"
+  fi
+}
+
+# Image settings for compose in panel.env: empty = locally built panel-<name>:local.
+apply_route() {
+  if [ "$ROUTE" = prebuilt ]; then VAL[PANEL_IMAGE_PREFIX]="$IMAGE_PREFIX" VAL[PANEL_IMAGE_TAG]="$RELEASE"
+  else VAL[PANEL_IMAGE_PREFIX]="" VAL[PANEL_IMAGE_TAG]=""; fi
+}
+
+# Downloads panel-daemon-linux-<arch> of release $RELEASE to $1 and checks it against SHA256SUMS; prints why on failure.
+download_daemon() {
+  local dst="$1" arch url sums want got
+  case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) echo "no prebuilt daemon for $(uname -m)"; return 1 ;; esac
+  command -v curl >/dev/null || { echo "curl is missing"; return 1; }
+  command -v sha256sum >/dev/null || { echo "sha256sum is missing"; return 1; }
+  url="$RELEASE_BASE_URL/v$RELEASE"
+  sums="$(curl -fsSL -m 30 "$url/SHA256SUMS" 2>/dev/null)" || { echo "could not download $url/SHA256SUMS"; return 1; }
+  want="$(awk -v f="panel-daemon-linux-$arch" '$2 == f || $2 == "*" f {print $1; exit}' <<<"$sums")"
+  [[ "$want" =~ ^[0-9a-f]{64}$ ]] || { echo "no checksum for panel-daemon-linux-$arch in SHA256SUMS"; return 1; }
+  curl -fsSL -m 600 -o "$dst" "$url/panel-daemon-linux-$arch" 2>/dev/null || { echo "could not download $url/panel-daemon-linux-$arch"; return 1; }
+  got="$(sha256sum "$dst" | awk '{print $1}')"
+  [ "$got" = "$want" ] || { echo "checksum mismatch for panel-daemon-linux-$arch (SHA256SUMS: $want, downloaded: $got)"; return 1; }
+}
+
+# Services with a build: section that run with the current profiles (only those are pulled; postgres, redis, mariadb and
+# caddy:2 keep their normal compose behaviour).
+own_services() {
+  local profiles
+  profiles=",$(compose_profiles "$(caddy_profile)"),"
+  if [ "$NODE_ONLY" = 1 ]; then
+    [[ "$profiles" == *,caddy,* ]] && echo caddy
+  else
+    echo panel phpmyadmin caddy
+    [[ "$profiles" == *,mail,* ]] && echo postfix dovecot rspamd unbound
+    [[ "$profiles" == *,mail-dav,* ]] && echo radicale
+  fi
+  return 0
+}
+
+# Pulls the prebuilt images and checks that they are really there (compose does not fail on every pull error of a
+# service with build:). 0 = all present.
+pull_images() {
+  local svcs=() s
+  read -ra svcs <<<"$(own_services | tr '\n' ' ')"
+  [ "${#svcs[@]}" -gt 0 ] || return 0
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '[dry-run] PANEL_IMAGE_PREFIX=%q PANEL_IMAGE_TAG=%q docker compose ... pull %s\n' "$IMAGE_PREFIX" "$RELEASE" "${svcs[*]}"
+    if [ "${PANEL_TEST_PULL_FAIL:-0}" = 1 ]; then echo "[dry-run] PANEL_TEST_PULL_FAIL=1: pretending the pull failed"; return 1; fi
+    return 0
+  fi
+  compose pull --quiet "${svcs[@]}" || return 1
+  for s in "${svcs[@]}"; do
+    [ "$s" = panel ] && s=web
+    docker image inspect "$IMAGE_PREFIX$s:$RELEASE" >/dev/null 2>&1 || return 1
+  done
+}
+
+# Pull failed: back to locally built images (panel.env rewritten, so later compose calls agree).
+fallback_to_build() {
+  warn "could not pull the prebuilt images ${IMAGE_PREFIX}*:$RELEASE (not published yet, package not public, or no network): building them locally instead"
+  ROUTE=build ROUTE_WHY="pull failed"
+  apply_route
+  if [ "$NODE_ONLY" = 1 ]; then write_node_env; else write_env; fi
+}
+
+route_summary() {
+  if [ "$ROUTE" = prebuilt ]; then echo "prebuilt ${IMAGE_PREFIX}<name>:$RELEASE"; else echo "built locally (${ROUTE_WHY})"; fi
+}
+
+# Brings the stack up: prebuilt = pull + up --no-build (fallback: build), build = up --build. Prints the command in dry-run.
+compose_up() {
+  local args=(up -d --build)
+  if [ "$ROUTE" = prebuilt ]; then
+    if pull_images; then args=(up -d --no-build); else fallback_to_build; fi
+  fi
+  if [ "$DRY_RUN" = 1 ]; then
+    compose config -q && log "docker compose config: OK"
+    printf '[dry-run] PANEL_ENV_FILE=%q docker compose --env-file %q -f %q %s\n' "$ENV_FILE" "$ENV_FILE" "$COMPOSE_FILE" "${args[*]}"
+  else
+    compose "${args[@]}"
+  fi
+}
+
 compose() {
   # De node-compose heeft Caddy achter het profiel "caddy" (eigen 80/443), "caddy-relay" (HTTP_MODE=relay: geen
   # publieke poorten, HTTP(S) via een andere node) of "caddy-npm" (HTTP_MODE=npm: achter Nginx Proxy Manager);
   # install.sh --node-only wil altijd een van de drie. Op de panel-machine voegt HTTP_MODE=npm docker-compose.npm.yml toe.
-  local mode="${VAL[HTTP_MODE]:-${HTTP_MODE:-direct}}" prof=caddy files=(-f "$COMPOSE_FILE")
-  [ "$mode" = relay ] && prof=caddy-relay
-  [ "$mode" = npm ] && prof=caddy-npm
+  local mode="${VAL[HTTP_MODE]:-${HTTP_MODE:-direct}}" files=(-f "$COMPOSE_FILE")
   [ "$NODE_ONLY" = 0 ] && [ "$mode" = npm ] && files+=(-f "$DEPLOY/docker-compose.npm.yml")
-  PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES="$(compose_profiles "$prof")" docker compose --env-file "$ENV_FILE" "${files[@]}" "$@"
+  PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES="$(compose_profiles "$(caddy_profile)")" docker compose --env-file "$ENV_FILE" "${files[@]}" "$@"
+}
+
+# Caddy profile of a node for its HTTP_MODE.
+caddy_profile() {
+  case "${VAL[HTTP_MODE]:-${HTTP_MODE:-direct}}" in relay) echo caddy-relay ;; npm) echo caddy-npm ;; *) echo caddy ;; esac
 }
 
 # Profiles for compose: the explicit environment wins (tests); otherwise COMPOSE_PROFILES from panel.env (the
 # panel machine: "mail" when the mail module is on, see deploy/mail.sh) plus the Caddy profile of a node.
-# "mail" only with a MAIL_HOSTNAME, so a stale value never starts a mail stack that cannot work.
+# "mail" and "mail-dav" (Radicale) only with a MAIL_HOSTNAME, so a stale value never starts a mail stack that cannot work.
 compose_profiles() { # caddy-profile
   if [ -n "${COMPOSE_PROFILES:-}" ]; then printf '%s' "$COMPOSE_PROFILES"; return; fi
   local p out=() saved="${VAL[COMPOSE_PROFILES]:-${OLD[COMPOSE_PROFILES]:-}}" host="${VAL[MAIL_HOSTNAME]:-${OLD[MAIL_HOSTNAME]:-}}"
@@ -154,6 +294,7 @@ compose_profiles() { # caddy-profile
   if [ "$NODE_ONLY" = 0 ]; then
     for p in ${saved//,/ }; do
       [ "$p" = mail ] && [ -z "$host" ] && { warn "COMPOSE_PROFILES contains mail but MAIL_HOSTNAME is empty: mail stack not started"; continue; }
+      [ "$p" = mail-dav ] && [ -z "$host" ] && { warn "COMPOSE_PROFILES contains mail-dav but MAIL_HOSTNAME is empty: calendars/contacts not started"; continue; }
       out+=("$p")
     done
   fi
@@ -170,10 +311,17 @@ check_requirements() {
     docker info >/dev/null 2>&1 || die "docker is not running or not reachable"
     command -v systemctl >/dev/null || die "systemd (systemctl) is missing"
   fi
+  [ -f "$REPO/deploy/caddy/Caddyfile" ] || warn "deploy/caddy/Caddyfile is still missing (comes from web-hosting)"
+}
+
+# Go is only needed to build the daemon (after choose_route: the prebuilt route downloads it).
+check_go() {
   if [ -n "$DAEMON_BIN_SRC" ]; then
     [ -x "$DAEMON_BIN_SRC" ] || die "--daemon-bin $DAEMON_BIN_SRC is not an executable file"
   elif ! command -v go >/dev/null; then
-    if [ "$NODE_ONLY" = 1 ] && [ "$DRY_RUN" = 0 ]; then
+    if [ "$ROUTE" = prebuilt ]; then
+      log "go is missing: the daemon comes from release $RELEASE (or is built in a golang container if that fails)"
+    elif [ "$NODE_ONLY" = 1 ] && [ "$DRY_RUN" = 0 ]; then
       log "go is missing: the daemon is built in a golang container"
     elif [ "$DRY_RUN" = 1 ]; then
       warn "go is missing; skipping the daemon build (dry-run)"
@@ -181,7 +329,6 @@ check_requirements() {
       die "go is missing: install Go 1.26+ or pass --daemon-bin PATH"
     fi
   fi
-  [ -f "$REPO/deploy/caddy/Caddyfile" ] || warn "deploy/caddy/Caddyfile is still missing (comes from web-hosting)"
 }
 
 # ---------------------------------------------------------------- env-bestand
@@ -263,6 +410,14 @@ validate() {
       [[ "$v" =~ ^[A-Za-z0-9.-]+:[0-9]{1,5}$ ]] || { echo "host:port, e.g. 172.17.0.1:8081"; return 1; } ;;
     NPM_URL)
       [ -z "$v" ] || [[ "$v" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || { echo "a URL like http://127.0.0.1:81 (no path)"; return 1; } ;;
+    PANEL_PREBUILT)
+      [ -z "$v" ] || [ "$v" = 0 ] || [ "$v" = 1 ] || [ "$v" = auto ] || { echo "empty (auto), auto, 1 or 0"; return 1; } ;;
+    PANEL_IMAGE_REGISTRY)
+      [[ "$v" =~ ^[a-z0-9.-]+(:[0-9]{1,5})?(/[a-z0-9._-]+)*$ ]] || { echo "a registry with namespace, e.g. ghcr.io/st3v3-b (lowercase)"; return 1; } ;;
+    PANEL_IMAGE_PREFIX)
+      [ -z "$v" ] || [[ "$v" =~ ^[a-z0-9.-]+(:[0-9]{1,5})?(/[a-z0-9._-]+)*/[a-z0-9._-]*$ ]] || { echo "set by install.sh (registry/namespace/name prefix)"; return 1; } ;;
+    PANEL_IMAGE_TAG)
+      [ -z "$v" ] || [[ "$v" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "set by install.sh (an image tag)"; return 1; } ;;
     SFTP_PORT|DAEMON_PORT)
       [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -ge 1 ] && [ "$v" -le 65535 ] || { echo "not a port number"; return 1; } ;;
   esac
@@ -454,13 +609,21 @@ install_daemon() {
   local tmp
   mkdir -p "$(dirname "$BIN_DST")"
   tmp="$(mktemp "$(dirname "$BIN_DST")/.panel-daemon.XXXXXX")"
-  if [ -n "$DAEMON_BIN_SRC" ]; then
+  local why="" downloaded=0
+  if [ -z "$DAEMON_BIN_SRC" ] && [ "$ROUTE" = prebuilt ]; then
+    log "downloading daemon of release $RELEASE ($RELEASE_BASE_URL/v$RELEASE, checked against SHA256SUMS)"
+    if why="$(download_daemon "$tmp")"; then downloaded=1
+    else warn "prebuilt daemon not usable: $why; building the daemon instead"; fi
+  fi
+  if [ "$downloaded" = 1 ]; then
+    log "daemon of release $RELEASE downloaded, checksum OK"
+  elif [ -n "$DAEMON_BIN_SRC" ]; then
     log "copying daemon from $DAEMON_BIN_SRC"
     cp "$DAEMON_BIN_SRC" "$tmp"
   elif command -v go >/dev/null; then
     log "building daemon (go build)"
     (cd "$REPO/daemon" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.commit=$PANEL_COMMIT" -o "$tmp" ./cmd/panel-daemon)
-  elif [ "$NODE_ONLY" = 1 ] && [ "$DRY_RUN" = 0 ]; then
+  elif { [ "$NODE_ONLY" = 1 ] || [ "$ROUTE" = prebuilt ]; } && [ "$DRY_RUN" = 0 ]; then
     log "building daemon in a golang container (go is not installed)"
     docker run --rm -v "$REPO/daemon":/src:ro -v "$(dirname "$tmp")":/out -w /src -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
       golang:1.26 go build -trimpath -ldflags "-s -w -X main.commit=$PANEL_COMMIT" -o "/out/$(basename "$tmp")" ./cmd/panel-daemon
@@ -501,13 +664,9 @@ wait_panel_healthy() {
 # daemon (met has_mariadb) bij het nieuwe panel aan, en niet bij het oude of nog niet draaiende.
 start_all() {
   if [ "$SKIP_START" = 1 ]; then log "--no-start: nothing started"; return; fi
-  log "starting panel stack (docker compose up -d --build)"
-  if [ "$DRY_RUN" = 1 ]; then
-    compose config -q && log "docker compose config: OK"
-    printf '[dry-run] PANEL_ENV_FILE=%q docker compose --env-file %q -f %q up -d --build\n' "$ENV_FILE" "$ENV_FILE" "$COMPOSE_FILE"
-  else
-    compose up -d --build
-  fi
+  if [ "$ROUTE" = prebuilt ]; then log "starting panel stack with the images of release $RELEASE (docker compose pull + up -d --no-build)"
+  else log "starting panel stack (docker compose up -d --build)"; fi
+  compose_up
   wait_panel_healthy
   log "(re)starting daemon"
   run systemctl enable panel-daemon.service
@@ -535,6 +694,7 @@ Done.
   env:     $ENV_FILE
   unit:    $UNIT_DST
   daemon:  $BIN_DST
+  images:  $(route_summary)
   compose: PANEL_ENV_FILE=$ENV_FILE docker compose --env-file $ENV_FILE -f $COMPOSE_FILE ps
   MariaDB: container ${VAL[MARIADB_CONTAINER]} (internal only; root password in $ENV_FILE, never sent to the panel)
 
@@ -584,7 +744,10 @@ reset_setup_code() {
 main() {
   check_requirements
   read_existing
+  choose_route
+  check_go
   collect_values
+  apply_route
   check_ports
   write_env
   install_daemon
@@ -596,7 +759,8 @@ main() {
 
 # ---------------------------------------------------------------- node-only
 NODE_KEYS=(PANEL_URL NODE_DOMAIN NODE_TOKEN ACME_EMAIL DAEMON_PORT SFTP_PORT DAEMON_SOCKET DATA_DIR
-  CADDY_ADMIN_URL CADDY_TLS_ADDR CADDY_CONTAINER HTTP_MODE NPM_CADDY_ADDR PANEL_INSTANCE DOCKER_EXTRA_LABELS MARIADB_CONTAINER MARIADB_ROOT_PASSWORD)
+  CADDY_ADMIN_URL CADDY_TLS_ADDR CADDY_CONTAINER HTTP_MODE NPM_CADDY_ADDR PANEL_INSTANCE DOCKER_EXTRA_LABELS MARIADB_CONTAINER MARIADB_ROOT_PASSWORD
+  PANEL_PREBUILT PANEL_IMAGE_REGISTRY PANEL_IMAGE_PREFIX PANEL_IMAGE_TAG)
 
 collect_node_values() {
   log "values for the node (panel.env without panel secrets)"
@@ -605,7 +769,8 @@ collect_node_values() {
   ask NODE_TOKEN "Node token (from the panel: Admin > Nodes)" secret
   ask ACME_EMAIL "Email address for Let's Encrypt"
   local key
-  for key in DAEMON_PORT SFTP_PORT DAEMON_SOCKET DATA_DIR CADDY_ADMIN_URL CADDY_TLS_ADDR CADDY_CONTAINER HTTP_MODE NPM_CADDY_ADDR PANEL_INSTANCE DOCKER_EXTRA_LABELS MARIADB_CONTAINER; do
+  for key in DAEMON_PORT SFTP_PORT DAEMON_SOCKET DATA_DIR CADDY_ADMIN_URL CADDY_TLS_ADDR CADDY_CONTAINER HTTP_MODE NPM_CADDY_ADDR PANEL_INSTANCE DOCKER_EXTRA_LABELS MARIADB_CONTAINER \
+             PANEL_PREBUILT PANEL_IMAGE_REGISTRY PANEL_IMAGE_PREFIX PANEL_IMAGE_TAG; do
     keep_or_default "$key"
   done
   # Eigen MariaDB van de node: het rootwachtwoord wordt hier gegenereerd en blijft in dit bestand
@@ -647,13 +812,9 @@ start_node() {
   log "(re)starting daemon"
   run systemctl enable panel-daemon.service
   run systemctl restart panel-daemon.service
-  log "starting Caddy + MariaDB (docker compose up -d --build)"
-  if [ "$DRY_RUN" = 1 ]; then
-    compose config -q && log "docker compose config: OK"
-    printf '[dry-run] PANEL_ENV_FILE=%q docker compose --env-file %q -f %q up -d --build\n' "$ENV_FILE" "$ENV_FILE" "$COMPOSE_FILE"
-  else
-    compose up -d --build
-  fi
+  if [ "$ROUTE" = prebuilt ]; then log "starting Caddy + MariaDB with the images of release $RELEASE (docker compose pull + up -d --no-build)"
+  else log "starting Caddy + MariaDB (docker compose up -d --build)"; fi
+  compose_up
   # Firewall: alleen als ufw actief is.
   if [ "$DRY_RUN" = 0 ] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
     local p ports=(80/tcp 443/tcp 443/udp "${VAL[SFTP_PORT]}/tcp")
@@ -670,6 +831,7 @@ Node installed.
   env:     $ENV_FILE
   unit:    $UNIT_DST
   daemon:  $BIN_DST
+  images:  $(route_summary)
   compose: PANEL_ENV_FILE=$ENV_FILE docker compose --env-file $ENV_FILE -f $COMPOSE_FILE ps
 
 $(if [ "${VAL[HTTP_MODE]}" = npm ]; then
@@ -688,7 +850,10 @@ EOT
 node_main() {
   check_requirements
   read_existing
+  choose_route
+  check_go
   collect_node_values
+  apply_route
   check_ports
   write_node_env
   install_daemon

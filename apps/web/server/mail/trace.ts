@@ -10,6 +10,8 @@ import { getDb, schema } from "../db";
 import { DaemonHttpError } from "../daemon";
 import { getEnv } from "../env";
 import { MailDaemonClient, mailDaemon } from "./daemon";
+import { dispatchSecurityEvents, ingestSecurityEvents, pruneSecurity, pushSecurity, securityDaemon } from "./security";
+import type { NotifyEvent } from "../notify";
 
 // ---------- daemon-client ----------
 
@@ -96,9 +98,15 @@ type Tx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 
 const fmtScore = (n: number | null | undefined) => (typeof n === "number" ? n.toFixed(2) : "?");
 
-/** Verwerkt één pagina gebeurtenissen in één transactie (cursor erbij), zodat een fout niets half achterlaat. */
+/**
+ * Verwerkt één pagina gebeurtenissen in één transactie (cursor erbij), zodat een fout niets half achterlaat.
+ * `auth_failed` en `ratelimit` gaan naar de beveiliging (./security.ts); hun meldingen gaan pas na de commit.
+ */
 export async function ingestEvents(events: DaemonMailEvent[], cursor: string | null): Promise<number> {
-  return getDb().transaction(async (tx) => {
+  const security: NotifyEvent[] = [];
+  const n = await getDb().transaction(async (tx) => {
+    security.push(...(await ingestSecurityEvents(tx, events.filter((e) => e.kind === "auth_failed" || e.kind === "ratelimit"))));
+    events = events.filter((e) => e.kind !== "auth_failed" && e.kind !== "ratelimit");
     const localDomains = new Set((await tx.select({ d: schema.mailDomains.domain }).from(schema.mailDomains)).map((r) => r.d));
     const qids = [...new Set(events.map((e) => e.queue_id).filter((q): q is string => !!q))];
     const open = new Map<string, MsgRow>();
@@ -278,6 +286,8 @@ export async function ingestEvents(events: DaemonMailEvent[], cursor: string | n
     if (cursor) await writeSetting(CURSOR_KEY, cursor, tx as unknown as Tx);
     return events.length;
   });
+  await dispatchSecurityEvents(security);
+  return n;
 }
 
 /** Haalt alle nieuwe gebeurtenissen op (max 20 pagina's per keer). Eerste keer: vanaf de bewaartermijn. */
@@ -391,6 +401,9 @@ export async function quarantineTick(now = new Date()): Promise<void> {
     lastHourly = now.getTime();
     await step("prune", () => pruneAll(now, d));
     await step("allowlist", () => pushAllowlist(d));
+    await step("security-prune", () => pruneSecurity(now));
+    // Limieten, postscreen en relay opnieuw (een nieuwe container heeft ze uit het volume; dit vangt gemiste pushes op).
+    await step("security", async () => pushSecurity(await securityDaemon()));
   }
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"regexp"
 	"sort"
 	"strconv"
@@ -50,6 +51,15 @@ type Event struct {
 	Subject       string    `json:"subject,omitempty"`
 	Recipients    []string  `json:"recipients,omitempty"`
 	Virus         string    `json:"virus,omitempty"`
+	// auth_failed (Dovecot/Postfix): IP van de client, geprobeerde gebruikersnaam en het aantal pogingen.
+	IP       string `json:"ip,omitempty"`
+	User     string `json:"user,omitempty"`
+	Attempts int    `json:"attempts,omitempty"`
+	// ratelimit (Rspamd): venster (hour/day), limiet, al verstuurd in het venster en geweigerd (incl. dit bericht).
+	Window  string `json:"window,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+	Sent    int    `json:"sent,omitempty"`
+	Refused int    `json:"refused,omitempty"`
 }
 
 // Events is het antwoord van GET /api/mail/events.
@@ -81,7 +91,57 @@ var (
 	reNotice   = regexp.MustCompile(`^sender (?:non-delivery|delivery status|delay) notification: ([0-9A-Za-z]{5,32})`)
 	reDSN      = regexp.MustCompile(`\b([245]\.\d{1,3}\.\d{1,3})\b`)
 	reHoldHdr  = regexp.MustCompile(`^hold: (.*?); from=<([^>]*)> to=<([^>]*)>`)
+	reSASLFail = regexp.MustCompile(`^warning: [^\s\[]*\[([0-9A-Fa-f.:]+)\]: SASL (\S+) authentication failed`)
+	// Dovecot-loginprocessen (2.3): "imap-login: Disconnected: … (auth failed, 3 attempts in 12 secs): user=<a@b>, method=PLAIN, rip=…".
+	reDovecotFail = regexp.MustCompile(`\b(imap|pop3|managesieve|submission)-login: (?:Info: )?.*?\(auth failed, (\d+) attempts? in \d+ secs?\)(.*)$`)
+	reDovecotUser = regexp.MustCompile(`\buser=<([^>]{0,254})>`)
+	reDovecotRIP  = regexp.MustCompile(`\brip=([0-9A-Fa-f.:]+)`)
 )
+
+// ValidIP: IPv4 of IPv6 zonder zone.
+func ValidIP(s string) bool {
+	ip := net.ParseIP(s)
+	return ip != nil && !strings.Contains(s, "%")
+}
+
+func normIP(s string) string {
+	ip := net.ParseIP(s)
+	if ip == nil {
+		return ""
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	return ip.String()
+}
+
+// ParseDovecotLine leest een mislukte login van een Dovecot-loginproces (imap, pop3, managesieve).
+func ParseDovecotLine(t time.Time, line string) (Event, bool) {
+	m := reDovecotFail.FindStringSubmatch(line)
+	if m == nil {
+		return Event{}, false
+	}
+	rip := reDovecotRIP.FindStringSubmatch(m[3])
+	if rip == nil || !ValidIP(rip[1]) {
+		return Event{}, false
+	}
+	n, _ := strconv.Atoi(m[2])
+	if n < 1 {
+		return Event{}, false
+	}
+	if n > 1000 {
+		n = 1000
+	}
+	svc := m[1]
+	if svc == "managesieve" {
+		svc = "sieve"
+	}
+	ev := Event{Time: t, Source: "dovecot", Kind: "auth_failed", Service: svc, IP: normIP(rip[1]), Attempts: n}
+	if u := reDovecotUser.FindStringSubmatch(m[3]); u != nil {
+		ev.User = clip(lower(u[1]), 254)
+	}
+	return ev, true
+}
 
 func clip(s string, n int) string {
 	s = strings.ToValidUTF8(strings.TrimSpace(s), "?")
@@ -127,6 +187,12 @@ func ParsePostfixLine(t time.Time, line string) (Event, bool) {
 	}
 	msg := m[2]
 	ev := Event{Time: t, Source: "postfix", Service: service}
+	if program == "smtpd" {
+		if c := reSASLFail.FindStringSubmatch(msg); c != nil && ValidIP(c[1]) {
+			ev.Kind, ev.IP, ev.Attempts, ev.Detail = "auth_failed", normIP(c[1]), 1, "SASL "+clip(c[2], 20)+" authentication failed"
+			return ev, true
+		}
+	}
 	if n := reNoQueue.FindStringSubmatch(msg); n != nil {
 		ev.Kind, ev.Client, ev.Detail = "rejected", n[2], clip(n[3], maxDetail)
 		ev.Sender, ev.Recipient = strp(lower(n[4])), lower(n[5])
@@ -232,8 +298,41 @@ type rspamdTrace struct {
 	Virus   string   `json:"virus"`
 }
 
-// ParseRspamdLine leest een `PANEL_TRACE {json}`-regel van Rspamd.
+// rspamdRateLimit is de JSON van een `PANEL_RATELIMIT`-regel (uitgaande limiet overschreden).
+type rspamdRateLimit struct {
+	User        string `json:"user"`
+	QID         string `json:"qid"`
+	N           int    `json:"n"`
+	Window      string `json:"window"`
+	Limit       int    `json:"limit"`
+	Hour        int    `json:"hour"`
+	Day         int    `json:"day"`
+	RefusedHour int    `json:"refused_hour"`
+	RefusedDay  int    `json:"refused_day"`
+}
+
+func parseRateLimit(t time.Time, js string) (Event, bool) {
+	var r rspamdRateLimit
+	if json.Unmarshal([]byte(strings.TrimSpace(js)), &r) != nil || (r.Window != "hour" && r.Window != "day") || !ValidAddress(lower(r.User)) {
+		return Event{}, false
+	}
+	ev := Event{Time: t, Source: "rspamd", Kind: "ratelimit", Authenticated: true, Sender: strp(lower(r.User)), Nrcpt: r.N, Window: r.Window, Limit: r.Limit}
+	if ValidQueueID(r.QID) {
+		ev.QueueID = r.QID
+	}
+	if r.Window == "hour" {
+		ev.Sent, ev.Refused = r.Hour, r.RefusedHour
+	} else {
+		ev.Sent, ev.Refused = r.Day, r.RefusedDay
+	}
+	return ev, true
+}
+
+// ParseRspamdLine leest een `PANEL_TRACE {json}`- of `PANEL_RATELIMIT {json}`-regel van Rspamd.
 func ParseRspamdLine(t time.Time, line string) (Event, bool) {
+	if _, js, ok := strings.Cut(line, "PANEL_RATELIMIT "); ok {
+		return parseRateLimit(t, js)
+	}
 	_, js, ok := strings.Cut(line, "PANEL_TRACE ")
 	if !ok {
 		return Event{}, false
@@ -319,7 +418,7 @@ func (s *Service) Events(ctx context.Context, since time.Time, limit int) (Event
 	for _, name := range []struct {
 		c string
 		p parseFn
-	}{{s.cfg.Postfix, ParsePostfixLine}, {s.cfg.Rspamd, ParseRspamdLine}} {
+	}{{s.cfg.Postfix, ParsePostfixLine}, {s.cfg.Rspamd, ParseRspamdLine}, {s.cfg.Dovecot, ParseDovecotLine}} {
 		var id string
 		for _, c := range list {
 			if c.Name == name.c {

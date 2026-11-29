@@ -71,11 +71,13 @@ export async function ensureLocalDatabaseHost(nodeId: number): Promise<void> {
 }
 
 /** Views waar de leesrol `mail_reader` (Postfix/Dovecot) SELECT op krijgt; verder niets. */
-export const MAIL_READER_VIEWS = ["v_domains", "v_mailboxes", "v_aliases", "v_senders", "v_display_names", "v_import_logins"] as const;
+export const MAIL_READER_VIEWS = ["v_domains", "v_mailboxes", "v_aliases", "v_senders", "v_display_names", "v_send_blocked", "v_ip_blocks", "v_import_logins"] as const;
+/** Functies waar mail_reader EXECUTE op krijgt (SECURITY DEFINER, zie de migratie): app-wachtwoorden voor Dovecot. */
+export const MAIL_READER_FUNCTIONS = ["app_password_auth(text, text, text)"] as const;
 
 /**
  * Leesrol voor de mailstack (alleen als MAIL_DB_PASSWORD gezet is): aanmaken of wachtwoord bijwerken, USAGE op
- * schema `mail` en SELECT op de vier views. Een view leest met de rechten van zijn eigenaar, dus de tabellen
+ * schema `mail`, SELECT op de views en EXECUTE op mail.app_password_auth. Een view leest met de rechten van zijn eigenaar, dus de tabellen
  * zelf blijven voor mail_reader dicht.
  */
 export async function ensureMailReader(): Promise<boolean> {
@@ -90,6 +92,7 @@ export async function ensureMailReader(): Promise<boolean> {
     await tx.execute(sql.raw(stmt!.q));
     await tx.execute(sql.raw("grant usage on schema mail to mail_reader"));
     await tx.execute(sql.raw(`grant select on ${MAIL_READER_VIEWS.map((v) => `mail.${v}`).join(", ")} to mail_reader`));
+    for (const f of MAIL_READER_FUNCTIONS) await tx.execute(sql.raw(`grant execute on function mail.${f} to mail_reader`));
   });
   return true;
 }

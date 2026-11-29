@@ -213,10 +213,10 @@ describe("routering gebeurtenis → kanalen", () => {
 
   it("voorkeuren: kanalen per gebeurtenis uitzetten", async () => {
     const st = await player.api.account.setNotificationPrefs({ prefs: { server_crashed: { panel: false, discord: false, email: false } } });
-    expect(st.prefs.server_crashed).toEqual({ panel: false, discord: false, email: false });
+    expect(st.prefs.server_crashed).toEqual({ panel: false, discord: false, email: false, push: true }); // push weggelaten = ongewijzigd (standaard aan)
     expect(st.prefs.disk).toEqual(DEFAULT_NOTIFICATION_PREFS.disk);
     // niet-admins zien admin-gebeurtenissen niet aan
-    expect(st.prefs.node_offline).toEqual({ panel: false, discord: false, email: false });
+    expect(st.prefs.node_offline).toEqual({ panel: false, discord: false, email: false, push: false });
     await event(post(`/api/remote/servers/${uuid}/event`, crash), params({ uuid }));
     // alleen nog de server- en admin-webhook (geen voorkeuren)
     expect(hits.map((x) => x.path).sort()).toEqual([HOOK_S, HOOK_ADMIN].map((u) => new URL(u).pathname).sort());

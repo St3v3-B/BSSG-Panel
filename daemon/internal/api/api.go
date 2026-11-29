@@ -196,6 +196,7 @@ func (a *API) Handler() http.Handler {
 
 	a.mailRoutes(mux)
 	a.mailQuarantineRoutes(mux)
+	a.mailSecurityRoutes(mux)
 	a.webmailRoutes(mux)
 
 	mux.Handle("GET /api/relay", p(a.relayState))

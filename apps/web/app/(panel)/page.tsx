@@ -15,6 +15,7 @@ import { isRunning } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
+import { useLiveInterval } from "@/app/_lib/realtime/provider";
 
 const SCOPE_KEY = "panel_servers_scope";
 
@@ -31,13 +32,16 @@ export default function OverviewPage() {
     setAll(v);
     localStorage.setItem(SCOPE_KEY, v ? "all" : "mine");
   };
-  const servers = trpc.servers.list.useQuery(showAll ? { all: true } : undefined, { refetchInterval: 10_000, placeholderData: (prev) => prev });
+  // Status komt live binnen (realtime-kanaal); polling alleen als vangnet of zonder verbinding.
+  const listEvery = useLiveInterval(10_000, 60_000);
+  const sparkEvery = useLiveInterval(60_000, false);
+  const servers = trpc.servers.list.useQuery(showAll ? { all: true } : undefined, { refetchInterval: listEvery, placeholderData: (prev) => prev });
   const quota = trpc.account.quota.useQuery(undefined, { retry: false });
   const list = servers.data ?? [];
   const online = list.filter((s) => s.status === "online").length;
   // Sparklines voor alle draaiende servers in één aanroep (elke minuut ververst, zoals de metingen).
   const runningUuids = list.filter((s) => isRunning(s.status)).map((s) => s.uuid).sort();
-  const sparks = trpc.servers.statsSparklines.useQuery({ uuids: runningUuids.slice(0, 200) }, { enabled: runningUuids.length > 0, refetchInterval: 60_000, placeholderData: (prev) => prev, retry: false });
+  const sparks = trpc.servers.statsSparklines.useQuery({ uuids: runningUuids.slice(0, 200) }, { enabled: runningUuids.length > 0, refetchInterval: sparkEvery, placeholderData: (prev) => prev, retry: false });
 
   return (
     <>

@@ -319,7 +319,7 @@ export function createMailFeaturesMock(d: {
         const address = `${input.localPart}@${x.domain}`;
         if (d.addressTaken(address)) fail("CONFLICT", "MAIL_ADDRESS_EXISTS");
         room(x.ownerUserId, { mailboxes: 1, storageMb: input.quotaMb });
-        const m: MailboxRef = { id: d.id(), domainId: x.id, localPart: input.localPart, address, name: input.name, quotaMb: input.quotaMb, usedBytes: null, lastLogin: null, active: true, createdAt: new Date(), shared: true };
+        const m: MailboxRef = { id: d.id(), domainId: x.id, localPart: input.localPart, address, name: input.name, quotaMb: input.quotaMb, usedBytes: null, lastLogin: null, active: true, createdAt: new Date(), shared: true, sendBlockedAt: null };
         d.mailboxes().push(m);
         return mailboxOut(m);
       },

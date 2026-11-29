@@ -55,6 +55,30 @@ HTTP(S) relay or sets records through a DNS provider, the server's owner must pr
 **Cloudflare (optional).** An admin adds an API token under **Admin, Settings, DNS providers**. After that the panel can create the records with one click and
 Caddy can issue **wildcard certificates** through the DNS-01 challenge.
 
+## PHP image
+
+The PHP templates run on `ghcr.io/st3v3-b/bssg-php:<version>` (8.2, 8.3, 8.4; amd64 and arm64), built from
+`deploy/images/php/Dockerfile`: the official PHP build with nginx from `serversideup/php:<version>-fpm-nginx-alpine`, plus mysqli, gd
+(freetype, jpeg, webp), intl (full ICU data) and exif prebuilt in `/usr/local/lib/php/panel-ext/`. The extensions are not enabled by
+the image itself: the template's startup loads them for each start, minus what is switched off under PHP settings. Installing a PHP
+site therefore only prepares folders and the default page (a few seconds; it used to compile the extensions, about 10 minutes on one
+CPU core).
+
+- **Publishing.** The workflow `.github/workflows/php-images.yml` builds and pushes the images on every change in
+  `deploy/images/php/` on `main`, weekly (Monday) for security updates of the base image, and by hand (*Run workflow*). Besides
+  `:<version>` it pushes a dated tag `:<version>-YYYYMMDD`. The GHCR package must be **public** so nodes can pull it without a login.
+- **Existing sites.** After the panel loads the new templates (template `version` 9), an existing site keeps its old image and startup
+  until the panel next sends its server spec to the daemon (for example when limits, variables or settings change, or on a
+  reinstall); from its next start it runs on the new image with the new startup (both come from the same template version). The new startup detects the
+  built-in extensions, removes the self-built ones (`.php/ext`, `.php/lib`) and points `.php/icu` (the `ICU_DATA` of the site) at the
+  image's ICU data; no reinstall is needed. The automatic image update keeps working as before: a new patch release of the same PHP
+  minor is applied, a different minor (`PHP_VERSION`) means a reinstall.
+- **Fallback.** If the extensions are missing from the image (an older or custom image such as plain `serversideup/php`), the install
+  script still compiles them into `.php/` as before, and the startup uses those.
+- **Testing locally.** `bash deploy/images/php/ensure-local.sh 8.3 [8.2 8.4]` makes sure the image exists locally: pulls it from GHCR,
+  or builds it under the same name when that fails (`BSSG_PHP_BUILD=1` always builds). The integration tests and the Docker tests of
+  the web templates call it.
+
 ## PHP settings
 
 On the **Settings** tab of a PHP site you can change memory limit, upload size (which also sets the nginx body limit), max execution time, max input vars, error display,
@@ -105,7 +129,7 @@ of a website counts as a staging copy of the site it was copied from, as long as
   (new orders, comments, accounts), so you have to confirm it explicitly.
 - **Replace URLs** (with databases): the staging domain is replaced by the live domain in the databases (see below).
 - **Paths to keep**: by default `wp-config.php`, `.env`, the Nextcloud config files, the PHP settings the panel writes
-  (`php/00-panel.ini`, `nginx/00-panel.conf`, `php/.disabled-extensions`), the PHP extensions the panel installs (`.php/`),
+  (`php/00-panel.ini`, `nginx/00-panel.conf`, `php/.disabled-extensions`), the PHP extensions and ICU data link the panel installs (`.php/`),
   `public/wp-content/uploads/` (only kept by default when you don't publish the databases) and `nextcloud-data/`. You can untick them and
   add your own (gitignore-like: a bare name matches at any depth, a path with `/` starts at the root, a trailing `/` matches folders
   only; no `**` or `!`). A kept path keeps the live version; if the live site doesn't have it, the staging version isn't published either.

@@ -5,9 +5,10 @@
  * (`WHERE next_run_at = <oude waarde>`), zodat ook twee panelprocessen nooit dubbel
  * uitvoeren en een herstart niets kwijtraakt. Gemiste runs (panel was uit) draaien één keer.
  */
-import { and, eq, isNull, lte, or } from "drizzle-orm";
+import { and, asc, eq, isNull, lte, or } from "drizzle-orm";
 import { logActivity } from "./activity";
 import { failStaleBackups, startBackup } from "./backups";
+import { countdownWatch, startCountdown } from "./countdown";
 import { getDb, schema } from "./db";
 import { call, daemonFor } from "./daemon";
 import { nextRuns } from "./lib/cron";
@@ -24,6 +25,8 @@ import { billingTick } from "./billing/core";
 import { mailTick } from "./mail/checks";
 import { dmarcTick } from "./mail/dmarc";
 import { mailFeaturesTick } from "./mail/features-tick";
+import { usageTick } from "./usage";
+import { updatesTick } from "./updates";
 
 type ScheduleRow = typeof schema.schedules.$inferSelect;
 export const TICK_MS = 15_000;
@@ -39,11 +42,23 @@ export function nextRunAfter(cron: string, from: Date = new Date()): Date | null
 export const EXEC_TIMEOUT_S = 120;
 export const OUTPUT_TAIL = 4000;
 
-/** Voert de actie van een schema uit. Gooit bij een fout; geeft bij `exec` de uitvoer (staart) terug. */
-export async function runAction(s: ScheduleRow, bundle: ServerBundle): Promise<string | null> {
+/** Langste aftelling vooraf (seconden) van een herstartschema met aftelberichten; 0 = direct. */
+export const leadOf = (s: Pick<ScheduleRow, "action" | "countdown">) => (s.action === "restart" && s.countdown?.warnings.length ? Math.max(...s.countdown.warnings) : 0);
+/** Een schema mag hooguit zo ver vooruit beginnen (max. waarschuwing in het contract). */
+const MAX_LEAD_MS = 3600_000;
+
+/**
+ * Voert de actie van een schema uit. Gooit bij een fout; geeft bij `exec` de uitvoer (staart) terug.
+ * Herstart met aftellen: start de aftelling die op `restartAt` eindigt (standaard nu + de langste waarschuwing).
+ */
+export async function runAction(s: ScheduleRow, bundle: ServerBundle, o: { restartAt?: Date } = {}): Promise<string | null> {
   const node = daemonFor(bundle.node);
   switch (s.action) {
     case "restart":
+      if (s.countdown) {
+        await startCountdown(bundle, s.countdown, { scheduleId: s.id, restartAt: o.restartAt });
+        break;
+      }
       await call(() => node.power(bundle.server.uuid, "restart"));
       break;
     case "command":
@@ -74,14 +89,14 @@ export class ExecFailed extends Error {
 }
 
 /** Voert één schema uit en schrijft last_run/last_result. */
-export async function execute(s: ScheduleRow, userId: number | null = null): Promise<string> {
+export async function execute(s: ScheduleRow, userId: number | null = null, o: { restartAt?: Date } = {}): Promise<string> {
   const db = getDb();
   let result = "ok";
   let output: string | null = null;
   try {
     const bundle = await fetchServerByUuid(await uuidOf(s.serverId));
     if (!bundle) throw new Error("server not found");
-    output = await runAction(s, bundle);
+    output = await runAction(s, bundle, o);
   } catch (e) {
     result = `error: ${((e as Error).message ?? String(e)).slice(0, 300)}`;
     if (e instanceof ExecFailed) output = e.output;
@@ -100,21 +115,27 @@ async function uuidOf(serverId: number): Promise<string> {
 /** Eén tik: alles wat vervallen is claimen en uitvoeren. Geeft het aantal uitgevoerde schema's. */
 export async function tick(now: Date = new Date()): Promise<number> {
   const db = getDb();
-  const due = await db
+  // Herstarts met aftellen beginnen vóór het cron-tijdstip; daarom ook wat binnen het komende uur valt ophalen.
+  const soon = await db
     .select()
     .from(schema.schedules)
-    .where(and(eq(schema.schedules.active, true), or(isNull(schema.schedules.nextRunAt), lte(schema.schedules.nextRunAt, now))))
-    .limit(50);
+    .where(and(eq(schema.schedules.active, true), or(isNull(schema.schedules.nextRunAt), lte(schema.schedules.nextRunAt, new Date(now.getTime() + MAX_LEAD_MS)))))
+    .orderBy(asc(schema.schedules.nextRunAt))
+    .limit(100);
+  const due = soon.filter((s) => !s.nextRunAt || s.nextRunAt.getTime() - leadOf(s) * 1000 <= now.getTime()).slice(0, 50);
   let ran = 0;
   for (const s of due) {
-    const next = nextRunAfter(s.cron, now);
+    // Met aftellen: het volgende tijdstip na dit (nog komende) tijdstip, niet na nu.
+    const next = nextRunAfter(s.cron, s.nextRunAt && s.nextRunAt > now ? s.nextRunAt : now);
     const cond = s.nextRunAt ? eq(schema.schedules.nextRunAt, s.nextRunAt) : isNull(schema.schedules.nextRunAt);
     const [claimed] = await db.update(schema.schedules).set({ nextRunAt: next }).where(and(eq(schema.schedules.id, s.id), eq(schema.schedules.active, true), cond)).returning();
     if (!claimed) continue; // een ander proces was eerder
     if (!s.nextRunAt) continue; // zonder next_run alleen plannen, niet meteen draaien
-    await execute(claimed);
+    await execute(claimed, null, { restartAt: s.nextRunAt });
     ran++;
   }
+  // Lopende aftellingen (ook van andere panelprocessen of van vóór een herstart).
+  if (!process.env.VITEST) await countdownWatch(now).catch((e) => console.error("[scheduler] countdown:", e));
   await failStaleBackups(now).catch((e) => console.error("[scheduler] stale backups:", e));
   // Alleen in het echte proces: de tests roepen tick() zelf aan en willen geen netwerkverkeer.
   if (!process.env.VITEST) await monitorTick().catch((e) => console.error("[scheduler] monitor:", e));
@@ -127,6 +148,8 @@ export async function tick(now: Date = new Date()): Promise<number> {
   if (!process.env.VITEST) await mailTick(now).catch((e) => console.error("[scheduler] mail:", e));
   if (!process.env.VITEST) await dmarcTick(now).catch((e) => console.error("[scheduler] dmarc:", e));
   if (!process.env.VITEST) await mailFeaturesTick(now).catch((e) => console.error("[scheduler] mail features:", e));
+  if (!process.env.VITEST) await usageTick(now).catch((e) => console.error("[scheduler] usage:", e));
+  if (!process.env.VITEST) await updatesTick(now.getTime()).catch((e) => console.error("[scheduler] updates:", e));
   if (!process.env.VITEST) {
     // Meldingen die nog (opnieuw) verstuurd moeten worden.
     await deliverDue().catch((e) => console.error("[scheduler] outbox:", e));

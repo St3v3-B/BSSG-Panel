@@ -1,0 +1,8 @@
+# check_sasl_access on submission (465/587): a mailbox that may not send (automatically after a multiple of its
+# outgoing limit, or by an administrator; view mail.v_send_blocked) is refused at MAIL FROM. Unblocking happens in the
+# panel. __PLACEHOLDERS__ are filled in by the entrypoint (password from MAIL_DB_PASSWORD).
+hosts = __MAIL_DB_HOST__
+dbname = __MAIL_DB_NAME__
+user = mail_reader
+password = __MAIL_DB_PASSWORD__
+query = SELECT 'REJECT 5.7.1 Sending from this mailbox is blocked; contact your mail administrator' FROM mail.v_send_blocked WHERE address = '%s' LIMIT 1

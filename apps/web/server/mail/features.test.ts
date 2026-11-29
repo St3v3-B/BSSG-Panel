@@ -25,6 +25,7 @@ import { mtaStsHostDomain } from "./autoconfig-paths";
 import { NextRequest } from "next/server";
 import { authProxy } from "../proxy";
 import { pushLists } from "./router";
+import { createAppPassword } from "./security";
 import { fetchTlsReports, resetTlsRptTick } from "./tlsrpt";
 
 const h = useHarness({ env: { MAIL_HOSTNAME: "mail.panel.test", MAIL_PUBLIC_IPV4: "203.0.113.10" } });
@@ -438,6 +439,13 @@ describe("DAV", () => {
     expect(ok.status).toBe(200);
     expect(ok.headers.get("x-remote-user")).toBe("alice@klant.test");
     expect((await handleDavAuth(req(basic("info@klant.test", "x")))).status).toBe(401);
+    // webmail_only: hoofdwachtwoord niet meer, wel een app-wachtwoord.
+    clearDavCache();
+    await getDb().update(schema.mailMailboxes).set({ webmailOnly: true }).where(eq(schema.mailMailboxes.id, bob));
+    expect((await handleDavAuth(req(basic("bob@klant.test", "geheim-wachtwoord-123")))).status).toBe(401);
+    const app = await createAppPassword(bob, "telefoon");
+    expect((await handleDavAuth(req(basic("bob@klant.test", app.password)))).status).toBe(200);
+    await getDb().update(schema.mailMailboxes).set({ webmailOnly: false }).where(eq(schema.mailMailboxes.id, bob));
   });
 
   it("webmail: agenda's en contacten van de eigen mailbox (X-Remote-User), alleen-lezen", async () => {

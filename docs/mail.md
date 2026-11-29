@@ -9,7 +9,9 @@ Dovecot lezen ze direct uit de database van het panel, dus een nieuwe mailbox we
 Er is een eigen webmail op `https://$MAIL_HOSTNAME/` (zie [Webmail](#webmail)), een quarantaine met message trace
 (zie [Quarantaine en message trace](#quarantaine-en-message-trace)), mailprogramma's vinden de instellingen zelf (zie
 [Mailprogramma's automatisch instellen](#mailprogrammas-automatisch-instellen)) en het panel verwerkt
-[DMARC-rapporten](#dmarc-rapporten). Verder: [MTA-STS en TLS-rapporten](#mta-sts-en-tls-rapporten),
+[DMARC-rapporten](#dmarc-rapporten). Tegen misbruik zijn er uitgaande limieten per mailbox, postscreen, blokkades na
+mislukte logins, app-wachtwoorden met webmail-2FA en een relay-host (zie [Beveiliging tegen misbruik](#beveiliging-tegen-misbruik)).
+Verder: [MTA-STS en TLS-rapporten](#mta-sts-en-tls-rapporten),
 [gedeelde mailboxen en distributielijsten](#gedeelde-mailboxen-en-distributielijsten),
 [mail importeren](#mail-importeren) van een oude provider, [mailboxen in de backups](#mailboxen-in-de-backups) en
 [agenda en contacten](#agenda-en-contacten) (CalDAV/CardDAV, optioneel).
@@ -158,7 +160,7 @@ MTA-STS en TLS-RPT (aanbevolen, apart in het panel; zie [MTA-STS en TLS-rapporte
 
 | Poort | Dienst | Waarvoor |
 |---|---|---|
-| 25 | Postfix (SMTP) | Mail van andere mailservers. Geen inloggen; geen relay. |
+| 25 | Postfix (postscreen, dan SMTP) | Mail van andere mailservers. Geen inloggen; geen relay. |
 | 465 | Postfix (submissions) | Versturen vanuit mailprogramma's, TLS vanaf het begin, inloggen verplicht. |
 | 587 | Postfix (submission) | Versturen vanuit mailprogramma's, STARTTLS verplicht, inloggen verplicht. |
 | 993 | Dovecot (IMAPS) | Mail lezen. |
@@ -166,11 +168,12 @@ MTA-STS en TLS-RPT (aanbevolen, apart in het panel; zie [MTA-STS en TLS-rapporte
 | 10025 | Postfix (intern) | Niet gepubliceerd. Automatische antwoorden van Dovecot (Sieve-afwezigheidsmelding, redirect); alleen vanaf het netwerk `panel-mail`, niet vanaf de host. |
 
 Instellingen voor een mailprogramma: server `MAIL_HOSTNAME`, gebruikersnaam = het volledige mailadres, IMAP 993
-(SSL/TLS), SMTP 465 (SSL/TLS) of 587 (STARTTLS), wachtwoord = het mailboxwachtwoord.
+(SSL/TLS), SMTP 465 (SSL/TLS) of 587 (STARTTLS), wachtwoord = het mailboxwachtwoord of een app-wachtwoord.
 
 Beveiliging, kort: alleen TLS 1.2 en hoger; inloggen nooit zonder TLS; relayen alleen na inloggen
 (`mynetworks` is alleen loopback); je kunt alleen versturen als je eigen adres of een alias die naar jouw mailbox
-gaat (`smtpd_sender_login_maps` op `mail.v_senders`); wachtwoorden als Argon2id-hash.
+gaat (`smtpd_sender_login_maps` op `mail.v_senders`); wachtwoorden als Argon2id-hash; uitgaande limieten, postscreen en
+blokkades na mislukte logins (zie [Beveiliging tegen misbruik](#beveiliging-tegen-misbruik)).
 
 ## Mailprogramma's automatisch instellen
 
@@ -648,14 +651,113 @@ sudo deploy/mail.sh dav-enable     # of dav-disable (de agenda's blijven in de v
   geslaagde controle wordt 5 minuten in het geheugen van het panel onthouden (anders kost elk DAV-verzoek een
   Argon2-berekening); een nieuw wachtwoord geldt daardoor binnen 5 minuten. Zonder `X-Panel-Site: dav` antwoordt
   `/api/dav/auth` 404 (de panel- en nodesites verwijderen die header altijd).
-- **App-wachtwoorden**: de controle zit op één plek (`verifyDavLogin` in `apps/web/server/mail/dav.ts`); komen er
-  app-wachtwoorden, dan horen die daar bij.
+- **App-wachtwoorden en blokkades**: zoals Dovecot accepteert `/api/dav/auth` het hoofdwachtwoord (niet bij
+  "hoofdwachtwoord alleen voor de webmail") of een [app-wachtwoord](#beveiliging-tegen-misbruik); een geblokkeerd IP komt
+  er niet in en mislukte pogingen tellen mee voor de brute-force-blokkade (dienst `webmail`). De controle zit op één
+  plek: `verifyDavLogin` in `apps/web/server/mail/dav.ts`.
 - **Netwerk**: Radicale hangt alleen aan `panel-frontend` (Caddy en het panel), zonder gepubliceerde poort.
 - **Webmail**: Instellingen > **Agenda & contacten** toont de verbindingsgegevens (serveradres, gebruikersnaam), de
   afspraken van de komende 30 dagen en de contacten (zoeken), alleen-lezen. Gekozen omdat bewerken in een agenda-app
   (telefoon, Thunderbird) hoort: één bron, en de webmail hoeft geen iCalendar/vCard te schrijven. Het panel leest
   Radicale rechtstreeks (`MAIL_DAV_URL`, met het adres uit de webmailsessie als `X-Remote-User`); herhalende afspraken
   verschijnen met hun eerste keer.
+## Beveiliging tegen misbruik
+
+Alles staat in **Admin > Mail > Beveiliging** (en per mailbox onder **Beveiliging** in het menu van de mailbox). Het
+panel bewaart de instellingen (`settings` `mail.security` en `mail.relay`) en geeft ze aan de daemon, bij elke wijziging
+en elk uur opnieuw (zo krijgt ook een nieuwe container alles terug). Meldingen gaan naar de admins via het gewone
+meldingssysteem (panel, Discord, e-mail), gebeurtenis **Mailbeveiliging** (`mail_security`, één bericht per mailbox of
+IP per uur, herhalingen als samenvatting).
+
+### Uitgaande limieten per mailbox
+
+| | |
+|---|---|
+| Wat telt | Ontvangers per ingelogde gebruiker (SASL, ook de webmail) per **klokuur** en per **dag (UTC)**, vaste vensters. Een bericht aan 5 ontvangers telt als 5. |
+| Standaard | 100 per uur, 500 per dag. 0 = geen limiet. |
+| Waar ingesteld | Standaard (Admin > Mail > Beveiliging), per klant (Admin > Gebruikers > gebruiker > Mail: geldt voor alle mailboxen in zijn domeinen) en per mailbox (alleen een admin). De mailbox gaat voor, dan de klant, dan de standaard. Een klant ziet zijn limieten maar kan ze niet wijzigen. |
+| Weigering | Rspamd geeft het bericht een *soft reject*: de client krijgt een **tijdelijke fout (4xx)** met `451 4.7.1 Outgoing limit of N recipients per hour reached for <adres>; try again later`. Het bericht telt dan niet mee; geweigerde ontvangers worden apart geteld. |
+| Melding | Elke weigering staat in **Recente overschrijdingen** (30 dagen bewaard) en geeft een melding aan de admins. |
+| Automatisch blokkeren | Halen verstuurd + geweigerd in één venster **3× de limiet** (instelbaar, 0 = uit), dan blokkeert het panel de mailbox voor verzenden: Postfix weigert submission met `550 5.7.1 Sending from this mailbox is blocked`. Deblokkeren in Admin > Mail > Beveiliging of bij de mailbox (alleen admins). Een admin kan ook met de hand blokkeren. |
+
+Gekozen voor de **Rspamd-module** (eigen Lua-prefilter `PANEL_RATELIMIT` in `rspamd/rspamd.local.lua`, tellers in
+`panel-mail-redis`) in plaats van een Postfix-policyservice: Rspamd zit al in de route van elk ingelogd bericht (milter),
+heeft al een eigen Redis en een map-mechanisme dat zonder herstart herlaadt (zoals de toegestane afzenders), en er komt
+geen extra proces of poort bij. De limieten staan in `/var/lib/rspamd/dkim/ratelimit.map` (volume `panel-mail-dkim`,
+regels `__default__ <uur>:<dag>` en `<adres> <uur>:<dag>`, `PUT /api/mail/ratelimits`). Elke weigering geeft een logregel
+`PANEL_RATELIMIT {json}`; de daemon geeft die als gebeurtenis `ratelimit` door (`GET /api/mail/events`) en het panel verwerkt
+hem met de message trace (elke minuut). De verzendblokkade staat in de database (`mail.mailboxes.send_blocked_at`, view
+`mail.v_send_blocked`) en geldt dus meteen en ook als Rspamd niet draait.
+
+Let op: draait Rspamd of zijn Redis niet, dan wordt er niet geteld (`milter_default_action = accept`); de verzendblokkade
+werkt wel.
+
+### postscreen (poort 25)
+
+Poort 25 loopt eerst door **postscreen** (`master.cf`), daarna pas smtpd. Alleen poort 25: 465/587 zijn voor ingelogde
+gebruikers. Alleen tests die gewone mailservers nooit vertragen of weigeren:
+
+- **pregreet**: een client die al praat vóór de begroeting is een bot (`postscreen_greet_action = enforce`). Een nieuwe
+  client wacht daardoor één keer een paar seconden op de begroeting; daarna onthoudt postscreen hem (`PASS NEW`/`PASS OLD`).
+- **DNSBL-weging** (`postscreen_dnsbl_threshold = 3`): `zen.spamhaus.org` 3, `b.barracudacentral.org` 2, `bl.spamcop.net` 2,
+  `psbl.surriel.com` 1, `bl.mailspike.net` 1; positief `list.dnswl.org` −2, `wl.mailspike.net` −1. Eén grote lijst is
+  genoeg, de kleine alleen samen.
+- Geen *deep protocol tests* (pipelining, bare newline, non-SMTP): die laten een legitieme server opnieuw verbinden.
+
+Allowlist: loopback, de **gateway van het Docker-netwerk** (IPv6- en docker-proxy-verbindingen komen daarvandaan; zonder
+uitzondering zou één bot al die afzenders laten blokkeren; de entrypoint schrijft `/etc/postfix/postscreen_gateway.cidr`) en
+de lijsten **Altijd toelaten** / **Altijd weigeren** in het panel (`/var/spool/postfix/panel/postscreen_access.cidr`,
+`PUT /api/mail/postscreen`, daarna `postfix reload`). Weigeren gaat voor toelaten.
+
+Postscreen vraagt de lijsten op via de resolver van de container (Docker, dus die van de host). Spamhaus antwoordt niet op
+publieke resolvers (Google, Cloudflare) en geeft dan `127.255.255.x`; dat telt in de weging niet mee, dus er wordt dan niets
+geweigerd (alleen minder tegengehouden). Rspamd controleert de lijsten daarnaast altijd via `panel-unbound`.
+
+### Brute force (IMAP, ManageSieve, SMTP-submission, webmail)
+
+| | |
+|---|---|
+| Bron | De daemon leest de Docker-logs van `panel-dovecot` (`imap-login`/`managesieve-login`: `… (auth failed, N attempts …): user=<…>, rip=…`) en `panel-postfix` (`warning: …[IP]: SASL PLAIN authentication failed`) en geeft ze als gebeurtenis `auth_failed` door; de webmail telt zelf (ook een foute 2FA-code). |
+| Drempel | Standaard **10 mislukte logins binnen 15 minuten** per IP. |
+| Blokkade | Eerste keer 15 minuten, elke volgende binnen 30 dagen **4× zo lang** (15 min, 1 uur, 4 uur, 16 uur, …), maximaal 7 dagen (instelbaar). |
+| Afdwingen | View `mail.v_ip_blocks`: Dovecot heeft een *deny*-passdb vooraan (`dovecot-sql-deny.conf.ext`; ook SMTP AUTH loopt via Dovecot), Postfix verbreekt op 465/587 meteen bij het verbinden (`check_client_access` met `smtpd_delay_reject = no`, `421 4.7.1`) en de webmail geeft `TOO_MANY_ATTEMPTS`. Werkt zonder herstart. |
+| Nooit blokkeren | Loopback, privénetwerken (10/8, 172.16/12, 192.168/16, 100.64/10, link-local, fc00::/7; daaronder de Docker-gateway, waar ook de webmail van de daemon vandaan komt), `MAIL_PUBLIC_IPV4`/`MAIL_PUBLIC_IPV6` en de lijst **Nooit blokkeren**. |
+| In het panel | Lopende blokkades (met diensten en geprobeerde namen), opheffen, met de hand blokkeren, en de mislukte logins van de laatste 24 uur per IP. Mislukte logins worden 2 dagen bewaard, blokkades 90 dagen na afloop. |
+
+Vertraging: het panel verwerkt de logs elke minuut; binnen die minuut vertraagt Dovecot elke mislukte poging al
+(`auth_failure_delay`, 2 s).
+
+### App-wachtwoorden en webmail-2FA
+
+- **App-wachtwoorden** per mailbox (max. 20): naam, aangemaakt, laatst gebruikt (tijd en IP), intrekken. Aanmaken in de
+  webmail (Instellingen > Beveiliging, met het huidige wachtwoord) of in het panel bij de mailbox (eigenaar of admin). Vorm
+  `xxxx-xxxx-xxxx-xxxx` (80 bits), alleen bij het aanmaken zichtbaar. Opgeslagen als Argon2id-hash, net als het
+  hoofdwachtwoord, plus een zoeksleutel (eerste 16 hex-tekens van SHA-256) zodat Dovecot niet alle hashes hoeft te proberen.
+  Dovecot vraagt ze op met de functie `mail.app_password_auth(adres, wachtwoord, ip)` (SECURITY DEFINER; `mail_reader`
+  heeft alleen EXECUTE) als tweede passdb na het hoofdwachtwoord; die werkt ook "laatst gebruikt" bij (hoogstens één keer
+  per minuut). Een app-wachtwoord werkt voor IMAP, ManageSieve en SMTP, niet voor de webmail.
+- **Hoofdwachtwoord alleen voor de webmail** (`webmail_only`): mailprogramma's moeten dan een app-wachtwoord gebruiken. De
+  webmail blijft werken (het panel controleert het wachtwoord zelf; de daemon logt in als master user, en de passdb-query
+  laat het hoofdwachtwoord alleen toe als `%{master_user}` gezet is).
+- **Webmail-2FA (TOTP)** per mailbox: aanzetten in de webmail (huidig wachtwoord, QR-code, code); daarna vraagt de login na
+  een juist wachtwoord om de code. Uitzetten met wachtwoord + code, of door de eigenaar/admin in het panel (telefoon kwijt).
+  Het geheim staat versleuteld in `mail.mailboxes.totp_secret_enc`.
+
+### Relay-host (smarthost)
+
+Voor machines waar poort 25 uitgaand dicht zit: **Admin > Mail > Beveiliging > Relay-host**. Host (hostnaam, geen IP: het
+certificaat wordt erop gecontroleerd), poort, versleuteling **STARTTLS** (meestal 587) of **TLS vanaf het begin** (meestal
+465), gebruiker en wachtwoord (versleuteld in `settings`, nooit terug naar de browser). **Verbinding testen** maakt vanaf de
+machine een proefverbinding (TLS met certificaatcontrole, EHLO, AUTH; er wordt niets verstuurd).
+
+Zo werkt het: de daemon schrijft in het spoolvolume van `panel-postfix` `relay_transport` (`panelrelay:[host]:poort` of
+`panelrelays:[host]:poort`) en `relay_passwd` (root, 0600) en zet `default_transport` (`PUT /api/mail/relay`, daarna
+`postfix reload`); de entrypoint past het bij elke start opnieuw toe. De transports `panelrelay`/`panelrelays` (`master.cf`)
+hebben TLS verplicht met `smtp_tls_security_level = secure` (geldig certificaat voor de hostnaam), minimaal TLS 1.2, en
+SASL zonder anonieme mechanismen. Alleen uitgaande mail gaat via de relay; aflevering in eigen mailboxen en de
+DMARC-rapporten niet. DKIM-ondertekening gebeurt nog steeds hier, vóór de relay. Met een relay-host is de systeemcheck
+**uitgaande poort 25** niet meer verplicht. Zet bij de relay-provider SPF (`include:` van de provider) goed, anders landt je
+mail als spam.
 
 ## Back-up
 
@@ -663,7 +765,8 @@ Mailboxen zelf kun je met [backupschema's](#mailboxen-in-de-backups) naar een ba
 of map terugzetten). Voor een volledige machine-backup zijn belangrijk de volumes `panel-vmail` (alle mail, ook de gedeelde-mailboxendict), `panel-postfix-spool` (wachtrij en nog niet opgehaalde DMARC- en TLS-rapporten), `panel-mail-dav` (agenda's en contacten), `panel-mail-dkim` (DKIM-sleutels en de lijsten-map; zonder de sleutels kloppen de
 DNS-records niet meer) en de Postgres-database van het panel (domeinen, mailboxen, wachtwoorden).
 `panel-rspamd-data`, `panel-mail-redis` en `panel-clamav-db` zijn te herbouwen. Berichten in quarantaine staan in
-`panel-postfix-spool` (hold-queue). Let op:
+`panel-postfix-spool` (hold-queue), net als de postscreen-lijst en de relay-host met zijn wachtwoord
+(`/var/spool/postfix/panel/`). Let op:
 `deploy/uninstall.sh --purge` verwijdert ook de mailvolumes.
 
 ## Probleemoplossing
@@ -686,6 +789,10 @@ Logs: `docker logs panel-postfix` (en `panel-dovecot`, `panel-rspamd`, `panel-cl
 | Mail importeren mislukt meteen | De log in het panel: `EXIT_AUTHENTICATION_FAILURE_USER1` = verkeerde gegevens bij de oude provider; "private or local address" = de bron is geen publiek IPv4-adres. `docker ps --filter label=panel.role=mail-import` toont lopende imports. |
 | Agenda-app logt niet in | Staat de dienst aan (Admin > Mail) en draait `panel-radicale`? Na 10 mislukte pogingen per adres 15 minuten wachten. `docker logs panel-radicale`. |
 | Rspamd zonder blacklists | `docker logs panel-rspamd` moet beginnen met `rspamd: DNS resolver unbound (…)`. Draait `panel-unbound`? |
+| `451 4.7.1 Outgoing limit of … recipients per hour/day reached` | De uitgaande limiet van de mailbox (Admin > Mail > Beveiliging, of bij de mailbox). Gaat vanzelf weg in het volgende uur/de volgende dag. |
+| `550 5.7.1 Sending from this mailbox is blocked` | De mailbox is voor verzenden geblokkeerd (automatisch na 3× de limiet, of met de hand). Controleer het wachtwoord (gelekt?) en deblokkeer bij de mailbox. |
+| Mailprogramma kan niet meer inloggen, webmail wel | Staat "hoofdwachtwoord alleen voor de webmail" aan? Gebruik een app-wachtwoord. Of het IP is geblokkeerd (Admin > Mail > Beveiliging > Geblokkeerde IP-adressen). |
+| Uitgaande mail blijft hangen met een relay-host | `docker exec panel-postfix postqueue -p`: `SASL authentication failed` (gegevens), `certificate verification failed` (hostnaam/certificaat van de relay), `Connection refused` (poort). Test in het panel met **Verbinding testen**. |
 | Virusscanner traag bij de start | ClamAV laadt eerst zijn definities (enkele minuten, ~1,5 GB RAM). Tot dan levert Rspamd mail af met een melding in de log. |
 
 Handige commando's:
@@ -709,8 +816,7 @@ master-login via IMAP en SMTP (goed/fout wachtwoord, ander netwerk, afzender van
 afzendernaam uit het panel in From (met een eigen DKIM-controle van het afgeleverde bericht), en een DMARC-rapport
 naar `dmarc-reports@$MAIL_HOSTNAME` (bestand in de spoolmap, eigenaar `dmarc`; andere adressen daar geweigerd). Daarna
 ruimt het alles op. `deploy/test.sh` controleert de compose-configuratie van het profiel, de Caddy-import en `deploy/mail.sh`.
-afzendernaam uit het panel in From (met een eigen DKIM-controle van het afgeleverde bericht). Daarna
-ruimt het alles op. `deploy/test.sh` controleert de compose-configuratie van het profiel, de Caddy-import, `deploy/mail.sh` en de quarantaine-onderdelen
+`deploy/test.sh` controleert de compose-configuratie van het profiel, de Caddy-import, `deploy/mail.sh` en de quarantaine-onderdelen
 (lange queue-id's, postfilter, map). `mail-stack.sh` test ook de quarantaine: spam van buiten met een echte score ≥ 15 (een test-multimapregel) en een
 virus-pre-result (een testregel `CLAM_VIRUS` met actie reject, zoals de antivirusmodule) gaan op hold (`milter-hold`, lange queue-id's,
 `PANEL_TRACE`-regels), de daemon-functies draaien tegen de testcontainers (`TestRealStack` in `daemon/internal/mail`:
@@ -726,3 +832,12 @@ wachtwoord geeft een leesbare fout; container en netwerk opgeruimd). Dan weigert
 met 550 (niet in quarantaine) en komt mail van een lid bij alle leden, en tot slot Radicale (alleen `X-Remote-User`,
 `owner_only`). ClamAV zelf staat in die test uit. GTUBE is als testmiddel ongeschikt: Rspamd stopt dan de hele scan (ook de
 postfilters), dus zo'n bericht wordt geweigerd in plaats van vastgehouden.
+
+De beveiliging test `mail-stack.sh` ook: postscreen alleen op 25 (een beleefde client van het testnetwerk komt door, een
+client die vóór de begroeting praat wordt als PREGREET herkend, de gateway staat op de allowlist), IP-blokkades in Dovecot
+(ook met het juiste wachtwoord) en op 587 (421), een app-wachtwoord voor IMAP en SMTP (met "laatst gebruikt"),
+webmail-only (hoofdwachtwoord geweigerd voor mailprogramma's, master-login werkt), de verzendblokkade (5.7.1), de
+logregels van mislukte logins, de uitgaande limiet (3 ontvangers per uur: het bericht dat erover gaat krijgt 4xx en een
+`PANEL_RATELIMIT`-regel) en in `TestRealStack` de limieten-map, de postscreen-lijst en de relay-host met een echte
+aflevering via een nep-relay op de gateway van het testnetwerk (STARTTLS met certificaatcontrole, AUTH PLAIN,
+DKIM-ondertekend).

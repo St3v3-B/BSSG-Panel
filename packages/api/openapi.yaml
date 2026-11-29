@@ -1247,7 +1247,11 @@ paths:
       description: |
         restic draait in een kortlevende container (`panel.role=install`, naam `panel-<uuid>-restic-<hex>`, uid 1000,
         geen capabilities, read-only rootfs, serverdata read-only op `/home/container`, netwerk `panel-site-<uuid>`).
-        Repository `s3:<endpoint>/<bucket>/restic/<uuid>` (bij de eerste backup aangemaakt). Dumps komen in de snapshot onder
+        Repository `s3:<endpoint>/<bucket>/restic/<uuid>`, voor SFTP `<path>/restic/<uuid>` via restics eigen sftp-backend
+        (ssh met de vastgelegde `host_key`, StrictHostKeyChecking, wachtwoord via askpass uit de omgeving) en voor FTP/SMB
+        `<path>/restic/<uuid>` (smb: `<share>/<path>/…`) via een kortlevende rclone-container (`panel-<uuid>-restic-<hex>-rclone`,
+        `rclone serve restic` op 127.0.0.1 in een netwerk-namespace die alleen de restic-container deelt; config alleen in
+        de omgeving). Bij de eerste backup aangemaakt. Dumps komen in de snapshot onder
         `/_databases/{name}.sql`. Na de backup `restic forget` volgens `retention` (met `--prune` als `prune`).
         Voortgang via `backup_progress` (preparing → dumping → archiving → finishing); resultaat via
         `POST /api/remote/backups/{backup_id}` met `snapshot_id`. Eén backup/herstel tegelijk per server (ook met tar.zst);
@@ -2417,7 +2421,7 @@ paths:
     get:
       tags: [mail]
       operationId: getMailEvents
-      summary: Gebeurtenissen uit de logs van panel-postfix en panel-rspamd (Docker-logs), voor de message trace
+      summary: Gebeurtenissen uit de logs van panel-postfix, panel-rspamd en panel-dovecot (Docker-logs), voor de message trace en de beveiliging
       description: |
         Geparseerde regels met een Docker-tijdstempel strikt na `since`, op tijd gesorteerd, max `limit`.
         `cursor` = tijdstempel van de laatste gelezen regel (ook als die niets opleverde); `more` = er is meer, vraag
@@ -2439,6 +2443,94 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MailEvents" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+
+  /api/mail/ratelimits:
+    put:
+      tags: [mail]
+      operationId: putMailRateLimits
+      summary: Uitgaande limieten vervangen (map `<MAIL_DKIM_DIR>/ratelimit.map` in panel-rspamd)
+      description: |
+        Regels `__default__ <uur>:<dag>` en `<adres> <uur>:<dag>` (0 = geen limiet). Rspamd (prefilter
+        `PANEL_RATELIMIT`) telt per ingelogde gebruiker de ontvangers per klokuur en per dag (UTC) in mail-redis en weigert
+        een bericht dat erover zou gaan tijdelijk (4xx); elke weigering geeft een gebeurtenis `ratelimit`. Alleen schrijven
+        als er iets verandert; Rspamd leest de map zelf opnieuw in.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MailRateLimits" }
+      responses:
+        "204": { description: Opgeslagen }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/MailCommandFailed" }
+
+  /api/mail/postscreen:
+    put:
+      tags: [mail]
+      operationId: putMailPostscreen
+      summary: Allow/deny-lijst van postscreen (poort 25) vervangen
+      description: |
+        Schrijft `/var/spool/postfix/panel/postscreen_access.cidr` in panel-postfix (eerst `reject`-regels, dan `permit`) en
+        doet `postfix reload` als hij veranderde. IP's of CIDR's (IPv4/IPv6).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MailPostscreen" }
+      responses:
+        "204": { description: Opgeslagen }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/MailCommandFailed" }
+
+  /api/mail/relay:
+    put:
+      tags: [mail]
+      operationId: putMailRelay
+      summary: Relay-host (smarthost) voor alle uitgaande mail zetten of weghalen
+      description: |
+        Aan: `default_transport = panelrelay:[host]:poort` (STARTTLS) of `panelrelays:[host]:poort` (TLS vanaf het begin);
+        TLS is verplicht met certificaatcontrole op de hostnaam (`smtp_tls_security_level = secure`). Gebruiker en
+        wachtwoord in `/var/spool/postfix/panel/relay_passwd` (root, 0600). Uit: `postconf -X default_transport`.
+        Daarna `postfix reload` (alleen als er iets veranderde). Lokale aflevering verandert niet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MailRelay" }
+      responses:
+        "204": { description: Opgeslagen }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+        "409": { $ref: "#/components/responses/MailNotRunning" }
+        "502": { $ref: "#/components/responses/MailCommandFailed" }
+
+  /api/mail/relay/test:
+    post:
+      tags: [mail]
+      operationId: testMailRelay
+      summary: Proefverbinding met een relay-host vanaf deze machine (TLS, EHLO, AUTH; er wordt niets verstuurd)
+      description: "`enabled` wordt genegeerd. Een mislukte verbinding is geen fout: `ok: false` met `stage` en `error`."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MailRelay" }
+      responses:
+        "200":
+          description: Uitkomst
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MailRelayTestResult" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/MailNotLocal" }
@@ -3558,7 +3650,7 @@ components:
       required: [time, source, kind]
       properties:
         time: { type: string, format: date-time }
-        source: { type: string, enum: [postfix, rspamd] }
+        source: { type: string, enum: [postfix, rspamd, dovecot] }
         kind:
           type: string
           description: |
@@ -3566,8 +3658,11 @@ components:
             `delivered` / `deferred` / `bounced` (per ontvanger: to=, relay=, dsn=, status-tekst in `detail`),
             `expired`, `rejected` (NOQUEUE of milter-reject), `held` (milter-hold), `discarded`, `released`
             (postsuper -H), `deleted` (postsuper -d), `removed`, `bounce_notice` (`new_queue_id` = queue-id van de
-            bounce). rspamd: `scanned` (action, score, symbols, subject, recipients, authenticated, virus).
-          enum: [connect, pickup, message_id, queued, delivered, deferred, bounced, expired, rejected, held, discarded, released, deleted, removed, bounce_notice, scanned]
+            bounce). rspamd: `scanned` (action, score, symbols, subject, recipients, authenticated, virus) en `ratelimit`
+            (uitgaande limiet overschreden: `sender` = mailbox, `nrcpt`, `window`, `limit`, `sent`, `refused`).
+            `auth_failed` (dovecot: imap/pop3/sieve-login met `attempts`; postfix: SASL op submission/submissions): `ip`,
+            `user` (alleen Dovecot), `service`.
+          enum: [connect, pickup, message_id, queued, delivered, deferred, bounced, expired, rejected, held, discarded, released, deleted, removed, bounce_notice, scanned, ratelimit, auth_failed]
         queue_id: { type: string }
         service: { type: string, description: "smtpd, submission, submissions, internal, pickup, … (syslog-naam zonder postfix/)" }
         client: { type: string, description: "naam[ip]" }
@@ -3592,6 +3687,65 @@ components:
           type: array
           items: { type: string }
         virus: { type: string }
+        ip: { type: string, description: "auth_failed: IP van de client" }
+        user: { type: string, description: "auth_failed: geprobeerde gebruikersnaam (Dovecot)" }
+        attempts: { type: integer, description: "auth_failed: aantal mislukte pogingen in deze verbinding" }
+        window: { type: string, enum: [hour, day], description: "ratelimit: welk venster" }
+        limit: { type: integer, description: "ratelimit: de limiet van dat venster" }
+        sent: { type: integer, description: "ratelimit: al verstuurd in het venster (zonder dit bericht)" }
+        refused: { type: integer, description: "ratelimit: geweigerde ontvangers in het venster, dit bericht inbegrepen" }
+    MailRateLimitPair:
+      type: object
+      required: [hour, day]
+      properties:
+        hour: { type: integer, minimum: 0, maximum: 1000000, description: "0 = geen limiet" }
+        day: { type: integer, minimum: 0, maximum: 1000000, description: "0 = geen limiet" }
+    MailRateLimits:
+      type: object
+      required: [mailboxes]
+      properties:
+        default:
+          description: Standaard voor elke ingelogde gebruiker zonder eigen regel (weglaten = geen standaard)
+          allOf: [{ $ref: "#/components/schemas/MailRateLimitPair" }]
+        mailboxes:
+          type: array
+          maxItems: 200000
+          items:
+            type: object
+            required: [address, hour, day]
+            properties:
+              address: { type: string }
+              hour: { type: integer, minimum: 0, maximum: 1000000 }
+              day: { type: integer, minimum: 0, maximum: 1000000 }
+    MailPostscreen:
+      type: object
+      properties:
+        allow:
+          type: array
+          maxItems: 10000
+          items: { type: string, description: IP of CIDR }
+        deny:
+          type: array
+          maxItems: 10000
+          items: { type: string, description: IP of CIDR }
+    MailRelay:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        host: { type: string, description: Hostnaam (geen IP; het certificaat wordt erop gecontroleerd) }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        security: { type: string, enum: [starttls, tls] }
+        username: { type: string, description: "Leeg = zonder inloggen; geen `:`" }
+        password: { type: string }
+    MailRelayTestResult:
+      type: object
+      required: [ok, stage]
+      properties:
+        ok: { type: boolean }
+        stage: { type: string, enum: [connect, tls, auth, done] }
+        banner: { type: string }
+        error: { type: string }
     MailEvents:
       type: object
       required: [events, cursor, more]
@@ -4176,7 +4330,7 @@ components:
         Backuplocatie, alleen voor de duur van het verzoek; de daemon bewaart ze niet. `kind` s3 (standaard) gebruikt
         endpoint/bucket/sleutels; sftp, ftp en smb gebruiken host/port/username/password/path (smb ook share en domain,
         ftp ook ftp_tls) en laten de S3-velden leeg. SFTP vereist host_key (authorized_keys-formaat) voor backups.
-        Incrementele (restic) backups gebruiken alleen S3.
+        Incrementele (restic) backups kunnen naar alle vier (SFTP ook dan alleen met host_key).
       required: [endpoint, bucket, region, access_key, secret_key, path_style]
       properties:
         kind: { type: string, enum: [s3, sftp, ftp, smb] }
@@ -4413,6 +4567,7 @@ components:
         port: { type: [integer, "null"], description: "poort in de container; null = http_port uit de spec (web). Voor game-servers verplicht: de daemon koppelt de container dan aan panel-site-<uuid> (aangemaakt indien nodig) zodat Caddy erbij kan." }
         redirect_to: { type: [string, "null"], description: "Als gezet: 308 naar https://{redirect_to}{path}" }
         wildcard: { type: boolean, default: false, description: "true alleen samen met host = *.domein; de daemon leidt het ook af uit de host" }
+        read_only: { type: boolean, default: false, description: "Alleen GET en HEAD naar de upstream; andere methodes krijgen 405 van Caddy (bv. een live-kaart zoals BlueMap)" }
         dns_challenge:
           type: [object, "null"]
           description: Nodig voor wildcard-certificaten

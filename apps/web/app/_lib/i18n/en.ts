@@ -2,12 +2,15 @@
  * English UI texts (default language). `nl.ts` must have exactly the same keys: its type is `Dict`.
  * Values are strings or small functions for interpolation.
  */
+import { mcExtrasEn } from "./mc-extras-en";
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
 import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
 import { mailFeaturesEn } from "./mail-features-en";
+import { realtimeEn } from "./realtime-en";
+import { mailSecurityEn } from "./mail-security-en";
 
 export const en = {
   common: {
@@ -1202,6 +1205,7 @@ export const en = {
   errors: {
     unknown: "Unknown error.",
     messages: {
+      ...mcExtrasEn.errors,
       DEPLOY_RUNNING: "A deploy is already running for this website.",
       DEPLOY_NOT_RUNNING: "This deploy is no longer running.",
       NOT_CANCELLABLE: "The deploy is already publishing and can no longer be cancelled.",
@@ -1234,7 +1238,7 @@ export const en = {
       INVALID_CODE: "That code isn't right. Please try again.",
       RATE_LIMITED: "You are sending requests too fast. Wait a moment and try again.",
       INVALID_CREDENTIALS: "Wrong password or code.",
-      INCREMENTAL_NEEDS_S3: "Incremental backups need S3 storage. This server's backup location is SFTP, FTP or SMB: make a full backup instead.",
+      INCREMENTAL_UNSUPPORTED: "This server's backup location cannot store incremental backups: make a full backup instead.",
       DISCORD_ID_TAKEN: "Another account already uses that Discord ID.",
       USERNAME_TAKEN: "That username is already taken. Choose another one.",
       INVALID_PASSKEY: "That passkey couldn't be verified. Try again.",
@@ -1894,8 +1898,8 @@ export const en = {
       domain: "Domain (optional)",
       domainHint: "Only for domain accounts.",
       ftpTls: "Use TLS (FTPS, recommended: plain FTP sends the password unencrypted)",
-      sftpNote: "Test the connection after saving: the first successful test records the server's host key, and backups refuse a server whose key changes. Incremental backups need S3; SFTP stores full backups.",
-      fullOnlyNote: "Incremental backups need S3; this location stores full backups.",
+      sftpNote: "Test the connection after saving: the first successful test records the server's host key, and backups refuse a server whose key changes. Full and incremental backups both work.",
+      remoteNote: "Full and incremental backups both work. For incremental backups the node runs rclone next to restic, so the node must reach this server.",
       hostKey: (fp: string) => `Host key ${fp}`,
       hostKeyMissing: "Host key not recorded yet: run Test connection before the first backup.",
       testOkHostKey: (fp: string) => `Works: a test file was written, read back and deleted. Host key recorded: ${fp}`,
@@ -2398,8 +2402,10 @@ export const en = {
       maintenance: "Node maintenance and server moves",
       deploy_failed: "Deploy failed",
       deploy_succeeded: "Deploy succeeded",
+      panel_update: "Panel update available (admin)",
+      mail_security: "Mail security: limit, block, brute force (admin)",
     },
-    channels: { panel: "Panel", discord: "Discord", email: "E-mail" },
+    channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Notifications",
     prefsText: "Choose per event where you want to be notified. Discord uses your own webhook below; e-mail needs a confirmed address.",
     event: "Event",
@@ -3438,10 +3444,13 @@ export const en = {
   },
   webmail: webmailEn,
   setup: setupEn,
+  rt: realtimeEn,
   domainVerify: domainVerifyEn,
+  mcx: mcExtrasEn,
   dmarc: dmarcEn,
   mailq: mailQuarantineEn,
   mailx: mailFeaturesEn,
+  mailsec: mailSecurityEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

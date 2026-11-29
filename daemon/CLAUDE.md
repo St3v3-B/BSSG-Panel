@@ -50,7 +50,8 @@ Module `panel/daemon`, binary `cmd/panel-daemon`. Toegestane dependencies o.a.:
    verlopen `token_expired` en sluiten met 4001. Rechten per bericht controleren
    (`console.read` om te verbinden, `console.write`, `power`). Origin-check: alleen
    `https://$PANEL_DOMAIN` (en geen Origin, voor niet-browsers).
-7. **Stats** elke 2 s (Docker stats-stream): cpu_pct (100 = één core), geheugen, netwerk;
+7. **Stats** elke 2 s (cgroup v2 + `/proc/<pid>/net/dev` met één ticker voor alle servers, `engine/cgroupstats.go`;
+   de Docker stats-stream alleen als fallback): cpu_pct (100 = één core), geheugen, netwerk;
    `disk_bytes` uit een mapmeting (efficiënte walk) elke minuut, verspreid over de minuut.
    De volledige softe disk-limiet is fase 2, maar meet nu al.
 8. **Herstart-veilig**: specs staan in `$DATA_DIR/state/servers/<uuid>.json`, routes in

@@ -253,6 +253,8 @@ export const MailMailbox = z.object({
   shared: z.boolean(),
   /** Aantal leden (alleen bij een gedeelde mailbox, anders 0). */
   memberCount: z.number().int(),
+  /** Versturen geblokkeerd (zie mail.mailboxSecurity); null = mag versturen. */
+  sendBlockedAt: z.date().nullable(),
 });
 export type MailMailbox = z.infer<typeof MailMailbox>;
 

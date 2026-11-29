@@ -9,6 +9,8 @@ import type { TerminalHandle } from "@/app/_components/console-terminal";
 import { LiveStatsPanel } from "@/app/_components/live-stats";
 import { BackendNotice } from "@/app/_components/server/network-manager";
 import { PowerButtons } from "@/app/_components/power-buttons";
+import { RestartCountdownBanner, RestartCountdownButton } from "@/app/_components/server/restart-countdown";
+import { playersPlatform } from "@panel/api/players";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/app/_components/ui/alert";
 import { Button } from "@/app/_components/ui/button";
@@ -36,6 +38,7 @@ export function ServerView({ server }: { server: ServerDetail }) {
   const canRead = perms.has("console.read");
   const t = useT();
   const me = trpc.auth.me.useQuery(undefined, { staleTime: 30_000 });
+  const minecraft = server.type === "game" && !!playersPlatform(server.templateSlug);
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -44,9 +47,13 @@ export function ServerView({ server }: { server: ServerDetail }) {
           {t.server.liveStatus} <StatusBadge status={status} />
         </div>
         {perms.has("power") && (
-          <PowerButtons status={status} pending={live.powerPending} onPower={(a) => void live.power(a).catch(() => {})} />
+          <div className="flex flex-wrap items-center gap-2">
+            <PowerButtons status={status} pending={live.powerPending} onPower={(a) => void live.power(a).catch(() => {})} />
+            {minecraft && status === "online" && <RestartCountdownButton server={server} />}
+          </div>
         )}
       </div>
+      {minecraft && <RestartCountdownBanner server={server} />}
       <BillingSuspendedNotice suspended={server.suspended} />
       {live.powerError && (
         <Alert variant="destructive">

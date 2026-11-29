@@ -607,7 +607,7 @@ export function S3TargetsAdmin() {
                       <input type="checkbox" className="size-4 accent-primary" checked={form.ftpTls} onChange={(e) => setForm({ ...form, ftpTls: e.target.checked })} /> {d.ftpTls}
                     </label>
                   )}
-                  <p className="text-xs text-muted-foreground sm:col-span-2">{form.kind === "sftp" ? d.sftpNote : d.fullOnlyNote}</p>
+                  <p className="text-xs text-muted-foreground sm:col-span-2">{form.kind === "sftp" ? d.sftpNote : d.remoteNote}</p>
                 </>
               )}
               {touched && invalid && (

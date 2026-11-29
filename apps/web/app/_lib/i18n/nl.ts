@@ -1,10 +1,13 @@
 /** Nederlandse UI-teksten. Het type `Dict` dwingt dezelfde sleutels af als `en.ts`. */
+import { mcExtrasNl } from "./mc-extras-nl";
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
 import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
 import { mailFeaturesNl } from "./mail-features-nl";
+import { realtimeNl } from "./realtime-nl";
+import { mailSecurityNl } from "./mail-security-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -1202,6 +1205,7 @@ export const nl: Dict = {
   errors: {
     unknown: "Onbekende fout.",
     messages: {
+      ...mcExtrasNl.errors,
       DEPLOY_RUNNING: "Er loopt al een deploy voor deze website.",
       DEPLOY_NOT_RUNNING: "Deze deploy loopt niet meer.",
       NOT_CANCELLABLE: "De deploy is al aan het publiceren en kan niet meer afgebroken worden.",
@@ -1234,7 +1238,7 @@ export const nl: Dict = {
       INVALID_CODE: "Die code klopt niet. Probeer het opnieuw.",
       RATE_LIMITED: "Je stuurt te snel verzoeken. Wacht even en probeer het opnieuw.",
       INVALID_CREDENTIALS: "Wachtwoord of code klopt niet.",
-      INCREMENTAL_NEEDS_S3: "Incrementele backups hebben S3-opslag nodig. De backuplocatie van deze server is SFTP, FTP of SMB: maak een volledige backup.",
+      INCREMENTAL_UNSUPPORTED: "De backuplocatie van deze server kan geen incrementele backups bewaren: maak een volledige backup.",
       DISCORD_ID_TAKEN: "Een ander account gebruikt dat Discord-ID al.",
       USERNAME_TAKEN: "Die gebruikersnaam is al in gebruik. Kies een andere.",
       INVALID_PASSKEY: "Die passkey kon niet worden gecontroleerd. Probeer het opnieuw.",
@@ -1894,8 +1898,8 @@ export const nl: Dict = {
       domain: "Domein (optioneel)",
       domainHint: "Alleen voor domeinaccounts.",
       ftpTls: "TLS gebruiken (FTPS, aanbevolen: gewoon FTP stuurt het wachtwoord onversleuteld)",
-      sftpNote: "Test de verbinding na het opslaan: de eerste geslaagde test legt de host-sleutel van de server vast, en backups weigeren een server waarvan de sleutel verandert. Incrementele backups hebben S3 nodig; SFTP bewaart volledige backups.",
-      fullOnlyNote: "Incrementele backups hebben S3 nodig; deze locatie bewaart volledige backups.",
+      sftpNote: "Test de verbinding na het opslaan: de eerste geslaagde test legt de host-sleutel van de server vast, en backups weigeren een server waarvan de sleutel verandert. Volledige en incrementele backups werken allebei.",
+      remoteNote: "Volledige en incrementele backups werken allebei. Voor incrementele backups draait de node rclone naast restic, dus de node moet deze server kunnen bereiken.",
       hostKey: (fp: string) => `Host-sleutel ${fp}`,
       hostKeyMissing: "Host-sleutel nog niet vastgelegd: klik op Verbinding testen vóór de eerste backup.",
       testOkHostKey: (fp: string) => `Werkt: er is een testbestand geschreven, teruggelezen en verwijderd. Host-sleutel vastgelegd: ${fp}`,
@@ -2397,8 +2401,10 @@ export const nl: Dict = {
       maintenance: "Node-onderhoud en verhuizingen",
       deploy_failed: "Deploy mislukt",
       deploy_succeeded: "Deploy geslaagd",
+      panel_update: "Panelupdate beschikbaar (admin)",
+      mail_security: "Mailbeveiliging: limiet, blokkade, brute force (admin)",
     },
-    channels: { panel: "Panel", discord: "Discord", email: "E-mail" },
+    channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Meldingen",
     prefsText: "Kies per gebeurtenis waar je een melding van wilt. Discord gebruikt je eigen webhook hieronder; e-mail vraagt een bevestigd adres.",
     event: "Gebeurtenis",
@@ -3437,9 +3443,12 @@ export const nl: Dict = {
   },
   webmail: webmailNl,
   setup: setupNl,
+  rt: realtimeNl,
   domainVerify: domainVerifyNl,
+  mcx: mcExtrasNl,
   dmarc: dmarcNl,
   mailq: mailQuarantineNl,
   mailx: mailFeaturesNl,
+  mailsec: mailSecurityNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

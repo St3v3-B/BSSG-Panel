@@ -167,8 +167,8 @@ export const contract = {
     testWebhook: mutation("user", none, s.Ok),
     /** Kanalen per gebeurtenis, e-mailstatus en wat er beschikbaar is. */
     notificationSettings: query("user", none, s.NotificationSettings),
-    /** Alleen de meegegeven gebeurtenissen veranderen. Admin-gebeurtenissen voor niet-admins worden genegeerd. */
-    setNotificationPrefs: mutation("user", z.object({ prefs: z.partialRecord(s.NotificationEvent, s.ChannelPrefs) }), s.NotificationSettings),
+    /** Alleen de meegegeven gebeurtenissen veranderen. Admin-gebeurtenissen voor niet-admins worden genegeerd. `push` weggelaten = ongewijzigd. */
+    setNotificationPrefs: mutation("user", z.object({ prefs: z.partialRecord(s.NotificationEvent, s.ChannelPrefs.extend({ push: z.boolean().optional() })) }), s.NotificationSettings),
     /**
      * E-mailadres zetten: stuurt een verificatielink (24 uur geldig); het adres wordt pas gebruikt na de klik.
      * `email: null` verwijdert het adres. PRECONDITION_FAILED `SMTP_NOT_CONFIGURED`, TOO_MANY_REQUESTS `RATE_LIMITED`.
@@ -177,6 +177,33 @@ export const contract = {
     resendEmailVerification: mutation("user", none, s.Ok),
     /** Testmail naar het geverifieerde adres; PRECONDITION_FAILED `EMAIL_NOT_VERIFIED`, BAD_REQUEST `EMAIL_FAILED`. */
     testEmail: mutation("user", none, s.Ok),
+    /**
+     * Web Push (PWA): apparaten van de gebruiker. Het kanaal `push` in de voorkeuren gaat naar al deze apparaten.
+     * Geen API-sleutels (FORBIDDEN `NOT_WITH_API_KEY`).
+     */
+    push: {
+      /** Publieke VAPID-sleutel en de aangemelde apparaten. */
+      config: query("user", none, s.PushConfig),
+      /** Aanmelden (of bijwerken, zelfde eindpunt). Max 20 per gebruiker (CONFLICT `TOO_MANY_DEVICES`). Een eindpunt van een andere gebruiker wordt overgenomen. */
+      subscribe: mutation("user", s.PushSubscriptionInput, s.PushDevice),
+      /** Afmelden op id of eindpunt (eigen apparaten; onbekend = ok). */
+      unsubscribe: mutation("user", z.object({ id: s.Id.optional(), endpoint: z.string().max(2000).optional() }), s.Ok),
+      /** Testmelding naar alle eigen apparaten. PRECONDITION_FAILED `NO_PUSH_DEVICES`. */
+      test: mutation("user", none, s.PushTestResult),
+    },
+  },
+
+  /**
+   * Zoeken voor het commandopalet (Ctrl/Cmd+K): servers, websites, databases, domeinen, mailboxen en (admins) gebruikers,
+   * alleen wat de gebruiker mag zien; elke hit met zijn rechten op de server. Pagina's en acties zitten in de UI.
+   */
+  search: {
+    global: query("user", s.SearchInput, s.SearchResults),
+  },
+
+  /** Verbruiksoverzicht (CPU, RAM, schijf, backupopslag) van de eigen servers, met trends uit de verbruiksgeschiedenis. */
+  usage: {
+    mine: query("user", z.object({ range: s.UsageRange.default("7d") }), s.UsageReport),
   },
 
   /** Meldingen in het panel (bel in de kopbalk). Alleen eigen meldingen. */
@@ -396,7 +423,7 @@ export const contract = {
    */
   content: {
     info: query("user", server, s.ContentInfo),
-    search: query("user", server.extend({ source: s.ContentSource, query: z.string().max(100).default(""), offset: z.number().int().min(0).max(10000).default(0), /** Zoek modpacks (Modrinth, alleen Fabric) in plaats van mods/plugins. */ modpacks: z.boolean().default(false) }), s.ContentSearchResult),
+    search: query("user", server.extend({ source: s.ContentSource, query: z.string().max(100).default(""), offset: z.number().int().min(0).max(10000).default(0), /** Zoek modpacks (Modrinth of CurseForge, alleen Fabric) in plaats van mods/plugins. */ modpacks: z.boolean().default(false) }), s.ContentSearchResult),
     /** Nieuwste compatibele versie van het project (of `versionId`) plus verplichte afhankelijkheden. */
     resolve: query("user", server.extend({ source: s.ContentSource, projectId: z.string().min(1).max(100), versionId: z.string().min(1).max(100).optional() }), s.ContentResolved),
     /** Installeert (optioneel met verplichte afhankelijkheden) en geeft alle nieuw geïnstalleerde items terug. */
@@ -412,7 +439,12 @@ export const contract = {
     update: mutation("user", server.extend({ id: s.Id }), s.InstalledContent),
     /** Verwijdert het bestand en het record. */
     uninstall: mutation("user", server.extend({ id: s.Id }), s.Ok),
-    /** Fabric: .mrpack importeren (zie ModpackSource). Zet MINECRAFT_VERSION/LOADER_VERSION; `reinstall` draait het install-script. */
+    /**
+     * Fabric: modpack importeren (.mrpack of CurseForge, zie ModpackSource). Zet MINECRAFT_VERSION/LOADER_VERSION; `reinstall`
+     * draait het install-script. CurseForge-mods die niet via de API te downloaden zijn staan in `notDownloadable`.
+     * Bron `curseforge` zonder API-sleutel: PRECONDITION_FAILED `CURSEFORGE_DISABLED`. Mod/plugin zonder API-download:
+     * BAD_REQUEST `EXTERNAL_DOWNLOAD_ONLY`.
+     */
     importModpack: mutation("user", server.extend({ source: s.ModpackSource, reinstall: z.boolean().default(true) }), s.ModpackResult),
     /** Versiekiezer; `minecraftVersion` bepaalt de builds (Paper/Folia/Velocity). Eigenaar of admin. */
     versionOptions: query("user", server.extend({ minecraftVersion: z.string().max(40).optional() }), s.VersionOptions),
@@ -553,6 +585,32 @@ export const contract = {
      * `original` overschrijft op de oorspronkelijke plek, `subdir` zet ze in /restore-<datum>/. Recht: backup.restore.
      */
     restoreFiles: mutation("user", byId.extend({ paths: z.array(s.SnapshotPath).min(1).max(100), destination: z.enum(["original", "subdir"]) }), z.object({ ok: z.literal(true), directory: z.string().nullable() })),
+  },
+
+  /**
+   * Herstart met aftellen (recht `power`; Minecraft-templates, anders BAD_REQUEST `COUNTDOWN_NOT_SUPPORTED`).
+   * Eén aftelling per server (CONFLICT `COUNTDOWN_RUNNING`). Staat de server niet aan, of is er met `onlyWithPlayers`
+   * niemand online, dan herstart hij meteen en geeft `start` null terug.
+   */
+  restarts: {
+    status: query("user", server, s.RestartCountdownStatus.nullable()),
+    start: mutation("user", server.extend({ countdown: s.RestartCountdownConfig }), s.RestartCountdownStatus.nullable()),
+    /** Annuleert de lopende aftelling (ook een die door een schema gestart is) en meldt dat aan de spelers. */
+    cancel: mutation("user", server, s.Ok),
+  },
+
+  /**
+   * BlueMap (3D-kaart) op Paper/Folia/Fabric. Status: elke toegang tot de server. Aan/uit: eigenaar of admin, en de
+   * admin moet domeinen voor de server toestaan (FORBIDDEN `DOMAINS_NOT_ALLOWED`). Aan: installeert BlueMap via Modrinth
+   * (Fabric: plus Fabric API), schrijft core.conf (`accept-download`, alleen met `acceptDownload: true`) en
+   * webserver.conf (poort BLUEMAP_PORT in de container, niet gepubliceerd), en koppelt `hostname` als alleen-lezen
+   * HTTP-domein (GET/HEAD) naar die poort. Domeinverificatie (TXT) en SSL zoals bij `domains.*`.
+   * Uit: verwijdert jar, domein/route en (met `removeData`) de kaartdata en config.
+   */
+  bluemap: {
+    status: query("user", server, s.BlueMapStatus),
+    enable: mutation("user", server.extend({ hostname: s.Hostname, acceptDownload: z.literal(true), restart: z.boolean().default(false) }), s.BlueMapStatus),
+    disable: mutation("user", server.extend({ removeData: z.boolean().default(false) }), s.BlueMapStatus),
   },
 
   schedules: {
@@ -841,6 +899,54 @@ export const contract = {
     },
     /** Afgeleverd/spam/quarantaine/geweigerd/teruggestuurd per tijdvak. */
     stats: query("admin", s.MailStatsInput, s.MailStats),
+    /**
+     * Beveiliging (zie packages/api/mail-security-schemas.ts): standaardlimieten, automatisch blokkeren, brute force,
+     * postscreen. Wijzigingen gaan meteen naar de daemon (limieten-map, postscreen-lijst). Activiteitenlog
+     * `admin.mail.security.<settings|ip_block|ip_unblock|customer_limits>`.
+     */
+    security: {
+      settings: query("admin", none, s.MailSecuritySettings),
+      updateSettings: mutation("admin", s.MailSecuritySettings, s.MailSecuritySettings),
+      /** Overschrijdingen van de uitgaande limiet (nieuwste eerst). */
+      sendHits: query("admin", z.object({ limit: z.number().int().min(1).max(500).default(100) }).default({ limit: 100 }), z.array(s.MailSendLimitHit)),
+      /** Mailboxen die niet mogen versturen. */
+      blockedSenders: query("admin", none, z.array(s.MailBlockedSender)),
+      /** Mislukte logins per IP, laatste 24 uur. */
+      authFailures: query("admin", none, z.array(s.MailAuthFailureSummary)),
+      ipBlocks: {
+        list: query("admin", s.MailIpBlockListInput, z.array(s.MailIpBlock)),
+        /** Met de hand blokkeren; BAD_REQUEST `MAIL_INVALID_CIDR` / `MAIL_IP_PROTECTED`. */
+        add: mutation("admin", s.MailIpBlockCreateInput, s.MailIpBlock),
+        /** Opheffen (de teller begint opnieuw). */
+        lift: mutation("admin", byId, s.Ok),
+      },
+      /** Limiet per mailbox voor alle mailboxen in de domeinen van een klant (null = de standaard). */
+      customerLimits: query("admin", z.object({ userId: s.Id }), s.MailCustomerSendLimits),
+      setCustomerLimits: mutation("admin", s.MailCustomerSendLimits, s.MailCustomerSendLimits),
+    },
+    /** Beveiliging per mailbox: limieten, verzendblokkade, webmail-only, 2FA en app-wachtwoorden. Activiteitenlog `admin.mail.mailbox.<…>`. */
+    mailboxSecurity: {
+      get: query("admin", byId, s.MailMailboxSecurity),
+      update: mutation("admin", s.MailMailboxSecurityUpdateInput, s.MailMailboxSecurity),
+      /** Verzenden weer toestaan (en de melding wissen). */
+      unblockSending: mutation("admin", byId, s.MailMailboxSecurity),
+      /** Verzenden met de hand blokkeren. */
+      blockSending: mutation("admin", byId.extend({ reason: z.string().trim().max(200).nullable().default(null) }), s.MailMailboxSecurity),
+      /** Webmail-2FA uitzetten (bv. telefoon kwijt). */
+      resetTotp: mutation("admin", byId, s.MailMailboxSecurity),
+      createAppPassword: mutation("admin", z.object({ mailboxId: s.Id, name: s.MailAppPasswordName }), s.MailAppPasswordCreated),
+      revokeAppPassword: mutation("admin", byId, s.Ok),
+    },
+    /**
+     * Relay-host (smarthost) voor alle uitgaande mail, voor machines waar poort 25 uitgaand dicht zit. Het wachtwoord staat
+     * versleuteld in settings en wordt nooit teruggegeven. Activiteitenlog `admin.mail.relay.update`.
+     */
+    relay: {
+      get: query("admin", none, s.MailRelaySettings),
+      update: mutation("admin", s.MailRelayUpdateInput, s.MailRelaySettings),
+      /** Proefverbinding via de daemon (TLS + AUTH, niets versturen); `password: null` = het opgeslagen wachtwoord. */
+      test: mutation("admin", s.MailRelayUpdateInput.omit({ enabled: true }), s.MailRelayTestResult),
+    },
   },
 
   /**
@@ -937,6 +1043,17 @@ export const contract = {
       get: query("user", byId, s.MailTraceDetail),
     },
     stats: query("user", s.MailStatsInput, s.MailStats),
+    /**
+     * Beveiliging van een eigen mailbox (zelfde uitvoer als `mail.mailboxSecurity`). Limieten en de verzendblokkade zijn
+     * alleen te zien (een admin wijzigt ze); `update` met `sendLimit*` → FORBIDDEN `MAIL_ADMIN_ONLY`.
+     */
+    mailboxSecurity: {
+      get: query("user", byId, s.MailMailboxSecurity),
+      update: mutation("user", s.MailMailboxSecurityUpdateInput, s.MailMailboxSecurity),
+      resetTotp: mutation("user", byId, s.MailMailboxSecurity),
+      createAppPassword: mutation("user", z.object({ mailboxId: s.Id, name: s.MailAppPasswordName }), s.MailAppPasswordCreated),
+      revokeAppPassword: mutation("user", byId, s.Ok),
+    },
   },
 
   admin: {
@@ -1243,6 +1360,13 @@ export const contract = {
       update: mutation("admin", s.BillingSettingsInput, s.BillingSettings),
     },
 
+    /** Verbruik per gebruiker (alleen servers waarvan de gebruiker eigenaar is). */
+    usage: {
+      users: query("admin", s.PageInput.extend({ range: s.UsageRange.default("7d"), sort: s.UsageSort.default("disk"), search: z.string().trim().max(100).optional() }), s.page(s.UserUsageRow)),
+      /** NOT_FOUND als de gebruiker niet bestaat. */
+      user: query("admin", z.object({ userId: s.Id, range: s.UsageRange.default("7d") }), s.UsageReport),
+    },
+
     /** Verbruiksalarmen: standaard voor servers zonder eigen instelling, en wat er nu actief is. */
     alarms: {
       defaults: query("admin", none, s.AlarmDefaults),
@@ -1258,6 +1382,10 @@ export const contract = {
       setDiscord: mutation("admin", s.DiscordSettingsInput, s.DiscordSettings),
       /** Probeert client-id/secret (client_credentials) en het bot-token bij Discord; weggelaten = bewaarde waarde. */
       testDiscord: mutation("admin", s.DiscordTestInput, s.DiscordTestResult),
+      /** CurseForge-API-sleutel (versleuteld in settings, nooit terug naar de browser). */
+      curseforge: query("admin", none, s.CurseforgeSettings),
+      /** Opslaan controleert de sleutel bij CurseForge (BAD_REQUEST `CURSEFORGE_KEY_INVALID`, BAD_GATEWAY bij een storing). */
+      setCurseforge: mutation("admin", s.CurseforgeSettingsInput, s.CurseforgeSettings),
       /** Functies aan/uit; de server dwingt ze af (FORBIDDEN `FEATURE_DISABLED: <functie>`). */
       features: query("admin", none, s.FeatureFlags),
       setFeatures: mutation("admin", s.FeatureFlags.partial(), s.FeatureFlags),

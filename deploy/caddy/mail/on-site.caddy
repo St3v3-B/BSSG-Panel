@@ -19,6 +19,8 @@
 {$MAIL_HOSTNAME} {
 	# Security headers (defaults only), see ../global.d/headers/.
 	import /etc/caddy/global.d/headers/site*.caddyfile
+	# Compression (zstd, gzip) of text responses only, see global.d/encode/.
+	import /etc/caddy/global.d/encode/*.caddyfile
 	redir /.well-known/caldav /dav/ 301
 	redir /.well-known/carddav /dav/ 301
 	redir /dav /dav/ 301

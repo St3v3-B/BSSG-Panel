@@ -28,6 +28,9 @@ export interface S3TargetRow {
 
 export const isS3 = (t: Pick<S3TargetRow, "kind">) => !t.kind || t.kind === "s3";
 
+/** Incrementele backups (restic): S3 direct, SFTP via restics sftp-backend, FTP en SMB via rclone (daemon). */
+export const supportsIncremental = (t: Pick<S3TargetRow, "kind">) => ["s3", "sftp", "ftp", "smb"].includes(t.kind || "s3");
+
 /** De gegevens die de daemon per verzoek krijgt (S3Credentials in openapi.yaml). */
 export function s3Credentials(t: S3TargetRow): DaemonSchemas["S3Credentials"] {
   const base = { endpoint: t.endpoint, bucket: t.bucket, region: t.region, access_key: isS3(t) ? decrypt(t.accessKeyEnc) : "", secret_key: isS3(t) ? decrypt(t.secretKeyEnc) : "", path_style: t.pathStyle };

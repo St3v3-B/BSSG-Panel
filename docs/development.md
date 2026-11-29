@@ -49,6 +49,23 @@ make e2e                             # browser tests: real panel + daemon + Dock
 make integration                     # real panel + daemon + Docker, API level
 ```
 
+### Query performance
+
+The test PostgreSQL runs with `pg_stat_statements`. To see which queries the whole suite spends its time on:
+
+```bash
+PANEL_PGSS_OUT=/tmp/pgss.jsonl pnpm --filter @panel/web test
+node scripts/pgss-report.mjs /tmp/pgss.jsonl 20       # highest total time, highest mean, most calls
+```
+
+For realistic volumes (300 servers, 100k activity rows by default, ~850k stats rows, 50k play sessions) there is a seeded benchmark that times the
+heavy list procedures and prints `EXPLAIN (ANALYZE)` of the activity queries and the foreign keys without an index:
+
+```bash
+PANEL_DB_BENCH=1 PANEL_DB_BENCH_OUT=/tmp/db-bench.txt pnpm --filter @panel/web exec vitest run server/perf-db.test.ts
+PANEL_DB_BENCH_ACTIVITY=1000000 ...                   # same with a million activity rows
+```
+
 ## Contracts first
 
 The interfaces between components were written before the implementations:

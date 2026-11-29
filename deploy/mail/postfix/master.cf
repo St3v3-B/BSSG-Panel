@@ -3,17 +3,25 @@
 # ==========================================================================
 # service type  private unpriv  chroot  wakeup  maxproc command + args
 # ==========================================================================
-# 25: incoming mail from the internet. No AUTH here (smtpd_sasl_auth_enable = no in main.cf).
-smtp      inet  n       -       n       -       -       smtpd
+# 25: incoming mail from the internet, first through postscreen (pregreet test, DNSBL weighting, allow/deny list;
+# main.cf), then smtpd. No AUTH here (smtpd_sasl_auth_enable = no in main.cf). Only port 25 uses postscreen.
+smtp      inet  n       -       n       -       1       postscreen
+smtpd     pass  -       -       n       -       -       smtpd
+dnsblog   unix  -       -       n       -       0       dnsblog
+tlsproxy  unix  -       -       n       -       0       tlsproxy
 # 587: submission with STARTTLS (required) + SASL. check_sasl_access prepends the display name of the mailbox
 # (pgsql/display_names.cf) for Rspamd (rspamd.local.lua); no proxy: (proxymap only allows tables of main.cf).
+# smtpd_delay_reject = no: an IP blocked by the panel (brute force, pgsql/ip_blocks.cf) is disconnected at connect,
+# before AUTH. Authentication itself is required by the recipient/relay restrictions. A mailbox that may not send
+# (pgsql/send_blocked.cf) is refused at MAIL FROM. The outgoing limit per mailbox is enforced by Rspamd (4xx).
 submission inet n       -       n       -       -       smtpd
   -o syslog_name=postfix/submission
   -o smtpd_tls_security_level=encrypt
   -o smtpd_sasl_auth_enable=yes
   -o smtpd_tls_auth_only=yes
-  -o smtpd_client_restrictions=permit_sasl_authenticated,reject
-  -o smtpd_sender_restrictions=check_sasl_access,pgsql:/etc/postfix/pgsql/display_names.cf,reject_non_fqdn_sender,reject_sender_login_mismatch
+  -o smtpd_delay_reject=no
+  -o smtpd_client_restrictions=check_client_access,pgsql:/etc/postfix/pgsql/ip_blocks.cf
+  -o smtpd_sender_restrictions=check_sasl_access,pgsql:/etc/postfix/pgsql/send_blocked.cf,check_sasl_access,pgsql:/etc/postfix/pgsql/display_names.cf,reject_non_fqdn_sender,reject_sender_login_mismatch
   -o smtpd_recipient_restrictions=reject_non_fqdn_recipient,permit_sasl_authenticated,reject
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
   -o milter_macro_daemon_name=ORIGINATING
@@ -22,8 +30,9 @@ submissions inet n      -       n       -       -       smtpd
   -o syslog_name=postfix/submissions
   -o smtpd_tls_wrappermode=yes
   -o smtpd_sasl_auth_enable=yes
-  -o smtpd_client_restrictions=permit_sasl_authenticated,reject
-  -o smtpd_sender_restrictions=check_sasl_access,pgsql:/etc/postfix/pgsql/display_names.cf,reject_non_fqdn_sender,reject_sender_login_mismatch
+  -o smtpd_delay_reject=no
+  -o smtpd_client_restrictions=check_client_access,pgsql:/etc/postfix/pgsql/ip_blocks.cf
+  -o smtpd_sender_restrictions=check_sasl_access,pgsql:/etc/postfix/pgsql/send_blocked.cf,check_sasl_access,pgsql:/etc/postfix/pgsql/display_names.cf,reject_non_fqdn_sender,reject_sender_login_mismatch
   -o smtpd_recipient_restrictions=reject_non_fqdn_recipient,permit_sasl_authenticated,reject
   -o smtpd_relay_restrictions=permit_sasl_authenticated,reject
   -o milter_macro_daemon_name=ORIGINATING
@@ -70,3 +79,24 @@ dmarc     unix  -       n       n       -       4       pipe
 # SMTP-TLS reports (RFC 8460) for tls-reports@$MAIL_HOSTNAME: same store, directory tls-reports/new.
 tlsrpt    unix  -       n       n       -       4       pipe
   flags=q user=dmarc argv=/usr/local/bin/dmarc-store ${queue_id} tlsrpt
+# Relay host (smarthost, Admin > Mail > Security): when set, the entrypoint / the daemon make default_transport
+# panelrelay:[host]:port (STARTTLS) or panelrelays:[host]:port (TLS from the start). TLS is mandatory and the
+# certificate must match the host name (secure); login from /var/spool/postfix/panel/relay_passwd (root, 0600,
+# written by the daemon; the smtp client opens it before dropping privileges). Local delivery is unaffected.
+panelrelay unix -       -       n       -       -       smtp
+  -o syslog_name=postfix/relayhost
+  -o smtp_sasl_auth_enable=yes
+  -o smtp_sasl_password_maps=texthash:/var/spool/postfix/panel/relay_passwd
+  -o smtp_sasl_security_options=noanonymous
+  -o smtp_sasl_tls_security_options=noanonymous
+  -o smtp_tls_security_level=secure
+  -o smtp_tls_mandatory_protocols=>=TLSv1.2
+panelrelays unix -      -       n       -       -       smtp
+  -o syslog_name=postfix/relayhost
+  -o smtp_tls_wrappermode=yes
+  -o smtp_sasl_auth_enable=yes
+  -o smtp_sasl_password_maps=texthash:/var/spool/postfix/panel/relay_passwd
+  -o smtp_sasl_security_options=noanonymous
+  -o smtp_sasl_tls_security_options=noanonymous
+  -o smtp_tls_security_level=secure
+  -o smtp_tls_mandatory_protocols=>=TLSv1.2

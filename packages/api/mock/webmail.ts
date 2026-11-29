@@ -14,6 +14,8 @@ import { folderView, groupThreads, parseAuthResults, parseListUnsubscribe, sende
 
 export const MOCK_WEBMAIL_ADDRESS = "sanne@panel.test";
 export const MOCK_WEBMAIL_PASSWORD = "webmail-demo-123";
+/** Geldige TOTP-code in de mock (2FA van de webmail). */
+export const MOCK_TOTP_CODE = "123456";
 const MAIL_HOSTNAME = "mail.panel.test";
 
 export function mockWebmailSession(role: string | undefined = process.env.MOCK_WEBMAIL_ROLE): WebmailSessionCtx | null {
@@ -454,11 +456,25 @@ export function createWebmailMock(): WebmailImplementation {
     return msg;
   };
 
+  const sec = {
+    webmailOnly: false,
+    totpEnabled: false,
+    pendingTotp: false,
+    nextId: 3,
+    appPasswords: [
+      { id: 1, name: "Thunderbird (laptop)", createdAt: new Date(Date.now() - 40 * 86_400_000), lastUsedAt: new Date(Date.now() - 600_000), lastUsedIp: "198.51.100.23" },
+      { id: 2, name: "Telefoon", createdAt: new Date(Date.now() - 5 * 86_400_000), lastUsedAt: null, lastUsedIp: null },
+    ] as Array<{ id: number; name: string; createdAt: Date; lastUsedAt: Date | null; lastUsedIp: string | null }>,
+  };
+  const securityOut = () => ({ webmailOnly: sec.webmailOnly, totpEnabled: sec.totpEnabled, appPasswords: sec.appPasswords.map((a) => ({ ...a })) });
+
   const impl: WebmailImplementation = {
     auth: {
       me: ({ ctx }) => (ctx.session ? meOut() : null),
       login: ({ input }) => {
         if (!identities().some((i) => i.primary && i.address === input.address) || input.password !== MOCK_WEBMAIL_PASSWORD) err("UNAUTHORIZED", "INVALID_CREDENTIALS");
+        if (sec.totpEnabled && !input.totp) err("UNAUTHORIZED", "TOTP_REQUIRED");
+        if (sec.totpEnabled && input.totp !== MOCK_TOTP_CODE) err("UNAUTHORIZED", "INVALID_TOTP");
         return { ok: true as const, me: meOut() };
       },
       logout: () => ok,
@@ -467,6 +483,43 @@ export function createWebmailMock(): WebmailImplementation {
       changePassword: ({ input }) => {
         if (input.currentPassword !== MOCK_WEBMAIL_PASSWORD) err("FORBIDDEN", "INVALID_PASSWORD");
         return { ok: true as const, otherSessionsRevoked: 2 };
+      },
+      security: () => securityOut(),
+      totpSetup: ({ input }) => {
+        if (input.currentPassword !== MOCK_WEBMAIL_PASSWORD) err("FORBIDDEN", "INVALID_PASSWORD");
+        sec.pendingTotp = true;
+        return { secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Webmail:sanne%40panel.test?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Webmail" };
+      },
+      totpEnable: ({ input }) => {
+        if (!sec.pendingTotp) err("PRECONDITION_FAILED", "TOTP_NOT_SET_UP");
+        if (input.code !== MOCK_TOTP_CODE) err("UNAUTHORIZED", "INVALID_TOTP");
+        sec.totpEnabled = true;
+        sec.pendingTotp = false;
+        return securityOut();
+      },
+      totpDisable: ({ input }) => {
+        if (input.currentPassword !== MOCK_WEBMAIL_PASSWORD) err("FORBIDDEN", "INVALID_PASSWORD");
+        if (input.code !== MOCK_TOTP_CODE) err("UNAUTHORIZED", "INVALID_TOTP");
+        sec.totpEnabled = false;
+        return securityOut();
+      },
+      setWebmailOnly: ({ input }) => {
+        if (input.currentPassword !== MOCK_WEBMAIL_PASSWORD) err("FORBIDDEN", "INVALID_PASSWORD");
+        sec.webmailOnly = input.enabled;
+        return securityOut();
+      },
+      createAppPassword: ({ input }) => {
+        if (input.currentPassword !== MOCK_WEBMAIL_PASSWORD) err("FORBIDDEN", "INVALID_PASSWORD");
+        if (sec.appPasswords.length >= 20) err("PRECONDITION_FAILED", "MAIL_APP_PASSWORD_LIMIT");
+        const appPassword = { id: sec.nextId++, name: input.name, createdAt: new Date(), lastUsedAt: null, lastUsedIp: null };
+        sec.appPasswords.push(appPassword);
+        return { appPassword, password: "abcd-efgh-jkmn-pqrs" };
+      },
+      revokeAppPassword: ({ input }) => {
+        const i = sec.appPasswords.findIndex((a) => a.id === input.id);
+        if (i < 0) err("NOT_FOUND", "MAIL_APP_PASSWORD_NOT_FOUND");
+        sec.appPasswords.splice(i, 1);
+        return ok;
       },
     },
     identities: {

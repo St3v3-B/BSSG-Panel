@@ -141,6 +141,44 @@ fi
 # HTTP-only op NPM_CADDY_ADDR achter Nginx Proxy Manager.
 profile_for() { case "$1" in relay) echo caddy-relay ;; npm) echo caddy-npm ;; *) echo caddy ;; esac; }
 ALL_PROFILES=(caddy caddy-relay caddy-npm)
+
+# Prebuilt Caddy image (only the "caddy" profile builds one): when the panel's node files come from a release (release.env
+# in files.tar.gz, only in images built by the release workflow) and PANEL_PREBUILT is not 0, compose uses
+# <PANEL_IMAGE_REGISTRY>/bssg-panel-caddy:<version>. A failed pull builds it here as before (panel-caddy:local).
+envget() { [ -f "$ENV_FILE" ] && sed -n "s/^$1=//p" "$ENV_FILE" | tail -1; return 0; }
+release_image_lines() { # PANEL_PREBUILT/PANEL_IMAGE_* lines for the env file
+  local rel pre reg
+  rel="$(sed -n 's/^PANEL_RELEASE=\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)$/\1/p' "$INSTALL_DIR/release.env" 2>/dev/null | head -1 || true)"
+  pre="${PANEL_PREBUILT:-$(envget PANEL_PREBUILT)}"
+  reg="${PANEL_IMAGE_REGISTRY:-$(envget PANEL_IMAGE_REGISTRY)}"; reg="${reg:-ghcr.io/st3v3-b}"
+  if ! [[ "$reg" =~ ^[a-z0-9.-]+(:[0-9]{1,5})?(/[a-z0-9._-]+)*$ ]]; then warn "invalid PANEL_IMAGE_REGISTRY $reg: using ghcr.io/st3v3-b"; reg=ghcr.io/st3v3-b; fi
+  [[ "$pre" =~ ^(|0|1|auto)$ ]] || pre=""
+  echo "PANEL_PREBUILT=$pre"
+  echo "PANEL_IMAGE_REGISTRY=$reg"
+  if [ -n "$rel" ] && [ "$pre" != 0 ]; then echo "PANEL_IMAGE_PREFIX=${reg%/}/bssg-panel-"; echo "PANEL_IMAGE_TAG=$rel"; fi
+}
+node_compose() { PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES="$1" docker compose --env-file "$ENV_FILE" -f "$INSTALL_DIR/docker-compose.node.yml" "${@:2}"; }
+node_up() { # node_up <profile>: pull + up --no-build when panel.env names a prebuilt Caddy, else (or when that fails) up --build
+  local prefix tag
+  prefix="$(envget PANEL_IMAGE_PREFIX)"; tag="$(envget PANEL_IMAGE_TAG)"
+  if [ "$1" = caddy ] && [ -n "$prefix" ] && [ -n "$tag" ]; then
+    if [ "$DRY_RUN" = 1 ]; then
+      printf '[dry-run] COMPOSE_PROFILES=%s docker compose --env-file %q -f %q pull caddy (%s)\n' "$1" "$ENV_FILE" "$INSTALL_DIR/docker-compose.node.yml" "${prefix}caddy:$tag"
+      printf '[dry-run] COMPOSE_PROFILES=%s docker compose --env-file %q -f %q up -d --no-build\n' "$1" "$ENV_FILE" "$INSTALL_DIR/docker-compose.node.yml"
+      return 0
+    fi
+    if node_compose "$1" pull --quiet caddy && docker image inspect "${prefix}caddy:$tag" >/dev/null 2>&1; then
+      node_compose "$1" up -d --no-build; return
+    fi
+    warn "could not pull ${prefix}caddy:$tag (not published yet, package not public, or no network): building Caddy locally"
+    sed -i '/^PANEL_IMAGE_PREFIX=/d; /^PANEL_IMAGE_TAG=/d' "$ENV_FILE"
+  fi
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '[dry-run] COMPOSE_PROFILES=%s docker compose --env-file %q -f %q up -d --build\n' "$1" "$ENV_FILE" "$INSTALL_DIR/docker-compose.node.yml"
+  else
+    node_compose "$1" up -d --build
+  fi
+}
 # Standaardadres voor Caddy achter NPM: het docker0-adres (bereikbaar voor NPM als container en op de host), poort 8081.
 default_npm_addr() {
   local ip=""
@@ -165,6 +203,7 @@ if [ -n "$SET_MODE" ]; then
     fetch_verified "$MODE_URL/join/daemon/$M_ARCH" "$TMP/panel-daemon" "$MODE_URL/join/daemon/$M_ARCH.sha256"
     fetch_verified "$MODE_URL/join/files.tar.gz" "$TMP/files.tar.gz" "$MODE_URL/join/files.tar.gz.sha256"
     chmod 755 "$TMP/panel-daemon" && mv -f "$TMP/panel-daemon" "$BIN_DST"
+    rm -f "$INSTALL_DIR/release.env"
     tar -xzf "$TMP/files.tar.gz" -C "$INSTALL_DIR"
     install -m 0644 "$INSTALL_DIR/systemd/panel-daemon.service" "$UNIT_DST"
     systemctl daemon-reload
@@ -175,7 +214,7 @@ if [ -n "$SET_MODE" ]; then
   ENV_TMP="$(mktemp "$(dirname "$ENV_FILE")/.panel.env.XXXXXX")"; chmod 600 "$ENV_TMP"
   OLD_NPM_ADDR="$(sed -n 's/^NPM_CADDY_ADDR=//p' "$ENV_FILE" | head -1)"
   NPM_ADDR="${NPM_ADDR:-${OLD_NPM_ADDR:-$(default_npm_addr)}}"
-  { grep -v '^HTTP_MODE=\|^NPM_CADDY_ADDR=' "$ENV_FILE"; echo "HTTP_MODE=$SET_MODE"; if [ "$SET_MODE" = npm ] || [ -n "$OLD_NPM_ADDR" ]; then echo "NPM_CADDY_ADDR=$NPM_ADDR"; fi; } > "$ENV_TMP"
+  { grep -v '^HTTP_MODE=\|^NPM_CADDY_ADDR=\|^PANEL_PREBUILT=\|^PANEL_IMAGE_' "$ENV_FILE"; echo "HTTP_MODE=$SET_MODE"; if [ "$SET_MODE" = npm ] || [ -n "$OLD_NPM_ADDR" ]; then echo "NPM_CADDY_ADDR=$NPM_ADDR"; fi; release_image_lines; } > "$ENV_TMP"
   mv -f "$ENV_TMP" "$ENV_FILE"
   new="$(profile_for "$SET_MODE")"
   # De andere Caddy-services (zelfde containernaam) eerst weg, dan de juiste starten.
@@ -183,7 +222,7 @@ if [ -n "$SET_MODE" ]; then
     [ "$old" = "$new" ] && continue
     run env PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES="$old" docker compose --env-file "$ENV_FILE" -f "$INSTALL_DIR/docker-compose.node.yml" rm -sf "$old"
   done
-  run env PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES="$new" docker compose --env-file "$ENV_FILE" -f "$INSTALL_DIR/docker-compose.node.yml" up -d --build
+  node_up "$new"
   run systemctl restart panel-daemon.service
   if [ "$SET_MODE" = relay ]; then
     log "done: ports 80/443 of this machine are free again; HTTP(S) runs through the relay node chosen in the panel"
@@ -295,6 +334,7 @@ chmod 755 "$TMP/panel-daemon"
 mv -f "$TMP/panel-daemon" "$BIN_DST"
 log "daemon installed: $BIN_DST"
 fetch_verified "$PANEL_URL/join/files.tar.gz" "$TMP/files.tar.gz" "$PANEL_URL/join/files.tar.gz.sha256"
+rm -f "$INSTALL_DIR/release.env"
 tar -xzf "$TMP/files.tar.gz" -C "$INSTALL_DIR"
 install -m 0644 "$INSTALL_DIR/systemd/panel-daemon.service" "$UNIT_DST"
 
@@ -321,6 +361,7 @@ ENV_TMP="$(mktemp "$(dirname "$ENV_FILE")/.panel.env.XXXXXX")"; chmod 600 "$ENV_
   echo "MARIADB_CONTAINER=panel-mariadb"
   echo "MARIADB_ROOT_PASSWORD=$MARIADB_PW"
   echo "NODE_PUBLIC_IP=$IP"
+  release_image_lines
   if [ "$SUPPORTS" = true ]; then
     echo "CADDY_ADMIN_URL=unix:///run/panel/caddy-admin.sock"
     echo "CADDY_TLS_ADDR=127.0.0.1:443"
@@ -342,14 +383,11 @@ progress daemon "starting the services"
 [ "$DRY_RUN" = 1 ] || mkdir -p /var/lib/panel
 [ "$DRY_RUN" = 1 ] && mkdir -p "$ROOT/var/lib/panel"
 PROFILE=""; [ "$SUPPORTS" = true ] && PROFILE="$(profile_for "$HTTP_MODE")"
-compose() { PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES="$1" docker compose --env-file "$ENV_FILE" -f "$INSTALL_DIR/docker-compose.node.yml" "${@:2}"; }
-if [ "$DRY_RUN" = 1 ]; then
-  printf '[dry-run] COMPOSE_PROFILES=%s docker compose --env-file %q -f %q up -d --build\n' "$PROFILE" "$ENV_FILE" "$INSTALL_DIR/docker-compose.node.yml"
-else
+if [ "$DRY_RUN" = 0 ]; then
   # Opnieuw joinen in een andere modus: de andere Caddy-services (zelfde containernaam) eerst weg.
-  if [ "$SUPPORTS" = true ]; then for p in "${ALL_PROFILES[@]}"; do [ "$p" = "$PROFILE" ] || compose "$p" rm -sf "$p" >/dev/null 2>&1 || true; done; fi
-  compose "$PROFILE" up -d --build
+  if [ "$SUPPORTS" = true ]; then for p in "${ALL_PROFILES[@]}"; do [ "$p" = "$PROFILE" ] || node_compose "$p" rm -sf "$p" >/dev/null 2>&1 || true; done; fi
 fi
+node_up "$PROFILE"
 run systemctl daemon-reload
 run systemctl enable panel-daemon.service
 run systemctl restart panel-daemon.service

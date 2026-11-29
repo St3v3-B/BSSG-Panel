@@ -1,27 +1,58 @@
 # Nieuwe versie in VERSION.md op main → tag v<versie> + GitHub-release. Panels bieden die commit als update aan.
+# Daarna, voor precies die commit:
+#   - daemon-binaries panel-daemon-linux-{amd64,arm64} (statisch, -X main.commit=<sha> zoals install.sh) + SHA256SUMS
+#     als release-assets;
+#   - de zelfgebouwde images (panel, phpMyAdmin, Caddy, mail) naar ghcr.io/<owner>/bssg-panel-<naam>:<versie> en
+#     :latest, multi-arch (linux/amd64 + linux/arm64, elk op een eigen runner, daarna één manifest-lijst).
+# install.sh gebruikt die op een checkout die precies op de release staat (zie docs/installation.md, "Prebuilt images");
+# ontbreken ze, dan bouwt hij zelf. Handmatig (Actions > release > Run workflow, versie invullen): de assets en images
+# van een bestaande tag opnieuw bouwen (bv. een release van vóór deze workflow, of na een mislukte run).
+# Alleen GITHUB_TOKEN; packages zijn bij de eerste push privé: eenmalig public zetten (docs/installation.md).
 name: release
 on:
   push:
     branches: [main]
     paths: [VERSION.md]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Existing release to (re)build assets and images for, e.g. 0.3.0"
+        required: true
 permissions:
-  contents: write
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      sha: ${{ steps.t.outputs.sha }}
+      build: ${{ steps.t.outputs.build }}
+      latest: ${{ steps.t.outputs.latest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Version from VERSION.md
         id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          v="$(sed -n 's/^[[:space:]]*v\{0,1\}\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)[[:space:]]*$/\1/p' VERSION.md | head -1)"
-          [ -n "$v" ] || { echo "no MAJOR.MINOR.PATCH line in VERSION.md"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            v="${INPUT_VERSION#v}"
+            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must be MAJOR.MINOR.PATCH"; exit 1; }
+          else
+            v="$(sed -n 's/^[[:space:]]*v\{0,1\}\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)[[:space:]]*$/\1/p' VERSION.md | head -1)"
+            [ -n "$v" ] || { echo "no MAJOR.MINOR.PATCH line in VERSION.md"; exit 1; }
+          fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then echo "exists=1" >> "$GITHUB_OUTPUT"; else echo "exists=0" >> "$GITHUB_OUTPUT"; fi
       - name: Tag and release
-        if: steps.v.outputs.exists == '0'
+        if: github.event_name == 'push' && steps.v.outputs.exists == '0'
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.v.outputs.version }}
@@ -30,3 +61,174 @@ jobs:
           # Zelfde commit als de panels installeren: de laatste commit op main zelf (eerste ouder) die VERSION.md wijzigde.
           target="$(git log -1 --first-parent --format=%H "$GITHUB_SHA" -- VERSION.md)"
           gh release create "v$V" --target "${target:-$GITHUB_SHA}" --title "BSSG Panel $V" --generate-notes ${prev:+--notes-start-tag "$prev"}
+      - name: Release commit
+        id: t
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+          EXISTS: ${{ steps.v.outputs.exists }}
+        run: |
+          # Alleen bouwen voor een nieuwe release (push) of op verzoek (workflow_dispatch, tag moet bestaan).
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$EXISTS" = 1 ]; then echo "build=0" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git fetch --quiet --tags --force origin
+          sha="$(git rev-parse -q --verify "refs/tags/v$V^{commit}")" || { echo "tag v$V not found"; exit 1; }
+          gh release view "v$V" >/dev/null || { echo "no GitHub release for v$V"; exit 1; }
+          # :latest only for the highest version (a rebuild of an older release leaves it alone).
+          top="$(git tag --list 'v*' | sed -n 's/^v\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)$/\1/p' | sort -V | tail -1)"
+          { echo "sha=$sha"; echo "build=1"; if [ "$top" = "$V" ]; then echo "latest=1"; else echo "latest=0"; fi; } >> "$GITHUB_OUTPUT"
+          echo "v$V = $sha (latest: $([ "$top" = "$V" ] && echo yes || echo no))"
+
+  daemon:
+    needs: release
+    if: needs.release.outputs.build == '1'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: daemon/go.sum
+      - name: Build static binaries
+        env:
+          SHA: ${{ needs.release.outputs.sha }}
+        run: |
+          mkdir -p dist
+          cd daemon
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.commit=$SHA" \
+              -o "../dist/panel-daemon-linux-$arch" ./cmd/panel-daemon
+          done
+          cd ../dist && sha256sum panel-daemon-linux-amd64 panel-daemon-linux-arm64 > SHA256SUMS && cat SHA256SUMS
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.release.outputs.version }}
+        run: gh release upload "v$V" dist/panel-daemon-linux-amd64 dist/panel-daemon-linux-arm64 dist/SHA256SUMS --clobber
+
+  images:
+    needs: release
+    if: needs.release.outputs.build == '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - { name: web, context: ., file: deploy/panel.Dockerfile, role: infra }
+          - { name: phpmyadmin, context: deploy/phpmyadmin, file: deploy/phpmyadmin/Dockerfile, role: infra }
+          - { name: caddy, context: deploy/caddy, file: deploy/caddy/Dockerfile, role: infra }
+          - { name: postfix, context: deploy/mail, file: deploy/mail/postfix/Dockerfile, role: mail }
+          - { name: dovecot, context: deploy/mail, file: deploy/mail/dovecot/Dockerfile, role: mail }
+          - { name: rspamd, context: deploy/mail, file: deploy/mail/rspamd/Dockerfile, role: mail }
+          - { name: unbound, context: deploy/mail, file: deploy/mail/unbound/Dockerfile, role: mail }
+          - { name: radicale, context: deploy/mail, file: deploy/mail/radicale/Dockerfile, role: mail }
+        platform:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.platform.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+          fetch-depth: 0
+      - name: Image name and build args
+        id: meta
+        env:
+          V: ${{ needs.release.outputs.version }}
+          NAME: ${{ matrix.image.name }}
+          ROLE: ${{ matrix.image.role }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "image=ghcr.io/$owner/bssg-panel-$NAME" >> "$GITHUB_OUTPUT"
+          # Same values as install.sh (export_version) passes to a local build, for the release commit.
+          {
+            echo "args<<BUILD_ARGS_EOF"
+            if [ "$NAME" = web ]; then
+              echo "PANEL_COMMIT=$(git rev-parse HEAD)"
+              echo "PANEL_COMMIT_DATE=$(git log -1 --format=%cI)"
+              echo "PANEL_COMMIT_MESSAGE=$(git log -1 --format=%s | head -c 200)"
+              echo "PANEL_COMMIT_NUMBER=$(git rev-list --count HEAD)"
+              echo "PANEL_VERSION=$V"
+              echo "PANEL_RELEASE=$V"
+            fi
+            echo "BUILD_ARGS_EOF"
+            echo "labels<<LABELS_EOF"
+            # Same labels as a compose build: uninstall.sh and the daemon recognise the images by them.
+            echo "panel.managed=true"
+            echo "panel.instance=main"
+            echo "panel.role=$ROLE"
+            echo "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+            echo "org.opencontainers.image.version=$V"
+            echo "org.opencontainers.image.revision=$(git rev-parse HEAD)"
+            echo "LABELS_EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.image.context }}
+          file: ${{ matrix.image.file }}
+          platforms: linux/${{ matrix.platform.arch }}
+          build-args: ${{ steps.meta.outputs.args }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          outputs: type=image,name=${{ steps.meta.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.platform.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image.name }}-${{ matrix.platform.arch }}
+      - name: Keep digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: mkdir -p digests && touch "digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digests-${{ matrix.image.name }}-${{ matrix.platform.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  manifest:
+    needs: [release, images]
+    if: needs.release.outputs.build == '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [web, phpmyadmin, caddy, postfix, dovecot, rspamd, unbound, radicale]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: digests
+          pattern: digests-${{ matrix.name }}-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Multi-arch manifest :<version> (and :latest)
+        env:
+          V: ${{ needs.release.outputs.version }}
+          LATEST: ${{ needs.release.outputs.latest }}
+          NAME: ${{ matrix.name }}
+        run: |
+          img="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/bssg-panel-$NAME"
+          tags=(-t "$img:$V"); [ "$LATEST" = 1 ] && tags+=(-t "$img:latest")
+          refs=(); for d in digests/*; do refs+=("$img@sha256:$(basename "$d")"); done
+          [ "${#refs[@]}" = 2 ] || { echo "expected 2 digests (amd64, arm64), got ${#refs[@]}"; exit 1; }
+          docker buildx imagetools create "${tags[@]}" "${refs[@]}"
+          docker buildx imagetools inspect "$img:$V"

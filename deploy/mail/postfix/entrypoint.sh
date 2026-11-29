@@ -49,6 +49,35 @@ else
   echo "postfix: no default route found; port 10025 only trusts loopback (Sieve auto-replies will fail)" >&2
 fi
 
+# Security files of the panel in the spool volume (they survive a new container): the postscreen allow list and the
+# relay host (written by the daemon via docker exec). Owner root; relay_passwd 0600 (read by the smtp client before
+# it drops privileges), the rest readable.
+PANEL_DIR=/var/spool/postfix/panel
+mkdir -p "$PANEL_DIR"
+chown root:root "$PANEL_DIR"
+chmod 0755 "$PANEL_DIR"
+[ -e "$PANEL_DIR/postscreen_access.cidr" ] || printf '# managed by panel-daemon\n' > "$PANEL_DIR/postscreen_access.cidr"
+[ -e "$PANEL_DIR/relay_passwd" ] || : > "$PANEL_DIR/relay_passwd"
+chown root:root "$PANEL_DIR/postscreen_access.cidr" "$PANEL_DIR/relay_passwd"
+chmod 0644 "$PANEL_DIR/postscreen_access.cidr"
+chmod 0600 "$PANEL_DIR/relay_passwd"
+# postscreen: never test the gateway of the Docker network (IPv6 and docker-proxy connections arrive from there;
+# one bot would otherwise get every such sender blocked). Without a default route: nothing extra.
+{
+  echo "# written by the entrypoint: gateway of the Docker network"
+  if [ -n "$gw" ]; then echo "$gw/32 permit"; fi
+} > /etc/postfix/postscreen_gateway.cidr
+# Relay host: one line "panelrelay:[host]:port" or "panelrelays:[host]:port" (written by the daemon), else direct.
+relay=""
+if [ -s "$PANEL_DIR/relay_transport" ]; then relay="$(head -1 "$PANEL_DIR/relay_transport")"; fi
+case "$relay" in
+  "") postconf -X default_transport 2>/dev/null || true ;;
+  panelrelay:\[*\]:[0-9]*|panelrelays:\[*\]:[0-9]*)
+    case "$relay" in *[!A-Za-z0-9.:\[\]-]*) echo "postfix: ignoring invalid relay transport" >&2; relay="" ;; esac
+    if [ -n "$relay" ]; then postconf -e "default_transport = $relay"; echo "postfix: outgoing mail via relay host ${relay#*:}" >&2; fi ;;
+  *) echo "postfix: ignoring invalid relay transport" >&2 ;;
+esac
+
 # Services that look up host names (lmtp to dovecot, the milter) run without chroot (master.cf), so the
 # container's resolv.conf/hosts are used directly. Copy them anyway for tools that expect them.
 mkdir -p /var/spool/postfix/etc

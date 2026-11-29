@@ -6,12 +6,15 @@ import { Alert, AlertDescription, AlertTitle } from "@/app/_components/ui/alert"
 import { Badge } from "@/app/_components/ui/badge";
 import { Button } from "@/app/_components/ui/button";
 import { useT } from "@/app/_lib/i18n";
+import { useLiveInterval } from "@/app/_lib/realtime/provider";
 
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 7) : "?");
 
 /** Panel-updates en achterlopende nodes; gedeeld door zijbalk, dashboard en nodespagina's (één query). */
 export function useUpdatesSummary(enabled = true) {
-  return trpc.admin.updates.summary.useQuery(undefined, { enabled, staleTime: 60_000, refetchInterval: 5 * 60_000, retry: false });
+  // updates.changed (realtime) ververst de badge; polling alleen als vangnet.
+  const every = useLiveInterval(5 * 60_000, 30 * 60_000);
+  return trpc.admin.updates.summary.useQuery(undefined, { enabled, staleTime: 60_000, refetchInterval: every, retry: false });
 }
 
 /** Meldingen bovenaan het admin-dashboard. */

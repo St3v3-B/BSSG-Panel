@@ -18,6 +18,7 @@ import { CRON_PRESETS, previewCron } from "@/app/_lib/cron";
 import { errorText } from "@/app/_lib/errors";
 import { formatDate } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
+import { CountdownFields, DEFAULT_WARNINGS, toConfig } from "@/app/_components/server/restart-countdown";
 
 type Action = (typeof ScheduleAction.options)[number];
 interface Form {
@@ -26,10 +27,23 @@ interface Form {
   action: Action;
   payload: string;
   active: boolean;
+  /** Herstart met aftelberichten (alleen Minecraft). */
+  countdownOn: boolean;
+  countdown: { warnings: string; message: string; language: "nl" | "en"; onlyWithPlayers: boolean };
 }
-const EMPTY: Form = { name: "", cron: "0 4 * * *", action: "restart", payload: "", active: true };
+const EMPTY_COUNTDOWN: Form["countdown"] = { warnings: DEFAULT_WARNINGS, message: "", language: "nl", onlyWithPlayers: true };
+const EMPTY: Form = { name: "", cron: "0 4 * * *", action: "restart", payload: "", active: true, countdownOn: false, countdown: EMPTY_COUNTDOWN };
+const fromSchedule = (x: Schedule): Form => ({
+  name: x.name,
+  cron: x.cron,
+  action: x.action,
+  payload: x.payload ?? "",
+  active: x.active,
+  countdownOn: !!x.countdown,
+  countdown: x.countdown ? { warnings: x.countdown.warnings.join(", "), message: x.countdown.message ?? "", language: x.countdown.language, onlyWithPlayers: x.countdown.onlyWithPlayers } : EMPTY_COUNTDOWN,
+});
 
-export function ScheduleManager({ uuid, web = false }: { uuid: string; web?: boolean }) {
+export function ScheduleManager({ uuid, web = false, minecraft = false }: { uuid: string; web?: boolean; minecraft?: boolean }) {
   const t = useT();
   const utils = trpc.useUtils();
   const list = trpc.schedules.list.useQuery({ uuid });
@@ -44,7 +58,7 @@ export function ScheduleManager({ uuid, web = false }: { uuid: string; web?: boo
           </Button>
         </div>
       ) : (
-        <ScheduleForm key={String(editing)} uuid={uuid} web={web} existing={typeof editing === "number" ? list.data?.find((s) => s.id === editing) : undefined} onDone={done} onCancel={() => setEditing(null)} />
+        <ScheduleForm key={String(editing)} uuid={uuid} web={web} minecraft={minecraft} existing={typeof editing === "number" ? list.data?.find((s) => s.id === editing) : undefined} onDone={done} onCancel={() => setEditing(null)} />
       )}
       {list.error ? (
         <QueryError error={list.error} />
@@ -63,20 +77,22 @@ export function ScheduleManager({ uuid, web = false }: { uuid: string; web?: boo
   );
 }
 
-function ScheduleForm({ uuid, web, existing, onDone, onCancel }: { uuid: string; web: boolean; existing?: Schedule; onDone: () => void; onCancel: () => void }) {
+function ScheduleForm({ uuid, web, minecraft, existing, onDone, onCancel }: { uuid: string; web: boolean; minecraft: boolean; existing?: Schedule; onDone: () => void; onCancel: () => void }) {
   const t = useT();
   const s = t.schedules;
-  const [form, setForm] = useState<Form>(existing ? { name: existing.name, cron: existing.cron, action: existing.action, payload: existing.payload ?? "", active: existing.active } : EMPTY);
+  const [form, setForm] = useState<Form>(existing ? fromSchedule(existing) : EMPTY);
   const [touched, setTouched] = useState(false);
   const create = trpc.schedules.create.useMutation({ onSuccess: onDone });
   const update = trpc.schedules.update.useMutation({ onSuccess: onDone });
   const preview = previewCron(form.cron);
-  const invalid = !form.name.trim() || !preview.ok || ((form.action === "command" || form.action === "exec") && !form.payload.trim());
+  const withCountdown = minecraft && form.action === "restart" && form.countdownOn;
+  const countdown = withCountdown ? toConfig(form.countdown) : null;
+  const invalid = !form.name.trim() || !preview.ok || ((form.action === "command" || form.action === "exec") && !form.payload.trim()) || (withCountdown && !countdown);
   const pending = create.isPending || update.isPending;
   const submit = () => {
     setTouched(true);
     if (invalid) return;
-    const input = { name: form.name.trim(), cron: form.cron.trim(), action: form.action, payload: form.action === "command" || form.action === "exec" ? form.payload.trim() : form.action === "backup" && form.payload ? form.payload : null, active: form.active };
+    const input = { name: form.name.trim(), cron: form.cron.trim(), action: form.action, payload: form.action === "command" || form.action === "exec" ? form.payload.trim() : form.action === "backup" && form.payload ? form.payload : null, active: form.active, countdown };
     if (existing) update.mutate({ id: existing.id, ...input });
     else create.mutate({ uuid, ...input });
   };
@@ -123,6 +139,19 @@ function ScheduleForm({ uuid, web, existing, onDone, onCancel }: { uuid: string;
               <Label htmlFor="sch-payload">{form.action === "exec" ? s.execPayload : s.payload}</Label>
               {form.action === "exec" && <p className="text-xs text-muted-foreground">{s.execHint}</p>}
               <Input id="sch-payload" className="font-mono" value={form.payload} maxLength={1000} placeholder={form.action === "exec" ? s.execPlaceholder : s.payloadPlaceholder} onChange={(e) => setForm({ ...form, payload: e.target.value })} />
+            </div>
+          )}
+          {minecraft && form.action === "restart" && (
+            <div className="space-y-3 rounded-lg border border-border p-3 sm:col-span-2" data-testid="sch-countdown">
+              <Label className="flex items-center gap-2 font-normal">
+                <Checkbox checked={form.countdownOn} onChange={(e) => setForm({ ...form, countdownOn: e.target.checked })} /> {t.mcx.countdown.scheduleToggle}
+              </Label>
+              {form.countdownOn && (
+                <>
+                  <p className="text-xs text-muted-foreground">{t.mcx.countdown.scheduleHint}</p>
+                  <CountdownFields id="sch-cd" value={form.countdown} onChange={(v) => setForm({ ...form, countdown: v })} />
+                </>
+              )}
             </div>
           )}
           <div className="space-y-1">
@@ -199,6 +228,7 @@ function ScheduleRow({ uuid, schedule: x, onEdit }: { uuid: string; schedule: Sc
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2 font-medium">
             {x.name} <Badge variant="secondary">{s.actions[x.action]}</Badge>
+            {x.countdown && <Badge variant="outline">{t.mcx.countdown.scheduleBadge(`${Math.max(...x.countdown.warnings)} s`)}</Badge>}
             {!x.active && <Badge variant="outline">{s.inactive}</Badge>}
           </div>
           <div className="font-mono text-xs text-muted-foreground">
@@ -220,7 +250,7 @@ function ScheduleRow({ uuid, schedule: x, onEdit }: { uuid: string; schedule: Sc
             size="sm"
             variant="outline"
             disabled={toggle.isPending}
-            onClick={() => toggle.mutate({ id: x.id, name: x.name, cron: x.cron, action: x.action, payload: x.payload, active: !x.active })}
+            onClick={() => toggle.mutate({ id: x.id, name: x.name, cron: x.cron, action: x.action, payload: x.payload, active: !x.active, countdown: x.countdown })}
           >
             <Power /> {x.active ? s.disable : s.enable}
           </Button>
