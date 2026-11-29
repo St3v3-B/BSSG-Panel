@@ -16,6 +16,7 @@ import { apiHubEn } from "./api-hub-en";
 import { backupSecurityEn } from "./backup-security-en";
 import { mailSecurityEn } from "./mail-security-en";
 import { drEn } from "./dr-en";
+import { obsEn } from "./obs-en";
 
 export const en = {
   common: {
@@ -3472,6 +3473,7 @@ export const en = {
   mailsec: mailSecurityEn,
   shell: shellEn,
   dr: drEn,
+  obs: obsEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

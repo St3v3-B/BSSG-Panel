@@ -34,6 +34,8 @@ import {
   Webhook,
   Container,
   BellRing,
+  Bug,
+  HeartPulse,
   type LucideIcon,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc";
@@ -143,6 +145,8 @@ export function useNav(isAdmin: boolean) {
         items: [
           { href: "/admin", label: n.dashboard, icon: LayoutDashboard },
           { href: "/admin/activity", label: n.activity, icon: Activity },
+          { href: "/admin/monitoring", label: t.obs.nav.monitoring, icon: HeartPulse },
+          { href: "/admin/errors", label: t.obs.nav.errors, icon: Bug },
         ],
       },
       {
