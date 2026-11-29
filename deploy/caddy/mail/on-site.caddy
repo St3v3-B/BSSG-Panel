@@ -7,7 +7,10 @@
 #
 # Imported by the Caddyfile as /etc/caddy/mail/{$MAIL_CADDY}-site*.caddy: compose sets MAIL_CADDY=on only when
 # MAIL_HOSTNAME is set. Otherwise the pattern is "-site*.caddy", which matches nothing (an empty glob is fine).
-# Later: MTA-STS (/.well-known/mta-sts.txt) and autoconfig.
+# Mail client autoconfig (/.well-known/autoconfig/mail/config-v1.1.xml, /autodiscover/autodiscover.xml,
+# /apple/mail.mobileconfig) also goes through this site; the panel answers it before the webmail. The hosts
+# autoconfig.<domain> / autodiscover.<domain> are dynamic routes set by the daemon (PUT /api/mail/autoconfig).
+# Later: MTA-STS (/.well-known/mta-sts.txt).
 {$MAIL_HOSTNAME} {
 	reverse_proxy panel:3000 {
 		header_up X-Panel-Site webmail
