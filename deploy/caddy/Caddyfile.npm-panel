@@ -3,6 +3,9 @@
 {
 	auto_https off
 	admin unix//run/panel/caddy-admin.sock
+	# Geen autosave (/config/caddy/autosave.json): de config van de daemon bevat DNS-API-tokens. Caddy start
+	# altijd uit dit bestand (geen --resume) en de daemon zet de dynamische routes na een herstart opnieuw (Sync).
+	persist_config off
 	servers :80 {
 		name panel
 		trusted_proxies static private_ranges
