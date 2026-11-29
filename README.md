@@ -48,8 +48,8 @@ Live console, sleep mode, plugins, mods and modpacks, players, BlueMap.
 <td width="33%" valign="top">
 
 ### 🌐 Websites
-Static, PHP 8.2–8.4 and Node.js. Domains with automatic HTTPS, MariaDB with phpMyAdmin, one-click WordPress,
-Git deploy, cron, web terminal and SSH.
+Static, PHP 8.2–8.4 and Node.js. Domains with automatic HTTPS, your own DNS with DNSSEC, MariaDB with phpMyAdmin,
+one-click WordPress, Git deploy, cron, web terminal and SSH.
 
 </td>
 <td width="33%" valign="top">
@@ -79,7 +79,7 @@ Restore it on a new machine with one command.
 
 ### 🖥️ Multi-node
 Add a machine with one command. Move servers between nodes, maintenance mode with evacuation,
-relay or Nginx Proxy Manager for nodes without 80/443.
+relay or Nginx Proxy Manager for nodes without 80/443. Nodes can be secondary nameservers, or DNS only.
 
 </td>
 </tr>
@@ -342,7 +342,9 @@ Full walkthrough: [docs/disaster-recovery.md](docs/disaster-recovery.md).
 <summary><b>🌐 Websites</b></summary>
 
 - **Static, PHP 8.2 / 8.3 / 8.4, Node.js and Adminer**. PHP sites run on a prebuilt image and install in seconds.
-- **Domains and SSL**: the exact DNS records, a live check and Let's Encrypt certificates through Caddy, including wildcards via Cloudflare.
+- **Domains and SSL**: the exact DNS records, a live check and Let's Encrypt certificates through Caddy, including wildcards via Cloudflare or your own DNS.
+- **Own DNS** (optional): an authoritative nameserver on the panel machine with nodes as secondaries, a record editor, zone import and export, records the panel keeps up to date itself, DNSSEC on by default, and changes live within seconds.
+- **New server** chooser: games, websites and one-click apps with a wizard that only offers what your quota allows.
 - **One-click apps**: WordPress, Grav and Nextcloud, with database, config and admin login created for you.
 - **MariaDB** with one user per database and phpMyAdmin built into the panel.
 - **Git deploy** with deploy keys, webhooks (GitHub, GitLab, Gitea, Bitbucket), build commands and atomic publishing.
@@ -434,11 +436,12 @@ flowchart LR
 |---|---|
 | [Installation](docs/installation.md) | Install, configure (`/etc/panel/panel.env`), update |
 | [User guide](docs/user-guide.md) | Servers, console, files, SFTP, backups, schedules, domains, databases, subusers, API, 2FA, passkeys, mail |
-| [Admin guide](docs/admin-guide.md) | Workspaces, setup wizard, nodes, templates, settings, updates, network isolation, emergency login, uninstall |
+| [Admin guide](docs/admin-guide.md) | Workspaces, setup wizard, creating accounts and invitations, nodes, templates, settings, updates, network isolation, emergency login, uninstall |
 | [Backups](docs/backups.md) | Locations (S3, SFTP, FTP, SMB), encryption, restore tests, checksums, schedules |
 | [Disaster recovery](docs/disaster-recovery.md) | Panel backups, the recovery key, restoring on a new machine |
 | [Monitoring](docs/monitoring.md) | Prometheus metrics, Grafana dashboard, error overview, uptime checks |
-| [Multi-node](docs/multi-node.md) | Join machines, transfer servers |
+| [Multi-node](docs/multi-node.md) | Join machines, transfer servers, DNS-only nodes |
+| [DNS](docs/dns.md) | Own nameservers, zones and records, DNSSEC, secondaries on nodes, glue |
 | [Minecraft](docs/minecraft.md) | Sleep mode, Velocity, Bedrock, plugins and modpacks, BlueMap |
 | [Steam games and Terraria](docs/steam-games.md) | Ports (UDP), firewall, updates |
 | [Websites](docs/websites.md) | Domains and SSL, PHP, cron, apps, databases, Git deploy |
