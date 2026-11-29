@@ -184,35 +184,45 @@ func scanHostKey(c backup.S3) (string, error) {
 	return r.HostKey, nil
 }
 
-// Fetch haalt het archief (en, als die er is, de .sha256 ernaast) naar out en geeft de checksum uit de sidecar ("" als
-// die er niet is).
-func Fetch(ctx context.Context, l Location, out string) (sidecar string, err error) {
+// Sidecars zijn de checksums uit de bestanden naast een panelbackup (leeg als een bestand er niet is).
+type Sidecars struct {
+	SHA256 string // uit <archief>.sha256
+	MD5    string // uit <archief>.md5 (oudere panelbackups hebben er geen)
+}
+
+// Fetch haalt het archief (en, als die er zijn, de .sha256 en .md5 ernaast) naar out en geeft de checksums uit die
+// bestanden.
+func Fetch(ctx context.Context, l Location, out string) (Sidecars, error) {
+	var sc Sidecars
 	key := l.Key
 	rc, _, err := l.open(ctx, key)
 	if err != nil {
-		return "", fmt.Errorf("download: %w", err)
+		return sc, fmt.Errorf("download: %w", err)
 	}
 	if err := writeFile(out, rc); err != nil {
-		return "", err
-	}
-	if l.Local != "" {
-		sc := Location{Local: l.Local + ".sha256"}
-		if r, _, err := sc.open(ctx, ""); err == nil {
-			return readSidecar(r), nil
-		}
-		return "", nil
+		return sc, err
 	}
 	if l.HTTP != "" {
-		return "", nil
+		return sc, nil
 	}
-	if r, _, err := l.open(ctx, key+".sha256"); err == nil {
-		return readSidecar(r), nil
+	read := func(ext string, n int) string {
+		var r io.ReadCloser
+		if l.Local != "" {
+			r, _, err = Location{Local: l.Local + ext}.open(ctx, "")
+		} else {
+			r, _, err = l.open(ctx, key+ext)
+		}
+		if err != nil {
+			return ""
+		}
+		return readSidecar(r, n)
 	}
-	return "", nil
+	sc.SHA256, sc.MD5 = read(".sha256", 64), read(".md5", 32)
+	return sc, nil
 }
 
-// Put uploadt een lokaal archief en zijn checksum naar l.
-func Put(ctx context.Context, l Location, in, sha string) error {
+// Put uploadt een lokaal archief en zijn checksums (.sha256 en .md5, als gegeven) naar l.
+func Put(ctx context.Context, l Location, in, sha, md5 string) error {
 	if l.Local != "" || l.HTTP != "" {
 		return errors.New("put: only to a backup location (s3://, sftp://, ftp://, ftps://, smb://)")
 	}
@@ -224,20 +234,29 @@ func Put(ctx context.Context, l Location, in, sha string) error {
 	if _, err := backup.PutObject(ctx, l.Store, l.Key, f); err != nil {
 		return fmt.Errorf("upload: %s", backup.Scrub(err.Error(), l.Store))
 	}
-	if sha != "" {
-		if _, err := backup.PutObject(ctx, l.Store, l.Key+".sha256", strings.NewReader(sha+"  "+l.Key+"\n")); err != nil {
+	for ext, sum := range map[string]string{".sha256": sha, ".md5": md5} {
+		if sum == "" {
+			continue
+		}
+		if _, err := backup.PutObject(ctx, l.Store, l.Key+ext, strings.NewReader(sidecarLine(sum, l.Key))); err != nil {
 			return fmt.Errorf("upload checksum: %s", backup.Scrub(err.Error(), l.Store))
 		}
 	}
 	return nil
 }
 
-func readSidecar(r io.ReadCloser) string {
+// readSidecar leest de eerste hexwaarde van n tekens uit een sha256sum-/md5sum-bestand.
+func readSidecar(r io.ReadCloser, n int) string {
 	defer r.Close()
 	b, _ := io.ReadAll(io.LimitReader(r, 4096))
 	f := strings.Fields(string(b))
-	if len(f) == 0 || len(f[0]) != 64 {
+	if len(f) == 0 || len(f[0]) != n {
 		return ""
+	}
+	for _, c := range strings.ToLower(f[0]) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return ""
+		}
 	}
 	return strings.ToLower(f[0])
 }

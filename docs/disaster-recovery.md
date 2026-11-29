@@ -60,10 +60,12 @@ The archive is a normal age file: with the key you can also inspect it without t
    this node) and how many to keep. Older panel backups are deleted from the location when a new one completes.
 3. *Make panel backup now* for one right away. A failed scheduled backup is reported like a failed server backup (admin notifications).
 
-Every completed backup shows its contents, its SHA-256 and a ready-to-copy **restore command** for a new machine. Write down where your
-backups are; the panel is gone when you need them.
+Every completed backup shows its contents, its SHA-256 and MD5 (each with a copy button) and a ready-to-copy **restore command** for a
+new machine (with `--sha256` and `--md5`). Write down where your backups are; the panel is gone when you need them.
 
-The objects are `panel-backups/panel-backup-<time>-<id>.tar.zst.age` with `….sha256` next to them.
+The objects are `panel-backups/panel-backup-<time>-<id>.tar.zst.age` with `….sha256` and `….md5` next to them, in the format of
+`sha256sum` and `md5sum` (so `md5sum -c panel-backup-….tar.zst.age.md5` works in that folder). SHA-256 is the primary check; MD5 is an
+extra one for tools and storage that know MD5 (NAS software, the S3 ETag). On S3 the archive also carries `x-amz-meta-md5`.
 
 ### From the shell
 
@@ -74,7 +76,7 @@ sudo deploy/panel-backup.sh --new-key               # make (and show once) a new
 sudo deploy/panel-backup.sh --postfix-spool         # include the Postfix queue
 ```
 
-Copy the file (and its `.sha256`) off the machine afterwards. A cron job works too:
+Copy the file (and its `.sha256` and `.md5`) off the machine afterwards. A cron job works too:
 `30 3 * * * root /opt/bssg-panel/deploy/panel-backup.sh --keep 7 && rclone copy /var/backups/panel offsite:panel`.
 
 The backup is made live: PostgreSQL with `pg_dump` and MariaDB with `mariadb-dump --single-transaction` inside their containers, volumes
@@ -95,7 +97,7 @@ you copied from the panel.
    curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh \
      | sudo DR_PASSWORD='…' DR_SFTP_HOST_KEY='ssh-ed25519 AAAA…' bash -s -- \
        --restore 'sftp://backup@nas.example.com:2222//srv/dr/panel-backups/panel-backup-20261129-033000-42.tar.zst.age' \
-       --sha256 3f1c…
+       --sha256 3f1c… --md5 9e10…
    ```
 
    Or from a file you copied to the machine:
@@ -105,7 +107,7 @@ you copied from the panel.
    ```
 
    `get.sh` installs Docker and the checkout, then asks for the recovery key (it is not shown while you type), downloads the backup,
-   checks the SHA-256, decrypts it, checks every file in it, and restores in this order: `panel.env`, daemon state, certificates and
+   checks the SHA-256 and MD5, decrypts it, checks every file in it, and restores in this order: `panel.env`, daemon state, certificates and
    mail volumes, PostgreSQL and MariaDB (before the panel starts; migrations run when it starts), then the normal installer starts the
    daemon and the rest of the stack with the restored values.
 3. **DNS.** If the IP address changed the restore says so and lists the records to change: the panel and node domains, the mail
@@ -124,18 +126,21 @@ you copied from the panel.
 checkout:
 
 ```bash
-sudo deploy/panel-restore.sh --from <location> [--key-file key.txt] [--sha256 <hex>] [--verify-only] [--force [--yes]] [--no-install]
+sudo deploy/panel-restore.sh --from <location> [--key-file key.txt] [--sha256 <hex>] [--md5 <hex>] [--verify-only] [--force [--yes]] [--no-install]
 ```
 
 | `--from` | Credentials (environment, never in the URL) |
 |---|---|
-| `/path/to/panel-backup-….tar.zst.age` | the `.sha256` next to it is checked when present |
+| `/path/to/panel-backup-….tar.zst.age` | the `.sha256` and `.md5` next to it are checked when present |
 | `https://…` | e.g. the *Download* link of an S3 backup (a presigned URL, valid 10 minutes) |
 | `s3://<bucket>/<key>` | `DR_S3_ENDPOINT` (required), `DR_S3_REGION`, `DR_S3_ACCESS_KEY`, `DR_S3_SECRET_KEY`, `DR_S3_PATH_STYLE=0` for virtual-host style |
 | `sftp://<user>@<host>[:port]/<path>` | `DR_PASSWORD`, and `DR_SFTP_HOST_KEY` (an `authorized_keys` line, e.g. from `ssh-keyscan`) or `DR_SFTP_INSECURE=1`. An absolute path starts with `//` |
 | `ftp://…`, `ftps://…` (explicit TLS) | `DR_PASSWORD` |
 | `smb://[<domain>;]<user>@<host>[:port]/<share>/<path>` | `DR_PASSWORD` |
 
+- Checksums: `--sha256` (otherwise the `.sha256` next to the backup) and `--md5` (otherwise the `.md5` next to it). Both are checked
+  before anything is decrypted; a mismatch stops with `checksum mismatch: the archive has MD5 …, expected …`. Older panel backups have
+  no `.md5`: then only the SHA-256 is checked. A presigned `https://` link has no files next to it: pass both from the panel.
 - The recovery key: `--key-file FILE`, or `PANEL_RECOVERY_KEY` in the environment, otherwise it is asked for. `--key KEY` works but
   ends up in the shell history.
 - `--verify-only`: download, decrypt and check, change nothing.
@@ -157,19 +162,21 @@ A backup you never restored is a hope, not a backup. At least now and then:
 sudo deploy/panel-restore.sh --from <location> --key-file key.txt --verify-only
 ```
 
-This proves that the file is complete, that your key opens it, and that every part matches its checksum, without touching anything.
+This proves that the file is complete (SHA-256 and MD5), that your key opens it, and that every part matches its checksum, without
+touching anything.
 For a full test, restore on a spare machine or VM (with other DNS, or none).
 
 ## How it works
 
 - **Format**: `age( zstd( tar ) )`. The tar holds `manifest.json` (first; versions, domains, databases, volumes, and the size and SHA-256
   of every file), `panel.env`, `postgres.sql`, `mariadb.sql`, `mariadb-users.sql`, `state.tar`, `volumes/<name>.tar`,
-  `server-backups.json` and `dns.json`. The SHA-256 of the encrypted file is stored in the panel and in `<file>.sha256`.
+  `server-backups.json` and `dns.json`. The SHA-256 and MD5 of the encrypted file are stored in the panel and in `<file>.sha256` and
+  `<file>.md5`.
 - **Encryption**: age with an X25519 recipient: per backup a random file key, ChaCha20-Poly1305 per 64 KiB block (STREAM), so damage or a
   truncated file is detected while reading. age does not prove *who* made a file (anyone with the public key can encrypt), so compare the
   SHA-256 with the one the panel showed (`--sha256`) when you download from a location you do not fully trust.
 - **From the panel**: the daemon on the panel machine runs `deploy/panel-backup.sh --stream` and streams the tar through zstd and age
-  straight to the backup location (S3 multipart, SFTP/FTP/SMB via `.part` and rename), with the SHA-256 computed while streaming; a failed
+  straight to the backup location (S3 multipart, SFTP/FTP/SMB via `.part` and rename), with SHA-256 and MD5 computed while streaming; a failed
   or cancelled backup leaves no object behind. Daemon API: `PUT/GET/DELETE /api/panel-backups/{id}` (`packages/api/openapi.yaml`).
 - **Panel**: table `panel_backups`, settings `panel_dr_key` (public key and fingerprint only) and `panel_dr_settings` (schedule,
   location, retention); procedures `admin.panelBackups.*`.

@@ -7,7 +7,8 @@
  *   met SHA-256 en grootte van de daemon. Een mislukte mailbox laat de rest doorgaan (status partial). Met versleuteling
  *   (standaard aan, zie ../backup-security.ts) is het object age-versleuteld en eindigt de sleutel op `.tar.zst.age`; op
  *   een vergrendelde S3-bucket krijgt elk object retentie (backup_items.locked_until).
- * - Herstel: hele mailbox of één map; de daemon controleert SHA-256 en lengte vóór hij iets verandert.
+ * - Herstel: hele mailbox of één map; de daemon controleert SHA-256, MD5 en lengte vóór hij iets verandert.
+ * - Hersteltests: ./backup-verify.ts.
  * - Bewaren: per schema de laatste `keep` voltooide runs; oudere gaan van de locatie en uit de database.
  *
  * De daemon rapporteert niet terug: het panel vraagt de status op (GET /api/mail/backups|restores/{id}) bij het openen
@@ -27,6 +28,8 @@ import { nextRuns } from "../lib/cron";
 import { mailDaemon } from "./daemon";
 import { ADMIN, customerScope, daemonCall, domainRow, log, mailboxRow, type Scope } from "./router";
 import { accessOf, domainsWith } from "./access";
+import { toMailVerification } from "../backup-verify-format";
+import { syncMailVerify } from "./backup-verify";
 
 type PolicyRow = typeof schema.mailBackupPolicies.$inferSelect;
 type BackupRow = typeof schema.mailBackups.$inferSelect;
@@ -103,12 +106,14 @@ function itemOut(i: ItemRow): MailBackupItem {
     mailboxId: i.mailboxId,
     sizeBytes: i.sizeBytes,
     sha256: i.sha256,
+    md5: i.md5,
     status: i.status === "completed" || i.status === "failed" ? i.status : "pending",
     error: i.error,
     restoreStatus: i.restoreStatus === "running" || i.restoreStatus === "completed" || i.restoreStatus === "failed" ? i.restoreStatus : null,
     restoreFolder: i.restoreFolder,
     restoreError: i.restoreError,
     restoredAt: i.restoredAt,
+    verification: toMailVerification(i),
   };
 }
 
@@ -214,7 +219,7 @@ export async function syncBackup(b: BackupRow, now = new Date()): Promise<Backup
     if (row.status !== "pending") continue;
     await db
       .update(I)
-      .set(it.status === "completed" ? { status: "completed", sha256: it.sha256 ?? null, sizeBytes: it.size ?? 0, error: null } : { status: "failed", error: (it.error ?? "failed").slice(0, 1000) })
+      .set(it.status === "completed" ? { status: "completed", sha256: it.sha256 ?? null, md5: it.md5 ?? null, sizeBytes: it.size ?? 0, error: null } : { status: "failed", error: (it.error ?? "failed").slice(0, 1000) })
       .where(eq(I.id, row.id));
   }
   if (st.state === "running") return b;
@@ -326,6 +331,7 @@ export async function mailBackupTick(now = new Date()): Promise<void> {
     }
     for (const b of await db.select().from(B).where(inArray(B.status, ["pending", "running"])).limit(50)) await syncBackup(b, now).catch((e) => console.warn(`[mail] backup ${b.id}: ${(e as Error).message}`));
     for (const i of await db.select().from(I).where(eq(I.restoreStatus, "running")).limit(50)) await syncRestore(i).catch((e) => console.warn(`[mail] restore ${i.id}: ${(e as Error).message}`));
+    for (const i of await db.select().from(I).where(eq(I.verifyStatus, "running")).limit(50)) await syncMailVerify(i, now).catch((e) => console.warn(`[mail] restore test ${i.id}: ${(e as Error).message}`));
   } finally {
     ticking = false;
   }
@@ -353,7 +359,10 @@ async function backupFor(id: number, scope: Scope): Promise<{ b: BackupRow; item
     items = items.filter((i) => boxes.has(i.address));
     if (!items.length) err("NOT_FOUND", "MAIL_BACKUP_NOT_FOUND");
   }
-  for (let k = 0; k < items.length; k++) if (items[k]!.restoreStatus === "running") items[k] = await syncRestore(items[k]!).catch(() => items[k]!);
+  for (let k = 0; k < items.length; k++) {
+    if (items[k]!.restoreStatus === "running") items[k] = await syncRestore(items[k]!).catch(() => items[k]!);
+    if (items[k]!.verifyStatus === "running") items[k] = await syncMailVerify(items[k]!).catch(() => items[k]!);
+  }
   return { b: cur, items };
 }
 
@@ -375,7 +384,7 @@ async function restore(scope: Scope, input: { itemId: number; folder: string | n
     const d = await mailDaemon();
     await d.cancelMailJob("restores", item.id).catch(() => undefined);
     const enc = item.encryption === "age" ? { encrypted: true, identity: await backupIdentity() } : {};
-    await daemonCall(() => d.startMailRestore(item.id, { s3: s3Credentials(target), address: item.address, key: item.key, sha256: item.sha256!, size: item.sizeBytes!, folder: input.folder, ...enc }));
+    await daemonCall(() => d.startMailRestore(item.id, { s3: s3Credentials(target), address: item.address, key: item.key, sha256: item.sha256!, ...(item.md5 ? { md5: item.md5 } : {}), size: item.sizeBytes!, folder: input.folder, ...enc }));
   } catch (e) {
     await getDb().update(I).set({ restoreStatus: "failed", restoreError: (e as Error).message.slice(0, 1000), restoredAt: new Date() }).where(eq(I.id, item.id));
     throw e;

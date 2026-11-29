@@ -152,8 +152,16 @@ func (s *Service) begin(uuid string, id int, op, phase string, cancel context.Ca
 	if s.jobs == nil {
 		s.jobs = map[string]*job{}
 	}
-	if s.jobs[uuid] != nil {
-		return nil
+	if cur := s.jobs[uuid]; cur != nil {
+		// Een hersteltest (restic check) wijkt voor echt werk: afbreken en de plek overnemen. Hij meldt zich af met
+		// endIf, dus haalt de nieuwe job niet weg.
+		if cur.op != opCheck || op == opCheck {
+			return nil
+		}
+		cur.mu.Lock()
+		cur.cancelled = true
+		cur.mu.Unlock()
+		cur.cancel()
 	}
 	now := time.Now()
 	j := &job{id: id, op: op, started: now, cancel: cancel, phase: phase, phaseAt: now}
@@ -167,12 +175,21 @@ func (s *Service) end(uuid string) {
 	s.mu.Unlock()
 }
 
+// endIf haalt de job van uuid alleen weg als het j nog is (een afgebroken hersteltest).
+func (s *Service) endIf(uuid string, j *job) {
+	s.mu.Lock()
+	if s.jobs[uuid] == j {
+		delete(s.jobs, uuid)
+	}
+	s.mu.Unlock()
+}
+
 // Progress geeft de voortgang van de lopende backup of het lopende herstel van een server.
 func (s *Service) Progress(uuid string) (Progress, bool) {
 	s.mu.Lock()
 	j := s.jobs[uuid]
 	s.mu.Unlock()
-	if j == nil || j.op == opForget {
+	if j == nil || j.op == opForget || j.op == opCheck {
 		return Progress{}, false
 	}
 	return j.snapshot(time.Now()), true

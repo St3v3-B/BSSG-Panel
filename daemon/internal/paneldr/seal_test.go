@@ -148,8 +148,21 @@ func TestCLISealOpen(t *testing.T) {
 	if !strings.HasPrefix(string(side), sha+"  panel-backup-x.tar.zst.age") {
 		t.Fatalf("sidecar %q vs %q", side, sha)
 	}
+	md5 := strings.TrimPrefix(strings.Split(out.String(), "\n")[1], "md5=")
+	sideMD5, _ := os.ReadFile(arch + ".md5")
+	if len(md5) != 32 || string(sideMD5) != md5+"  panel-backup-x.tar.zst.age\n" {
+		t.Fatalf("md5 sidecar %q vs %q", sideMD5, md5)
+	}
+	// Dezelfde waarden als sha256sum/md5sum zouden geven.
+	if gs, gm, _ := fileSums(arch); gs != sha || gm != md5 {
+		t.Fatalf("sums %s %s", gs, gm)
+	}
 	out.Reset()
-	if Main([]string{"open", "--key-file", keyFile, "--in", arch, "--sha256", sha}, nil, &out, &errb) != 0 {
+	if Main([]string{"md5", "--in", arch}, nil, &out, &errb) != 0 || strings.TrimSpace(out.String()) != md5 {
+		t.Fatalf("md5: %q", out.String())
+	}
+	out.Reset()
+	if Main([]string{"open", "--key-file", keyFile, "--in", arch, "--sha256", sha, "--md5", md5}, nil, &out, &errb) != 0 {
 		t.Fatal(errb.String())
 	}
 	if string(readTar(t, &out)["panel.env"]) != "PANEL_DOMAIN=panel.test\n" {
@@ -159,10 +172,14 @@ func TestCLISealOpen(t *testing.T) {
 	if Main([]string{"open", "--key-file", keyFile, "--in", arch, "--sha256", strings.Repeat("0", 64)}, nil, io.Discard, &errb) == 0 || !strings.Contains(errb.String(), "checksum mismatch") {
 		t.Fatalf("mismatch not detected: %s", errb.String())
 	}
-	// Fetch van een lokaal pad leest de sidecar mee.
+	errb.Reset()
+	if Main([]string{"open", "--key-file", keyFile, "--in", arch, "--sha256", sha, "--md5", strings.Repeat("0", 32)}, nil, io.Discard, &errb) == 0 || !strings.Contains(errb.String(), "has MD5") {
+		t.Fatalf("md5 mismatch not detected: %s", errb.String())
+	}
+	// Fetch van een lokaal pad leest de sidecars mee.
 	cp := filepath.Join(dir, "copy.age")
 	out.Reset()
-	if Main([]string{"fetch", "--from", arch, "--out", cp}, nil, &out, &errb) != 0 || strings.TrimSpace(out.String()) != "sha256="+sha {
+	if Main([]string{"fetch", "--from", arch, "--out", cp}, nil, &out, &errb) != 0 || strings.TrimSpace(out.String()) != "sha256="+sha+"\nmd5="+md5 {
 		t.Fatalf("fetch: %q %s", out.String(), errb.String())
 	}
 }

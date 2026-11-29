@@ -63,6 +63,9 @@ export const drEn = {
   databases: "MariaDB databases",
   volumes: "Volumes",
   checksum: "SHA-256 of the archive",
+  md5: "MD5 of the archive",
+  copyMd5: "Copy MD5",
+  md5Help: "An extra check next to the SHA-256 (the primary one), also in the .md5 file next to it (md5sum -c).",
   restoreTitle: "Restore on a new machine",
   restoreText:
     "Run this on a fresh Linux machine (Debian/Ubuntu) as root. Fill in the password or keys of the backup location; the recovery key is asked for. Afterwards point the DNS records to the new machine (the restore lists them) and restore the server backups.",

@@ -25,6 +25,8 @@ type Backups interface {
 	StartResticRestore(sv *server.Server, backupID int, req backup.ResticRestoreRequest) error
 	ResticLs(ctx context.Context, sv *server.Server, req backup.ResticLsRequest) ([]backup.LsEntry, bool, error)
 	ResticForget(ctx context.Context, sv *server.Server, req backup.ResticForgetRequest) error
+	// StartResticCheck: hersteltest van de repository (restic check + proefherstel); ErrBusy als er al een loopt.
+	StartResticCheck(sv *server.Server, backupID int, req backup.ResticCheckRequest) error
 }
 
 // SetBackups koppelt de backup-service (zonder: 501).
@@ -239,6 +241,28 @@ func (a *API) resticForget(w http.ResponseWriter, r *http.Request, s *server.Ser
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// resticCheck start een hersteltest van de restic-repository van de server (resultaat via /api/remote/backups/{id}/verify).
+func (a *API) resticCheck(w http.ResponseWriter, r *http.Request, s *server.Server) {
+	if a.backups == nil {
+		writeErr(w, http.StatusNotImplemented, "not_implemented", "backups are not enabled")
+		return
+	}
+	id, err := strconv.Atoi(r.PathValue("backup_id"))
+	if err != nil || id < 1 {
+		writeErr(w, http.StatusBadRequest, "bad_request", "invalid backup_id")
+		return
+	}
+	var req backup.ResticCheckRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if err := a.backups.StartResticCheck(s, id, req); err != nil {
+		backupErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
 func backupErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, backup.ErrInvalid):
@@ -264,6 +288,10 @@ type locationRequest struct {
 	// Download: met identity wordt een versleutelde backup onderweg ontsleuteld (de gebruiker krijgt tar.zst).
 	Identity  string `json:"identity,omitempty"`
 	Encrypted bool   `json:"encrypted,omitempty"`
+	// Download: verwachte SHA-256 en MD5 van het object (leeg = niet controleren; MD5 leeg bij oude backups). Klopt
+	// er iets niet, dan breekt de daemon de verbinding af in plaats van de download netjes af te sluiten.
+	SHA256 string `json:"sha256,omitempty"`
+	MD5    string `json:"md5,omitempty"`
 }
 
 // testBackupLocation schrijft, leest en verwijdert een testobject op de locatie (ook S3); voor SFTP komt de
@@ -311,15 +339,8 @@ func (a *API) downloadBackupObject(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "invalid identity")
 		return
 	}
-	var rc io.ReadCloser
-	var size int64
-	var err error
-	if req.Identity != "" || req.Encrypted {
-		// Ontsleuteld streamen: de lengte is vooraf niet bekend.
-		rc, err = backup.OpenPlainObject(r.Context(), req.S3, req.Key, req.Identity, req.Encrypted)
-	} else {
-		rc, size, err = backup.OpenObject(r.Context(), req.S3, req.Key)
-	}
+	decrypt := req.Identity != "" || req.Encrypted
+	obj, size, err := backup.OpenObjectChecked(r.Context(), req.S3, req.Key, req.SHA256, req.MD5, decrypt, req.Identity, req.Encrypted)
 	if err != nil {
 		if errors.Is(err, backup.ErrNeedIdentity) || errors.Is(err, backup.ErrNotEncrypted) || errors.Is(err, backup.ErrInvalid) {
 			writeErr(w, http.StatusUnprocessableEntity, "decrypt_failed", err.Error())
@@ -328,9 +349,9 @@ func (a *API) downloadBackupObject(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "location_error", backup.Scrub(err.Error(), req.S3))
 		return
 	}
-	defer rc.Close()
+	defer obj.Close()
 	ct := "application/zstd"
-	if req.Identity == "" && !req.Encrypted && strings.HasSuffix(req.Key, ".age") {
+	if !decrypt && strings.HasSuffix(req.Key, ".age") {
 		ct = "application/octet-stream" // versleuteld (age)
 	}
 	w.Header().Set("Content-Type", ct)
@@ -338,5 +359,50 @@ func (a *API) downloadBackupObject(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
+	// De laatste byte gaat pas weg als de controle klopt: zo ziet de ontvanger (ook met Content-Length) een
+	// afwijkend object nooit als volledig.
+	hw := &holdLast{w: w}
+	_, err = io.Copy(hw, obj)
+	if err == nil {
+		err = obj.Finish()
+	}
+	if err == nil {
+		err = hw.flush()
+	}
+	if err != nil {
+		// Afbreken (geen nette afsluiting): de ontvanger mag een beschadigde of afgekapte backup nooit als compleet zien.
+		a.log.Warn("backup download aborted", "key", req.Key, "err", backup.Scrub(err.Error(), req.S3))
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// holdLast schrijft alles door behalve de laatste byte, die flush pas schrijft.
+type holdLast struct {
+	w    io.Writer
+	last []byte
+}
+
+func (h *holdLast) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if len(h.last) == 1 {
+		if _, err := h.w.Write(h.last); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := h.w.Write(p[:len(p)-1]); err != nil {
+		return 0, err
+	}
+	h.last = append(h.last[:0], p[len(p)-1])
+	return len(p), nil
+}
+
+func (h *holdLast) flush() error {
+	if len(h.last) == 0 {
+		return nil
+	}
+	_, err := h.w.Write(h.last)
+	h.last = nil
+	return err
 }

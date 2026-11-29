@@ -19,8 +19,8 @@ import (
 
 // Panelbackups vanuit het panel (PUT /api/panel-backups/{id}): de daemon op de panelmachine draait
 // deploy/panel-backup.sh --stream (dat de tar met dumps, panel.env, daemon-state en volumes op stdout schrijft), en
-// streamt die door zstd + age (Sealer) naar de backuplocatie, met SHA-256 tijdens het streamen en daarna
-// `<sleutel>.sha256` ernaast. Het panel vraagt de status op (GET); de daemon rapporteert niet terug.
+// streamt die door zstd + age (Sealer) naar de backuplocatie, met SHA-256 en MD5 tijdens het streamen (één pass, over
+// de versleutelde bytes) en daarna `<sleutel>.sha256` en `<sleutel>.md5` ernaast (formaat van sha256sum/md5sum). Het panel vraagt de status op (GET); de daemon rapporteert niet terug.
 
 var (
 	// ErrNotLocal: geen panel-checkout op deze node.
@@ -49,6 +49,7 @@ type Status struct {
 	Phase      string          `json:"phase"` // collecting | uploading | done
 	Bytes      int64           `json:"bytes"`
 	SHA256     string          `json:"sha256,omitempty"`
+	MD5        string          `json:"md5,omitempty"`
 	Size       int64           `json:"size,omitempty"`
 	Manifest   json.RawMessage `json:"manifest,omitempty"`
 	Error      string          `json:"error,omitempty"`
@@ -189,7 +190,7 @@ func (s *Service) run(ctx context.Context, j *job, req Request) error {
 		packed <- p
 	}()
 	j.set(func(st *Status) { st.Phase = "uploading" })
-	_, putErr := backup.PutObject(ctx, req.S3, req.Key, objR)
+	sums, putErr := backup.PutObjectSums(ctx, req.S3, req.Key, objR)
 	objR.CloseWithError(errors.New("upload ended"))
 	p := <-packed
 	if putErr != nil {
@@ -203,16 +204,36 @@ func (s *Service) run(ctx context.Context, j *job, req Request) error {
 		_ = backup.RemoveObject(context.Background(), req.S3, req.Key)
 		return err
 	}
-	if _, err := backup.PutObject(ctx, req.S3, req.Key+".sha256", strings.NewReader(p.SHA256+"  "+filepath.Base(req.Key)+"\n")); err != nil {
-		return fmt.Errorf("upload checksum: %w", err)
+	if sums.SHA256 != p.SHA256 || sums.MD5 != p.MD5 {
+		_ = backup.RemoveObject(context.Background(), req.S3, req.Key)
+		return errors.New("checksum of the upload differs from the archive")
+	}
+	if err := putSidecars(ctx, req.S3, req.Key, p.SHA256, p.MD5); err != nil {
+		return err
 	}
 	man, _ := os.ReadFile(mf.Name())
 	j.set(func(st *Status) {
-		st.SHA256, st.Size = p.SHA256, p.Size
+		st.SHA256, st.MD5, st.Size = p.SHA256, p.MD5, p.Size
 		if json.Valid(man) {
 			st.Manifest = man
 		}
 	})
+	return nil
+}
+
+// sidecarLine is een regel in het formaat van sha256sum/md5sum (`<hex>  <bestandsnaam>`).
+func sidecarLine(sum, key string) string { return sum + "  " + filepath.Base(key) + "\n" }
+
+// putSidecars zet `<key>.sha256` en (als md5 bekend is) `<key>.md5` naast het archief.
+func putSidecars(ctx context.Context, loc backup.S3, key, sha, md5 string) error {
+	if _, err := backup.PutObject(ctx, loc, key+".sha256", strings.NewReader(sidecarLine(sha, key))); err != nil {
+		return fmt.Errorf("upload checksum: %w", err)
+	}
+	if md5 != "" {
+		if _, err := backup.PutObject(ctx, loc, key+".md5", strings.NewReader(sidecarLine(md5, key))); err != nil {
+			return fmt.Errorf("upload checksum: %w", err)
+		}
+	}
 	return nil
 }
 

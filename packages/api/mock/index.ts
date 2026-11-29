@@ -92,7 +92,9 @@ export function createMock(): Implementation {
     recoveryKey: null,
     verifyIntervalDays: 7,
     verifyLoadDatabases: true,
+    resticCheckPercent: 5,
     recentVerifications: [],
+    recentMailVerifications: [],
   };
   const mockBackupSettings = new Map<string, s.BackupSettings>();
   const backupSettings = (uuid: string): s.BackupSettings => {
@@ -711,7 +713,7 @@ export function createMock(): Implementation {
     backups: {
       list: ({ input }) => db.backups.filter((b) => b.serverUuid === input.uuid),
       create: ({ input }) => {
-        const b: s.Backup = { id: id(), serverUuid: input.uuid, name: input.name ?? `backup ${new Date().toISOString().slice(0, 10)}`, sizeBytes: null, sha256: null, status: "running", includesDatabases: input.includeDatabases, error: null, createdAt: new Date(), completedAt: null, kind: input.kind ?? backupSettings(input.uuid).defaultKind, snapshotId: null, addedBytes: null, encrypted: (input.kind ?? backupSettings(input.uuid).defaultKind) === "full" && backupSecurity.encryptionEnabled, lockedUntil: null, verification: null };
+        const b: s.Backup = { id: id(), serverUuid: input.uuid, name: input.name ?? `backup ${new Date().toISOString().slice(0, 10)}`, sizeBytes: null, sha256: null, md5: null, status: "running", includesDatabases: input.includeDatabases, error: null, createdAt: new Date(), completedAt: null, kind: input.kind ?? backupSettings(input.uuid).defaultKind, snapshotId: null, addedBytes: null, encrypted: (input.kind ?? backupSettings(input.uuid).defaultKind) === "full" && backupSecurity.encryptionEnabled, lockedUntil: null, verification: null };
         db.backups.push(b);
         return b;
       },
@@ -1150,9 +1152,14 @@ export function createMock(): Implementation {
           return { secretKey, publicKey, createdAt, identityFile: `# Panel backup recovery key\n# created: ${createdAt.toISOString()}\n# public key: ${publicKey}\n${secretKey}\n` };
         },
         verifyNow: ({ input }) => {
-          const b = (input.backupId ? db.backups.find((x) => x.id === input.backupId) : db.backups.find((x) => x.status === "completed" && x.kind === "full")) ?? err("CONFLICT", "NO_BACKUP_TO_VERIFY");
-          b.verification = { status: "running", at: new Date(), error: null, files: null, bytes: null, databases: [], durationMs: null };
-          return { backupId: b.id };
+          const kind = input.kind === "incremental" ? "incremental" : "full";
+          if (input.kind === "mail") {
+            if (!input.backupId) err("CONFLICT", "NO_BACKUP_TO_VERIFY");
+            return { backupId: input.backupId!, kind: "mail" as const };
+          }
+          const b = (input.backupId ? db.backups.find((x) => x.id === input.backupId) : db.backups.find((x) => x.status === "completed" && x.kind === kind)) ?? err("CONFLICT", "NO_BACKUP_TO_VERIFY");
+          b.verification = { status: "running", at: new Date(), error: null, files: null, bytes: null, databases: [], durationMs: null, kind: b.kind === "incremental" ? "restic" : "full", md5Checked: null, readDataPercent: b.kind === "incremental" ? backupSecurity.resticCheckPercent : null, sampleFile: null };
+          return { backupId: b.id, kind: b.kind === "incremental" ? ("incremental" as const) : ("full" as const) };
         },
       },
       panelBackups: createDisasterRecoveryMock({ targets: () => [{ id: 1, name: "Unraid" }, { id: 2, name: "NAS (SMB)" }] }),

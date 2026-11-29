@@ -4,10 +4,13 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -259,6 +262,16 @@ func TestRealDockerEncryptedBackupObjectLockVerify(t *testing.T) {
 	if hex.EncodeToString(sum[:]) != sha || !bytes.HasPrefix(ct, []byte(backup.AgeMagic)) {
 		t.Fatalf("object: sha %s vs %x, begin %q", sha, sum, ct[:min(30, len(ct))])
 	}
+	// MD5 over dezelfde (versleutelde) bytes, in hetzelfde rapport.
+	md5sum := md5.Sum(ct)
+	md5hex, _ := rep["md5"].(string)
+	if md5hex != hex.EncodeToString(md5sum[:]) {
+		t.Fatalf("md5 %q vs %x", md5hex, md5sum)
+	}
+	// Vergrendelde bucket: geen kopie met metadata (de eerste versie blijft vergrendeld staan), dus één versie.
+	if st, _ := mc.StatObject(ctx, "locked", key, minio.StatObjectOptions{}); st.UserMetadata["Md5"] != "" {
+		t.Fatalf("metadata on a locked object: %v", st.UserMetadata)
+	}
 	if bytes.Contains(ct, []byte("geheime inhoud")) || bytes.Contains(ct, []byte("'one'")) {
 		t.Fatal("klare tekst in het object")
 	}
@@ -285,14 +298,14 @@ func TestRealDockerEncryptedBackupObjectLockVerify(t *testing.T) {
 
 	// 3. Hersteltest met de dump in een tijdelijke MariaDB.
 	h.expect("POST", "/api/servers/"+site+"/backups/1/verify", map[string]any{
-		"s3": loc("locked", false), "key": key, "sha256": sha, "size_bytes": len(ct), "encrypted": true, "identity": panelPriv, "load_databases": true,
+		"s3": loc("locked", false), "key": key, "sha256": sha, "md5": md5hex, "size_bytes": len(ct), "encrypted": true, "identity": panelPriv, "load_databases": true,
 	}, 202)
 	// Eén tegelijk per node.
 	if r := h.do("POST", "/api/servers/"+site+"/backups/1/verify", map[string]any{"s3": loc("locked", false), "key": key, "sha256": sha, "encrypted": true, "identity": panelPriv}); r.Code != 409 {
 		t.Fatalf("tweede hersteltest: %d", r.Code)
 	}
 	v := report("/api/remote/backups/1/verify", 1)
-	if v["successful"] != true || v["encrypted"] != true || v["files"].(float64) < 2 || v["object_bytes"].(float64) != float64(len(ct)) {
+	if v["successful"] != true || v["encrypted"] != true || v["md5_checked"] != true || v["files"].(float64) < 2 || v["object_bytes"].(float64) != float64(len(ct)) {
 		t.Fatalf("hersteltest: %v", v)
 	}
 	dbs := v["databases"].([]any)
@@ -328,8 +341,16 @@ func TestRealDockerEncryptedBackupObjectLockVerify(t *testing.T) {
 	if r = report("/api/remote/backups/1/restore", 2); r["successful"] != false || !strings.Contains(fmt.Sprint(r["error"]), "no decryption key") {
 		t.Fatalf("zonder sleutel: %v", r)
 	}
-	h.expect("POST", "/api/servers/"+site+"/backups/1/restore", map[string]any{"s3": loc("locked", false), "key": key, "sha256": sha, "databases": dbCreds, "encrypted": true, "identity": recPriv}, 202)
-	if r = report("/api/remote/backups/1/restore", 3); r["successful"] != true {
+	// Juiste sleutel en SHA-256 maar een andere MD5: geweigerd vóór er iets verandert.
+	h.expect("POST", "/api/servers/"+site+"/backups/1/restore", map[string]any{"s3": loc("locked", false), "key": key, "sha256": sha, "md5": strings.Repeat("0", 32), "databases": dbCreds, "encrypted": true, "identity": recPriv}, 202)
+	if r = report("/api/remote/backups/1/restore", 3); r["successful"] != false || !strings.Contains(fmt.Sprint(r["error"]), "MD5 is "+md5hex) {
+		t.Fatalf("andere md5: %v", r)
+	}
+	if fmt.Sprint(dirTree(t, vol)) != fmt.Sprint(changed) {
+		t.Fatal("data veranderd na een md5-fout")
+	}
+	h.expect("POST", "/api/servers/"+site+"/backups/1/restore", map[string]any{"s3": loc("locked", false), "key": key, "sha256": sha, "md5": md5hex, "databases": dbCreds, "encrypted": true, "identity": recPriv}, 202)
+	if r = report("/api/remote/backups/1/restore", 4); r["successful"] != true {
 		t.Fatalf("herstel met de herstelsleutel: %v", r)
 	}
 	if fmt.Sprint(dirTree(t, vol)) != fmt.Sprint(original) {
@@ -347,6 +368,11 @@ func TestRealDockerEncryptedBackupObjectLockVerify(t *testing.T) {
 		t.Fatal(rep2)
 	}
 	sha2 := rep2["sha256"].(string)
+	// Niet vergrendeld: de MD5 staat als user-metadata x-amz-meta-md5 bij het object.
+	st2, err := mc.StatObject(ctx, "plain", key2, minio.StatObjectOptions{})
+	if err != nil || st2.UserMetadata["Md5"] != rep2["md5"] || len(st2.UserMetadata["Md5"]) != 32 || st2.Size != int64(rep2["size_bytes"].(float64)) {
+		t.Fatalf("x-amz-meta-md5: %v %v (rapport %v)", st2.UserMetadata, err, rep2["md5"])
+	}
 	h.expect("POST", "/api/servers/"+site+"/backups/2/restore", map[string]any{"s3": loc("plain", false), "key": key2, "sha256": sha2, "databases": []any{}, "encrypted": true, "identity": panelPriv}, 202)
 	if r = report("/api/remote/backups/2/restore", 1); r["successful"] != false || !strings.Contains(fmt.Sprint(r["error"]), "should be encrypted") {
 		t.Fatalf("downgrade: %v", r)
@@ -367,6 +393,27 @@ func TestRealDockerEncryptedBackupObjectLockVerify(t *testing.T) {
 	}
 	if r := h.do("POST", "/api/backup-locations/download", map[string]any{"s3": loc("plain", false), "key": key2, "encrypted": true, "identity": panelPriv}); r.Code != 422 {
 		t.Fatalf("download van een onversleuteld object met encrypted: %d", r.Code)
+	}
+	// Download met controle van SHA-256 en MD5: klopt → volledig; andere MD5 → verbinding afgebroken (geen nette EOF).
+	rawDL := func(body map[string]any) ([]byte, error) {
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest("POST", h.base+"/api/backup-locations/download", bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer "+nodeToken)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer res.Body.Close()
+		return io.ReadAll(res.Body)
+	}
+	if b, err := rawDL(map[string]any{"s3": loc("locked", false), "key": key, "encrypted": true, "identity": panelPriv, "sha256": sha, "md5": md5hex}); err != nil || !tarNames(t, b)["index.php"] {
+		t.Fatalf("gecontroleerde download: %v", err)
+	}
+	if _, err := rawDL(map[string]any{"s3": loc("locked", false), "key": key, "encrypted": true, "identity": panelPriv, "sha256": sha, "md5": strings.Repeat("1", 32)}); err == nil {
+		t.Fatal("download met een andere md5 eindigde netjes")
+	}
+	if _, err := rawDL(map[string]any{"s3": loc("plain", false), "key": key2, "sha256": strings.Repeat("1", 64)}); err == nil {
+		t.Fatal("download met een andere sha256 eindigde netjes")
 	}
 
 	// 7. Hersteltest van een gewijzigd object: checksum klopt niet.

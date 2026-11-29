@@ -133,6 +133,8 @@ type objectStore struct {
 	cl     *minio.Client
 	bucket string
 	lock   *ObjectLock
+	// versions: versie-id per sleutel van de laatste put (bucket met versiebeheer), voor setMD5.
+	versions map[string]string
 }
 
 func newS3Store(c S3) (*objectStore, error) {
@@ -160,7 +162,38 @@ func (o *objectStore) put(ctx context.Context, key string, r io.Reader) (int64, 
 	if err != nil {
 		return 0, err
 	}
+	if info.VersionID != "" {
+		if o.versions == nil {
+			o.versions = map[string]string{}
+		}
+		o.versions[key] = info.VersionID
+	}
 	return info.Size, nil
+}
+
+// MD5Meta is de user-metadata met de MD5 van het object (`x-amz-meta-md5`).
+const MD5Meta = "md5"
+
+// setMD5 zet de MD5 als user-metadata (`x-amz-meta-md5`) op een net geüpload object. Bij een stroom van onbekende
+// lengte is de MD5 pas bekend na de upload, dus kopieert S3 het object op zichzelf met nieuwe metadata (server-side,
+// geen download; > 5 GiB als multipart-copy). In een bucket met versiebeheer gaat daarna de oude versie weg. Op een
+// bucket met object lock niet: de eerste versie is dan vergrendeld en zou dubbel ruimte innemen.
+func (o *objectStore) setMD5(ctx context.Context, key, md5 string) error {
+	if o.lock != nil || !reMD5.MatchString(md5) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	src := minio.CopySrcOptions{Bucket: o.bucket, Object: key, VersionID: o.versions[key]}
+	dst := minio.CopyDestOptions{Bucket: o.bucket, Object: key, ReplaceMetadata: true, UserMetadata: map[string]string{MD5Meta: md5}, ContentType: "application/octet-stream"}
+	if _, err := o.cl.ComposeObject(ctx, dst, src); err != nil {
+		return err
+	}
+	if v := o.versions[key]; v != "" {
+		// De nieuwe versie (met metadata) is de huidige; de oude zonder metadata is dezelfde inhoud.
+		_ = o.cl.RemoveObject(ctx, o.bucket, key, minio.RemoveObjectOptions{VersionID: v})
+	}
+	return nil
 }
 
 // get opent een object en geeft ook de grootte.

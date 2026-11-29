@@ -31,10 +31,14 @@ export function BackupSecuritySettings() {
   const utils = trpc.useUtils();
   const q = trpc.admin.backupSecurity.get.useQuery();
   const [days, setDays] = useState("");
+  const [pct, setPct] = useState("");
   const [shown, setShown] = useState<RecoveryKeyCreated | null>(null);
   const [replacing, setReplacing] = useState(false);
   useEffect(() => {
-    if (q.data) setDays(String(q.data.verifyIntervalDays));
+    if (q.data) {
+      setDays(String(q.data.verifyIntervalDays));
+      setPct(String(q.data.resticCheckPercent));
+    }
   }, [q.data]);
   const refresh = () => void utils.admin.backupSecurity.get.invalidate();
   const update = trpc.admin.backupSecurity.update.useMutation({ onSuccess: refresh });
@@ -45,6 +49,8 @@ export function BackupSecuritySettings() {
   const s = q.data;
   const n = Number(days);
   const daysValid = days !== "" && Number.isInteger(n) && n >= 0 && n <= 365;
+  const p = Number(pct);
+  const pctValid = pct !== "" && Number.isInteger(p) && p >= 0 && p <= 100;
   const err = update.error ?? create.error ?? verify.error;
   return (
     <Card data-testid="backup-security">
@@ -127,10 +133,36 @@ export function BackupSecuritySettings() {
             </Label>
           </form>
           <p className="text-xs text-muted-foreground">{t.bsec.admin.verifyIntervalHelp}</p>
-          <Button size="sm" variant="outline" disabled={verify.isPending} onClick={() => verify.mutate({})}>
-            {verify.isPending ? <Spinner /> : <FlaskConical />} {t.bsec.admin.verifyNow}
-          </Button>
-          {verify.data && <p className="text-sm text-success">{t.bsec.admin.verifyStarted(verify.data.backupId)}</p>}
+          <form
+            className="flex flex-wrap items-end gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (pctValid) update.mutate({ resticCheckPercent: p });
+            }}
+          >
+            <div className="w-64 space-y-1">
+              <Label htmlFor="restic-pct">{t.bsec.admin.resticPercent}</Label>
+              <Input id="restic-pct" type="number" min={0} max={100} value={pct} onChange={(e) => setPct(e.target.value)} />
+            </div>
+            <Button type="submit" size="sm" disabled={!pctValid || update.isPending}>
+              {t.bsec.admin.save}
+            </Button>
+          </form>
+          <p className="text-xs text-muted-foreground">{t.bsec.admin.resticPercentHelp}</p>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ["full", t.bsec.admin.verifyNow],
+                ["incremental", t.bsec.admin.verifyNowIncremental],
+                ["mail", t.bsec.admin.verifyNowMail],
+              ] as const
+            ).map(([kind, label]) => (
+              <Button key={kind} size="sm" variant="outline" disabled={verify.isPending} onClick={() => verify.mutate({ kind })}>
+                {verify.isPending && verify.variables?.kind === kind ? <Spinner /> : <FlaskConical />} {label}
+              </Button>
+            ))}
+          </div>
+          {verify.data && <p className="text-sm text-success">{verify.data.kind === "mail" ? t.bsec.admin.verifyStartedMail(verify.data.backupId) : t.bsec.admin.verifyStarted(verify.data.backupId)}</p>}
           <div className="space-y-1">
             <div className="text-sm font-medium">{t.bsec.admin.recent}</div>
             {s.recentVerifications.length === 0 ? (
@@ -154,6 +186,30 @@ export function BackupSecuritySettings() {
               </ul>
             )}
           </div>
+          {s.recentMailVerifications.length > 0 && (
+            <div className="space-y-1">
+              <div className="text-sm font-medium">{t.bsec.admin.recentMail}</div>
+              <ul className="divide-y rounded border text-sm" data-testid="recent-mail-verifications">
+                {s.recentMailVerifications.map((r) => (
+                  <li key={r.itemId} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                    <Badge variant={r.verification.status === "ok" ? "success" : r.verification.status === "failed" ? "destructive" : "info"}>
+                      {r.verification.status === "ok" ? t.bsec.row.testOk : r.verification.status === "failed" ? t.bsec.row.testFailed : t.bsec.row.testRunning}
+                    </Badge>
+                    <span className="font-medium">{r.address}</span>
+                    <span className="text-muted-foreground">{r.backupName}</span>
+                    {r.locationName && <span className="text-xs text-muted-foreground">· {r.locationName}</span>}
+                    <span className="ml-auto text-xs text-muted-foreground">{formatDate(r.verification.at)}</span>
+                    {r.verification.status === "ok" && (
+                      <span className="w-full text-xs text-muted-foreground">
+                        {r.verification.empty ? t.bsec.row.testMailEmpty : t.bsec.row.testMail(r.verification.folders ?? 0, r.verification.messages ?? 0)}
+                      </span>
+                    )}
+                    {r.verification.error && <span className="w-full break-words text-xs text-destructive">{r.verification.error}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
         {update.isSuccess && <p className="text-sm text-success">{t.bsec.admin.saved}</p>}
         {err && <p className="text-sm text-destructive">{errorText(err)}</p>}

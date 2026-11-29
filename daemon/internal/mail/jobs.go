@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"panel/daemon/internal/backup"
 )
 
 // ErrBusy: deze taak loopt al (409 busy).
@@ -20,6 +22,7 @@ const (
 	JobImport  = "import"
 	JobBackup  = "backup"
 	JobRestore = "restore"
+	// JobVerify (verify.go): hersteltest van een mailbox-object.
 )
 
 // JobItem is het resultaat per mailbox (backup).
@@ -27,6 +30,7 @@ type JobItem struct {
 	Address string `json:"address"`
 	Status  string `json:"status"`
 	SHA256  string `json:"sha256,omitempty"`
+	MD5     string `json:"md5,omitempty"`
 	Size    int64  `json:"size,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
@@ -53,6 +57,8 @@ type JobStatus struct {
 	Progress         *ImportProgress `json:"progress,omitempty"`
 	Log              string          `json:"log,omitempty"`
 	EgressRestricted bool            `json:"egress_restricted,omitempty"`
+	// Verify: resultaat van een hersteltest (JobVerify), gezet als de test klaar is.
+	Verify *backup.MaildirResult `json:"verify,omitempty"`
 }
 
 type job struct {
@@ -76,6 +82,10 @@ func (j *job) snapshot() JobStatus {
 	if j.st.Progress != nil {
 		p := *j.st.Progress
 		st.Progress = &p
+	}
+	if j.st.Verify != nil {
+		v := *j.st.Verify
+		st.Verify = &v
 	}
 	if j.log != nil {
 		st.Log = j.log.String()

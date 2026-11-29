@@ -455,6 +455,49 @@ func OpenPlainObject(ctx context.Context, c S3, key, identity string, wantEncryp
 	}{plain, rc}, nil
 }
 
+// CheckedObject is een geopend backupobject waarvan lengte, SHA-256 en MD5 tijdens het lezen worden bijgehouden. Klopt
+// er iets niet, dan geeft Read (van de ruwe stroom aan het eind) of Finish een fout in plaats van EOF.
+type CheckedObject struct {
+	io.Reader
+	raw    *checkedReader
+	closer io.Closer
+}
+
+// Close sluit het object en de verbinding.
+func (c *CheckedObject) Close() error { return c.closer.Close() }
+
+// Finish leest wat er van het object nog over is en geeft de uitslag van de controle (nil = alles klopt).
+func (c *CheckedObject) Finish() error { return c.raw.finish() }
+
+// OpenObjectChecked opent een backup om te downloaden, met controle van lengte, SHA-256 (wantSHA leeg = geen controle)
+// en MD5 (leeg = niet, oude backups). Met decrypt geeft Read de onversleutelde tar.zst (zie Plain); de checksums gaan
+// altijd over de bytes zoals ze op de locatie staan.
+func OpenObjectChecked(ctx context.Context, c S3, key, wantSHA, wantMD5 string, decrypt bool, identity string, wantEncrypted bool) (*CheckedObject, int64, error) {
+	if (wantSHA != "" && !reSHA.MatchString(wantSHA)) || !ValidMD5(wantMD5) {
+		return nil, 0, fmt.Errorf("%w: checksum", ErrInvalid)
+	}
+	rc, size, err := OpenObject(ctx, c, key)
+	if err != nil {
+		return nil, 0, err
+	}
+	want := size
+	if size <= 0 {
+		want = -1
+	}
+	cr := &checkedReader{r: rc, sums: NewChecksums(), sha: wantSHA, md5: wantMD5, size: want}
+	obj := &CheckedObject{Reader: cr, raw: cr, closer: rc}
+	if decrypt {
+		plain, err := Plain(cr, identity, wantEncrypted)
+		if err != nil {
+			rc.Close()
+			return nil, 0, err
+		}
+		obj.Reader = plain
+		size = 0 // ontsleuteld: lengte vooraf onbekend
+	}
+	return obj, size, nil
+}
+
 type closeBoth struct {
 	a io.Closer
 	b io.Closer

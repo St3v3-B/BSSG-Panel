@@ -236,13 +236,13 @@ export class DaemonClient {
    * Streamt een backup van de locatie (de aanroeper leest en sluit de body). Met `decrypt` ontsleutelt de daemon een
    * versleutelde backup onderweg (de sleutel alleen voor dit verzoek); zonder komen de bytes zoals ze op de locatie staan.
    */
-  async downloadBackupObject(s3: DaemonSchemas["S3Credentials"], key: string, signal?: AbortSignal, decrypt?: { identity: string; encrypted: boolean }): Promise<Response> {
+  async downloadBackupObject(s3: DaemonSchemas["S3Credentials"], key: string, signal?: AbortSignal, decrypt?: { identity: string; encrypted: boolean }, check?: { sha256: string | null; md5: string | null }): Promise<Response> {
     let res: Response;
     try {
       res = await fetch(`${this.baseUrl}/api/backup-locations/download`, {
         method: "POST",
         headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
-        body: JSON.stringify({ s3, key, ...(decrypt ? { identity: decrypt.identity, encrypted: decrypt.encrypted } : {}) }),
+        body: JSON.stringify({ s3, key, ...(decrypt ? { identity: decrypt.identity, encrypted: decrypt.encrypted } : {}), ...(check?.sha256 ? { sha256: check.sha256 } : {}), ...(check?.sha256 && check.md5 ? { md5: check.md5 } : {}) }),
         signal,
         cache: "no-store",
       });
@@ -280,6 +280,10 @@ export class DaemonClient {
   }
   resticLs(uuid: string, body: DaemonSchemas["ResticLsRequest"]) {
     return this.request<{ entries: DaemonSchemas["ResticEntry"][]; truncated: boolean }>("POST", `/api/servers/${uuid}/restic/ls`, body, 120_000);
+  }
+  /** Hersteltest van de restic-repository (resultaat via POST /api/remote/backups/{id}/verify, kind restic). 409 = er loopt er al een of de server is bezig. */
+  resticCheck(uuid: string, backupId: number, body: DaemonSchemas["ResticCheckRequest"]) {
+    return this.request<void>("POST", `/api/servers/${uuid}/restic/backups/${backupId}/check`, body, 30_000);
   }
   resticForget(uuid: string, body: DaemonSchemas["ResticForgetRequest"]) {
     return this.request<void>("POST", `/api/servers/${uuid}/restic/forget`, body, 600_000);

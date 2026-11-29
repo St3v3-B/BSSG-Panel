@@ -210,7 +210,7 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 		}()
 	})
 	verifier := auth.NewVerifier(d.panel.JWKS, cfg.NodeDomain)
-	d.backup = &backup.Service{Mgr: d.mgr, Rep: d.panel, Log: deps.Log, ToolBinary: deps.BackupTool}
+	d.backup = &backup.Service{Mgr: d.mgr, Rep: backupReporter{d.panel}, Log: deps.Log, ToolBinary: deps.BackupTool}
 	upd := deps.Updater
 	if upd == nil {
 		upd = &selfupdate.Updater{PanelURL: cfg.PanelURL}
@@ -248,6 +248,7 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 		// Mail alleen op de lokale node (die heeft de panel-checkout en de compose-stack).
 		ms := mail.New(mailConfig(cfg), mail.NewDockerAdapter(dk), deps.Log)
 		ms.Engine = &importEngine{d: dk, mgr: d.mgr, egress: d.egress}
+		ms.ToolBinary = deps.BackupTool
 		d.mail = ms
 		d.api.SetMail(ms)
 		// Autoconfig-/autodiscover-routes van maildomeinen: alleen als deze Caddy zelf certificaten haalt.
@@ -624,6 +625,13 @@ func (d *Daemon) helloLoop() {
 		case <-time.After(wait):
 		}
 	}
+}
+
+// backupReporter koppelt backup.Reporter aan de panel-client (de andere Report*-methoden komen van de client zelf).
+type backupReporter struct{ *panel.Client }
+
+func (r backupReporter) ReportBackup(id int, ok bool, s backup.Sums, errMsg string) {
+	r.Client.ReportBackup(id, ok, s.SHA256, s.MD5, s.Size, errMsg)
 }
 
 // deployReporter koppelt deploy.Reporter aan de panel-client.

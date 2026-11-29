@@ -28,7 +28,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="${PANEL_ROOT:-}"; ROOT="${ROOT%/}"
 ENV_FILE="$ROOT/etc/panel/panel.env"
-NON_INTERACTIVE=0; FROM=""; KEY_FILE=""; KEY_ARG=""; WANT_SHA=""; FORCE=0; YES=0; VERIFY_ONLY=0; NO_INSTALL=0; WORK=""
+NON_INTERACTIVE=0; FROM=""; KEY_FILE=""; KEY_ARG=""; WANT_SHA=""; WANT_MD5=""; FORCE=0; YES=0; VERIFY_ONLY=0; NO_INSTALL=0; WORK=""
 DAEMON_BIN="${PANEL_DAEMON_BIN:-}"
 
 usage() {
@@ -41,6 +41,7 @@ Usage: panel-restore.sh --from LOCATION [options]
   --key-file FILE   file with the recovery key (AGE-SECRET-KEY-1…); or PANEL_RECOVERY_KEY; otherwise you are asked
   --key KEY         the recovery key itself (ends up in your shell history; prefer --key-file)
   --sha256 HEX      expected SHA-256 of the archive (shown in the panel); otherwise the .sha256 next to it is used
+  --md5 HEX         expected MD5 of the archive (extra check; otherwise the .md5 next to it is used, when there is one)
   --verify-only     only download, decrypt and check the backup; change nothing
   --force           also restore over a panel that already has data (that data is REPLACED)
   --yes             do not ask for confirmation (with --force)
@@ -59,6 +60,7 @@ while [ $# -gt 0 ]; do
     --key-file) KEY_FILE="${2:?--key-file needs a file}"; shift ;;
     --key) KEY_ARG="${2:?--key needs the recovery key}"; shift ;;
     --sha256) WANT_SHA="${2:?--sha256 needs a checksum}"; shift ;;
+    --md5) WANT_MD5="${2:?--md5 needs a checksum}"; shift ;;
     --verify-only) VERIFY_ONLY=1 ;;
     --force) FORCE=1 ;;
     --yes|-y) YES=1 ;;
@@ -79,10 +81,12 @@ die()  { printf '%serror:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
 
 [ -n "$FROM" ] || { usage >&2; exit 2; }
 [ -z "$WANT_SHA" ] || [[ "$WANT_SHA" =~ ^[0-9a-fA-F]{64}$ ]] || die "--sha256 must be 64 hex characters"
+[ -z "$WANT_MD5" ] || [[ "$WANT_MD5" =~ ^[0-9a-fA-F]{32}$ ]] || die "--md5 must be 32 hex characters"
 [ -n "$ROOT" ] || [ "$(id -u)" = 0 ] || die "run as root (sudo)"
 command -v docker >/dev/null || die "docker is missing (on a new machine use get.sh --restore, which installs it)"
 docker info >/dev/null 2>&1 || die "docker is not running"
 command -v sha256sum >/dev/null || die "sha256sum is missing"
+command -v md5sum >/dev/null || die "md5sum is missing"
 
 PG_CONTAINER="${DR_PG_CONTAINER:-panel-postgres}"
 VOLUME_PREFIX="${DR_VOLUME_PREFIX:-panel-}"
@@ -143,6 +147,14 @@ elif [ -n "$sidecar" ]; then
   log "checksum OK (.sha256 next to the backup)"
 else
   warn "no checksum to compare with (pass --sha256 from the panel); the encryption still detects damage"
+fi
+# MD5: extra controle naast de SHA-256 (oudere panelbackups hebben geen .md5; dan alleen de SHA-256).
+sidecar_md5="$(sed -n 's/^md5=//p' <<<"$out")"
+want_md5="${WANT_MD5,,}"; [ -n "$want_md5" ] || want_md5="$sidecar_md5"
+if [ -n "$want_md5" ]; then
+  got_md5="$(md5sum "$ARCHIVE" | cut -d' ' -f1)"
+  [ "$got_md5" = "$want_md5" ] || die "checksum mismatch: the archive has MD5 $got_md5, expected $want_md5 (damaged or incomplete)"
+  log "MD5 OK"
 fi
 
 X="$WORK/x"; mkdir -m 700 "$X"

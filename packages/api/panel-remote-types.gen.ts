@@ -394,7 +394,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resultaat van een hersteltest (POST /api/servers/{uuid}/backups/{backup_id}/verify) */
+        /**
+         * Resultaat van een hersteltest (volledige backup of, met kind=restic, de repository van een incrementele)
+         * @description Volledige backup: na `POST /api/servers/{uuid}/backups/{backup_id}/verify`. Incrementeel (`kind: restic`): na
+         *     `POST /api/servers/{uuid}/restic/backups/{backup_id}/check`; `cancelled: true` = afgebroken door een backup of
+         *     herstel van de server (geen fout; het panel probeert het later opnieuw).
+         */
         post: operations["reportBackupVerify"];
         delete?: never;
         options?: never;
@@ -1108,6 +1113,8 @@ export interface operations {
                 "application/json": {
                     successful: boolean;
                     sha256?: string | null;
+                    /** @description MD5 over dezelfde bytes als de SHA-256 (extra controle; oudere daemons sturen hem niet) */
+                    md5?: string | null;
                     /** Format: int64 */
                     size_bytes?: number | null;
                     /** @description `cancelled` als het panel de backup afbrak (POST .../cancel) */
@@ -1182,10 +1189,27 @@ export interface operations {
                 "application/json": {
                     successful: boolean;
                     error?: string | null;
+                    /**
+                     * @description weggelaten = full
+                     * @enum {string}
+                     */
+                    kind?: "full" | "restic";
                     /** @description Het object was versleuteld (age) */
                     encrypted?: boolean;
                     /** Format: int64 */
                     object_bytes?: number;
+                    /** @description De MD5 is naast de SHA-256 gecontroleerd (false bij oude backups zonder MD5) */
+                    md5_checked?: boolean;
+                    /** @description restic: snapshot van het proefherstel */
+                    snapshot_id?: string;
+                    /** @description restic: percentage van de data dat restic check las */
+                    read_data_percent?: number;
+                    /** @description restic: het teruggezette proefbestand (relatief aan de serverroot) */
+                    sample_file?: string;
+                    /** Format: int64 */
+                    sample_bytes?: number;
+                    /** @description restic: afgebroken door een backup of herstel */
+                    cancelled?: boolean;
                     files?: number;
                     dirs?: number;
                     symlinks?: number;

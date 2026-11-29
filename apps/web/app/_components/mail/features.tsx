@@ -24,6 +24,7 @@ import { errorText } from "@/app/_lib/errors";
 import { formatBytes } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 import { cn } from "@/lib/utils";
+import { Checksums, MailVerificationLine } from "@/app/_components/backups/backup-safety";
 import { AddressChips } from "./aliases";
 import { ConfirmDialog, FormDialog } from "./forms";
 import { RelativeTime, Switch } from "./primitives";
@@ -600,7 +601,7 @@ function RestoreDialog({ item, onClose }: { item: MailBackupDetail["items"][numb
 function BackupDetail({ id }: { id: number }) {
   const t = useT().mailx.backups;
   const { fx } = useFeatureApi();
-  const q = fx.backups.get.useQuery({ id }, { refetchInterval: (query) => (query.state.data?.status === "running" || query.state.data?.items.some((i) => i.restoreStatus === "running") ? 3000 : false) });
+  const q = fx.backups.get.useQuery({ id }, { refetchInterval: (query) => (query.state.data?.status === "running" || query.state.data?.items.some((i) => i.restoreStatus === "running" || i.verification?.status === "running") ? 3000 : false) });
   const [restoring, setRestoring] = useState<MailBackupDetail["items"][number] | null>(null);
   if (q.error) return <QueryError error={q.error} />;
   if (!q.data) return <Skeleton className="h-16" />;
@@ -617,6 +618,12 @@ function BackupDetail({ id }: { id: number }) {
           <Button size="sm" variant="outline" disabled={i.status !== "completed" || i.restoreStatus === "running" || !i.mailboxId} onClick={() => setRestoring(i)} data-testid="backup-restore">
             <RotateCcw /> {t.restore}
           </Button>
+          {i.status === "completed" && (
+            <div className="w-full space-y-0.5" data-testid="backup-item-safety">
+              <Checksums sha256={i.sha256} md5={i.md5} />
+              <MailVerificationLine verification={i.verification} />
+            </div>
+          )}
         </li>
       ))}
       {restoring && <RestoreDialog item={restoring} onClose={() => setRestoring(null)} />}

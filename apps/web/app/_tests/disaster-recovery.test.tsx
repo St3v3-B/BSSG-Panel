@@ -26,7 +26,9 @@ describe("Beheer > Disaster recovery", () => {
     const row = await within(list).findByTestId("dr-backup-3");
     expect(row.textContent).toContain("Voltooid");
     fireEvent.click(within(row).getByRole("button", { expanded: false }));
-    expect(within(row).getByTestId("dr-restore-command").textContent).toMatch(/get\.sh \| sudo .* --restore 'sftp:\/\/.*' --sha256 [0-9a-f]{64}/);
+    expect(within(row).getByTestId("dr-restore-command").textContent).toMatch(/get\.sh \| sudo .* --restore 'sftp:\/\/.*' --sha256 [0-9a-f]{64} --md5 [0-9a-f]{32}/);
+    expect(within(row).getByTestId("dr-md5").textContent).toContain("9e107d9d372bb6826bd81d3542a419d6");
+    expect(within(row).getByRole("button", { name: "MD5 kopiëren" })).toBeTruthy();
     expect(within(row).getByText("postgres.sql")).toBeTruthy();
   });
 

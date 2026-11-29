@@ -62,6 +62,9 @@ export const drNl: typeof drEn = {
   databases: "MariaDB-databases",
   volumes: "Volumes",
   checksum: "SHA-256 van het archief",
+  md5: "MD5 van het archief",
+  copyMd5: "MD5 kopiëren",
+  md5Help: "Extra controle naast de SHA-256 (die de primaire is), ook in het .md5-bestand ernaast (md5sum -c).",
   restoreTitle: "Terugzetten op een nieuwe machine",
   restoreText:
     "Draai dit als root op een verse Linux-machine (Debian/Ubuntu). Vul het wachtwoord of de sleutels van de backuplocatie in; de herstelsleutel wordt gevraagd. Zet daarna de DNS-records naar de nieuwe machine (het herstel noemt ze) en zet de serverbackups terug.",

@@ -23,11 +23,13 @@ export const PanelBackup = z.object({
   trigger: z.enum(["manual", "schedule"]),
   s3TargetId: Id.nullable(),
   s3TargetName: z.string().nullable(),
-  /** Objectnaam op de locatie (…/panel-backup-<tijd>.tar.zst.age); ernaast `<key>.sha256`. */
+  /** Objectnaam op de locatie (…/panel-backup-<tijd>.tar.zst.age); ernaast `<key>.sha256` en `<key>.md5`. */
   key: z.string(),
   sizeBytes: z.number().int().nullable(),
   /** SHA-256 van het versleutelde archief (ook in `<key>.sha256`). */
   sha256: z.string().nullable(),
+  /** MD5 van het versleutelde archief (ook in `<key>.md5`, formaat van md5sum); null bij oudere panelbackups. */
+  md5: z.string().nullable().default(null),
   /** Vingerafdruk van de herstelsleutel waarmee deze backup te openen is. */
   keyFingerprint: z.string(),
   /** Bytes van de (onversleutelde) tar tot nu toe, alleen tijdens het lopen. */

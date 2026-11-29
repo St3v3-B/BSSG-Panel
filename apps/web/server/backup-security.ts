@@ -22,6 +22,8 @@ export const BACKUP_SETTING_DEFAULTS = {
   backup_encryption_enabled: true,
   backup_verify_interval_days: 7,
   backup_verify_load_databases: true,
+  /** Incrementele backups: `restic check --read-data-subset=<n>%` per hersteltest. */
+  backup_restic_check_percent: 5,
 };
 
 interface StoredPanelKey {
@@ -83,18 +85,20 @@ export async function backupIdentity(): Promise<string> {
   return (await ensurePanelBackupKey()).identity;
 }
 
-export async function verifySettings(): Promise<{ intervalDays: number; loadDatabases: boolean }> {
-  const m = await readSettings(["backup_verify_interval_days", "backup_verify_load_databases"]);
+export async function verifySettings(): Promise<{ intervalDays: number; loadDatabases: boolean; resticCheckPercent: number }> {
+  const m = await readSettings(["backup_verify_interval_days", "backup_verify_load_databases", "backup_restic_check_percent"]);
   const n = m.get("backup_verify_interval_days");
   const l = m.get("backup_verify_load_databases");
+  const p = m.get("backup_restic_check_percent");
   return {
     intervalDays: typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : BACKUP_SETTING_DEFAULTS.backup_verify_interval_days,
     loadDatabases: typeof l === "boolean" ? l : BACKUP_SETTING_DEFAULTS.backup_verify_load_databases,
+    resticCheckPercent: typeof p === "number" && Number.isInteger(p) && p >= 0 && p <= 100 ? p : BACKUP_SETTING_DEFAULTS.backup_restic_check_percent,
   };
 }
 
 /** Status voor admin.backupSecurity.get (zonder privésleutels). */
-export async function backupSecurityStatus(recent: BackupSecurity["recentVerifications"]): Promise<BackupSecurity> {
+export async function backupSecurityStatus(recent: BackupSecurity["recentVerifications"], recentMail: BackupSecurity["recentMailVerifications"] = []): Promise<BackupSecurity> {
   const { publicKey } = await ensurePanelBackupKey();
   const rec = (await readSettings(["backup_recovery_key"])).get("backup_recovery_key");
   const v = await verifySettings();
@@ -104,14 +108,17 @@ export async function backupSecurityStatus(recent: BackupSecurity["recentVerific
     recoveryKey: isRecoveryKey(rec) ? { publicKey: rec.publicKey, createdAt: new Date(rec.createdAt) } : null,
     verifyIntervalDays: v.intervalDays,
     verifyLoadDatabases: v.loadDatabases,
+    resticCheckPercent: v.resticCheckPercent,
     recentVerifications: recent,
+    recentMailVerifications: recentMail,
   };
 }
 
-export async function updateBackupSecurity(input: { encryptionEnabled?: boolean; verifyIntervalDays?: number; verifyLoadDatabases?: boolean }): Promise<void> {
+export async function updateBackupSecurity(input: { encryptionEnabled?: boolean; verifyIntervalDays?: number; verifyLoadDatabases?: boolean; resticCheckPercent?: number }): Promise<void> {
   if (input.encryptionEnabled !== undefined) await writeSetting("backup_encryption_enabled", input.encryptionEnabled);
   if (input.verifyIntervalDays !== undefined) await writeSetting("backup_verify_interval_days", input.verifyIntervalDays);
   if (input.verifyLoadDatabases !== undefined) await writeSetting("backup_verify_load_databases", input.verifyLoadDatabases);
+  if (input.resticCheckPercent !== undefined) await writeSetting("backup_restic_check_percent", input.resticCheckPercent);
 }
 
 /**

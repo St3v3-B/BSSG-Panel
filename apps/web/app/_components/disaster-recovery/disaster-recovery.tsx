@@ -370,6 +370,11 @@ function BackupDetails({ b, currentFingerprint }: { b: PanelBackup; currentFinge
           <span className="font-medium">{t.checksum}:</span> <code className="break-all font-mono text-xs">{b.sha256}</code> <CopyButton value={b.sha256} />
         </p>
       )}
+      {b.md5 && (
+        <p className="flex items-center gap-1" data-testid="dr-md5" title={t.md5Help}>
+          <span className="font-medium">{t.md5}:</span> <code className="break-all font-mono text-xs">{b.md5}</code> <CopyButton value={b.md5} label={t.copyMd5} />
+        </p>
+      )}
       {b.restoreCommand && (
         <div className="space-y-1">
           <p className="font-medium">{t.restoreTitle}</p>
