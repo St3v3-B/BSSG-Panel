@@ -130,6 +130,11 @@ low disk space), active usage alarms and shortcuts.
 - Turn on a **backup login** (username and password) for a user: the panel generates a password that is shown once; the user should
   change it on their account page. Delete all **passkeys** of a user (for example after a lost device) or end all their sessions.
 - **Mail**: give a user mail hosting with their own limits (domains, mailboxes, aliases, storage), see [mail.md](mail.md#mailhosting-voor-klanten) (Dutch).
+- **Own DNS**: the number of **DNS zones** the user may have on the panel's own nameservers (0 = no access). Without an own
+  limit the plans of the user count, and the global setting **Who may create zones** under Admin, Settings, DNS server
+  (only admins / users with permission, the default / everyone with a default limit). Admins always have access. Taking
+  access away keeps the user's zones answering, but makes them read-only (view, export, delete). The user list shows a
+  **DNS** badge with zones and limit. See [dns.md, Who may create zones](dns.md#who-may-create-zones).
 
 ### Creating accounts
 
@@ -473,7 +478,7 @@ matches names, sections and keywords; Enter opens the first hit (for example `sm
 | | Image updates (`/admin/settings/image-updates`) | Global policy `auto`, `notify` or `off` and a maintenance window; owners can override it per server. The daemon checks every `IMAGE_CHECK_INTERVAL` (default `24h`) |
 | Integrations | DNS providers (`/admin/settings/dns-providers`) | Cloudflare API tokens, so the panel can create DNS records and issue wildcard certificates |
 | | CurseForge (`/admin/settings/curseforge`) | The API key for CurseForge mods and modpacks |
-| | DNS server (`/admin/settings/dns-server`) | The panel's own nameservers (PowerDNS, compose profile `dns`, port 53): on/off, status, and **Nameservers**: host names (e.g. `ns1.example.com`, `ns2.example.com`), IP addresses, on/off of secondaries and their order, with an "NS domain" helper and what to set at the registrar (nameservers and glue). The panel is the source of truth; `DNS_PRIMARY_*` in panel.env is only the start value unless `DNS_PRIMARY_OVERRIDE=1`. See [dns.md, Choosing your nameserver names](dns.md#choosing-your-nameserver-names) |
+| | DNS server (`/admin/settings/dns-server`) | The panel's own nameservers (PowerDNS, compose profile `dns`, port 53): on/off, status, **Who may create zones** (only admins, users with permission, or everyone with a default limit), and **Nameservers**: host names (e.g. `ns1.example.com`, `ns2.example.com`), IP addresses, on/off of secondaries and their order, with an "NS domain" helper and what to set at the registrar (nameservers and glue). The panel is the source of truth; `DNS_PRIMARY_*` in panel.env is only the start value unless `DNS_PRIMARY_OVERRIDE=1`. See [dns.md, Choosing your nameserver names](dns.md#choosing-your-nameserver-names) |
 | | Database hosts (`/admin/settings/database-hosts`) | The local MariaDB is registered at startup (`local`, host `panel-mariadb`); add and test more hosts |
 | Mail server | Mail server (`/admin/settings/mail-host`) | The mail host name and public IPs (written to `panel.env` through the daemon, the panel restarts briefly) |
 | Billing | Billing settings (`/admin/settings/billing`) | Optional plans and payments with Stripe or Mollie (off by default). Once on, **Billing** appears in the sidebar |

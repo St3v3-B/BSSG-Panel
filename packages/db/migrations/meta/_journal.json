@@ -421,6 +421,13 @@
       "when": 1795989862455,
       "tag": "0059_ns_position",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1795991939196,
+      "tag": "0060_dns_access",
+      "breakpoints": true
     }
   ]
 }

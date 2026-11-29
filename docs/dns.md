@@ -116,7 +116,8 @@ In both cases a secondary shows the state **waiting for the primary** (`waiting_
 
 ## Zones
 
-Users open **DNS** in the menu (only shown when the DNS server is on).
+Users open **DNS** in the menu. It is shown when the DNS server is on and the user may create zones or already has a
+role on a zone (owner, subuser, mail domain admin). See [Who may create zones](#who-may-create-zones).
 
 **Add a zone.** Enter the domain (`example.com`). Ownership is proven as for [websites](websites.md#domains-and-ssl) and
 [mail](mail.md): the TXT record `_bssg-verify.<domain>` with the owner's `bssg-verify=<token>`, already covered when the
@@ -141,6 +142,36 @@ The panel shows these and sets the A/AAAA records in the zone itself.
 | Anyone else | nothing (`DNS_ZONE_NOT_FOUND`) |
 
 API keys only act as owner. Every change is in the activity log of the zone (`dns.zone.*`, `dns.record.*`).
+
+### Who may create zones
+
+Own DNS is not for everyone by default: an admin gives access per user.
+
+- **Per user** (Admin, Users, user, **Own DNS**): a limit of **DNS zones**. 0 = no access; empty (no own limit) = the plans
+  and the global setting decide. Stored in `users.max_dns_zones`.
+- **Per plan** (Admin, Billing, plans): **DNS zones**, added up over the user's running subscriptions (active, past due),
+  like the mail of a plan. An own limit of the user goes first.
+- **Global** (Admin, Settings, DNS server, **Who may create zones**, setting `dns_access`):
+  - *Only admins*: nobody else, also not with a limit or a plan;
+  - *Users with permission* (default): users with an own limit or a plan with zones;
+  - *Everyone*: every user, with a **default limit** (unless an own limit or a plan gives something else; the larger of
+    plan and default counts, an own limit of 0 still means no access). This is the old behaviour (before this setting).
+- **Admins** (the account is an admin) always have access, without a limit. An admin can also create a zone for another
+  user (owner ID), whatever that user's limit.
+
+Without access `dns.zones.create` gives `DNS_NOT_ALLOWED`; at the limit `DNS_ZONE_LIMIT`. The update with this setting (migration
+0060) gives every user who already had zones a limit equal to their number of zones, so nothing breaks; everyone else
+starts without access.
+
+**Losing access.** The zones of a user without access (limit 0, mode *only admins*, or the plan ended) stay: they keep
+answering on the nameservers and the panel keeps its own records (websites, game servers, mail, verification, NS) up to
+date. They become **read-only**: the owner can still view, check, export and sync them, see the activity log, and
+**delete** them, but not change records, import, verify, or change DNSSEC or the TTL (`DNS_NOT_ALLOWED`). The page says
+so. We chose this over deleting or fully freezing: deleting would break live domains, and a frozen zone without delete
+would leave the user stuck with a domain they want to move elsewhere. An admin can still change everything.
+
+Subusers and mail domain admins keep their rights on the zones of an owner with access; when the owner loses access, the
+same read-only rule applies to them (they never delete). API keys follow the rules of their user.
 
 ## Records
 

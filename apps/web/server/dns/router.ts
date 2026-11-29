@@ -13,7 +13,9 @@ import { checkOwnership, coveredForOwner } from "../domain-verify";
 import { getEnv } from "../env";
 import { nameserverOrder } from "../dns-nameservers";
 import { isFullAdmin } from "../servers-data";
+import { apiKeyOf } from "../apikey";
 import { canEditRecord, requireZone, zoneRole, type ZoneRow } from "./access";
+import { assertZoneRoom, dnsAccessFor, dnsAccessOf, hasAnyZoneRole, lockZoneOwner, readDnsAccessSettings, writeDnsAccessSettings } from "./quota";
 import { ensurePdnsDatabase } from "./bootstrap";
 import { checkZone, storedCheck } from "./check";
 import { importZone } from "./import";
@@ -62,10 +64,16 @@ async function detailOf(ctx: Ctx, id: number) {
 const recordError = (code: string) => new TRPCError({ code: "BAD_REQUEST", message: `DNS_RECORD_INVALID: ${code}` });
 
 export const dnsRouter: Implementation["dns"] = {
-  status: async () => ({
-    enabled: await isDnsEnabled(),
-    nameservers: (await isDnsEnabled()) ? (await listNameservers({ enabledOnly: true })).map(toApiNameserver) : [],
-  }),
+  status: async ({ ctx }) => {
+    if (!(await isDnsEnabled())) return { enabled: false, nameservers: [], access: null };
+    const uid = ctx.session!.userId;
+    const { access } = await dnsAccessOf(uid);
+    return {
+      enabled: true,
+      nameservers: (await listNameservers({ enabledOnly: true })).map(toApiNameserver),
+      access: { ...access, hasZones: isFullAdmin(ctx) || (await hasAnyZoneRole(uid, !!apiKeyOf(ctx))) },
+    };
+  },
 
   zones: {
     list: async ({ ctx }) => {
@@ -79,7 +87,8 @@ export const dnsRouter: Implementation["dns"] = {
       }
       const ids = [...new Set(out.map((x) => x.z.ownerUserId))];
       const names = new Map((ids.length ? await db.select({ id: schema.users.id, name: schema.users.name }).from(schema.users).where(inArray(schema.users.id, ids)) : []).map((u) => [u.id, u.name]));
-      return out.map(({ z, role }) => toZone(z, role, names.get(z.ownerUserId) ?? null));
+      const access = await dnsAccessFor(ids);
+      return out.map(({ z, role }) => toZone(z, role, names.get(z.ownerUserId) ?? null, role !== "admin" && !access.get(z.ownerUserId)?.access.allowed));
     },
 
     create: async ({ input, ctx }) => {
@@ -93,6 +102,8 @@ export const dnsRouter: Implementation["dns"] = {
         const [u] = await db.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.id, ownerId));
         if (!u) throw new TRPCError({ code: "NOT_FOUND", message: "USER_NOT_FOUND" });
       }
+      // Toegang en limiet (dns/quota.ts); een volledige admin mag altijd, ook voor een ander. Opnieuw bij het invoegen (lock).
+      if (!admin) await assertZoneRoom(ownerId);
       if (!admin && (await reservedName(name))) throw new TRPCError({ code: "FORBIDDEN", message: "DNS_ZONE_RESERVED" });
       // Een geverifieerde zone van een ander erboven of eronder: bezet (anders kan een beheerder van die zone het bewijs zetten).
       const others = await db.select().from(schema.dnsZones);
@@ -103,15 +114,16 @@ export const dnsRouter: Implementation["dns"] = {
       const check = verified ? null : await checkOwnership(name, ownerId);
       if (check?.status === "ok") verified = true;
       const dup = others.find((o) => o.name === name);
-      if (dup) {
-        // Geverifieerd of van dezelfde eigenaar: bezet. Een ongeverifieerde claim van een ander wijkt voor wie het bewijs levert.
-        if (dup.verifiedAt || dup.ownerUserId === ownerId || !verified) throw new TRPCError({ code: "CONFLICT", message: "DNS_ZONE_TAKEN" });
-        await db.delete(schema.dnsZones).where(eq(schema.dnsZones.id, dup.id));
-      }
-      const [z] = await db
-        .insert(schema.dnsZones)
-        .values({ name, ownerUserId: ownerId, verifiedAt: verified ? new Date() : null, verifyCheck: check })
-        .returning();
+      // Geverifieerd of van dezelfde eigenaar: bezet. Een ongeverifieerde claim van een ander wijkt voor wie het bewijs levert.
+      if (dup && (dup.verifiedAt || dup.ownerUserId === ownerId || !verified)) throw new TRPCError({ code: "CONFLICT", message: "DNS_ZONE_TAKEN" });
+      const [z] = await db.transaction(async (tx) => {
+        if (!admin) {
+          await lockZoneOwner(tx, ownerId);
+          await assertZoneRoom(ownerId, tx);
+        }
+        if (dup) await tx.delete(schema.dnsZones).where(eq(schema.dnsZones.id, dup.id));
+        return tx.insert(schema.dnsZones).values({ name, ownerUserId: ownerId, verifiedAt: verified ? new Date() : null, verifyCheck: check }).returning();
+      });
       if (verified) await activateAndSync(z!);
       await log(ctx, z!, "zone.create", { verified, ownerUserId: ownerId, ...(dup ? { takenOverFrom: dup.ownerUserId } : {}) });
       return detailOf(ctx, z!.id);
@@ -144,7 +156,8 @@ export const dnsRouter: Implementation["dns"] = {
 
     delete: async ({ input, ctx }) => {
       await assertDnsEnabled();
-      const { z } = await requireZone(ctx, input.id, "manage");
+      // Ook alleen-lezen (eigenaar zonder toegang): verwijderen mag altijd.
+      const { z } = await requireZone(ctx, input.id, "manage", { write: false });
       if (z.verifiedAt) await withPdns(() => deactivateZone(z));
       await getDb().delete(schema.dnsZones).where(eq(schema.dnsZones.id, z.id));
       await log(ctx, z, "zone.delete");
@@ -172,7 +185,8 @@ export const dnsRouter: Implementation["dns"] = {
 
     sync: async ({ input, ctx }) => {
       await assertDnsEnabled();
-      const { z } = await requireZone(ctx, input.id, "records");
+      // Alleen panelrecords: werkt ook op een alleen-lezen zone (de automatische records blijven bijgewerkt).
+      const { z } = await requireZone(ctx, input.id, "records", { write: false });
       if (!z.verifiedAt) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "DNS_ZONE_UNVERIFIED" });
       await withPdns(() => syncZone(z));
       return detailOf(ctx, z.id);
@@ -212,7 +226,7 @@ export const dnsRouter: Implementation["dns"] = {
 
     activity: async ({ input, ctx }) => {
       await assertDnsEnabled();
-      const { z } = await requireZone(ctx, input.id, "manage");
+      const { z } = await requireZone(ctx, input.id, "manage", { write: false });
       return activityPage(eq(schema.activityLog.dnsZoneId, z.id), input);
     },
   },
@@ -318,6 +332,7 @@ export async function dnsServerStatus(): Promise<DnsServerStatus> {
       lastSeenAt: r.status?.reportedAt ? new Date(r.status.reportedAt) : null,
     })),
     error,
+    access: await readDnsAccessSettings(),
   };
 }
 
@@ -401,6 +416,13 @@ export const dnsServerRouter: Implementation["admin"]["dnsServer"] = {
   },
 
   nameservers: () => nameserverOverview(),
+
+  setAccess: async ({ input, ctx }) => {
+    const prev = await readDnsAccessSettings();
+    await writeDnsAccessSettings(input);
+    await logActivity({ action: "admin.dns_server.access", userId: ctx.session!.userId, metadata: { from: prev, to: input }, ip: ctx.ip, ctx });
+    return dnsServerStatus();
+  },
 
   saveNameservers: async ({ input, ctx }) => {
     const r = await saveNameservers(input);

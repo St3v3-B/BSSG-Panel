@@ -127,6 +127,8 @@ export const AdminUser = UserPublic.extend({
   inviteExpiresAt: z.date().nullable().default(null),
   /** Tijdelijk wachtwoord: de gebruiker moet het bij de volgende login wijzigen. */
   passwordChangeRequired: z.boolean().default(false),
+  /** Eigen DNS: mag zones hebben, limiet (null = onbeperkt) en aantal eigen zones. null = niet bekend (oudere implementatie). */
+  dns: z.object({ allowed: z.boolean(), limit: z.number().int().nullable(), zones: z.number().int() }).nullable().default(null),
 });
 export type AdminUser = z.infer<typeof AdminUser>;
 

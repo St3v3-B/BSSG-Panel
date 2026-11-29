@@ -64,11 +64,13 @@ beforeAll(async () => {
   mailer = await h.user({ discordId: "296000000000000004", name: "mailer" });
   site = (await admin.api.admin.servers.create({ name: "Site", ownerId: alice.id, nodeId: h.localNodeId, templateId: await h.templateId("testweb"), limits, allocationIds: [], variables: {}, startOnInstall: false })).uuid;
   await alice.api.subusers.invite({ uuid: site, who: sub.discordId, permissions: ["domain.manage"] });
+  // Toegang tot eigen DNS (standaard: alleen met toestemming; zie access.test.ts).
+  for (const u of [alice, bob]) await admin.api.admin.users.setDnsZones({ id: u.id, maxZones: 10 });
 }, 180_000);
 
 describe("aanzetten (admin.dnsServer)", () => {
   it("uit: dns.status zegt uit, de rest DNS_DISABLED; een gewone gebruiker kan niet aanzetten", async () => {
-    expect(await alice.api.dns.status()).toEqual({ enabled: false, nameservers: [] });
+    expect(await alice.api.dns.status()).toEqual({ enabled: false, nameservers: [], access: null });
     await expect(alice.api.dns.zones.list()).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: "DNS_DISABLED" });
     await expect(alice.api.admin.dnsServer.setEnabled({ enabled: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
@@ -104,7 +106,7 @@ describe("zones", () => {
     expect(v.status).toBe("active");
     expect(v.serial).toBeGreaterThan(0);
     expect(v.nameservers.map((n) => n.hostname)).toEqual(["ns1.panel.test"]);
-    expect(v.permissions).toEqual({ records: true, mailRecords: true, manage: true });
+    expect(v.permissions).toEqual({ records: true, mailRecords: true, manage: true, delete: true });
   });
 
   it("panelrecords: NS, CAA, verificatie-TXT; SOA met negative TTL 60; beheerd en niet bewerkbaar", async () => {
@@ -206,7 +208,7 @@ describe("zones", () => {
   it("rechten: subuser met domain.manage = manager (records ja, zone beheren nee); maildomeinbeheerder alleen mailrecords; vreemde: NOT_FOUND", async () => {
     const s = await sub.api.dns.zones.get({ id: zoneId });
     expect(s.role).toBe("manager");
-    expect(s.permissions).toEqual({ records: true, mailRecords: true, manage: false });
+    expect(s.permissions).toEqual({ records: true, mailRecords: true, manage: false, delete: false });
     await sub.api.dns.records.set({ zoneId, name: "sub-test", type: "TXT", ttl: 60, values: ["hallo"], previous: null });
     await expect(sub.api.dns.zones.delete({ id: zoneId })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(sub.api.dns.zones.update({ id: zoneId, dnssec: false })).rejects.toMatchObject({ code: "FORBIDDEN" });

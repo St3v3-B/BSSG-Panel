@@ -608,7 +608,9 @@ export const contract = {
        * maildomein van de eigenaar, of het TXT-record `_bssg-verify.<zone>` staat er al; anders `pending_verification`
        * (nog niet op de nameservers) tot `verify`. CONFLICT `DNS_ZONE_TAKEN` als een ander hem geverifieerd heeft; een
        * ongeverifieerde claim van een ander wijkt voor wie het bewijs levert (zoals bij domeinen). FORBIDDEN
-       * `DNS_ZONE_RESERVED` voor het panel-/nodedomein (behalve admin).
+       * `DNS_ZONE_RESERVED` voor het panel-/nodedomein (behalve admin). FORBIDDEN `DNS_NOT_ALLOWED` zonder toegang tot eigen
+       * DNS (zie DnsUserAccess; voor `ownerUserId` telt die van de nieuwe eigenaar niet: een admin mag altijd),
+       * PRECONDITION_FAILED `DNS_ZONE_LIMIT` als de limiet bereikt is.
        */
       create: mutation("user", z.object({ name: s.DnsZoneName, ownerUserId: s.Id.nullable().default(null) }), s.DnsZoneDetail),
       get: query("user", byId, s.DnsZoneDetail),
@@ -1440,6 +1442,13 @@ export const contract = {
       setQuota: mutation("admin", byId.extend(s.QuotaInput.shape), s.Ok),
       /** Haalt het quotum weg; bestaande servers blijven. */
       clearQuota: mutation("admin", byId, s.Ok),
+      /** Eigen DNS van een gebruiker: eigen limiet, pakketten, globale instelling en het effect. */
+      getDnsAccess: query("admin", byId, s.DnsUserAccessAdmin),
+      /**
+       * Eigen limiet voor zones (users.max_dns_zones): null = geen eigen instelling (pakketten/globale instelling), 0 = geen
+       * toegang. Bestaande zones blijven; zonder toegang worden ze alleen-lezen. NOT_FOUND `USER_NOT_FOUND`.
+       */
+      setDnsZones: mutation("admin", byId.extend({ maxZones: z.number().int().min(0).max(10_000).nullable() }), s.Ok),
     },
 
     /** Verbruik per gebruiker met een quotum (of met servers). */
@@ -1545,6 +1554,8 @@ export const contract = {
        * glue in eigen zones, ALSO-NOTIFY, TSIG) en de secundaires halen hun configuratie opnieuw op. Zie DnsNameserversInput.
        */
       saveNameservers: mutation("admin", s.DnsNameserversInput, s.DnsNameserverOverview),
+      /** Wie mag zones aanmaken (setting `dns_access`): alleen admins, gebruikers met toestemming (standaard) of iedereen. */
+      setAccess: mutation("admin", s.DnsAccessSettings, s.DnsServerStatus),
     },
 
     dnsProviders: {
