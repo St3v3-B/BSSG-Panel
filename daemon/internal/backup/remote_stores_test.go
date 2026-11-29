@@ -47,7 +47,7 @@ func needDocker(t *testing.T) string {
 
 func runServer(t *testing.T, instance string, args ...string) string {
 	t.Helper()
-	base := []string{"run", "-d", "--label", "panel.test=true", "--label", "panel.instance=" + instance}
+	base := []string{"run", "-d", "--quiet", "--label", "panel.test=true", "--label", "panel.instance=" + instance}
 	return docker(t, append(base, args...)...)
 }
 

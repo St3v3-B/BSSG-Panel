@@ -108,7 +108,7 @@ func TestRealDockerResticRemote(t *testing.T) {
 	}
 	// startServer start een server op het netwerk van de server (alias name) en geeft zijn IP (bereikbaar vanaf de host).
 	startServer := func(name string, args ...string) string {
-		run := append([]string{"run", "-d", "--label", "panel.test=true", "--label", "panel.instance=" + instance, "--network", netName, "--network-alias", name}, args...)
+		run := append([]string{"run", "-d", "--quiet", "--label", "panel.test=true", "--label", "panel.instance=" + instance, "--network", netName, "--network-alias", name}, args...)
 		out, err := exec.Command("docker", run...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("docker run %s: %v\n%s", name, err, out)

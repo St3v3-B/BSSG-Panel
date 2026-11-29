@@ -142,7 +142,7 @@ func runTestContainers(t *testing.T, n int, script string) []string {
 	})
 	var ids []string
 	for i := 0; i < n; i++ {
-		out, err := exec.Command("docker", "run", "-d", "--label", "panel.test=true", "--label", "panel.instance="+inst,
+		out, err := exec.Command("docker", "run", "-d", "--quiet", "--label", "panel.test=true", "--label", "panel.instance="+inst,
 			"--memory", "64m", "--cpus", "0.5", "alpine:3.20", "sh", "-c", script).CombinedOutput()
 		if err != nil {
 			t.Fatalf("docker run: %v\n%s", err, out)
