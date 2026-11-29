@@ -10,6 +10,7 @@
  */
 import type { DashboardAlert as DashboardAlertSchema, DnsPortCheck, NodeDnsInput, NodeDnsStatus } from "@panel/api";
 import type { z } from "zod";
+import { nsHostnameErrors } from "@panel/api";
 import { TRPCError } from "@trpc/server";
 import { and, eq, ne } from "drizzle-orm";
 import { daemonFor } from "./daemon";
@@ -119,7 +120,12 @@ const badRequest = (m: string) => new TRPCError({ code: "BAD_REQUEST", message: 
 export async function setDns(n: NodeRow, input: NodeDnsInput): Promise<{ errors: string[] }> {
   if (n.isLocal) throw badRequest("DNS_LOCAL_IS_PRIMARY: the panel machine runs the primary nameserver");
   if (input.enabled && !input.ipv4 && !input.ipv6) throw badRequest("DNS_IP_REQUIRED: a nameserver needs an IPv4 or IPv6 address");
-  const hostname = input.hostname.toLowerCase();
+  const hostname = input.hostname.toLowerCase().replace(/\.$/, "");
+  // Zelfde regels als Beheer › Instellingen › DNS-server › Nameservers (één bron: dns_nameservers).
+  const zoneNames = (await getDb().select({ name: schema.dnsZones.name }).from(schema.dnsZones)).map((z) => z.name);
+  const err = nsHostnameErrors([hostname], zoneNames)[0];
+  if (err === "invalid") throw badRequest(`DNS_NS_INVALID: ${hostname}`);
+  if (err === "zone_apex") throw badRequest(`DNS_NS_ZONE_APEX: ${hostname}`);
   const [other] = await getDb()
     .select({ id: schema.dnsNameservers.id })
     .from(schema.dnsNameservers)
@@ -327,7 +333,8 @@ export async function dnsStatus(n: NodeRow, now = new Date()): Promise<NodeDnsSt
     lagMinutes(),
   ]);
   const nodeName = new Map(nodes.map((x) => [x.id, x.name]));
-  const sorted = all.sort((a, b) => (a.role === b.role ? a.hostname.localeCompare(b.hostname) : a.role === "primary" ? -1 : 1));
+  // Volgorde van de NS-set (position), zoals in Beheer › Instellingen › DNS-server › Nameservers.
+  const sorted = all.sort((a, b) => a.position - b.position || (a.role === b.role ? a.hostname.localeCompare(b.hostname) : a.role === "primary" ? -1 : 1));
   const summaries = sorted.map((x) => ({
     id: x.id,
     hostname: x.hostname,

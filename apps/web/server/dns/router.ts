@@ -11,12 +11,14 @@ import { DaemonClient, DaemonHttpError, toTrpcError } from "../daemon";
 import { getDb, schema } from "../db";
 import { checkOwnership, coveredForOwner } from "../domain-verify";
 import { getEnv } from "../env";
+import { nameserverOrder } from "../dns-nameservers";
 import { isFullAdmin } from "../servers-data";
 import { canEditRecord, requireZone, zoneRole, type ZoneRow } from "./access";
 import { ensurePdnsDatabase } from "./bootstrap";
 import { checkZone, storedCheck } from "./check";
 import { importZone } from "./import";
 import { applyTransferAcl, catalogZone, ensureCatalogZone, ensurePrimaryRow, listNameservers, registerWithNameservers, toApiNameserver } from "./nameservers";
+import { nameserverOverview, saveNameservers } from "./ns-admin";
 import { pdns } from "./pdns";
 import { userWriteConflict } from "./plan";
 import { assertDnsEnabled, dnsConfigured, isDnsEnabled, setDnsEnabled } from "./state";
@@ -299,7 +301,7 @@ export async function dnsServerStatus(): Promise<DnsServerStatus> {
       error = (e as Error).message;
     }
   }
-  const rows = await getDb().select().from(schema.dnsNameservers).orderBy(asc(schema.dnsNameservers.role), asc(schema.dnsNameservers.hostname));
+  const rows = await getDb().select().from(schema.dnsNameservers).orderBy(...nameserverOrder);
   const [{ n } = { n: 0 }] = (await getDb().execute(sql`select count(*)::int as n from dns_zones`)) as unknown as Array<{ n: number }>;
   return {
     enabled,
@@ -390,5 +392,13 @@ export const dnsServerRouter: Implementation["admin"]["dnsServer"] = {
     const r = await syncAllZones();
     await logActivity({ action: "admin.dns_server.sync", userId: ctx.session!.userId, metadata: { ...r }, ip: ctx.ip, ctx });
     return { zones: r.zones, errors: r.errors + (acl.errors ?? 0) };
+  },
+
+  nameservers: () => nameserverOverview(),
+
+  saveNameservers: async ({ input, ctx }) => {
+    const r = await saveNameservers(input);
+    if (r.changes.length) await logActivity({ action: "admin.dns_server.nameservers", userId: ctx.session!.userId, metadata: { changes: r.changes, errors: r.overview.errors.length }, ip: ctx.ip, ctx });
+    return r.overview;
   },
 };

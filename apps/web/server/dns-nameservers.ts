@@ -15,9 +15,13 @@
  *
  * De catalog zone heet standaard `catalog.invalid.` (setting `dns_catalog_zone`); het domein van de NS-hostnamen is
  * `dns_ns_domain` of het panel-domein zonder het eerste label (panel.example.com → ns1.example.com).
+ *
+ * Eén bron van waarheid: deze tabel (hostnamen, IP's, aan/uit, `position` = volgorde in de NS-set) en `dns_ns_domain`,
+ * te beheren in Beheer › Instellingen › DNS-server › Nameservers en per node. panel.env (DNS_PRIMARY_HOSTNAME/_IPV4/_IPV6)
+ * is alleen de startwaarde van de primaire (`ensurePrimary`), behalve met DNS_PRIMARY_OVERRIDE=1 (`primaryEnvLocks`).
  */
 import { randomBytes } from "node:crypto";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "./db";
 import { getEnv } from "./env";
 import { decrypt, encrypt } from "./lib/crypto";
@@ -33,6 +37,8 @@ export interface Nameserver {
   role: NameserverRole;
   nodeId: number | null;
   enabled: boolean;
+  /** Volgorde in de NS-set (oplopend). */
+  position: number;
   /** Met punt aan het eind; null bij de primaire. */
   tsigKeyName: string | null;
   tsigAlgorithm: string;
@@ -56,6 +62,7 @@ export function toNameserver(r: NameserverRow, withSecrets = false): Nameserver 
     role: r.role as NameserverRole,
     nodeId: r.nodeId,
     enabled: r.enabled,
+    position: r.position,
     tsigKeyName: r.tsigKeyName,
     tsigAlgorithm: r.tsigAlgorithm,
     lastSerial: r.lastSerial,
@@ -85,6 +92,23 @@ export async function nsDomain(): Promise<string> {
   return parts.length > 2 ? parts.slice(1).join(".") : d;
 }
 
+/** De setting dns_ns_domain zelf (null = niet gezet, dan afgeleid van PANEL_DOMAIN). */
+export async function nsDomainSetting(): Promise<string | null> {
+  const v = await setting("dns_ns_domain");
+  return typeof v === "string" && v ? v.toLowerCase().replace(/\.$/, "") : null;
+}
+
+/** dns_ns_domain zetten (null = wissen). */
+export async function setNsDomainSetting(domain: string | null): Promise<void> {
+  const db = getDb();
+  if (domain === null) {
+    await db.delete(schema.settings).where(eq(schema.settings.key, "dns_ns_domain"));
+    return;
+  }
+  const value = domain.toLowerCase().replace(/\.$/, "");
+  await db.insert(schema.settings).values({ key: "dns_ns_domain", value }).onConflictDoUpdate({ target: schema.settings.key, set: { value, updatedAt: new Date() } });
+}
+
 /** Minuten achterstand voordat een melding gaat (setting dns_lag_minutes, standaard 15). */
 export async function lagMinutes(): Promise<number> {
   const v = await setting("dns_lag_minutes");
@@ -97,8 +121,19 @@ export async function listNameservers(opts: { enabledOnly?: boolean; withSecrets
     .select()
     .from(schema.dnsNameservers)
     .where(opts.enabledOnly ? eq(schema.dnsNameservers.enabled, true) : undefined)
-    .orderBy(asc(schema.dnsNameservers.role), asc(schema.dnsNameservers.hostname));
+    .orderBy(...nameserverOrder);
   return rows.map((r) => toNameserver(r, opts.withSecrets));
+}
+
+/** Volgorde van de NS-set: position, dan de primaire eerst, dan de hostnaam. */
+export const nameserverOrder = [asc(schema.dnsNameservers.position), asc(schema.dnsNameservers.role), asc(schema.dnsNameservers.hostname)] as const;
+
+/** Volgende vrije plek achteraan de NS-set. */
+async function nextPosition(): Promise<number> {
+  const [r] = await getDb()
+    .select({ n: sql<number>`coalesce(max(${schema.dnsNameservers.position}) + 1, 0)::int` })
+    .from(schema.dnsNameservers);
+  return Number(r?.n ?? 0);
 }
 
 export interface NameserverInput {
@@ -121,7 +156,7 @@ export async function upsertNameserver(input: NameserverInput): Promise<Nameserv
     const [r] = await db.update(schema.dnsNameservers).set(values).where(eq(schema.dnsNameservers.id, cur.id)).returning();
     return r!;
   }
-  const [r] = await db.insert(schema.dnsNameservers).values(values).returning();
+  const [r] = await db.insert(schema.dnsNameservers).values({ ...values, position: await nextPosition() }).returning();
   return r!;
 }
 
@@ -181,17 +216,40 @@ export function registerDnsPrimary(a: DnsPrimaryAdapter): void {
 }
 export const dnsPrimary = (): DnsPrimaryAdapter => adapter;
 
-/** De primaire: bestaande rij, of een nieuwe op de lokale node met ns1.<NS-domein> en het publieke IP uit panel.env. */
+const V4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+const asV4 = (v: string | null | undefined) => (v && V4.test(v.trim()) ? v.trim() : null);
+
+/** Voorstel voor de IP's van de primaire (zonder DNS_PRIMARY_*): NODE_PUBLIC_IP, MAIL_PUBLIC_IPV4, het IP van de lokale node. */
+export async function primaryIpSuggestion(): Promise<{ ipv4: string | null; ipv6: string | null }> {
+  const env = getEnv();
+  const [local] = await getDb().select({ publicIp: schema.nodes.publicIp }).from(schema.nodes).where(eq(schema.nodes.isLocal, true));
+  return { ipv4: asV4(env.NODE_PUBLIC_IP) ?? env.MAIL_PUBLIC_IPV4 ?? asV4(local?.publicIp) ?? null, ipv6: env.MAIL_PUBLIC_IPV6 ?? null };
+}
+
+/** Welke velden van de primaire panel.env vastzet: alleen met DNS_PRIMARY_OVERRIDE=1, en dan de gezette variabelen. */
+export function primaryEnvLocks(): { hostname: string | null; ipv4: string | null; ipv6: string | null } {
+  const e = getEnv();
+  if (!e.DNS_PRIMARY_OVERRIDE) return { hostname: null, ipv4: null, ipv6: null };
+  return { hostname: e.DNS_PRIMARY_HOSTNAME ?? null, ipv4: e.DNS_PRIMARY_IPV4 ?? null, ipv6: e.DNS_PRIMARY_IPV6 ?? null };
+}
+
+/**
+ * De primaire: bestaande rij (nooit overschreven), of een nieuwe op de lokale node. Startwaarden: DNS_PRIMARY_HOSTNAME
+ * (anders ns1.<NS-domein>), DNS_PRIMARY_IPV4/_IPV6 (anders het voorstel van primaryIpSuggestion), vooraan in de NS-set.
+ */
 export async function ensurePrimary(): Promise<NameserverRow | null> {
   const db = getDb();
   const [cur] = await db.select().from(schema.dnsNameservers).where(eq(schema.dnsNameservers.role, "primary")).limit(1);
   if (cur) return cur;
   const [local] = await db.select().from(schema.nodes).where(eq(schema.nodes.isLocal, true));
   const env = getEnv();
-  const ipv4 = env.MAIL_PUBLIC_IPV4 ?? env.NODE_PUBLIC_IP ?? local?.publicIp ?? null;
+  const sug = await primaryIpSuggestion();
+  const ipv4 = env.DNS_PRIMARY_IPV4 ?? sug.ipv4;
+  const ipv6 = env.DNS_PRIMARY_IPV6 ?? sug.ipv6;
+  const [first] = await db.select({ p: sql<number>`coalesce(min(${schema.dnsNameservers.position}), 1)::int` }).from(schema.dnsNameservers);
   const [r] = await db
     .insert(schema.dnsNameservers)
-    .values({ hostname: `ns1.${await nsDomain()}`, role: "primary", nodeId: local?.id ?? null, ipv4: ipv4 || null, ipv6: env.MAIL_PUBLIC_IPV6 ?? null })
+    .values({ hostname: env.DNS_PRIMARY_HOSTNAME ?? `ns1.${await nsDomain()}`, role: "primary", nodeId: local?.id ?? null, ipv4: ipv4 || null, ipv6: ipv6 || null, position: Math.min(0, Number(first?.p ?? 1) - 1) })
     .onConflictDoNothing()
     .returning();
   if (r) return r;
