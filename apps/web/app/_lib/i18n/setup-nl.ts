@@ -53,7 +53,7 @@ export const setupNl: typeof setupEn = {
   },
   discord: {
     title: "Inloggen met Discord",
-    text: "Laat gebruikers inloggen met Discord en laat eventueel de Discord-bot draaien. Je kunt dit overslaan en later doen bij Admin > Instellingen.",
+    text: "Laat gebruikers inloggen met Discord en laat eventueel de Discord-bot draaien. Je kunt dit overslaan en later doen bij Beheer > Systeeminstellingen > Inloggen (Discord).",
     howTitle: "Hoe kom ik aan deze waarden?",
     how: [
       "Open het Discord Developer Portal (discord.com/developers/applications) en maak een applicatie.",
@@ -86,7 +86,7 @@ export const setupNl: typeof setupEn = {
   },
   features: {
     title: "Kies de functies",
-    text: "Zet uit wat je niet gebruikt: het verdwijnt uit de menu's en de server weigert het. Je kunt dit altijd wijzigen bij Admin > Instellingen.",
+    text: "Zet uit wat je niet gebruikt: het verdwijnt uit de menu's en de server weigert het. Je kunt dit altijd wijzigen bij Beheer > Systeeminstellingen > Functies.",
     items: {
       games: { label: "Game-servers", text: "Minecraft en andere game-servers, plugins/mods, spelers." },
       websites: { label: "Websites", text: "Webhosting met PHP, one-click apps en staging → productie." },
@@ -119,7 +119,7 @@ export const setupNl: typeof setupEn = {
   },
   finish: {
     title: "Klaar",
-    text: "Controleer het overzicht. Alles is later te wijzigen bij Admin > Instellingen.",
+    text: "Controleer het overzicht. Alles is later te wijzigen bij Beheer > Systeeminstellingen.",
     admin: "Admin-account",
     discord: "Inloggen met Discord",
     features: "Functies",

@@ -3,6 +3,7 @@
  * Values are strings or small functions for interpolation.
  */
 import { mcExtrasEn } from "./mc-extras-en";
+import { shellEn } from "./shell-en";
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
@@ -76,7 +77,7 @@ export const en = {
       totp_locked: { title: "Too many wrong codes", text: "For your security you were signed out after too many wrong authenticator codes. Sign in again and wait 10 minutes before entering a code." },
       denied: { title: "Sign-in cancelled", text: "You declined access in Discord." },
       state: { title: "Sign-in session expired", text: "Signing in took too long or the link was invalid. Please try again." },
-      discord_off: { title: "Discord sign-in is not set up", text: "An administrator can connect Discord in Admin > Settings. Sign in with your username and password instead." },
+      discord_off: { title: "Discord sign-in is not set up", text: "An administrator can connect Discord in Admin > System settings > Sign-in (Discord). Sign in with your username and password instead." },
     },
     totpTitle: "Two-factor authentication",
     totpText: (name: string | null) => `${name ? `Hi ${name}! ` : ""}Enter the 6-digit code from your authenticator app.`,
@@ -3451,6 +3452,7 @@ export const en = {
   mailq: mailQuarantineEn,
   mailx: mailFeaturesEn,
   mailsec: mailSecurityEn,
+  shell: shellEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 
