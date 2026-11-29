@@ -21,6 +21,7 @@ except `caddy/` (web-hosting).
 | `uninstall.sh` | removes a panel or node installation (labelled Docker objects, unit, optionally data) |
 | `test.sh`, `test/` | tests, do not touch the real installation (`test/mail-stack.sh`: the mail stack end to end) |
 | `test-upgrade.sh`, `test-uninstall.sh` | sandbox tests for `upgrade.sh` and `uninstall.sh` (part of `make check`) |
+| `test-get.sh` | runs `get.sh` (as `curl … \| sudo bash`) in a bare Debian container with fake `systemctl`/`docker`: clone, update, refusals, upgrade route (part of `make check`) |
 
 ## Installing
 

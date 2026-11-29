@@ -67,8 +67,9 @@ fi
 
 if [ -d "$PANEL_DIR/.git" ]; then
   log "updating $PANEL_DIR"
-  git -C "$PANEL_DIR" diff --quiet && git -C "$PANEL_DIR" diff --cached --quiet \
-    || die "$PANEL_DIR has local changes; commit or remove them first"
+  if ! git -C "$PANEL_DIR" diff --quiet || ! git -C "$PANEL_DIR" diff --cached --quiet; then
+    die "$PANEL_DIR has local changes; commit or remove them first"
+  fi
   git -C "$PANEL_DIR" fetch -q origin "$PANEL_REF"
   git -C "$PANEL_DIR" checkout -q "$PANEL_REF" 2>/dev/null || git -C "$PANEL_DIR" checkout -q -b "$PANEL_REF" FETCH_HEAD
   git -C "$PANEL_DIR" merge -q --ff-only FETCH_HEAD || die "$PANEL_DIR cannot be fast-forwarded to $PANEL_REF"
