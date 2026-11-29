@@ -59,7 +59,7 @@ describe("fase 3: website met domein en database", () => {
       const st = (await site.api.servers.get.query({ uuid })).status;
       if (st === "install_failed") throw new Error("install_failed");
       return st === "online";
-    }, 8 * 60_000, 3000);
+    }, 13 * 60_000, 3000); // install bouwt PHP-extensies op één kern (~10 min)
   });
 
   it("standaardpagina staat in public/", async () => {
