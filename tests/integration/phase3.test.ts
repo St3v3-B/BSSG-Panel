@@ -68,8 +68,10 @@ describe("fase 3: website met domein en database", () => {
   });
 
   it("domein + www-redirect komen als routes bij de daemon", async () => {
-    await site.api.domains.add.mutate({ uuid, hostname: "site1.test" });
+    const d1 = await site.api.domains.add.mutate({ uuid, hostname: "site1.test" });
     await site.api.domains.add.mutate({ uuid, hostname: "www.site1.test", redirectTo: "site1.test" });
+    // Domeinverificatie: zonder TXT-record maakt een admin het domein geverifieerd (www. gaat mee).
+    await admin.api.domains.verify.mutate({ id: d1.id, force: true });
     const r = await routes();
     expect(r.find((x) => x.host === "site1.test")?.server_uuid).toBe(uuid);
     expect(r.find((x) => x.host === "www.site1.test")?.redirect_to).toBe("site1.test");
