@@ -39,11 +39,16 @@ export async function fetchServers(where: SQL | undefined, opts: { orderBy?: "na
     ? await db.select({ serverId: schema.domains.serverId, hostname: schema.domains.hostname }).from(schema.domains).where(inArray(schema.domains.serverId, ids)).orderBy(asc(schema.domains.id))
     : [];
   const defaultImagePolicy = (await getImageUpdateSettings()).defaultPolicy;
+  // Eén keer groeperen (niet per server de hele lijst filteren: dat is kwadratisch bij honderden servers).
+  const allocsBy = new Map<number, typeof allocs>();
+  for (const a of allocs) if (a.serverId !== null) (allocsBy.get(a.serverId) ?? allocsBy.set(a.serverId, []).get(a.serverId)!).push(a);
+  const domsBy = new Map<number, string[]>();
+  for (const d of doms) if (d.serverId !== null) (domsBy.get(d.serverId) ?? domsBy.set(d.serverId, []).get(d.serverId)!).push(d.hostname);
   return rows.map((r) => ({
     ...r,
     defaultImagePolicy,
-    allocations: allocs.filter((a) => a.serverId === r.server.id).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.port - b.port),
-    domains: doms.filter((d) => d.serverId === r.server.id).map((d) => d.hostname),
+    allocations: (allocsBy.get(r.server.id) ?? []).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.port - b.port),
+    domains: domsBy.get(r.server.id) ?? [],
   }));
 }
 

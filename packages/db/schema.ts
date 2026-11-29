@@ -167,7 +167,7 @@ export const apiKeys = pgTable("api_keys", {
   lastUsedAt: ts("last_used_at"),
   expiresAt: ts("expires_at"),
   createdAt: createdAt(),
-});
+}, (t) => [index("api_keys_user_idx").on(t.userId)]);
 
 // ---------- infrastructuur ----------
 
@@ -322,7 +322,7 @@ export const servers = pgTable("servers", {
   /** Discord-webhook voor meldingen over deze server (versleuteld) */
   discordWebhookEnc: text("discord_webhook_enc"),
   createdAt: createdAt(),
-}, (t) => [index("servers_owner_idx").on(t.ownerId), index("servers_node_idx").on(t.nodeId), index("servers_status_idx").on(t.status)]);
+}, (t) => [index("servers_owner_idx").on(t.ownerId), index("servers_node_idx").on(t.nodeId), index("servers_status_idx").on(t.status), index("servers_template_idx").on(t.templateId)]);
 
 export const allocations = pgTable("allocations", {
   id: pk(),
@@ -360,7 +360,7 @@ export const sftpCredentials = pgTable("sftp_credentials", {
   /** Argon2id */
   passwordHash: text("password_hash").notNull(),
   createdAt: createdAt(),
-}, (t) => [primaryKey({ columns: [t.userId, t.serverId] })]);
+}, (t) => [primaryKey({ columns: [t.userId, t.serverId] }), index("sftp_credentials_server_idx").on(t.serverId)]);
 
 // ---------- web ----------
 
@@ -551,7 +551,7 @@ export const backups = pgTable("backups", {
   snapshotId: text("snapshot_id"),
   /** incremental: nieuw toegevoegd aan de repository (size_bytes = grootte van de snapshot). */
   addedBytes: bigint("added_bytes", { mode: "number" }),
-}, (t) => [index("backups_server_idx").on(t.serverId)]);
+}, (t) => [index("backups_server_idx").on(t.serverId), index("backups_s3_target_idx").on(t.s3TargetId)]);
 
 /**
  * Backup-instellingen per server (rij ontbreekt = standaardwaarden) en de restic-repository
@@ -584,7 +584,7 @@ export const schedules = pgTable("schedules", {
   lastResult: text("last_result"),
   lastOutput: text("last_output"),
   createdAt: createdAt(),
-});
+}, (t) => [index("schedules_server_idx").on(t.serverId)]);
 
 // ---------- server dupliceren ----------
 
@@ -704,7 +704,7 @@ export const notifications = pgTable("notifications", {
   link: text("link"),
   readAt: ts("read_at"),
   createdAt: createdAt(),
-}, (t) => [index("notifications_user_idx").on(t.userId, t.createdAt)]);
+}, (t) => [index("notifications_user_idx").on(t.userId, t.createdAt), index("notifications_server_idx").on(t.serverId).where(sql`${t.serverId} is not null`)]);
 
 /**
  * Wachtrij voor uitgaande meldingen (e-mail, Discord) met retries. `target_enc` is het adres of de
@@ -778,9 +778,21 @@ export const activityLog = pgTable("activity_log", {
   ip: text("ip"),
   at: ts("at").notNull().defaultNow(),
 }, (t) => [
-  index("activity_user_idx").on(t.userId, t.at),
-  index("activity_server_idx").on(t.serverId, t.at),
-  index("activity_action_idx").on(t.action),
+  /**
+   * (user_id, id) en (server_id, id): de lijsten (activityPage) sorteren op id desc met een limiet; zo levert de index
+   * die volgorde zelf (begrensde scan) in plaats van alle regels van een drukke server op te halen en te sorteren.
+   * De tijdvensters op server (crashes) gaan via activity_action_idx (action = 'server.crashed').
+   */
+  index("activity_user_idx").on(t.userId, t.id),
+  index("activity_server_idx").on(t.serverId, t.id),
+  /** text_pattern_ops: ook voor het voorvoegsel-filter `action like 'server.power.%'` (admin.activity.search). */
+  index("activity_action_idx").on(t.action.op("text_pattern_ops")),
+  /**
+   * admin.activity.search op server, tak `metadata->>'serverUuid' = uuid` (regels van verwijderde servers). Met id erbij:
+   * dan levert de index de volgorde van `order by id desc limit n` zelf en valt de planner niet terug op een scan van
+   * de hele tabel via de primary key.
+   */
+  index("activity_meta_server_uuid_idx").on(sql`(${t.metadata}->>'serverUuid')`, t.id).where(sql`(${t.metadata}->>'serverUuid') is not null`),
   /** Voor de bewaartermijn (verwijderen op `at`). */
   index("activity_at_idx").on(t.at),
 ]);
