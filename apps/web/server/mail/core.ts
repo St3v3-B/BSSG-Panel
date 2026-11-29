@@ -5,6 +5,7 @@
 import { generateKeyPairSync } from "node:crypto";
 import { hash, verify } from "@node-rs/argon2";
 import type { MailDnsRecord, MailDnsStatus } from "@panel/api";
+import { dmarcRecordValue } from "@panel/api";
 import type { DnsLookup } from "../lib/dns";
 
 // ---------- wachtwoorden ----------
@@ -74,7 +75,7 @@ export function buildRecords(c: RecordContext): Array<Omit<MailDnsRecord, "statu
   out.push({ id: "mx", type: "MX", name: c.domain, value: host, priority: 10, required: true, where: "dns" });
   out.push({ id: "spf", type: "TXT", name: c.domain, value: "v=spf1 mx -all", priority: null, required: true, where: "dns" });
   if (c.dkim) out.push({ id: "dkim", type: "TXT", name: dkimRecordName(c.dkim.selector, c.domain), value: dkimRecordValue(c.dkim.publicKey), priority: null, required: true, where: "dns" });
-  out.push({ id: "dmarc", type: "TXT", name: `_dmarc.${c.domain}`, value: `v=DMARC1; p=none; rua=mailto:dmarc@${c.domain}`, priority: null, required: true, where: "dns" });
+  out.push({ id: "dmarc", type: "TXT", name: `_dmarc.${c.domain}`, value: dmarcRecordValue(c.domain, c.mailHostname), priority: null, required: true, where: "dns" });
   if (c.mailHostname && c.ipv4) out.push({ id: "ptr", type: "PTR", name: c.ipv4, value: host, priority: null, required: false, where: "hosting" });
   return out;
 }
