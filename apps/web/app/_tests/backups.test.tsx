@@ -196,10 +196,10 @@ describe("ScheduleManager", () => {
     expect(within(screen.getByTestId("cron-preview")).getAllByRole("listitem")).toHaveLength(5);
     fireEvent.change(screen.getByLabelText("Tijdstip (cron)"), { target: { value: "bla" } });
     expect(within(screen.getByTestId("cron-preview")).getByText("Geen geldige cron-expressie")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Opslaan" })[0]!);
     expect(bodies.some((b) => b.path === "schedules.create")).toBe(false);
     fireEvent.change(screen.getByLabelText("Tijdstip (cron)"), { target: { value: "*/5 * * * *" } });
-    fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Opslaan" })[0]!);
     await waitFor(() => expect(bodies.find((b) => b.path === "schedules.create")?.input).toEqual({ uuid: SMP, name: "Opslaan", cron: "*/5 * * * *", action: "command", payload: "save-all", active: true, countdown: null }));
     await waitFor(() => expect(screen.getAllByTestId("schedule-row")).toHaveLength(2));
   });
@@ -243,7 +243,7 @@ describe("S3TargetsAdmin", () => {
     const { bodies } = renderWithTrpc(<S3TargetsAdmin />, { session: sessionFor("admin") });
     await screen.findAllByTestId("s3-target");
     fireEvent.click(screen.getByRole("button", { name: /Opslag toevoegen/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Opslaan" }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Opslaan" }))[0]!);
     expect((await screen.findByRole("alert")).textContent).toBeTruthy();
     expect(bodies.some((b) => b.path === "admin.s3Targets.create")).toBe(false);
     fireEvent.change(screen.getByLabelText("Naam"), { target: { value: "Nieuw" } });
@@ -251,7 +251,7 @@ describe("S3TargetsAdmin", () => {
     fireEvent.change(screen.getByLabelText("Bucket"), { target: { value: "bk" } });
     fireEvent.change(screen.getByLabelText("Access key"), { target: { value: "AKTEST" } });
     fireEvent.change(screen.getByLabelText("Secret key"), { target: { value: "geheim" } });
-    fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Opslaan" })[0]!);
     await waitFor(() =>
       expect(bodies.find((b) => b.path === "admin.s3Targets.create")?.input).toEqual({ kind: "s3", name: "Nieuw", endpoint: "http://nas.test:9000", bucket: "bk", region: "us-east-1", pathStyle: true, accessKey: "AKTEST", secretKey: "geheim", ftpTls: false }),
     );
@@ -268,12 +268,12 @@ describe("S3TargetsAdmin", () => {
     fireEvent.change(screen.getByLabelText("Server"), { target: { value: "nas.panel.test" } });
     fireEvent.change(screen.getByLabelText("Gebruikersnaam"), { target: { value: "backup" } });
     fireEvent.change(screen.getByLabelText("Wachtwoord"), { target: { value: "geheim" } });
-    fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Opslaan" })[0]!);
     expect((await screen.findByRole("alert")).textContent).toBeTruthy();
     expect(bodies.some((b) => b.path === "admin.s3Targets.create")).toBe(false);
     fireEvent.change(screen.getByLabelText("Share"), { target: { value: "backups" } });
     fireEvent.change(screen.getByLabelText("Map"), { target: { value: "panel" } });
-    fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Opslaan" })[0]!);
     await waitFor(() =>
       expect(bodies.find((b) => b.path === "admin.s3Targets.create")?.input).toEqual({
         kind: "smb",

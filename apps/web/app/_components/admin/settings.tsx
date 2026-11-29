@@ -15,6 +15,7 @@ import { Skeleton } from "@/app/_components/ui/skeleton";
 import { Spinner } from "@/app/_components/ui/spinner";
 import { useT } from "@/app/_lib/i18n";
 import { parseMcCodes } from "@/app/_lib/mc-motd";
+import { LocationSafetyEditor } from "@/app/_components/backups/backup-security-settings";
 import { cn } from "@/lib/utils";
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -704,6 +705,7 @@ export function S3TargetsAdmin() {
                   {tested.ok ? (x.kind === "sftp" && tested.hostKeyFingerprint ? d.testOkHostKey(tested.hostKeyFingerprint) : d.testOk) : d.testFail(tested.error ?? "?")}
                 </p>
               )}
+              <LocationSafetyEditor location={x} />
             </Card>
           ))}
         </div>
