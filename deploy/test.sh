@@ -45,7 +45,7 @@ done
 docker run --rm "${LABELS[@]}" \
   -v "$DEPLOY:/deploy:ro" -v "$WORK/sc:/templates:ro" \
   koalaman/shellcheck:stable -x /deploy/install.sh /deploy/test.sh /deploy/join/join.sh /deploy/uninstall.sh /deploy/test-uninstall.sh \
-    /deploy/mail.sh /deploy/test/mail-stack.sh /deploy/panel-env-apply.sh /deploy/test-prebuilt.sh \
+    /deploy/mail.sh /deploy/dns.sh /deploy/test/mail-stack.sh /deploy/panel-env-apply.sh /deploy/test-prebuilt.sh \
     /deploy/panel-backup.sh /deploy/panel-restore.sh /deploy/test-panel-dr.sh /deploy/mail/postfix/dns-resolver.sh \
   || fail "shellcheck deploy/*.sh"
 pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/test/mail-stack.sh, deploy/panel-env-apply.sh, deploy/test-prebuilt.sh"
@@ -336,6 +336,39 @@ env "${node_env[@]}" NODE_TOKEN=short bash "$DEPLOY/install.sh" --node-only --dr
   && fail "short node token accepted" || pass "node: invalid token rejected"
 env -u PANEL_URL "${node_env[@]:1}" bash "$DEPLOY/install.sh" --node-only --dry-run --non-interactive --root "$WORK/noderoot4" --daemon-bin "$BIN_STUB" >/dev/null 2>&1 \
   && fail "node without PANEL_URL accepted" || pass "node: PANEL_URL required"
+
+step "secondary nameserver on a node (--dns-secondary, dns.sh, compose profile dns)"
+grep -q '^DNS_SECONDARY=0$' "$NE" && grep -q "^NODE_COMPOSE_DIR=$DEPLOY$" "$NE" && pass "node: DNS_SECONDARY=0 by default, NODE_COMPOSE_DIR = deploy/" || fail "node DNS defaults"
+DROOT="$WORK/noderoot-dns"
+env "${node_env[@]}" NODE_PUBLIC_IP=192.0.2.7 bash "$DEPLOY/install.sh" --node-only --dry-run --non-interactive --root "$DROOT" --daemon-bin "$BIN_STUB" \
+  --dns-secondary --ipv6 2001:db8::7 > "$WORK/node-dns.log" 2>&1 || { cat "$WORK/node-dns.log"; fail "install.sh --node-only --dns-secondary"; }
+DE="$DROOT/etc/panel/panel.env"
+grep -q '^DNS_SECONDARY=1$' "$DE" && grep -q '^NODE_PUBLIC_IPV6=2001:db8::7$' "$DE" && grep -q 'allow 53/udp and 53/tcp' "$WORK/node-dns.log" \
+  && pass "node: --dns-secondary sets DNS_SECONDARY=1 + IPv6 and explains the firewall" || fail "--dns-secondary"
+env "${node_env[@]}" bash "$DEPLOY/install.sh" --node-only --dry-run --non-interactive --root "$WORK/noderoot-dns2" --daemon-bin "$BIN_STUB" --ipv6 nope >/dev/null 2>&1 \
+  && fail "invalid --ipv6 accepted" || pass "node: invalid --ipv6 rejected"
+ncompose() { PANEL_ENV_FILE="$DE" COMPOSE_PROFILES="$1" docker compose --env-file "$DE" -f "$DEPLOY/docker-compose.node.yml" config --format json; }
+KCFG="$(ncompose dns)"
+kcheck() { node -e "const c=JSON.parse(require('fs').readFileSync(0,'utf8')).services.knot; process.exit(($1)?0:1)" <<<"$KCFG"; }
+kcheck "c.user==='53:53'&&c.read_only&&c.cap_drop.includes('ALL')&&c.security_opt.some(o=>o.startsWith('no-new-privileges'))&&c.sysctls['net.ipv4.ip_unprivileged_port_start']==='53'" \
+  && pass "knot: uid 53, read-only, no capabilities, no-new-privileges" || fail "knot hardening"
+kcheck "c.ports.map(p=>p.published+'/'+p.protocol).sort().join()==='53/tcp,53/udp'&&c.ports.every(p=>!p.host_ip)&&/@sha256:[0-9a-f]{64}$/.test(c.image)" \
+  && pass "knot: 53/udp + 53/tcp on all addresses, image pinned by digest" || fail "knot ports/image"
+kcheck "c.volumes.some(v=>v.target==='/config'&&v.read_only&&v.source.endsWith('/dns'))&&c.volumes.some(v=>v.target==='/storage'&&v.source==='knot_data')" \
+  && pass "knot: knot.conf read-only from DATA_DIR/dns, zone data on its own volume" || fail "knot volumes"
+KCFG="$(echo DNS_BIND_ADDR=192.0.2.7 >> "$DE"; ncompose dns)"
+kcheck "c.ports.every(p=>p.host_ip==='192.0.2.7')" && pass "knot: DNS_BIND_ADDR publishes on one address" || fail "DNS_BIND_ADDR"
+[ "$(ncompose caddy | node -e "process.stdout.write(String('knot' in JSON.parse(require('fs').readFileSync(0,'utf8')).services))")" = false ] \
+  && pass "knot only with the dns profile" || fail "knot without profile"
+mkdir -p "$WORK/dnsconf"
+rc=0; out="$(PANEL_ENV_FILE="$DE" DNS_CONF_DIR="$WORK/dnsconf" DNS_DRY_RUN=1 bash "$DEPLOY/dns.sh" enable 2>&1)" || rc=$?
+[ "$rc" = 3 ] && pass "dns.sh enable without knot.conf: exit 3" || { echo "$out"; fail "dns.sh enable without knot.conf ($rc)"; }
+touch "$WORK/dnsconf/knot.conf"
+out="$(PANEL_ENV_FILE="$DE" DNS_CONF_DIR="$WORK/dnsconf" DNS_DRY_RUN=1 bash "$DEPLOY/dns.sh" enable 2>&1)" \
+  && grep -q 'COMPOSE_PROFILES=dns' <<<"$out" && grep -q 'up -d --no-deps --force-recreate knot' <<<"$out" \
+  && pass "dns.sh enable: only the knot service, only the dns profile" || { echo "$out"; fail "dns.sh enable"; }
+out="$(PANEL_ENV_FILE="$DE" DNS_DRY_RUN=1 bash "$DEPLOY/dns.sh" disable 2>&1)" && grep -q 'rm -sf knot' <<<"$out" && pass "dns.sh disable: stops and removes only knot" || { echo "$out"; fail "dns.sh disable"; }
+rc=0; PANEL_ENV_FILE="$DE" bash "$DEPLOY/dns.sh" bogus >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] && pass "dns.sh: usage exit 2" || fail "dns.sh usage"
 
 # ------------------------------------------------------------------ prebuilt release route
 step "install.sh: prebuilt images/daemon of a release and the fallbacks (deploy/test-prebuilt.sh)"

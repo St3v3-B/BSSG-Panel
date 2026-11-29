@@ -21,10 +21,14 @@
 # Behind Nginx Proxy Manager (Admin > Nodes > this node > Nginx Proxy Manager, or --http-mode npm): NPM keeps ports 80/443
 # and the certificates. Caddy runs without TLS and publishes port 80 only on NPM_CADDY_ADDR (default <docker0 IP>:8081);
 # the daemon creates the proxy hosts in NPM with the login set in the panel. The NPM password never goes into panel.env.
+#
+# Secondary nameserver (--dns-secondary, or later in Admin > Nodes > this node > DNS): the daemon enrolls the node with
+# the panel, which creates its TSIG key and NS hostname; the daemon then runs Knot DNS (compose profile dns) on port
+# 53 UDP/TCP and takes the zones over from the primary on the panel machine (catalog zone + AXFR/IXFR with TSIG).
 set -euo pipefail
 
 PANEL_URL="${PANEL_URL:-__PANEL_URL__}"
-YES=0; DRY_RUN=0; ROOT=""; UFW="ask"; FORCE_IP=""; UNINSTALL=0; PURGE=0; CODE=""; NO_PUBLIC_HTTP=0; SET_MODE=""; NPM_ADDR=""
+YES=0; DRY_RUN=0; ROOT=""; UFW="ask"; FORCE_IP=""; UNINSTALL=0; PURGE=0; CODE=""; NO_PUBLIC_HTTP=0; SET_MODE=""; NPM_ADDR=""; DNS_SEC=0; FORCE_IP6=""
 SKIP_WAIT="${JOIN_SKIP_WAIT:-0}"   # tests: no DNS/certificate waiting
 
 usage() {
@@ -42,6 +46,9 @@ Usage: join.sh [options] <join-code>
                    80/443; npm: behind Nginx Proxy Manager, Caddy HTTP-only on NPM_CADDY_ADDR). With a join code: direct or npm
                    instead of the mode set in the panel
   --npm-caddy-addr HOST:PORT  (npm) where Caddy listens and NPM reaches it (default: the docker0 address, port 8081)
+  --dns-secondary  also run a secondary nameserver here (Knot DNS on port 53 UDP/TCP; zones from the panel's primary).
+                   Can also be switched on later in the panel: Admin > Nodes > this node > DNS
+  --ipv6 IPV6      (with --dns-secondary) public IPv6 address for the NS record (default: detected, may be empty)
   --uninstall      remove the daemon, the node containers and the unit (keeps /etc/panel and the data volumes unless --purge)
 USAGE
 }
@@ -57,6 +64,8 @@ while [ $# -gt 0 ]; do
     --no-public-http) NO_PUBLIC_HTTP=1 ;;
     --http-mode) SET_MODE="${2:?--http-mode needs relay, direct or npm}"; shift ;;
     --npm-caddy-addr) NPM_ADDR="${2:?--npm-caddy-addr needs host:port}"; shift ;;
+    --dns-secondary) DNS_SEC=1 ;;
+    --ipv6) FORCE_IP6="${2:?--ipv6 needs an address}"; shift ;;
     --uninstall) UNINSTALL=1 ;;
     --purge) PURGE=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -128,7 +137,7 @@ if [ "$UNINSTALL" = 1 ]; then
   { [ -f "$ENV_FILE" ] && grep -q "^$MARKER" "$ENV_FILE"; } || die "$ENV_FILE is missing or was not written by the join script: refusing to uninstall"
   log "removing the node (daemon, Caddy, MariaDB containers)"
   down_args=(down); [ "$PURGE" = 1 ] && down_args+=(-v)
-  if [ -f "$INSTALL_DIR/docker-compose.node.yml" ]; then run env PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES=caddy,caddy-relay,caddy-npm docker compose --env-file "$ENV_FILE" -f "$INSTALL_DIR/docker-compose.node.yml" "${down_args[@]}"; fi
+  if [ -f "$INSTALL_DIR/docker-compose.node.yml" ]; then run env PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES=caddy,caddy-relay,caddy-npm,dns docker compose --env-file "$ENV_FILE" -f "$INSTALL_DIR/docker-compose.node.yml" "${down_args[@]}"; fi
   run systemctl disable --now panel-daemon.service || true
   run rm -f "$UNIT_DST" "$BIN_DST"
   run systemctl daemon-reload
@@ -262,6 +271,15 @@ IP="$FORCE_IP"
 [ -n "$IP" ] || IP="$(detect_ip)" || die "could not detect the public IPv4 address (pass --ip)"
 [[ "$IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || die "invalid IPv4 address: $IP"
 log "public IPv4: $IP"
+IP6=""
+if [ "$DNS_SEC" = 1 ]; then
+  IP6="$FORCE_IP6"
+  if [ -z "$IP6" ] && [ "$DRY_RUN" = 0 ]; then
+    IP6="$(curl -6 -fsS -m 8 https://api6.ipify.org 2>/dev/null | tr -d '[:space:]')" || IP6=""
+  fi
+  [ -z "$IP6" ] || [[ "$IP6" =~ ^[0-9A-Fa-f:]{2,39}$ ]] || die "invalid IPv6 address: $IP6"
+  log "secondary nameserver: yes (public IPv6: ${IP6:-none})"
+fi
 
 # ------------------------------------------------------------------ exchange the code
 jget() { grep -o "\"$1\":\(\"[^\"]*\"\|[0-9a-z]*\)" <<<"$2" | head -1 | sed 's/^[^:]*://; s/^"//; s/"$//' || true; }
@@ -342,6 +360,14 @@ install -m 0644 "$INSTALL_DIR/systemd/panel-daemon.service" "$UNIT_DST"
 chmod 700 "$(dirname "$ENV_FILE")"
 MARIADB_PW=""
 if [ -f "$ENV_FILE" ]; then MARIADB_PW="$(sed -n 's/^MARIADB_ROOT_PASSWORD=//p' "$ENV_FILE" | head -1)"; fi
+# Secondary nameserver: --dns-secondary, or kept from an earlier join. Port 53 on the host taken (systemd-resolved
+# listens on 127.0.0.53:53): publish Knot on the public IPv4 only (DNS_BIND_ADDR).
+[ "$(envget DNS_SECONDARY)" = 1 ] && DNS_SEC=1
+[ -n "$IP6" ] || IP6="$(envget NODE_PUBLIC_IPV6)"
+DNS_BIND="$(envget DNS_BIND_ADDR)"
+if [ "$DNS_SEC" = 1 ] && [ -z "$DNS_BIND" ] && [ "$DRY_RUN" = 0 ] && command -v ss >/dev/null && ss -Hlnu 'sport = :53' 2>/dev/null | grep -q .; then
+  DNS_BIND="$IP"; warn "port 53 is already in use on this machine (systemd-resolved?): the nameserver listens on $IP:53 only"
+fi
 if [ -z "$MARIADB_PW" ]; then
   if command -v openssl >/dev/null; then MARIADB_PW="$(openssl rand -hex 24)"; else MARIADB_PW="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"; fi
 fi
@@ -361,6 +387,11 @@ ENV_TMP="$(mktemp "$(dirname "$ENV_FILE")/.panel.env.XXXXXX")"; chmod 600 "$ENV_
   echo "MARIADB_CONTAINER=panel-mariadb"
   echo "MARIADB_ROOT_PASSWORD=$MARIADB_PW"
   echo "NODE_PUBLIC_IP=$IP"
+  echo "NODE_PUBLIC_IPV6=$IP6"
+  # Where docker-compose.node.yml and dns.sh are (the daemon starts the secondary nameserver with dns.sh).
+  echo "NODE_COMPOSE_DIR=/opt/panel-node"
+  echo "DNS_SECONDARY=$DNS_SEC"
+  [ -z "$DNS_BIND" ] || echo "DNS_BIND_ADDR=$DNS_BIND"
   release_image_lines
   if [ "$SUPPORTS" = true ]; then
     echo "CADDY_ADMIN_URL=unix:///run/panel/caddy-admin.sock"
@@ -396,6 +427,7 @@ run systemctl restart panel-daemon.service
 if [ "$UFW" != no ] && [ "$DRY_RUN" = 0 ] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
   if [ "$HTTP_MODE" = relay ] || [ "$HTTP_MODE" = npm ]; then PORTS=("$SFTP_PORT/tcp")   # relay: uitgaand; npm: 80/443 zijn van NPM
   elif [ "$SUPPORTS" = true ]; then PORTS=(80/tcp 443/tcp 443/udp "$SFTP_PORT/tcp"); else PORTS=("$PUBLIC_PORT/tcp" "$SFTP_PORT/tcp"); fi
+  [ "$DNS_SEC" = 1 ] && PORTS+=(53/udp 53/tcp)
   if confirm "ufw is active. Open ${PORTS[*]}?"; then for p in "${PORTS[@]}"; do ufw allow "$p" >/dev/null; done; else warn "ports not opened: ${PORTS[*]}"; fi
 fi
 
@@ -425,5 +457,13 @@ Node installed.
 Open the game ports of this node (the allocation range from the panel) in your firewall.$([ "$HTTP_MODE" = relay ] && printf '\nHTTP(S) runs through the relay node: ports 80/443 of this machine are not used. Game ports and SFTP (%s) stay here.' "$SFTP_PORT")$([ "$HTTP_MODE" = npm ] && printf '\nBehind Nginx Proxy Manager: Caddy listens on %s without TLS. Set the NPM login in the panel (Admin > Nodes > this node > Nginx Proxy Manager).' "$(sed -n 's/^NPM_CADDY_ADDR=//p' "$ENV_FILE")")
 Follow the progress in the panel: Admin > Nodes.
 EOT
+if [ "$DNS_SEC" = 1 ]; then
+  cat <<EOT
+Secondary nameserver: the daemon enrolls this node with the panel and starts Knot DNS on port 53 (UDP and TCP).
+  Firewall: allow 53/udp and 53/tcp from anywhere (resolvers all over the internet ask this server), also in the
+  firewall of your provider. Outgoing TCP 53 to the panel machine is needed for the zone transfers.
+  The panel checks port 53 from outside and shows the glue records: Admin > Nodes > this node > DNS.
+EOT
+fi
 [ "$DRY_RUN" = 1 ] && echo "(dry-run: everything is under $ROOT)"
 exit 0
