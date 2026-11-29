@@ -22,7 +22,8 @@ Enable it per server under **Settings** and choose the idle time (1 to 1440 minu
 1. Every minute the daemon pings the server with the Minecraft status protocol to count players.
 2. After the idle time with nobody online, it stops the server cleanly and the status becomes `sleeping`.
 3. The daemon listens on the server's port itself. The server list shows a sleeping message, and a login attempt starts the server and
-   asks the player to reconnect in a minute.
+   asks the player to reconnect in a minute. Only a real login with a valid player name wakes the server (a status ping does not), and
+   wake-ups are rate limited per IP and per server.
 
 Stopping a server by hand means off: it does not wake up on its own. Sleep mode needs a template that supports it (Paper, Folia, Fabric).
 
