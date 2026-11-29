@@ -109,8 +109,9 @@ fetch() { say "git fetch origin"; git_ fetch --quiet --tags origin; }
 version_at() { git_ show "$1:VERSION.md" 2>/dev/null | sed -n 's/^[[:space:]]*v\{0,1\}\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)[[:space:]]*$/\1/p' | head -1 || true; }
 # 0 when version $1 is higher than $2.
 version_gt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
-# Release on origin/main: the last commit that changed VERSION.md (empty without VERSION.md).
-release_commit() { git_ log -1 --format=%H origin/main -- VERSION.md 2>/dev/null || true; }
+# Release on origin/main: the last commit on main itself (first parent: the merge, not a commit on a side branch) that
+# changed VERSION.md; empty without VERSION.md.
+release_commit() { git_ log -1 --first-parent --format=%H origin/main -- VERSION.md 2>/dev/null || true; }
 
 resolve_target() {
   local t r

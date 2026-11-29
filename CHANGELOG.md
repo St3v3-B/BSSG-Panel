@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## 0.3.0 (2026-11-29)
+
+- **Backup locations SFTP, FTP(S) and SMB** next to S3 (see 0.1.0 below for the details).
+- **Releases**: the update target and the GitHub tag are the commit on `main` itself that raised `VERSION.md` (for a merged branch: the
+  merge), so a release contains everything merged before it.
+
+## 0.2.0 (2026-11-29)
+
+- Versions from `VERSION.md`; one-command install; owner Discord ID in the installation wizard.
+
 ### 0.1.0 (first public version, not yet tagged)
 
 #### Added

@@ -192,7 +192,7 @@ func TestStatusVersions(t *testing.T) {
 			return "# Version\n\n" + versions["HEAD"] + "\n", nil
 		case strings.Contains(j, "show origin/main:VERSION.md"):
 			return "# Version\n\n" + versions["origin/main"] + "\n", nil
-		case strings.Contains(j, "--format=%H origin/main -- VERSION.md"):
+		case strings.Contains(j, "--first-parent --format=%H origin/main -- VERSION.md"):
 			return "rel\n", nil
 		case strings.Contains(j, "rev-list --count HEAD..rel"):
 			return "4\n", nil
