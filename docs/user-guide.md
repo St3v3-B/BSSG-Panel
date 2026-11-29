@@ -4,6 +4,7 @@ For people who log in to a panel somebody else runs. Admins should also read the
 [admin guide](admin-guide.md). Examples use `panel.example.com` and `node1.example.com`; your
 panel has its own domains.
 
+- [Finding your way](#finding-your-way)
 - [Signing in, 2FA and recovery codes](#signing-in-2fa-and-recovery-codes)
 - [Your servers](#your-servers)
 - [Console and logs](#console-and-logs)
@@ -27,6 +28,20 @@ panel has its own domains.
 - [Notifications and the Discord bot](#notifications-and-the-discord-bot)
 - [Quotas: creating your own servers](#quotas-creating-your-own-servers)
 - [Mail and webmail](#mail-and-webmail)
+
+## Finding your way
+
+The sidebar (on a phone: the menu button at the top left) has three groups:
+
+- **Services**: **My servers** (game servers and websites), and when available **Status pages**, **phpMyAdmin** and **Mail**.
+- **Usage and billing**: **Usage**, and when your panel uses them **Plans** and **Billing**.
+- **Account and API**: **Account** (profile, 2FA, passkeys, sessions, notifications, push) and **API** (API keys and the REST API).
+
+The bar at the top shows where you are. Click a group heading to fold it away. Press Ctrl/Cmd+K to jump anywhere.
+
+Admins also have a second workspace, **Admin**, with its own sidebar and an orange stripe across the top; they switch with
+**Panel | Admin** in the top bar. In **Panel** an admin sees only their own servers, like everyone else. See the
+[admin guide](admin-guide.md#the-admin-area).
 
 ## Signing in, 2FA and recovery codes
 
@@ -217,7 +232,8 @@ from the same measurements as the Statistics tab; the backup trend is a daily sn
 
 Press **Ctrl+K** (or **⌘K** on a Mac), or tap the magnifying glass in the top bar (also on phones), to search and jump. Type part of a
 name, a domain, a database or mailbox name, or the first characters of a server ID; the search runs on the panel, so it also works with
-hundreds of servers. Without a search term you get the pages of the panel.
+hundreds of servers. Without a search term you get the pages of the panel. For admins pages and results are grouped per workspace
+(**Pages · Panel** and **Pages · Admin**, the current workspace first).
 
 - **↑/↓** move, **Enter** opens, **Esc** closes.
 - **→** (or the arrow button on a row) on a server or website shows its actions: open, console, start, restart, stop, create a backup,

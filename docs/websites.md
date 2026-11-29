@@ -52,7 +52,7 @@ HTTP(S) relay or sets records through a DNS provider, the server's owner must pr
 - Not done: an HTTP challenge (`/.well-known/...`) as an alternative, and automatic re-checking of verified domains
   (a domain that changes hands keeps its verification; an admin removes it).
 
-**Cloudflare (optional).** An admin adds an API token under **Admin, Settings, DNS providers**. After that the panel can create the records with one click and
+**Cloudflare (optional).** An admin adds an API token under **Admin, System settings, DNS providers**. After that the panel can create the records with one click and
 Caddy can issue **wildcard certificates** through the DNS-01 challenge.
 
 ## PHP image
