@@ -80,7 +80,7 @@ export const nl: Dict = {
       totp_locked: { title: "Te veel foute codes", text: "Voor je veiligheid ben je uitgelogd na te veel foute codes uit je authenticator-app. Log opnieuw in en wacht 10 minuten voordat je een code invoert." },
       denied: { title: "Inloggen geannuleerd", text: "Je hebt de toegang in Discord geweigerd." },
       state: { title: "Inlogsessie verlopen", text: "Het inloggen duurde te lang of de link was ongeldig. Probeer het opnieuw." },
-      discord_off: { title: "Inloggen met Discord is niet ingesteld", text: "Een beheerder kan Discord koppelen bij Beheer > Systeeminstellingen > Inloggen (Discord). Log in met je gebruikersnaam en wachtwoord." },
+      discord_off: { title: "Inloggen met Discord is niet ingesteld", text: "Een beheerder kan Discord koppelen bij Beheer > Instellingen > Toegang en inloggen > Inloggen met Discord. Log in met je gebruikersnaam en wachtwoord." },
     },
     totpTitle: "Tweestapsverificatie",
     totpText: (name) => `${name ? `Hoi ${name}! ` : ""}Voer de 6-cijferige code uit je authenticator-app in.`,
