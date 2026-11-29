@@ -1,5 +1,5 @@
 "use client";
-import { Ban, CheckCircle2, KeyRound, MoreHorizontal, Pencil, Plus, Search, Shield, Trash2, Users } from "lucide-react";
+import { Ban, CheckCircle2, Download, KeyRound, MoreHorizontal, Pencil, Plus, Search, Share2, Shield, Trash2, Users } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { MailDomainDetail, MailMailbox } from "@panel/api";
 import { MailLocalPart } from "@panel/api/schemas";
@@ -21,6 +21,8 @@ import { cn } from "@/lib/utils";
 import { FormDialog, PasswordField, TypeToConfirmDialog } from "./forms";
 import { MailboxSecurityDialog } from "./mailbox-security";
 import { CopyPill, QuotaBar, RelativeTime, Switch } from "./primitives";
+import { CreateSharedDialog, ImportDialog, MembersDialog } from "./features";
+import { Badge } from "@/app/_components/ui/badge";
 
 const MB = 1024 * 1024;
 /** Kolommen van de mailboxlijst vanaf md (adres, opslag, laatste login, actief, menu). */
@@ -37,9 +39,10 @@ function Avatar({ text, muted }: { text: string; muted?: boolean }) {
   );
 }
 
-function MailboxRow({ m, onEdit, onReset, onSecurity, onDelete }: { m: MailMailbox; onEdit: () => void; onReset: () => void; onSecurity: () => void; onDelete: () => void }) {
+function MailboxRow({ m, onEdit, onReset, onSecurity, onDelete, onMembers, onImport }: { m: MailMailbox; onEdit: () => void; onReset: () => void; onSecurity: () => void; onDelete: () => void; onMembers: () => void; onImport: () => void }) {
   const all = useT();
   const t = all.mail.mailboxes;
+  const tx = all.mailx;
   const { api, u: mu, invalidateSummary } = useMailScope();
   const update = api.mailboxes.update.useMutation({
     onMutate: async ({ active }) => {
@@ -55,9 +58,14 @@ function MailboxRow({ m, onEdit, onReset, onSecurity, onDelete }: { m: MailMailb
       <div className="flex min-w-0 items-center gap-3">
         <Avatar text={m.localPart} muted={!m.active} />
         <div className="min-w-0">
-          <div className={cn("flex items-center gap-1.5 truncate font-medium", m.active && "text-foreground")}>
+          <div className={cn("flex min-w-0 items-center gap-1.5 font-medium", m.active && "text-foreground")}>
             <span className="truncate">{m.address}</span>
             {m.sendBlockedAt && <Ban className="size-3.5 shrink-0 text-destructive" aria-label={all.mailsec.mailbox.blockedTitle} data-testid="mailbox-blocked-icon" />}
+            {m.shared && (
+              <Badge variant="secondary" className="shrink-0" data-testid="mailbox-shared">
+                <Share2 /> {tx.shared.badge} · {tx.shared.members(m.memberCount)}
+              </Badge>
+            )}
           </div>
           {m.name && <div className="truncate text-xs text-muted-foreground">{m.name}</div>}
         </div>
@@ -84,8 +92,17 @@ function MailboxRow({ m, onEdit, onReset, onSecurity, onDelete }: { m: MailMailb
           <DropdownMenuItem onSelect={onEdit}>
             <Pencil /> {t.edit}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={onReset}>
-            <KeyRound /> {t.resetPassword}
+          {m.shared ? (
+            <DropdownMenuItem onSelect={onMembers} data-testid="mailbox-members">
+              <Users /> {tx.shared.menu}
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem onSelect={onReset}>
+              <KeyRound /> {t.resetPassword}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem onSelect={onImport}>
+            <Download /> {tx.imports.menu}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={onSecurity} data-testid="mailbox-security-open">
             <Shield /> {all.mailsec.mailbox.menu}
@@ -272,6 +289,10 @@ export function MailboxesPanel({ domain }: { domain: MailDomainDetail }) {
   const [resetting, setResetting] = useState<MailMailbox | null>(null);
   const [securing, setSecuring] = useState<MailMailbox | null>(null);
   const [deleting, setDeleting] = useState<MailMailbox | null>(null);
+  const [sharedOpen, setSharedOpen] = useState(false);
+  const [members, setMembers] = useState<MailMailbox | null>(null);
+  const [importing, setImporting] = useState<MailMailbox | null>(null);
+  const tx = useT().mailx;
   const del = api.mailboxes.delete.useMutation({
     onSuccess: () => {
       setDeleting(null);
@@ -289,9 +310,14 @@ export function MailboxesPanel({ domain }: { domain: MailDomainDetail }) {
 
   if (q.error) return <QueryError error={q.error} />;
   const addButton = (
-    <Button onClick={() => setCreating(true)} disabled={atLimit} data-testid="mailbox-add">
-      <Plus /> {t.add}
-    </Button>
+    <div className="flex flex-wrap gap-2">
+      <Button onClick={() => setCreating(true)} disabled={atLimit} data-testid="mailbox-add">
+        <Plus /> {t.add}
+      </Button>
+      <Button variant="outline" onClick={() => setSharedOpen(true)} disabled={atLimit} data-testid="mailbox-add-shared">
+        <Share2 /> {tx.shared.add}
+      </Button>
+    </div>
   );
   return (
     <div className="space-y-4">
@@ -338,12 +364,15 @@ export function MailboxesPanel({ domain }: { domain: MailDomainDetail }) {
           </div>
           <ul className="divide-y divide-border" data-testid="mailbox-table" aria-label={t.address}>
             {list.map((m) => (
-              <MailboxRow key={m.id} m={m} onEdit={() => setEditing(m)} onReset={() => setResetting(m)} onSecurity={() => setSecuring(m)} onDelete={() => (del.reset(), setDeleting(m))} />
+              <MailboxRow key={m.id} m={m} onEdit={() => setEditing(m)} onReset={() => setResetting(m)} onSecurity={() => setSecuring(m)} onDelete={() => (del.reset(), setDeleting(m))} onMembers={() => setMembers(m)} onImport={() => setImporting(m)} />
             ))}
           </ul>
         </Card>
       )}
       <CreateMailboxDialog domain={domain} open={creating} onOpenChange={setCreating} />
+      <CreateSharedDialog domain={domain} open={sharedOpen} onOpenChange={setSharedOpen} />
+      {members && <MembersDialog mailbox={members} candidates={q.data ?? []} onClose={() => setMembers(null)} />}
+      {importing && <ImportDialog mailbox={importing} onClose={() => setImporting(null)} />}
       {editing && <EditMailboxDialog m={editing} onClose={() => setEditing(null)} />}
       {resetting && <ResetPasswordDialog m={resetting} onClose={() => setResetting(null)} />}
       {securing && (

@@ -44,6 +44,7 @@ func (a *API) mailRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/mail/autoconfig", p(a.mailGetAutoconfig))
 	mux.Handle("PUT /api/mail/autoconfig", p(a.mailPutAutoconfig))
 	a.mailDMARCRoutes(mux, p)
+	a.mailFeatureRoutes(mux, p)
 }
 
 func (a *API) mailReady(h http.HandlerFunc) http.HandlerFunc {

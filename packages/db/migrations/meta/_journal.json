@@ -330,6 +330,13 @@
       "when": 1795957853168,
       "tag": "0046_unique_vulture",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1795958706475,
+      "tag": "0047_dazzling_felicia_hardy",
+      "breakpoints": true
     }
   ]
 }

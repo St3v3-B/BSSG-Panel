@@ -36,6 +36,10 @@ import { maintenance } from "./routers/maintenance";
 import { importer } from "./importer/router";
 import { mail, myMail } from "./mail/router";
 import { mailDmarc, myMailDmarc } from "./mail/dmarc";
+import { mailTlsRpt, myMailTlsRpt } from "./mail/tlsrpt";
+import { mailImports, myMailImports } from "./mail/imports";
+import { mailBackups as mailBoxBackups, myMailBackups } from "./mail/backups";
+import { mailDav } from "./mail/dav";
 import { passwordLoginAccount, passwordLoginAdmin, passwordLoginAuth } from "./password-login";
 import { passkeyAccount, passkeyAdmin, passkeyAuth } from "./passkeys";
 import { withGuards } from "./setup/guard";
@@ -74,7 +78,7 @@ function afterAccessChange<T extends Record<string, unknown>>(procs: T, names: s
   return out as T;
 }
 
-const phase1 = { setup, mail: { ...mail, dmarc: mailDmarc }, myMail: { ...myMail, dmarc: myMailDmarc }, deploy, publish: publishProcedures, billing, inbox, statusPages, apps, auth: { ...auth, verifyEmail, ...passwordLoginAuth, ...passkeyAuth }, backups, schedules, restarts, bluemap, siteSettings, account: { ...account, ...credentials, ...quotaAccount, ...notificationsAccount, ...notifyAccount, ...passwordLoginAccount, passkeys: passkeyAccount, push: pushAccount }, search, usage, servers: { ...servers, ...stats, ...network, ...bedrock, ...quotaServers, ...notificationsServer, ...cloneProcedures, ...alarmProcedures }, files, content, players, playerActivity, subusers: afterAccessChange(subusers, ["invite", "update", "remove"]), domains, databases, admin: { ...admin, ...billingAdmin, servers: afterAccessChange(admin.servers, ["updateOwner", "delete"]), alarms: alarmAdmin, usage: usageAdmin, notifications: notificationsAdmin, smtp: smtpAdmin, users: { ...admin.users, ...quotaAdmin.users, ...passwordLoginAdmin, ...passkeyAdmin }, quotas: quotaAdmin.quotas, nodes: { ...admin.nodes, ...nodeMutations }, maintenance, importer, databaseHosts, dnsProviders, s3Targets, settings: { ...admin.settings, ...setupSettings, ...curseforgeSettings } } };
+const phase1 = { setup, mail: { ...mail, dmarc: mailDmarc, tlsrpt: mailTlsRpt, imports: mailImports, backups: mailBoxBackups, dav: mailDav }, myMail: { ...myMail, dmarc: myMailDmarc, tlsrpt: myMailTlsRpt, imports: myMailImports, backups: myMailBackups }, deploy, publish: publishProcedures, billing, inbox, statusPages, apps, auth: { ...auth, verifyEmail, ...passwordLoginAuth, ...passkeyAuth }, backups, schedules, restarts, bluemap, siteSettings, account: { ...account, ...credentials, ...quotaAccount, ...notificationsAccount, ...notifyAccount, ...passwordLoginAccount, passkeys: passkeyAccount, push: pushAccount }, search, usage, servers: { ...servers, ...stats, ...network, ...bedrock, ...quotaServers, ...notificationsServer, ...cloneProcedures, ...alarmProcedures }, files, content, players, playerActivity, subusers: afterAccessChange(subusers, ["invite", "update", "remove"]), domains, databases, admin: { ...admin, ...billingAdmin, servers: afterAccessChange(admin.servers, ["updateOwner", "delete"]), alarms: alarmAdmin, usage: usageAdmin, notifications: notificationsAdmin, smtp: smtpAdmin, users: { ...admin.users, ...quotaAdmin.users, ...passwordLoginAdmin, ...passkeyAdmin }, quotas: quotaAdmin.quotas, nodes: { ...admin.nodes, ...nodeMutations }, maintenance, importer, databaseHosts, dnsProviders, s3Targets, settings: { ...admin.settings, ...setupSettings, ...curseforgeSettings } } };
 
 /** Paden die echt geïmplementeerd zijn (de rest is NOT_IMPLEMENTED). */
 export function implementedPaths(tree: Tree = phase1 as unknown as Tree, prefix = ""): string[] {

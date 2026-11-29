@@ -96,7 +96,7 @@ Building everything on the machine takes 3 to 10 minutes. For every release (a n
 GitHub Actions publishes ready-made images and daemon binaries:
 
 - `ghcr.io/st3v3-b/bssg-panel-<name>:<version>` (and `:latest`) for `web`, `phpmyadmin`, `caddy`, `postfix`, `dovecot`,
-  `rspamd` and `unbound`, for `linux/amd64` and `linux/arm64`;
+  `rspamd`, `unbound` and `radicale` (calendars/contacts, profile `mail-dav`), for `linux/amd64` and `linux/arm64`;
 - `panel-daemon-linux-amd64`, `panel-daemon-linux-arm64` and `SHA256SUMS` as assets of the GitHub release.
 
 `install.sh` (also through `get.sh`, `upgrade.sh`, **Update panel** and `--node-only`) uses them when the checkout is **exactly

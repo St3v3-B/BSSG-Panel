@@ -123,6 +123,7 @@ jobs:
           - { name: dovecot, context: deploy/mail, file: deploy/mail/dovecot/Dockerfile, role: mail }
           - { name: rspamd, context: deploy/mail, file: deploy/mail/rspamd/Dockerfile, role: mail }
           - { name: unbound, context: deploy/mail, file: deploy/mail/unbound/Dockerfile, role: mail }
+          - { name: radicale, context: deploy/mail, file: deploy/mail/radicale/Dockerfile, role: mail }
         platform:
           - { arch: amd64, runner: ubuntu-24.04 }
           - { arch: arm64, runner: ubuntu-24.04-arm }
@@ -202,7 +203,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [web, phpmyadmin, caddy, postfix, dovecot, rspamd, unbound]
+        name: [web, phpmyadmin, caddy, postfix, dovecot, rspamd, unbound, radicale]
     runs-on: ubuntu-latest
     permissions:
       contents: read

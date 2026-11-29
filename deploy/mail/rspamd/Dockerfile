@@ -5,14 +5,16 @@
 FROM rspamd/rspamd:4.3.1
 USER root
 RUN mkdir -p /var/lib/rspamd/dkim && chown 11333:11333 /var/lib/rspamd/dkim && chmod 0750 /var/lib/rspamd/dkim \
-    && touch /var/lib/rspamd/dkim/selectors.map /var/lib/rspamd/dkim/quarantine-allow.map /var/lib/rspamd/dkim/ratelimit.map \
-    && chown 11333:11333 /var/lib/rspamd/dkim/selectors.map /var/lib/rspamd/dkim/quarantine-allow.map /var/lib/rspamd/dkim/ratelimit.map
+    && touch /var/lib/rspamd/dkim/selectors.map /var/lib/rspamd/dkim/quarantine-allow.map /var/lib/rspamd/dkim/ratelimit.map /var/lib/rspamd/dkim/lists.map \
+    && chown 11333:11333 /var/lib/rspamd/dkim/selectors.map /var/lib/rspamd/dkim/quarantine-allow.map /var/lib/rspamd/dkim/ratelimit.map /var/lib/rspamd/dkim/lists.map
 COPY rspamd/entrypoint.sh /usr/local/bin/mail-entrypoint
 COPY rspamd/mail-reload.sh /usr/local/bin/mail-reload
 # Display name from the panel in From (prefilter, before DKIM signing) and the quarantine/trace postfilter;
 # loaded by rules/rspamd.lua.
 COPY rspamd/rspamd.local.lua /etc/rspamd/rspamd.local.lua
-RUN chmod 755 /usr/local/bin/mail-entrypoint /usr/local/bin/mail-reload && chmod 644 /etc/rspamd/rspamd.local.lua
+# Members-only distribution lists (dofile from rspamd.local.lua).
+COPY rspamd/panel-lists.lua /etc/rspamd/panel-lists.lua
+RUN chmod 755 /usr/local/bin/mail-entrypoint /usr/local/bin/mail-reload && chmod 644 /etc/rspamd/rspamd.local.lua /etc/rspamd/panel-lists.lua
 USER 11333:11333
 ENTRYPOINT ["/usr/local/bin/mail-entrypoint"]
 CMD ["/usr/bin/rspamd", "-f"]

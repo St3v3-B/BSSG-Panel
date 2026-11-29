@@ -1119,6 +1119,12 @@ export const mailDomains = mail.table("domains", {
    */
   verifiedAt: ts("verified_at"),
   verifyToken: text("verify_token"),
+  /**
+   * MTA-STS (RFC 8461): none = geen policy; testing/enforce = het panel serveert
+   * `https://mta-sts.<domein>/.well-known/mta-sts.txt` (mx = MAIL_HOSTNAME). Het `id` in `_mta-sts.<domein>` is een hash
+   * van de policy-tekst, dus verandert vanzelf bij elke wijziging.
+   */
+  mtaStsMode: text("mta_sts_mode").notNull().default("testing"),
   createdAt: createdAt(),
 }, (t) => [index("mail_domains_owner_idx").on(t.ownerUserId)]);
 
@@ -1161,6 +1167,11 @@ export const mailMailboxes = mail.table("mailboxes", {
   quotaMb: integer("quota_mb").notNull().default(1024),
   lastLogin: ts("last_login"),
   active: boolean("active").notNull().default(true),
+  /**
+   * Gedeelde mailbox: niemand logt er zelf op in (willekeurig wachtwoord); de leden (mail.mailbox_members) zien hem in
+   * hun eigen IMAP-account onder `Shared/<adres>/` (Dovecot ACL + shared namespace).
+   */
+  shared: boolean("shared").notNull().default(false),
   createdAt: createdAt(),
   /** Uitgaande limiet (ontvangers) per uur/dag; null = die van de klant (user_quotas) of de standaard (settings `mail.security`); 0 = geen limiet. */
   sendLimitHour: integer("send_limit_hour"),
@@ -1175,6 +1186,38 @@ export const mailMailboxes = mail.table("mailboxes", {
   totpEnabledAt: ts("totp_enabled_at"),
 }, (t) => [uniqueIndex("mail_mailboxes_domain_local_unique").on(t.domainId, t.localPart)]);
 
+/** Leden van een gedeelde mailbox: rechten read (lezen, eigen gelezen-vlaggen) of write (ook verplaatsen/verwijderen/opslaan). */
+export const mailMailboxMembers = mail.table("mailbox_members", {
+  id: pk(),
+  mailboxId: integer("mailbox_id").notNull().references(() => mailMailboxes.id, { onDelete: "cascade" }),
+  memberId: integer("member_id").notNull().references(() => mailMailboxes.id, { onDelete: "cascade" }),
+  /** read | write */
+  rights: text("rights").notNull().default("write"),
+  /** Mag versturen als het adres van de gedeelde mailbox (mail.v_senders). */
+  sendAs: boolean("send_as").notNull().default(true),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("mail_mailbox_members_unique").on(t.mailboxId, t.memberId), index("mail_mailbox_members_member_idx").on(t.memberId)]);
+
+/**
+ * Distributielijsten: één adres naar alle leden (via mail.v_aliases). `members_only`: alleen leden (envelope-afzender of
+ * From) mogen naar de lijst sturen; Rspamd controleert dat met de map lists.map van de daemon.
+ */
+export const mailLists = mail.table("lists", {
+  id: pk(),
+  domainId: integer("domain_id").notNull().references(() => mailDomains.id, { onDelete: "cascade" }),
+  address: text("address").notNull().unique(),
+  name: text("name").notNull().default(""),
+  membersOnly: boolean("members_only").notNull().default(false),
+  active: boolean("active").notNull().default(true),
+  createdAt: createdAt(),
+}, (t) => [index("mail_lists_domain_idx").on(t.domainId)]);
+
+export const mailListMembers = mail.table("list_members", {
+  id: pk(),
+  listId: integer("list_id").notNull().references(() => mailLists.id, { onDelete: "cascade" }),
+  address: text("address").notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("mail_list_members_unique").on(t.listId, t.address)]);
 /**
  * App-wachtwoorden per mailbox (voor mailprogramma's). `password_hash` in Dovecot-formaat (Argon2id, zoals
  * mailboxes.password_hash); `lookup` = eerste 16 hex-tekens van sha256(wachtwoord), zodat Dovecot (functie
@@ -1252,7 +1295,9 @@ export const mailVDisplayNames = mail
 /** Actieve aliassen van actieve domeinen (goto komma-gescheiden). */
 export const mailVAliases = mail
   .view("v_aliases", { address: text("address").notNull(), goto: text("goto").notNull() })
-  .as(sql`select a.address, a.goto from mail.aliases a join mail.domains d on d.id = a.domain_id where a.active and d.active and d.verified_at is not null`);
+  .as(
+    sql`select a.address, a.goto from mail.aliases a join mail.domains d on d.id = a.domain_id where a.active and d.active and d.verified_at is not null union all select l.address, string_agg(lm.address, ',' order by lm.address) as goto from mail.lists l join mail.domains d on d.id = l.domain_id join mail.list_members lm on lm.list_id = l.id where l.active and d.active and d.verified_at is not null group by l.address`,
+  );
 
 /**
  * smtpd_sender_login_maps: elke mailbox mag als zichzelf versturen; een aliasadres mag versturen door elke actieve
@@ -1261,7 +1306,18 @@ export const mailVAliases = mail
 export const mailVSenders = mail
   .view("v_senders", { sender: text("sender").notNull(), login: text("login").notNull() })
   .as(
-    sql`select m.address as sender, m.address as login from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null union select a.address as sender, mb.address as login from mail.aliases a join mail.domains d on d.id = a.domain_id cross join lateral unnest(string_to_array(a.goto, ',')) as g(target) join mail.mailboxes mb on mb.address = lower(trim(g.target)) and mb.active join mail.domains md on md.id = mb.domain_id and md.active and md.verified_at is not null where a.active and d.active and d.verified_at is not null and a.address not like '@%'`,
+    sql`select m.address as sender, m.address as login from mail.mailboxes m join mail.domains d on d.id = m.domain_id where m.active and d.active and d.verified_at is not null union select a.address as sender, mb.address as login from mail.aliases a join mail.domains d on d.id = a.domain_id cross join lateral unnest(string_to_array(a.goto, ',')) as g(target) join mail.mailboxes mb on mb.address = lower(trim(g.target)) and mb.active join mail.domains md on md.id = mb.domain_id and md.active and md.verified_at is not null where a.active and d.active and d.verified_at is not null and a.address not like '@%' union select s.address as sender, mb.address as login from mail.mailbox_members mm join mail.mailboxes s on s.id = mm.mailbox_id and s.active join mail.domains sd on sd.id = s.domain_id and sd.active and sd.verified_at is not null join mail.mailboxes mb on mb.id = mm.member_id and mb.active join mail.domains md on md.id = mb.domain_id and md.active and md.verified_at is not null where mm.send_as`,
+  );
+
+/**
+ * Tijdelijke logins voor een lopende mailimport (Dovecot-passdb, deploy/mail/dovecot/import-passdb.conf.ext): de
+ * importcontainer logt in als het mailboxadres met een willekeurig token (`{SHA256.HEX}` van het token), alleen zolang
+ * de import loopt en het token niet verlopen is.
+ */
+export const mailVImportLogins = mail
+  .view("v_import_logins", { address: text("address").notNull(), password: text("password").notNull() })
+  .as(
+    sql`select m.address, '{SHA256.HEX}' || i.dest_token_hash as password from mail.imports i join mail.mailboxes m on m.id = i.mailbox_id and m.active join mail.domains d on d.id = m.domain_id and d.active and d.verified_at is not null where i.status = 'running' and i.dest_token_hash is not null and i.dest_token_expires_at > now()`,
   );
 
 // ---------- beveiliging (schema `mail`) ----------
@@ -1365,6 +1421,134 @@ export const mailDmarcRecords = mail.table("dmarc_records", {
   spfResult: text("spf_result"),
   reasons: jsonb("reasons").$type<string[]>().notNull().default([]),
 }, (t) => [index("mail_dmarc_records_report_idx").on(t.dmarcReportId)]);
+// ---------- TLS-RPT-rapporten (schema `mail`) ----------
+
+/** Samenvatting van één policy uit een TLS-RPT-rapport (RFC 8460 §4.4), met hoogstens 50 foutregels. */
+export type MailTlsPolicySummary = {
+  type: string;
+  domain: string;
+  mx: string[];
+  success: number;
+  failure: number;
+  failures: Array<{ resultType: string; sendingMtaIp: string | null; receivingMxHostname: string | null; count: number; reason: string | null }>;
+};
+
+/**
+ * Ontvangen SMTP-TLS-rapporten (RFC 8460, `rua=mailto:tls-reports@MAIL_HOSTNAME`), zoals de DMARC-rapporten: alleen voor
+ * bekende, geverifieerde domeinen, uniek per rapporteur + report-id, 180 dagen bewaard (op `end_at`).
+ */
+export const mailTlsReports = mail.table("tls_reports", {
+  id: pk(),
+  domainId: integer("domain_id").notNull().references(() => mailDomains.id, { onDelete: "cascade" }),
+  domain: text("domain").notNull(),
+  orgName: text("org_name").notNull(),
+  contactInfo: text("contact_info"),
+  reportId: text("report_id").notNull(),
+  beginAt: ts("begin_at").notNull(),
+  endAt: ts("end_at").notNull(),
+  successCount: bigint("success_count", { mode: "number" }).notNull().default(0),
+  failureCount: bigint("failure_count", { mode: "number" }).notNull().default(0),
+  policies: jsonb("policies").$type<MailTlsPolicySummary[]>().notNull().default([]),
+  receivedAt: ts("received_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("mail_tls_reports_org_report_unique").on(t.orgName, t.reportId), index("mail_tls_reports_domain_begin_idx").on(t.domainId, t.beginAt), index("mail_tls_reports_end_idx").on(t.endAt)]);
+
+// ---------- mail importeren (schema `mail`) ----------
+
+/**
+ * Import van een oude provider (IMAP) naar een mailbox: imapsync in een tijdelijke container van de daemon. Opnieuw
+ * uitvoeren is veilig (imapsync slaat berichten over die er al zijn). Het wachtwoord van de bron staat versleuteld in
+ * `password_enc` tot de import klaar is (geslaagd, mislukt of geannuleerd) en wordt dan gewist. `dest_token_hash`:
+ * SHA-256 (hex) van het tijdelijke token waarmee de container op de eigen Dovecot inlogt (mail.v_import_logins).
+ */
+export const mailImports = mail.table("imports", {
+  id: pk(),
+  mailboxId: integer("mailbox_id").notNull().references(() => mailMailboxes.id, { onDelete: "cascade" }),
+  host: text("host").notNull(),
+  port: integer("port").notNull().default(993),
+  /** ssl (IMAPS) | starttls */
+  security: text("security").notNull().default("ssl"),
+  username: text("username").notNull(),
+  passwordEnc: text("password_enc"),
+  /** pending | running | completed | failed | cancelled */
+  status: text("status").notNull().default("pending"),
+  messagesTotal: integer("messages_total"),
+  messagesTransferred: integer("messages_transferred").notNull().default(0),
+  messagesSkipped: integer("messages_skipped").notNull().default(0),
+  bytesTransferred: bigint("bytes_transferred", { mode: "number" }).notNull().default(0),
+  foldersTotal: integer("folders_total"),
+  foldersDone: integer("folders_done").notNull().default(0),
+  /** Laatste regels van de imapsync-log (zonder wachtwoorden), max. 64 KB. */
+  log: text("log").notNull().default(""),
+  error: text("error"),
+  runs: integer("runs").notNull().default(0),
+  destTokenHash: text("dest_token_hash"),
+  destTokenExpiresAt: ts("dest_token_expires_at"),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  startedAt: ts("started_at"),
+  finishedAt: ts("finished_at"),
+}, (t) => [index("mail_imports_mailbox_idx").on(t.mailboxId), uniqueIndex("mail_imports_one_running").on(t.mailboxId).where(sql`status in ('pending', 'running')`)]);
+
+// ---------- mailboxen in de backups (schema `mail`) ----------
+
+/**
+ * Backupschema voor mailboxen: alle mailboxen van één maildomein (`domain_id`) of van alle domeinen van één klant
+ * (`owner_user_id`), naar een backuplocatie (s3_targets: S3/SFTP/FTP/SMB) volgens `cron` (Europe/Amsterdam). Per run één
+ * object per mailbox (tar.zst met SHA-256); `keep` = aantal voltooide backups dat bewaard blijft.
+ */
+export const mailBackupPolicies = mail.table("backup_policies", {
+  id: pk(),
+  name: text("name").notNull(),
+  domainId: integer("domain_id").references(() => mailDomains.id, { onDelete: "cascade" }),
+  ownerUserId: integer("owner_user_id").references(() => users.id, { onDelete: "cascade" }),
+  s3TargetId: integer("s3_target_id").references(() => s3Targets.id, { onDelete: "set null" }),
+  cron: text("cron").notNull(),
+  keep: integer("keep").notNull().default(7),
+  active: boolean("active").notNull().default(true),
+  lastRunAt: ts("last_run_at"),
+  nextRunAt: ts("next_run_at"),
+  lastResult: text("last_result"),
+  createdAt: createdAt(),
+}, (t) => [check("mail_backup_policies_scope", sql`(domain_id is null) <> (owner_user_id is null)`)]);
+
+/** Eén backuprun (handmatig of via een schema). `domain`/`owner_user_id` blijven staan als label na het verwijderen van het domein. */
+export const mailBackups = mail.table("backups", {
+  id: pk(),
+  policyId: integer("policy_id").references(() => mailBackupPolicies.id, { onDelete: "set null" }),
+  domainId: integer("domain_id").references(() => mailDomains.id, { onDelete: "set null" }),
+  /** Domein (bij een domeinbackup), anders null. */
+  domain: text("domain"),
+  ownerUserId: integer("owner_user_id").references(() => users.id, { onDelete: "set null" }),
+  s3TargetId: integer("s3_target_id").references(() => s3Targets.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  /** pending | running | completed | partial | failed */
+  status: text("status").notNull().default("pending"),
+  sizeBytes: bigint("size_bytes", { mode: "number" }),
+  error: text("error"),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+  completedAt: ts("completed_at"),
+}, (t) => [index("mail_backups_domain_idx").on(t.domainId), index("mail_backups_owner_idx").on(t.ownerUserId), index("mail_backups_policy_idx").on(t.policyId)]);
+
+/** Eén mailbox in een backup: object `key` met SHA-256 en grootte; herstelstatus van de laatste herstelactie. */
+export const mailBackupItems = mail.table("backup_items", {
+  id: pk(),
+  backupId: integer("backup_id").notNull().references(() => mailBackups.id, { onDelete: "cascade" }),
+  mailboxId: integer("mailbox_id").references(() => mailMailboxes.id, { onDelete: "set null" }),
+  address: text("address").notNull(),
+  key: text("key").notNull(),
+  sha256: text("sha256"),
+  sizeBytes: bigint("size_bytes", { mode: "number" }),
+  /** pending | completed | failed */
+  status: text("status").notNull().default("pending"),
+  error: text("error"),
+  /** null | running | completed | failed */
+  restoreStatus: text("restore_status"),
+  restoreFolder: text("restore_folder"),
+  restoreError: text("restore_error"),
+  restoredAt: ts("restored_at"),
+}, (t) => [index("mail_backup_items_backup_idx").on(t.backupId), index("mail_backup_items_address_idx").on(t.address)]);
+
 // ---------- quarantaine, message trace en statistieken (schema `mail`) ----------
 // Bron: de daemon (hold-queue van Postfix en de logs van Postfix/Rspamd); het panel spiegelt en bewaart (bewaartermijn
 // in settings `mail.quarantine`, standaard 14 dagen). Domeinen in kleine letters.

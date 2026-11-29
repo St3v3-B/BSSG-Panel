@@ -41,7 +41,7 @@ const ctx: RecordContext = { domain: "panel.test", mailHostname: "mail.panel.tes
 
 describe("DNS-records", () => {
   it("bouwt A/AAAA (info), MX, SPF, DKIM, DMARC en PTR (advies)", () => {
-    const r = buildRecords(ctx);
+    const r = buildRecords(ctx).filter((x) => x.section !== "mta_sts");
     expect(r.map((x) => [x.id, x.type, x.name, x.value, x.required])).toEqual([
       ["a", "A", "mail.panel.test", "203.0.113.10", false],
       ["aaaa", "AAAA", "mail.panel.test", "2001:db8::10", false],
@@ -116,6 +116,7 @@ describe("DNS-records", () => {
     expect(Object.fromEntries(recs.map((r) => [r.id, r.status]))).toEqual({
       a: "ok", aaaa: "missing", mx: "ok", spf: "ok", dkim: "ok", dmarc: "missing", ptr: "missing",
       autoconfig: "ok", autodiscover: "missing", srv_autodiscover: "missing", srv_imaps: "ok", srv_submissions: "missing",
+      mta_sts: "missing", mta_sts_host: "missing", tlsrpt: "missing",
     });
     // DMARC ontbreekt (verplicht) → in afwachting; AAAA en PTR tellen niet mee.
     expect(dnsStatusOf(recs)).toBe("pending");

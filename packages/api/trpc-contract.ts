@@ -765,6 +765,11 @@ export const contract = {
        * PRECONDITION_FAILED `MAIL_NO_DNS_PROVIDER` of `MAIL_ZONE_NOT_FOUND`). Controleert daarna opnieuw.
        */
       applyDns: mutation("admin", byId, s.MailDnsRecords),
+      /**
+       * MTA-STS-modus (none/testing/enforce). De policy (`https://mta-sts.<domein>/.well-known/mta-sts.txt`, mx =
+       * MAIL_HOSTNAME) serveert het panel alleen voor actieve, geverifieerde domeinen; het id in `_mta-sts` verandert mee.
+       */
+      setMtaSts: mutation("admin", s.MailMtaStsInput, s.MailDnsRecords),
     },
     mailboxes: {
       /** Met quotaverbruik van de daemon (best effort: onbereikbaar → usedBytes null). */
@@ -774,12 +779,69 @@ export const contract = {
       setPassword: mutation("admin", byId.extend({ password: s.MailPassword }), s.Ok),
       /** Verwijdert ook de Maildir (daemon). Aliassen die naar dit adres wezen blijven staan. */
       delete: mutation("admin", byId, s.Ok),
+      /** Gedeelde mailbox (telt als mailbox, met quota; geen eigen wachtwoord). */
+      createShared: mutation("admin", s.MailSharedCreateInput, s.MailMailbox),
+      /** Leden van een gedeelde mailbox. */
+      members: query("admin", z.object({ mailboxId: s.Id }), z.array(s.MailMailboxMember)),
+      /** Leden vervangen (mailboxen in domeinen van dezelfde eigenaar); de daemon zet de Dovecot-ACL's. */
+      setMembers: mutation("admin", s.MailSetMembersInput, z.array(s.MailMailboxMember)),
     },
     aliases: {
       list: query("admin", z.object({ domainId: s.Id }), z.array(s.MailAlias)),
       create: mutation("admin", s.MailAliasCreateInput, s.MailAlias),
       update: mutation("admin", s.MailAliasUpdateInput, s.MailAlias),
       delete: mutation("admin", byId, s.Ok),
+    },
+    /** Distributielijsten (tellen als alias voor de quota). Activiteitenlog `admin.mail.list.<actie>`. */
+    lists: {
+      list: query("admin", z.object({ domainId: s.Id }), z.array(s.MailList)),
+      create: mutation("admin", s.MailListCreateInput, s.MailList),
+      update: mutation("admin", s.MailListUpdateInput, s.MailList),
+      delete: mutation("admin", byId, s.Ok),
+    },
+    /**
+     * Mail importeren van een oude provider (imapsync in een tijdelijke container op de lokale node; voortgang via de
+     * daemon). Activiteitenlog `admin.mail.import.<actie>`.
+     */
+    imports: {
+      list: query("admin", s.MailImportListInput, z.array(s.MailImport)),
+      get: query("admin", byId, s.MailImportDetail),
+      create: mutation("admin", s.MailImportCreateInput, s.MailImport),
+      rerun: mutation("admin", s.MailImportRerunInput, s.MailImport),
+      cancel: mutation("admin", byId, s.MailImport),
+      /** Alleen als hij niet loopt. */
+      delete: mutation("admin", byId, s.Ok),
+    },
+    /**
+     * Mailboxen in de backups: schema's per maildomein of per klant naar een backuplocatie, één tar.zst-object per mailbox
+     * met SHA-256; herstel van een hele mailbox of één map. Activiteitenlog `admin.mail.backup.<actie>`.
+     */
+    backups: {
+      policies: query("admin", none, z.array(s.MailBackupPolicy)),
+      createPolicy: mutation("admin", s.MailBackupPolicyInput, s.MailBackupPolicy),
+      updatePolicy: mutation("admin", s.MailBackupPolicyUpdateInput, s.MailBackupPolicy),
+      deletePolicy: mutation("admin", byId, s.Ok),
+      list: query("admin", s.MailBackupListInput, z.array(s.MailBackup)),
+      get: query("admin", byId, s.MailBackupDetail),
+      /** Nu een backup maken (zonder schema). */
+      create: mutation("admin", s.MailBackupCreateInput, s.MailBackup),
+      /** Verwijdert de objecten op de locatie en de rij. */
+      delete: mutation("admin", byId, s.Ok),
+      restore: mutation("admin", s.MailBackupRestoreInput, s.MailBackupItem),
+      /** Huidige mappen van een mailbox (voor herstel van één map). */
+      folders: query("admin", z.object({ mailboxId: s.Id }), s.MailFolderList),
+    },
+    /** SMTP-TLS-rapporten (RFC 8460) zoals DMARC: elke 5 minuten opgehaald, 180 dagen bewaard. */
+    tlsrpt: {
+      overview: query("admin", s.TlsRptAdminQuery, s.TlsRptOverview),
+      reports: query("admin", s.TlsRptReportsInput, s.TlsRptReportPage),
+      fetchNow: mutation("admin", none, s.TlsRptFetchResult),
+    },
+    /** Agenda en contacten (Radicale, compose-profiel `mail-dav`); inloggen met de mailboxgegevens. */
+    dav: {
+      status: query("admin", none, s.MailDavStatus),
+      enable: mutation("admin", none, s.MailDavStatus),
+      disable: mutation("admin", none, s.MailDavStatus),
     },
     /**
      * Mailhosting per klant. Effectief = eigen instelling (override) ?? som van de lopende pakketten ?? geen mail.
@@ -908,6 +970,7 @@ export const contract = {
       checkDns: mutation("user", byId, s.MailDnsRecords),
       /** TXT-record controleren; klopt het, dan is het domein vanaf nu actief (anders blijft `verification.status` missing/wrong). */
       verify: mutation("user", byId, s.MailDnsRecords),
+      setMtaSts: mutation("user", s.MailMtaStsInput, s.MailDnsRecords),
     },
     mailboxes: {
       list: query("user", z.object({ domainId: s.Id, search: z.string().trim().max(100).optional() }), z.array(s.MailMailbox)),
@@ -916,12 +979,40 @@ export const contract = {
       update: mutation("user", s.MailMailboxUpdateInput, s.MailMailbox),
       setPassword: mutation("user", byId.extend({ password: s.MailPassword }), s.Ok),
       delete: mutation("user", byId, s.Ok),
+      createShared: mutation("user", s.MailSharedCreateInput, s.MailMailbox),
+      members: query("user", z.object({ mailboxId: s.Id }), z.array(s.MailMailboxMember)),
+      setMembers: mutation("user", s.MailSetMembersInput, z.array(s.MailMailboxMember)),
     },
     aliases: {
       list: query("user", z.object({ domainId: s.Id }), z.array(s.MailAlias)),
       create: mutation("user", s.MailAliasCreateInput, s.MailAlias),
       update: mutation("user", s.MailAliasUpdateInput, s.MailAlias),
       delete: mutation("user", byId, s.Ok),
+    },
+    lists: {
+      list: query("user", z.object({ domainId: s.Id }), z.array(s.MailList)),
+      create: mutation("user", s.MailListCreateInput, s.MailList),
+      update: mutation("user", s.MailListUpdateInput, s.MailList),
+      delete: mutation("user", byId, s.Ok),
+    },
+    imports: {
+      list: query("user", s.MailImportListInput, z.array(s.MailImport)),
+      get: query("user", byId, s.MailImportDetail),
+      create: mutation("user", s.MailImportCreateInput, s.MailImport),
+      rerun: mutation("user", s.MailImportRerunInput, s.MailImport),
+      cancel: mutation("user", byId, s.MailImport),
+      delete: mutation("user", byId, s.Ok),
+    },
+    /** Backups van de eigen domeinen (schema's beheert de admin); herstel van een mailbox of map. */
+    backups: {
+      list: query("user", z.object({ domainId: s.Id }), z.array(s.MailBackup)),
+      get: query("user", byId, s.MailBackupDetail),
+      restore: mutation("user", s.MailBackupRestoreInput, s.MailBackupItem),
+      folders: query("user", z.object({ mailboxId: s.Id }), s.MailFolderList),
+    },
+    tlsrpt: {
+      overview: query("user", s.TlsRptDomainQuery, s.TlsRptOverview),
+      reports: query("user", s.TlsRptReportsDomainInput, s.TlsRptReportPage),
     },
     /** DMARC-rapporten van een eigen domein (andermans domein of rapport → NOT_FOUND). */
     dmarc: {

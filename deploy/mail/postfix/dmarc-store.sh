@@ -1,12 +1,16 @@
 #!/bin/sh
-# dmarc-store: Postfix pipe transport `dmarc` (master.cf, user dmarc) for dmarc-reports@$MAIL_HOSTNAME.
-# Stores every message as its own file in /var/spool/postfix/dmarc-reports/new (volume panel-postfix-spool);
-# the panel fetches and parses them via the daemon (GET /api/mail/dmarc/reports) and deletes them after storing.
+# dmarc-store: Postfix pipe transports `dmarc` and `tlsrpt` (master.cf, user dmarc) for dmarc-reports@$MAIL_HOSTNAME
+# and tls-reports@$MAIL_HOSTNAME. Stores every message as its own file in /var/spool/postfix/dmarc-reports/new
+# (or tls-reports/new; volume panel-postfix-spool); the panel fetches and parses them via the daemon
+# (GET /api/mail/dmarc/reports, /api/mail/tlsrpt/reports) and deletes them after storing.
 # No parsing here: that happens in the daemon (Go, strict limits).
-#   argv: $1 = queue id.  Exit 75 (EX_TEMPFAIL) = Postfix retries later.
+#   argv: $1 = queue id, $2 = kind (dmarc | tlsrpt, default dmarc).  Exit 75 (EX_TEMPFAIL) = Postfix retries later.
 set -eu
 umask 077
-DIR=/var/spool/postfix/dmarc-reports
+case "${2:-dmarc}" in
+  tlsrpt) DIR=/var/spool/postfix/tls-reports ;;
+  *) DIR=/var/spool/postfix/dmarc-reports ;;
+esac
 MAX=6291456      # 6 MiB per message; larger reports are dropped (no bounce: that would be backscatter)
 MAXFILES=5000    # unprocessed messages; above that defer (the panel is not fetching)
 

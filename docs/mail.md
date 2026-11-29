@@ -11,6 +11,10 @@ Er is een eigen webmail op `https://$MAIL_HOSTNAME/` (zie [Webmail](#webmail)), 
 [Mailprogramma's automatisch instellen](#mailprogrammas-automatisch-instellen)) en het panel verwerkt
 [DMARC-rapporten](#dmarc-rapporten). Tegen misbruik zijn er uitgaande limieten per mailbox, postscreen, blokkades na
 mislukte logins, app-wachtwoorden met webmail-2FA en een relay-host (zie [Beveiliging tegen misbruik](#beveiliging-tegen-misbruik)).
+Verder: [MTA-STS en TLS-rapporten](#mta-sts-en-tls-rapporten),
+[gedeelde mailboxen en distributielijsten](#gedeelde-mailboxen-en-distributielijsten),
+[mail importeren](#mail-importeren) van een oude provider, [mailboxen in de backups](#mailboxen-in-de-backups) en
+[agenda en contacten](#agenda-en-contacten) (CalDAV/CardDAV, optioneel).
 
 ## Hoe het in elkaar zit
 
@@ -33,6 +37,7 @@ internet ──25──▶ panel-postfix ──milter──▶ panel-rspamd ─�
 | `panel-clamav` | `clamav/clamav` | geen | `panel-clamav-db` (virusdefinities) |
 | `panel-unbound` | eigen (`deploy/mail/unbound/`) | geen | geen |
 | `panel-mail-redis` | `redis:7-alpine` | geen | `panel-mail-redis` |
+| `panel-radicale` | eigen (`deploy/mail/radicale/`, Debian + Radicale 3.1), alleen met het profiel `mail-dav` | geen | `panel-mail-dav` (agenda's en adresboeken) |
 
 Netwerken: `panel-mail-db` (intern, zonder internet: alleen Postgres, Postfix en Dovecot) en `panel-mail` (de
 mailcontainers onderling, met internet voor uitgaande mail, DNS en updates van ClamAV). Postgres hangt altijd aan
@@ -65,7 +70,9 @@ nooit in die bestanden: de entrypoints vullen ze bij de start in vanuit de omgev
 | `MAIL_DB_PASSWORD` | Wachtwoord van de databaserol `mail_reader`. `install.sh` genereert het; het panel maakt of wijzigt de rol bij elke start. |
 | `MAIL_MASTER_PASSWORD` | Wachtwoord van de Dovecot-master-user `panel-webmail`, waarmee de daemon voor de webmail namens een mailbox inlogt. `install.sh` genereert het (ook bij een upgrade). Leeg = geen master user, de webmail kan dan niet inloggen. |
 | `MAIL_PUBLIC_IPV4`, `MAIL_PUBLIC_IPV6` | Publieke adressen voor de systeemcheck en de DNS-records. Leeg = automatisch bepalen. |
-| `COMPOSE_PROFILES` | Bevat `mail` als de mailstack aan staat. Zet je niet zelf: `deploy/mail.sh` (en dus de knop in het panel) houdt het bij. |
+| `COMPOSE_PROFILES` | Bevat `mail` als de mailstack aan staat en `mail-dav` als agenda en contacten aan staan. Zet je niet zelf: `deploy/mail.sh` (en dus de knoppen in het panel) houdt het bij. |
+| `MAIL_IMPORT_IMAGE` | Image met imapsync voor [mail importeren](#mail-importeren). Leeg = de vaste versie van de daemon (`gilleslamiral/imapsync:2.326`). |
+| `MAIL_DAV_URL` | Waar het panel Radicale leest voor de webmail. Leeg = `http://radicale:5232` (netwerk `panel-frontend`). |
 
 ## Aanzetten
 
@@ -133,6 +140,21 @@ mee voor de DNS-status of de verificatie):
 | SRV | `_submissions._tcp.voorbeeld.nl` | `0 1 465 mail.voorbeeld.nl` | RFC 8314 |
 
 In plaats van een CNAME mag ook een A-record naar hetzelfde IP; het panel keurt beide goed.
+
+Staat [agenda en contacten](#agenda-en-contacten) aan, dan komen er twee aanbevolen SRV-records bij (RFC 6764):
+
+| Record | Naam | Waarde | Voor |
+|---|---|---|---|
+| SRV | `_caldavs._tcp.voorbeeld.nl` | `0 1 443 mail.voorbeeld.nl` | Agenda-apps (CalDAV) |
+| SRV | `_carddavs._tcp.voorbeeld.nl` | `0 1 443 mail.voorbeeld.nl` | Contacten-apps (CardDAV) |
+
+MTA-STS en TLS-RPT (aanbevolen, apart in het panel; zie [MTA-STS en TLS-rapporten](#mta-sts-en-tls-rapporten)):
+
+| Record | Naam | Waarde |
+|---|---|---|
+| TXT | `_mta-sts.voorbeeld.nl` | `v=STSv1; id=<id uit het panel>` (alleen met modus testen of afdwingen) |
+| CNAME | `mta-sts.voorbeeld.nl` | `mail.voorbeeld.nl` (of een A-record naar hetzelfde IP) |
+| TXT | `_smtp._tls.voorbeeld.nl` | `v=TLSRPTv1; rua=mailto:tls-reports@mail.voorbeeld.nl` |
 
 ## Poorten
 
@@ -457,6 +479,188 @@ docker exec panel-postfix postsuper -H <id>                # vrijgeven
 docker logs panel-rspamd 2>&1 | grep PANEL_TRACE | tail
 ```
 
+## MTA-STS en TLS-rapporten
+
+**MTA-STS** (RFC 8461) vertelt andere mailservers dat ze alleen via TLS met een geldig certificaat voor
+`MAIL_HOSTNAME` aan een domein mogen afleveren (bescherming tegen een aanvaller die STARTTLS wegfiltert of een eigen
+MX inschuift). Per maildomein kies je in het panel (tab DNS, kaart MTA-STS; admin en klant) de modus:
+
+| Modus | Wat |
+|---|---|
+| Uit (`none`) | Geen policy; het panel toont geen `_mta-sts`-record. |
+| Testen (`testing`, standaard) | Policy met `mode: testing`, `max_age: 86400`: servers melden problemen (TLS-rapporten) maar leveren toch af. |
+| Afdwingen (`enforce`) | Policy met `mode: enforce`, `max_age: 604800`: servers leveren niet af zonder geldige TLS. |
+
+Begin met testen en ga pas naar afdwingen als de TLS-rapporten een paar weken geen fouten tonen.
+
+Zo werkt het:
+
+- **Policy.** `https://mta-sts.<domein>/.well-known/mta-sts.txt` geeft `version: STSv1`, de modus, `mx: <MAIL_HOSTNAME>`
+  en `max_age`. Het panel serveert hem (`apps/web/server/mail/mta-sts.ts`) alleen voor actieve, geverifieerde
+  domeinen met een modus; voor elk ander domein en elk ander pad op `mta-sts.<domein>` is het antwoord 404.
+- **Certificaat en route.** Net als bij autoconfig zet de daemon een dynamische Caddy-route `mta-sts.<domein>` naar het
+  panel (`PUT /api/mail/autoconfig`, veld `mta_sts`), maar alleen als bij de laatste DNS-controle `mta-sts.<domein>`
+  hierheen wees (CNAME naar `MAIL_HOSTNAME` of een A-record naar ons IP). Caddy haalt dan het certificaat; zonder dat
+  record zou Caddy vergeefs certificaten aanvragen. Alleen met `HTTP_MODE=direct`.
+- **Het id.** `_mta-sts.<domein>` = `v=STSv1; id=<id>`, met als id de eerste 20 hextekens van de SHA-256 van de
+  policy-tekst. Het verandert dus vanzelf bij elke wijziging (modus, `MAIL_HOSTNAME`); het panel toont dan het
+  record met de oude waarde als "andere waarde". Werk het record bij, anders blijven servers de oude policy gebruiken
+  tot die verloopt.
+- **DNS-check.** `_mta-sts` (TXT met het juiste id), `mta-sts.` (CNAME/A) en `_smtp._tls` (TXT met ons rapportadres in
+  `rua`) worden bij elke DNS-controle meegecontroleerd en staan apart in het scherm (sectie "MTA-STS en
+  TLS-rapporten"). Ze zijn aanbevolen, niet verplicht: ze tellen niet mee voor de DNS-status. Met een Cloudflare-koppeling
+  zet "Automatisch instellen" ook de TXT-records `_mta-sts` en `_smtp._tls`.
+
+**TLS-rapporten** (SMTP TLS Reporting, RFC 8460) komen binnen op `tls-reports@$MAIL_HOSTNAME` (het `rua` in
+`_smtp._tls`) en gaan precies zoals de [DMARC-rapporten](#dmarc-rapporten):
+
+```
+ontvanger ──25──▶ panel-postfix ── transport_maps: tls-reports@$MAIL_HOSTNAME → pipe "tlsrpt" (user dmarc)
+                                     └─▶ dmarc-store tlsrpt: /var/spool/postfix/tls-reports/new
+panel (elke 5 min) ──▶ daemon GET /api/mail/tlsrpt/reports ── parsen (Go) ──▶ mail.tls_reports ──▶ POST …/ack
+```
+
+De daemon (`daemon/internal/mail/tlsrpt.go`) leest bijlagen `application/tlsrpt+gzip` of `+json` (ook `.json`/`.json.gz`)
+met dezelfde MIME-limieten als DMARC, pakt gzip uit tot hoogstens 4 MiB (zelf geteld), accepteert hoogstens 100 policies
+en 1000 foutregels per rapport en controleert datums, tellers, domeinen en IP's. Het panel bewaart alleen rapporten voor
+geverifieerde eigen domeinen, dedupliceert op rapporteur + report-id en verwijdert ze na 180 dagen. Op het tabblad
+**TLS-rapporten** van een maildomein (admin en klant) staan geslaagde/mislukte sessies per dag, de foutsoorten
+(bv. `certificate-expired`, `sts-policy-fetch-error`) met MX en verzendende IP's, en de rapporteurs; de admin kan
+ze direct ophalen (`mail.tlsrpt.fetchNow`). Net als DMARC-rapporten zijn TLS-rapporten niet ondertekend: alleen
+informatie.
+
+Voor domeinen buiten het domein van `MAIL_HOSTNAME` is (anders dan bij DMARC) geen autorisatierecord nodig.
+
+## Gedeelde mailboxen en distributielijsten
+
+**Distributielijsten** (tab **Lijsten** van een maildomein, admin en klant): één adres (bv. `team@voorbeeld.nl`) dat
+naar alle leden gaat, ook externe adressen. Een lijst telt als één alias voor de [pakketlimieten](#mailhosting-voor-klanten);
+leden in een eigen domein moeten bestaan. Postfix kent de lijst via `mail.v_aliases` (lijsten staan daar naast de
+aliassen, met de leden komma-gescheiden), dus er is geen aparte lijstsoftware.
+
+Met **"Alleen leden mogen posten"** weigert de mailserver mail van anderen aan die lijst met
+`550 5.7.1 Only members may post to …`: de daemon schrijft `lists.map` (een Rspamd-map in `panel-mail-dkim`, regels
+`<lijst>` en `<lijst>:<lid>`, `PUT /api/mail/lists`) en de prefilter `PANEL_LIST_MEMBERS_ONLY`
+(`deploy/mail/rspamd/panel-lists.lua`) controleert de envelope-afzender en het From-adres. Zo'n weigering gaat niet in
+de quarantaine. Let op: afzenders zijn te vervalsen; dit is een drempel tegen ongewenste mail, geen beveiliging. Bij een
+bericht aan meerdere ontvangers geldt de weigering voor het hele bericht. Het panel stuurt de map na elke wijziging en
+elk uur opnieuw.
+
+**Gedeelde mailboxen** (tab Mailboxen, knop "Gedeelde mailbox"): een mailbox zonder eigen login (willekeurig wachtwoord
+dat nergens staat; wachtwoord instellen kan niet) met een quota zoals elke mailbox (telt mee voor de limieten). Leden zijn
+mailboxen in domeinen van dezelfde eigenaar, met:
+
+| Recht | Dovecot-ACL |
+|---|---|
+| Lezen | `lookup read write-seen` (eigen gelezen-vlaggen: `INDEXPVT`) |
+| Lezen en schrijven | ook `write write-deleted insert post expunge create delete` |
+| Versturen als het adres (optie) | lid staat in `mail.v_senders` voor dat adres (Postfix `smtpd_sender_login_maps`) |
+
+Leden zien de mailbox in hun eigen IMAP-account en in de webmail als `Shared/<adres>` (Dovecot: plugin `acl`,
+`acl_shared_dict = file:/var/vmail/shared-mailboxes.db`, namespace `shared` met prefix `Shared/%u/`). De daemon zet de
+ACL op elke map van de gedeelde mailbox (`PUT /api/mail/mailboxes/{adres}/acl`: `doveadm acl set/delete` en
+`doveadm acl recalc`); nieuwe submappen erven de ACL. Een master-login (webmail) krijgt de ACL's van de mailbox zelf
+(`acl_user = %u`). Let op: `doveadm` zelf negeert ACL's; controleer rechten dus via IMAP.
+
+```
+docker exec panel-dovecot doveadm acl get -u info@voorbeeld.nl INBOX        # wie heeft welke rechten
+docker exec panel-dovecot cat /var/vmail/shared-mailboxes.db                 # wie deelt met wie
+```
+
+## Mail importeren
+
+Per mailbox (tab **Importeren**, of "Mail importeren" in het menu van een mailbox; admin en klant): IMAP-server van de
+oude provider, poort, SSL/TLS (993) of STARTTLS (143), gebruikersnaam en wachtwoord. Het panel bewaart het wachtwoord
+versleuteld (`mail.imports.password_enc`) zolang de taak loopt en **wist het zodra hij klaar is** (geslaagd, mislukt of
+geannuleerd). Opnieuw uitvoeren vraagt het wachtwoord dus opnieuw en is veilig: imapsync slaat berichten over die er al
+zijn (vergelijkt Message-ID en kopregels), er komt niets dubbel.
+
+Zo werkt het (`daemon/internal/mail/import.go`):
+
+1. Het panel maakt een willekeurig token (alleen de SHA-256 staat in `mail.imports`) en start de taak bij de daemon
+   (`PUT /api/mail/imports/{id}`). Dovecot heeft een derde passdb (`dovecot-import.conf.ext`, view
+   `mail.v_import_logins`): zolang de import loopt (en hoogstens 25 uur) kan de importcontainer met dat token als de
+   mailbox inloggen. Geen master-wachtwoord in de container.
+2. De daemon zoekt de host op (alleen publieke IPv4-adressen; privé, loopback, link-local en de eigen hostnamen worden
+   geweigerd) en maakt een netwerk `panel-mailimport-<id>-<hex>` met een /28 uit `DOCKER_NETWORK_POOL`. Met het
+   egress-filter aan mag dat netwerk uitsluitend naar die host:poort en naar adressen binnen de pool (Dovecot); geen DNS,
+   geen internet, geen poorten van de host (`egress.Firewall.RestrictTemp`). Staat het filter uit (bv. op `.test`), dan
+   staat dat in de log van de import.
+3. `panel-dovecot` wordt tijdelijk aan dat netwerk gekoppeld (alleen `network connect/disconnect`, zoals de MariaDB bij
+   sites) en een container `panel-mailimport-<id>-<hex>` (image `MAIL_IMPORT_IMAGE`, labels `panel.managed`,
+   `panel.instance`, `panel.role=mail-import`, `panel.import_id`) draait imapsync: read-only, `cap_drop: ALL`, 512 MB,
+   als `nobody`, wachtwoorden in bestanden (0400) op een read-only mount, nooit in argv of env, de bron via
+   `--add-host`. Mappen worden automatisch gekoppeld (`--automap`), datums blijven (`--syncinternaldates`).
+4. De voortgang (berichten, bytes, mappen) en de laatste 64 KB log (wachtwoorden vervangen door `***`) vraagt het panel
+   op bij het openen van de pagina en elke scheduler-tik (`GET /api/mail/imports/{id}`). Annuleren stopt de container.
+   Na afloop verdwijnen container, netwerk, koppeling en wachtwoordbestanden; achtergebleven importcontainers en
+   -netwerken ruimt de daemon bij zijn start op. Was de daemon tussendoor herstart, dan zet het panel de import op mislukt
+   (opnieuw uitvoeren kan).
+
+Let op: de importcontainer kan op het eigen netwerk alle poorten van `panel-dovecot` bereiken (ook LMTP en de
+SASL-poort voor Postfix); het netwerk bestaat alleen zolang de import loopt.
+
+## Mailboxen in de backups
+
+Mailboxen gaan naar dezelfde **backuplocaties** als serverbackups (Admin > Backuplocaties: S3, SFTP, FTP(S), SMB;
+standaard de locatie van de lokale node, anders de enige). Admin > Mail > **Backupschema's**: per maildomein of per klant
+(alle domeinen van die klant), met een cron-schema in Europe/Amsterdam (zoals serverschema's) en "bewaren" (aantal
+runs). Op het tabblad **Backups** van een maildomein maakt de admin ook direct een backup ("Nu back-uppen") en zetten
+admin en klant een **hele mailbox of één map** terug (de klant alleen mailboxen in zijn eigen domeinen).
+
+Garanties (zoals serverbackups, en hun code: `daemon/internal/backup` `PutObject`/`OpenObject`):
+
+- **Eén object per mailbox**: `mail/<domein>/<run>/<lokaal>_at_<domein>.tar.zst` (of `mail/owner-<id>/…` bij een
+  klantschema): `tar` van `<MAIL_VMAIL_DIR>/<domein>/<local>` in `panel-dovecot` → zstd → SHA-256 tijdens het streamen.
+  Een mailbox die mislukt laat de rest doorgaan (run "deels gelukt").
+- **Atomisch op de locatie**: S3 met multipart (een object bestaat pas na de laatste stap), SFTP/FTP/SMB via
+  `<key>.part` en hernoemen; na een fout wordt het halve object verwijderd.
+- **Herstel controleert eerst**: het object gaat naar een tijdelijk bestand op de node; klopt de SHA-256 of de lengte
+  niet, dan stopt het herstel en blijft de mailbox ongewijzigd. Pas daarna wordt het archief in Go opnieuw geschreven
+  (alleen mappen en gewone bestanden, geen absolute paden of `..`, eigenaar vmail) en in
+  `<MAIL_VMAIL_DIR>/.panel-restore/<id>` uitgepakt.
+- **Omwisselen**: `doveadm kick`, de huidige mailbox (of map: `Maildir/.<map>` in Maildir++/mUTF-7; bij INBOX `cur`/`new`
+  en de uidlist) gaat opzij, de herstelde komt op zijn plek (`mv -T`), daarna `doveadm force-resync` en
+  `doveadm quota recalc`. De inhoud van die mailbox/map wordt dus vervangen; mail die na de backup in die map kwam is weg.
+- **Bewaren**: per schema de laatste `keep` voltooide runs; oudere gaan van de locatie en uit de database.
+
+Mailboxen die Dovecot op dat moment wijzigt worden zoals ze zijn meegenomen (Maildir-bestanden veranderen niet; `tar`
+meldt hooguit verdwenen bestanden). Het panel vraagt de status op bij de daemon (`GET /api/mail/backups/{id}`,
+`/api/mail/restores/{id}`); de daemon bewaart die alleen in het geheugen: na een herstart van de daemon gaat een lopende
+run op mislukt.
+
+## Agenda en contacten
+
+Optioneel: Radicale (CalDAV/CardDAV) als container `panel-radicale` in het compose-profiel `mail-dav`. Aanzetten in
+Admin > Mail (kaart "Agenda en contacten"; de daemon draait `deploy/mail.sh dav-enable`, dat `mail-dav` aan
+`COMPOSE_PROFILES` toevoegt en alleen Radicale bouwt en start) of met de hand:
+
+```
+sudo deploy/mail.sh dav-enable     # of dav-disable (de agenda's blijven in de volume panel-mail-dav)
+```
+
+- **Adres**: `https://$MAIL_HOSTNAME/dav/`. Apps vinden het zelf via `https://$MAIL_HOSTNAME/.well-known/caldav` en
+  `/.well-known/carddav` (doorverwijzing naar `/dav/`) en via de SRV-records `_caldavs._tcp`/`_carddavs._tcp`
+  (zie [DNS](#dns)). Gebruikersnaam = het mailadres, wachtwoord = het mailboxwachtwoord.
+- **Inloggen**: Caddy (`deploy/caddy/mail/on-site.caddy`) stuurt elk verzoek eerst naar het panel
+  (`forward_auth`, `GET /api/dav/auth` met `X-Panel-Site: dav`); dat controleert adres en wachtwoord zoals de webmail
+  (Argon2id, actieve mailbox in een actief, geverifieerd domein; gedeelde mailboxen niet), begrenst mislukte pogingen per
+  IP (20) en per adres (10) per 15 minuten en antwoordt met `X-Remote-User: <adres>`. Radicale vertrouwt alleen die
+  header (`auth type = http_x_remote_user`, `rights = owner_only`: ieder ziet alleen zijn eigen agenda's en
+  adresboeken). Caddy verwijdert een meegestuurde `X-Remote-User` en het `Authorization`-header naar Radicale. Een
+  geslaagde controle wordt 5 minuten in het geheugen van het panel onthouden (anders kost elk DAV-verzoek een
+  Argon2-berekening); een nieuw wachtwoord geldt daardoor binnen 5 minuten. Zonder `X-Panel-Site: dav` antwoordt
+  `/api/dav/auth` 404 (de panel- en nodesites verwijderen die header altijd).
+- **App-wachtwoorden en blokkades**: zoals Dovecot accepteert `/api/dav/auth` het hoofdwachtwoord (niet bij
+  "hoofdwachtwoord alleen voor de webmail") of een [app-wachtwoord](#beveiliging-tegen-misbruik); een geblokkeerd IP komt
+  er niet in en mislukte pogingen tellen mee voor de brute-force-blokkade (dienst `webmail`). De controle zit op één
+  plek: `verifyDavLogin` in `apps/web/server/mail/dav.ts`.
+- **Netwerk**: Radicale hangt alleen aan `panel-frontend` (Caddy en het panel), zonder gepubliceerde poort.
+- **Webmail**: Instellingen > **Agenda & contacten** toont de verbindingsgegevens (serveradres, gebruikersnaam), de
+  afspraken van de komende 30 dagen en de contacten (zoeken), alleen-lezen. Gekozen omdat bewerken in een agenda-app
+  (telefoon, Thunderbird) hoort: één bron, en de webmail hoeft geen iCalendar/vCard te schrijven. Het panel leest
+  Radicale rechtstreeks (`MAIL_DAV_URL`, met het adres uit de webmailsessie als `X-Remote-User`); herhalende afspraken
+  verschijnen met hun eerste keer.
 ## Beveiliging tegen misbruik
 
 Alles staat in **Admin > Mail > Beveiliging** (en per mailbox onder **Beveiliging** in het menu van de mailbox). Het
@@ -557,7 +761,8 @@ mail als spam.
 
 ## Back-up
 
-Belangrijk zijn de volumes `panel-vmail` (alle mail), `panel-postfix-spool` (wachtrij en nog niet opgehaalde DMARC-rapporten), `panel-mail-dkim` (DKIM-sleutels; zonder deze kloppen de
+Mailboxen zelf kun je met [backupschema's](#mailboxen-in-de-backups) naar een backuplocatie laten gaan (en per mailbox
+of map terugzetten). Voor een volledige machine-backup zijn belangrijk de volumes `panel-vmail` (alle mail, ook de gedeelde-mailboxendict), `panel-postfix-spool` (wachtrij en nog niet opgehaalde DMARC- en TLS-rapporten), `panel-mail-dav` (agenda's en contacten), `panel-mail-dkim` (DKIM-sleutels en de lijsten-map; zonder de sleutels kloppen de
 DNS-records niet meer) en de Postgres-database van het panel (domeinen, mailboxen, wachtwoorden).
 `panel-rspamd-data`, `panel-mail-redis` en `panel-clamav-db` zijn te herbouwen. Berichten in quarantaine staan in
 `panel-postfix-spool` (hold-queue), net als de postscreen-lijst en de relay-host met zijn wachtwoord
@@ -580,6 +785,9 @@ Logs: `docker logs panel-postfix` (en `panel-dovecot`, `panel-rspamd`, `panel-cl
 | `Sender address rejected: not owned by user` | Je verstuurt als een adres dat niet van jouw mailbox is. Maak een alias naar je mailbox. |
 | Outlook/Thunderbird vindt de instellingen niet | Is het domein geverifieerd en actief? Staan de aanbevolen records (CNAME `autoconfig.`/`autodiscover.`, SRV)? Test met `curl` (zie [Mailprogramma's automatisch instellen](#mailprogrammas-automatisch-instellen)); `curl -s --unix-socket /run/panel/daemon.sock -H "Authorization: Bearer $NODE_TOKEN" http://d/api/mail/autoconfig` toont de domeinen met routes. |
 | Mailbox vol | Quota in het panel verhogen; `docker exec panel-dovecot doveadm quota get -u adres@domein`. |
+| MTA-STS-policy niet bereikbaar | Klopt `mta-sts.<domein>` (CNAME/A) bij de laatste DNS-controle? Dan zet de daemon de route; `curl -s https://mta-sts.<domein>/.well-known/mta-sts.txt`. Na een wijziging van de modus het `_mta-sts`-record bijwerken (nieuw id). |
+| Mail importeren mislukt meteen | De log in het panel: `EXIT_AUTHENTICATION_FAILURE_USER1` = verkeerde gegevens bij de oude provider; "private or local address" = de bron is geen publiek IPv4-adres. `docker ps --filter label=panel.role=mail-import` toont lopende imports. |
+| Agenda-app logt niet in | Staat de dienst aan (Admin > Mail) en draait `panel-radicale`? Na 10 mislukte pogingen per adres 15 minuten wachten. `docker logs panel-radicale`. |
 | Rspamd zonder blacklists | `docker logs panel-rspamd` moet beginnen met `rspamd: DNS resolver unbound (…)`. Draait `panel-unbound`? |
 | `451 4.7.1 Outgoing limit of … recipients per hour/day reached` | De uitgaande limiet van de mailbox (Admin > Mail > Beveiliging, of bij de mailbox). Gaat vanzelf weg in het volgende uur/de volgende dag. |
 | `550 5.7.1 Sending from this mailbox is blocked` | De mailbox is voor verzenden geblokkeerd (automatisch na 3× de limiet, of met de hand). Controleer het wachtwoord (gelekt?) en deblokkeer bij de mailbox. |
@@ -614,7 +822,15 @@ virus-pre-result (een testregel `CLAM_VIRUS` met actie reject, zoals de antiviru
 `PANEL_TRACE`-regels), de daemon-functies draaien tegen de testcontainers (`TestRealStack` in `daemon/internal/mail`:
 lijst, voorvertoning, gebeurtenissen, vrijgeven, verwijderen, opruimen, toegestane afzenders), het vrijgegeven bericht
 komt aan, spam van een toegestane afzender wordt afgeleverd en een binnengesmokkelde `X-Panel-Quarantine` verdwijnt.
-ClamAV zelf staat in die test uit. GTUBE is als testmiddel ongeschikt: Rspamd stopt dan de hele scan (ook de
+Daarna de uitbreidingen: een TLS-rapport aan `tls-reports@` (bestand in `tls-reports/new`, niet bij de DMARC-rapporten),
+een lijst `team@` in `mail.v_aliases` en een gedeelde mailbox met alice als lid (`mail.v_senders`, versturen als
+`shared@` via 587), en `TestRealStackFeatures` (`daemon/internal/mail`) tegen de testcontainers: lists.map, ACL (alice
+opent `Shared/shared@panel.test` via IMAP, bob niet), backup van een mailbox naar een SFTP-testcontainer (`.part` weg,
+SHA-256), herstel met een verkeerde checksum (geweigerd, mailbox ongewijzigd), herstel van INBOX en van de hele mailbox,
+een import met imapsync uit een tweede Dovecot (3 berichten in INBOX en een map; tweede run slaat ze over; verkeerd
+wachtwoord geeft een leesbare fout; container en netwerk opgeruimd). Dan weigert Rspamd een vreemde afzender aan de lijst
+met 550 (niet in quarantaine) en komt mail van een lid bij alle leden, en tot slot Radicale (alleen `X-Remote-User`,
+`owner_only`). ClamAV zelf staat in die test uit. GTUBE is als testmiddel ongeschikt: Rspamd stopt dan de hele scan (ook de
 postfilters), dus zo'n bericht wordt geweigerd in plaats van vastgehouden.
 
 De beveiliging test `mail-stack.sh` ook: postscreen alleen op 25 (een beleefde client van het testnetwerk komt door, een

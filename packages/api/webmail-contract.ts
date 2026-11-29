@@ -124,6 +124,15 @@ export const webmailContract = {
   },
   /** JWT (10 min) voor de live-websocket van de daemon; vernieuwen vóór expiresAt. */
   liveToken: mutation("mailbox", none, w.WebmailLiveToken),
+  /**
+   * Agenda en contacten (Radicale, via het panel gelezen; bewerken doe je in een CalDAV/CardDAV-programma).
+   * `events`/`contacts` geven een lege lijst als de DAV-dienst uit staat of niet antwoordt.
+   */
+  dav: {
+    info: query("mailbox", none, w.WebmailDavInfo),
+    events: query("mailbox", z.object({ days: z.number().int().min(1).max(366).default(30) }).default({ days: 30 }), z.array(w.WebmailDavEvent)),
+    contacts: query("mailbox", z.object({ search: z.string().trim().max(100).optional() }).default({}), z.array(w.WebmailDavContact)),
+  },
 } as const;
 
 export type WebmailContract = typeof webmailContract;

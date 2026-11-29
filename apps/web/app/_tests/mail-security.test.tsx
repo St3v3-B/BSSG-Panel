@@ -109,7 +109,7 @@ describe("Admin > Mail > Beveiliging", () => {
   });
 });
 
-const box = { id: 1, domainId: 1, localPart: "sanne", address: "sanne@panel.test", name: "Sanne", quotaMb: 1024, usedBytes: null, lastLogin: null, active: true, createdAt: new Date(), sendBlockedAt: null };
+const box = { id: 1, domainId: 1, localPart: "sanne", address: "sanne@panel.test", name: "Sanne", quotaMb: 1024, usedBytes: null, lastLogin: null, active: true, createdAt: new Date(), sendBlockedAt: null, shared: false, memberCount: 0 };
 
 describe("Beveiliging per mailbox", () => {
   it("admin: limiet, webmail-only, 2FA uit, app-wachtwoord aanmaken en intrekken", async () => {

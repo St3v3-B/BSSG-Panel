@@ -60,6 +60,8 @@ type ContainerConfig struct {
 	Init bool
 	// Tty: een pseudo-terminal (webterminal/SSH-shell); koppelen met TTY.AttachTTY.
 	Tty bool
+	// ExtraHosts: extra regels voor /etc/hosts ("naam:ip"), bv. de vooraf opgezochte bron van een mailimport.
+	ExtraHosts []string
 }
 
 // Container is de staat van een bestaande container.

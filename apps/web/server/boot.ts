@@ -71,7 +71,7 @@ export async function ensureLocalDatabaseHost(nodeId: number): Promise<void> {
 }
 
 /** Views waar de leesrol `mail_reader` (Postfix/Dovecot) SELECT op krijgt; verder niets. */
-export const MAIL_READER_VIEWS = ["v_domains", "v_mailboxes", "v_aliases", "v_senders", "v_display_names", "v_send_blocked", "v_ip_blocks"] as const;
+export const MAIL_READER_VIEWS = ["v_domains", "v_mailboxes", "v_aliases", "v_senders", "v_display_names", "v_send_blocked", "v_ip_blocks", "v_import_logins"] as const;
 /** Functies waar mail_reader EXECUTE op krijgt (SECURITY DEFINER, zie de migratie): app-wachtwoorden voor Dovecot. */
 export const MAIL_READER_FUNCTIONS = ["app_password_auth(text, text, text)"] as const;
 

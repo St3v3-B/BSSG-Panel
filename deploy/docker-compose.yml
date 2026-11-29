@@ -371,6 +371,34 @@ services:
     networks: [mail]
     logging: *logging
 
+  # Agenda en contacten (CalDAV/CardDAV), optional: compose profile "mail-dav" (deploy/mail.sh dav-enable|dav-disable).
+  # No published port: Caddy (frontend) serves it on https://$MAIL_HOSTNAME/dav/ after forward_auth to the panel
+  # (mailbox address + password), Radicale itself only trusts X-Remote-User (caddy/mail/on-site.caddy). The panel
+  # reads it on the same network for the webmail (MAIL_DAV_URL, default http://radicale:5232).
+  radicale:
+    profiles: [mail-dav]
+    build:
+      context: ./mail
+      dockerfile: radicale/Dockerfile
+      labels: *mail-labels
+    image: ${PANEL_IMAGE_PREFIX:-panel-}radicale:${PANEL_IMAGE_TAG:-local}
+    container_name: panel-radicale
+    restart: unless-stopped
+    labels: *mail-labels
+    environment:
+      TZ: Europe/Amsterdam
+    volumes:
+      - ./mail/radicale/config:/etc/radicale/config:ro
+      - mail_dav:/var/lib/radicale
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    networks: [frontend]
+    logging: *logging
+
   # Own Redis for Rspamd (Bayes, greylisting, rate limits), not the Redis of the panel.
   mail-redis:
     profiles: [mail]
@@ -455,4 +483,8 @@ volumes:
     labels: *mail-labels
   mail_redis:
     name: panel-mail-redis
+    labels: *mail-labels
+  # Calendars and address books (Radicale, profile mail-dav).
+  mail_dav:
+    name: panel-mail-dav
     labels: *mail-labels

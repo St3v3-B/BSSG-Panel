@@ -8,6 +8,7 @@ import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
 import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
+import { mailFeaturesEn } from "./mail-features-en";
 import { realtimeEn } from "./realtime-en";
 import { mailSecurityEn } from "./mail-security-en";
 
@@ -3142,6 +3143,7 @@ export const en = {
         srv_autodiscover: "Outlook: where the settings are",
         srv_imaps: "Mail apps find the IMAP server (port 993)",
         srv_submissions: "Mail apps find the SMTP server (port 465)",
+        ...mailFeaturesEn.purpose,
       },
       autoconfigTitle: "Automatic setup in mail apps",
       autoconfigText: "Optional but handy: with these records Outlook, Thunderbird and other mail apps find the server, ports and user name by themselves. Mail also works without them.",
@@ -3447,6 +3449,7 @@ export const en = {
   mcx: mcExtrasEn,
   dmarc: dmarcEn,
   mailq: mailQuarantineEn,
+  mailx: mailFeaturesEn,
   mailsec: mailSecurityEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };

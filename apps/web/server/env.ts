@@ -92,6 +92,8 @@ const EnvSchema = z
     MAIL_DB_PASSWORD: optional,
     MAIL_PUBLIC_IPV4: optional.pipe(z.ipv4().optional()),
     MAIL_PUBLIC_IPV6: optional.pipe(z.ipv6().optional()),
+    /** Radicale (agenda/contacten) zoals het panel het bereikt; leeg = http://radicale:5232 (netwerk frontend). */
+    MAIL_DAV_URL: optional.pipe(z.url().optional()).transform((v) => (v ?? "http://radicale:5232").replace(/\/+$/, "")),
     PANEL_INSECURE_TEST_LOGIN: optional.transform((v) => v === "1" || v === "true"),
   })
   .transform((e) => ({

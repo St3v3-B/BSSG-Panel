@@ -24,6 +24,7 @@ import { alarmsTick } from "./alarms";
 import { billingTick } from "./billing/core";
 import { mailTick } from "./mail/checks";
 import { dmarcTick } from "./mail/dmarc";
+import { mailFeaturesTick } from "./mail/features-tick";
 import { usageTick } from "./usage";
 import { updatesTick } from "./updates";
 
@@ -146,6 +147,7 @@ export async function tick(now: Date = new Date()): Promise<number> {
   if (!process.env.VITEST) await alarmsTick().catch((e) => console.error("[scheduler] alarms:", e));
   if (!process.env.VITEST) await mailTick(now).catch((e) => console.error("[scheduler] mail:", e));
   if (!process.env.VITEST) await dmarcTick(now).catch((e) => console.error("[scheduler] dmarc:", e));
+  if (!process.env.VITEST) await mailFeaturesTick(now).catch((e) => console.error("[scheduler] mail features:", e));
   if (!process.env.VITEST) await usageTick(now).catch((e) => console.error("[scheduler] usage:", e));
   if (!process.env.VITEST) await updatesTick(now.getTime()).catch((e) => console.error("[scheduler] updates:", e));
   if (!process.env.VITEST) {

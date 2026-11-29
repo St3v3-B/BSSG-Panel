@@ -221,6 +221,7 @@ own_services() {
   else
     echo panel phpmyadmin caddy
     [[ "$profiles" == *,mail,* ]] && echo postfix dovecot rspamd unbound
+    [[ "$profiles" == *,mail-dav,* ]] && echo radicale
   fi
   return 0
 }
@@ -285,7 +286,7 @@ caddy_profile() {
 
 # Profiles for compose: the explicit environment wins (tests); otherwise COMPOSE_PROFILES from panel.env (the
 # panel machine: "mail" when the mail module is on, see deploy/mail.sh) plus the Caddy profile of a node.
-# "mail" only with a MAIL_HOSTNAME, so a stale value never starts a mail stack that cannot work.
+# "mail" and "mail-dav" (Radicale) only with a MAIL_HOSTNAME, so a stale value never starts a mail stack that cannot work.
 compose_profiles() { # caddy-profile
   if [ -n "${COMPOSE_PROFILES:-}" ]; then printf '%s' "$COMPOSE_PROFILES"; return; fi
   local p out=() saved="${VAL[COMPOSE_PROFILES]:-${OLD[COMPOSE_PROFILES]:-}}" host="${VAL[MAIL_HOSTNAME]:-${OLD[MAIL_HOSTNAME]:-}}"
@@ -293,6 +294,7 @@ compose_profiles() { # caddy-profile
   if [ "$NODE_ONLY" = 0 ]; then
     for p in ${saved//,/ }; do
       [ "$p" = mail ] && [ -z "$host" ] && { warn "COMPOSE_PROFILES contains mail but MAIL_HOSTNAME is empty: mail stack not started"; continue; }
+      [ "$p" = mail-dav ] && [ -z "$host" ] && { warn "COMPOSE_PROFILES contains mail-dav but MAIL_HOSTNAME is empty: calendars/contacts not started"; continue; }
       out+=("$p")
     done
   fi

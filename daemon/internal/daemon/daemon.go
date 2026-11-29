@@ -100,20 +100,22 @@ type Deps struct {
 // Daemon is een draaiende daemon.
 type Daemon struct {
 	webmail *webmail.Service
-	cfg     config.Config
-	deps    Deps
-	log     *slog.Logger
-	panel   *panel.Client
-	mgr     *server.Manager
-	routes  *api.Routes
-	api     *api.API
-	backup  *backup.Service
-	deploy  *deploy.Service
-	dbadm   *dbadmin.Admin
-	sftp    *sftpd.Server
-	relay   *relaySvc
-	npm     *npmSvc
-	egress  *egress.Firewall
+	// mail: de mailbeheerder (nil op een remote node); hier voor het opruimen van mailimports bij de start.
+	mail   *mail.Service
+	cfg    config.Config
+	deps   Deps
+	log    *slog.Logger
+	panel  *panel.Client
+	mgr    *server.Manager
+	routes *api.Routes
+	api    *api.API
+	backup *backup.Service
+	deploy *deploy.Service
+	dbadm  *dbadmin.Admin
+	sftp   *sftpd.Server
+	relay  *relaySvc
+	npm    *npmSvc
+	egress *egress.Firewall
 
 	healthy   atomic.Int32 // 0 onbekend, 1 gezond, 2 ongezond
 	needSync  atomic.Bool
@@ -240,6 +242,8 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 	if dk, ok := deps.Engine.(*engine.Docker); ok && cfg.PanelRepoDir != "" {
 		// Mail alleen op de lokale node (die heeft de panel-checkout en de compose-stack).
 		ms := mail.New(mailConfig(cfg), mail.NewDockerAdapter(dk), deps.Log)
+		ms.Engine = &importEngine{d: dk, mgr: d.mgr, egress: d.egress}
+		d.mail = ms
 		d.api.SetMail(ms)
 		// Autoconfig-/autodiscover-routes van maildomeinen: alleen als deze Caddy zelf certificaten haalt.
 		d.routes.SetMailAutoconfig(cfg.HTTPMode == "direct")
@@ -297,6 +301,9 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	d.mgr.ReconcileNetworks(ctx)
 	d.deploy.Cleanup(ctx)
+	if d.mail != nil {
+		d.mail.CleanupImports(ctx)
+	}
 	d.mgr.StartImageUpdates()
 	h := d.api.Handler()
 	d.relay.client.API = h
@@ -627,6 +634,7 @@ func mailConfig(cfg config.Config) mail.Config {
 		Postfix: m.Postfix, Dovecot: m.Dovecot, Rspamd: m.Rspamd, Unbound: m.Unbound,
 		DKIMDir: m.DKIMDir, DKIMOwner: m.DKIMOwner, VmailDir: m.VmailDir,
 		CaddyTLSAddr: cfg.CaddyTLSAddr, DNSBLResolver: m.DNSBLResolver, NTPServer: m.NTPServer, DiskPath: m.DiskPath,
+		TmpDir: filepath.Join(cfg.DataDir, "tmp"), ImportImage: m.ImportImage,
 	}
 }
 

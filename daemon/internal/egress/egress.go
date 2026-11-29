@@ -114,7 +114,14 @@ type Firewall struct {
 
 	mu    sync.Mutex
 	temps map[int]temp
+	only  map[int]only
 	next  int
+}
+
+// only: src mag uitsluitend naar dsts (tcp) en naar adressen binnen de pool (RestrictTemp).
+type only struct {
+	src  netip.Prefix
+	dsts []netip.AddrPort
 }
 
 // New maakt een filter; run nil = ExecRunner.
@@ -126,7 +133,7 @@ func New(cfg Config, run Runner, log *slog.Logger) *Firewall {
 		log = slog.New(slog.DiscardHandler)
 	}
 	cfg.Pool = cfg.Pool.Masked()
-	return &Firewall{cfg: cfg, chain: ChainName(cfg.Instance), run: run, log: log, temps: map[int]temp{}}
+	return &Firewall{cfg: cfg, chain: ChainName(cfg.Instance), run: run, log: log, temps: map[int]temp{}, only: map[int]only{}}
 }
 
 // Chain is de naam van de keten.
@@ -150,6 +157,15 @@ func (f *Firewall) Restore() string {
 	for _, k := range keys {
 		temps = append(temps, f.temps[k])
 	}
+	okeys := make([]int, 0, len(f.only))
+	for k := range f.only {
+		okeys = append(okeys, k)
+	}
+	slices.Sort(okeys)
+	onlys := make([]only, 0, len(okeys))
+	for _, k := range okeys {
+		onlys = append(onlys, f.only[k])
+	}
 	f.mu.Unlock()
 	c := f.chain
 	reject := "-j REJECT --reject-with icmp-admin-prohibited"
@@ -157,6 +173,15 @@ func (f *Firewall) Restore() string {
 	b.WriteString("*filter\n")
 	fmt.Fprintf(&b, ":%s - [0:0]\n", c)
 	fmt.Fprintf(&b, "-A %s -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN\n", c)
+	// Beperkte bronnen (RestrictTemp) vóór alle andere regels: alleen de opgegeven bestemmingen en de eigen pool
+	// (geen DNS, geen gepubliceerde poorten, geen internet).
+	for _, o := range onlys {
+		for _, d := range o.dsts {
+			fmt.Fprintf(&b, "-A %s -s %s -d %s/32 -p tcp -m tcp --dport %d -j RETURN\n", c, o.src, d.Addr(), d.Port())
+		}
+		fmt.Fprintf(&b, "-A %s -s %s -d %s -m addrtype ! --dst-type LOCAL -j RETURN\n", c, o.src, f.cfg.Pool)
+		fmt.Fprintf(&b, "-A %s -s %s %s\n", c, o.src, reject)
+	}
 	fmt.Fprintf(&b, "-A %s -m conntrack --ctstate DNAT -j RETURN\n", c)
 	fmt.Fprintf(&b, "-A %s -d %s -m addrtype ! --dst-type LOCAL -j RETURN\n", c, f.cfg.Pool)
 	fmt.Fprintf(&b, "-A %s -p udp -m udp --dport 53 -j RETURN\n", c)
@@ -276,6 +301,51 @@ func (f *Firewall) AllowTemp(ctx context.Context, src netip.Prefix, dst netip.Ad
 			defer cancel()
 			if err := f.Apply(rctx); err != nil {
 				f.log.Warn("egress filter: removing temporary rule failed", "err", err)
+			}
+		})
+	}, nil
+}
+
+// ErrNotRestricted: het filter staat uit (of er is geen pool), dus RestrictTemp kan niets beperken.
+var ErrNotRestricted = errors.New("egress filter is off: traffic cannot be restricted")
+
+// RestrictTemp beperkt verkeer van src (een subnet uit de pool) tot de tcp-bestemmingen dsts en adressen binnen de
+// pool, tot release wordt aangeroepen. Met het filter uit: ErrNotRestricted (en een no-op release).
+func (f *Firewall) RestrictTemp(ctx context.Context, src netip.Prefix, dsts []netip.AddrPort) (func(), error) {
+	if !f.cfg.Enabled || !f.cfg.Pool.IsValid() {
+		return func() {}, ErrNotRestricted
+	}
+	src = src.Masked()
+	if !src.IsValid() || !f.cfg.Pool.Contains(src.Addr()) || src.Bits() < f.cfg.Pool.Bits() {
+		return func() {}, fmt.Errorf("egress filter: %s is not inside the pool %s", src, f.cfg.Pool)
+	}
+	list := make([]netip.AddrPort, 0, len(dsts))
+	for _, d := range dsts {
+		if d.Addr().Unmap().Is4() && d.Port() != 0 {
+			list = append(list, netip.AddrPortFrom(d.Addr().Unmap(), d.Port()))
+		}
+	}
+	f.mu.Lock()
+	id := f.next
+	f.next++
+	f.only[id] = only{src: src, dsts: list}
+	f.mu.Unlock()
+	if err := f.Apply(ctx); err != nil {
+		f.mu.Lock()
+		delete(f.only, id)
+		f.mu.Unlock()
+		return func() {}, err
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			f.mu.Lock()
+			delete(f.only, id)
+			f.mu.Unlock()
+			rctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := f.Apply(rctx); err != nil {
+				f.log.Warn("egress filter: removing restriction failed", "err", err)
 			}
 		})
 	}, nil
