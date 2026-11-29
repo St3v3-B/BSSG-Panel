@@ -1841,6 +1841,42 @@ paths:
         "404": { $ref: "#/components/responses/MailNotLocal" }
         "409": { $ref: "#/components/responses/MailNotRunning" }
 
+  /api/mail/autoconfig:
+    get:
+      tags: [mail]
+      operationId: getMailAutoconfig
+      summary: Maildomeinen met autoconfig-/autodiscover-routes
+      responses:
+        "200":
+          description: De huidige set
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MailAutoconfig" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+    put:
+      tags: [mail]
+      operationId: putMailAutoconfig
+      summary: Set maildomeinen voor autoconfig/autodiscover vervangen
+      description: |
+        Het panel geeft de volledige set **geverifieerde, actieve** maildomeinen. De daemon bewaart hem
+        (`$DATA_DIR/state/mail-autoconfig.json`) en zet per domein twee dynamische routes, `autoconfig.<domein>` en
+        `autodiscover.<domein>`, met als upstream het panel (`panel:3000`, dial; Caddy haalt het certificaat
+        zoals voor elke dynamische route). Weggevallen domeinen verliezen hun routes. Een eigen route (website)
+        op dezelfde hostnaam gaat voor. Ongeldige of dubbele namen: 400 en er verandert niets. Hoogstens 10000.
+        Routes alleen als deze node zelf certificaten haalt (`HTTP_MODE=direct`); anders wordt de set alleen bewaard.
+        Wordt een eigen route op zo'n hostnaam verwijderd, dan komt de autoconfig-route terug.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MailAutoconfig" }
+      responses:
+        "204": { description: Gezet }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/MailNotLocal" }
+
   /api/webmail/folders:
     get:
       tags: [webmail]
@@ -2592,6 +2628,15 @@ components:
       properties:
         selector: { type: string, pattern: "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", example: dkim }
         private_key_pem: { type: string, maxLength: 16384 }
+    MailAutoconfig:
+      type: object
+      required: [domains]
+      properties:
+        domains:
+          type: array
+          maxItems: 10000
+          description: Maildomeinen (lowercase, zonder punt aan het eind)
+          items: { type: string, example: klant.test }
     MailQuotaRequest:
       type: object
       required: [addresses]

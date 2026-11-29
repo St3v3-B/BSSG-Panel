@@ -115,6 +115,9 @@ let running = false;
  * de stack aan staat.
  */
 export async function mailTick(now = new Date()): Promise<void> {
+  // Autoconfig-routes bij de daemon bijhouden (alleen bij een wijziging; zonder MAIL_HOSTNAME de lege set).
+  const { syncAutoconfig } = await import("./autoconfig");
+  await syncAutoconfig(now.getTime()).catch((e) => console.warn(`[mail] autoconfig: ${(e as Error).message}`));
   if (running || !getEnv().MAIL_HOSTNAME) return;
   running = true;
   try {

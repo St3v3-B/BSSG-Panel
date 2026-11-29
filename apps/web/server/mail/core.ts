@@ -76,7 +76,24 @@ export function buildRecords(c: RecordContext): Array<Omit<MailDnsRecord, "statu
   if (c.dkim) out.push({ id: "dkim", type: "TXT", name: dkimRecordName(c.dkim.selector, c.domain), value: dkimRecordValue(c.dkim.publicKey), priority: null, required: true, where: "dns" });
   out.push({ id: "dmarc", type: "TXT", name: `_dmarc.${c.domain}`, value: `v=DMARC1; p=none; rua=mailto:dmarc@${c.domain}`, priority: null, required: true, where: "dns" });
   if (c.mailHostname && c.ipv4) out.push({ id: "ptr", type: "PTR", name: c.ipv4, value: host, priority: null, required: false, where: "hosting" });
+  if (c.mailHostname) out.push(...autoconfigRecords(c.domain, c.mailHostname));
   return out;
+}
+
+/**
+ * Aanbevolen records waarmee mailprogramma's de instellingen zelf vinden (section "autoconfig", nooit verplicht):
+ * Thunderbird (autoconfig.<domein>), Outlook (autodiscover.<domein> en SRV _autodiscover._tcp) en RFC 6186/8314
+ * (SRV _imaps._tcp, _submissions._tcp; o.a. Apple Mail en K-9/Thunderbird op Android).
+ */
+export function autoconfigRecords(domain: string, mailHostname: string): Array<Omit<MailDnsRecord, "status" | "actual">> {
+  const base = { required: false, where: "dns", section: "autoconfig" } as const;
+  return [
+    { ...base, id: "autoconfig", type: "CNAME", name: `autoconfig.${domain}`, value: mailHostname, priority: null },
+    { ...base, id: "autodiscover", type: "CNAME", name: `autodiscover.${domain}`, value: mailHostname, priority: null },
+    { ...base, id: "srv_autodiscover", type: "SRV", name: `_autodiscover._tcp.${domain}`, value: `1 443 ${mailHostname}`, priority: 0 },
+    { ...base, id: "srv_imaps", type: "SRV", name: `_imaps._tcp.${domain}`, value: `1 993 ${mailHostname}`, priority: 0 },
+    { ...base, id: "srv_submissions", type: "SRV", name: `_submissions._tcp.${domain}`, value: `1 465 ${mailHostname}`, priority: 0 },
+  ];
 }
 
 type Status = MailDnsRecord["status"];
@@ -114,6 +131,25 @@ export function judge(r: Omit<MailDnsRecord, "status" | "actual">, actual: strin
       if (keys.length === 0) return { status: "missing", actual: keys };
       return { status: keys.some((x) => dkimP(x) === want) ? "ok" : "wrong", actual: keys };
     }
+    case "autoconfig":
+    case "autodiscover": {
+      // CNAME naar MAIL_HOSTNAME. Een A-record naar hetzelfde IP werkt ook (Caddy routeert op de naam): dan ok via ipv4.
+      if (actual.length === 0) return { status: "missing", actual };
+      const want = r.value.toLowerCase();
+      return { status: actual.includes(want) || (!!c.ipv4 && actual.includes(c.ipv4)) ? "ok" : "wrong", actual };
+    }
+    case "srv_autodiscover":
+    case "srv_imaps":
+    case "srv_submissions": {
+      // "prio gewicht poort doel": poort en doel tellen, prioriteit en gewicht niet.
+      if (actual.length === 0) return { status: "missing", actual };
+      const [, port, target] = r.value.split(" ");
+      const ok = actual.some((x) => {
+        const p = x.trim().split(/\s+/);
+        return p.length === 4 && p[2] === port && p[3]!.toLowerCase().replace(/\.$/, "") === target!.toLowerCase();
+      });
+      return { status: ok ? "ok" : "wrong", actual };
+    }
     case "dmarc": {
       const d = actual.filter((x) => /^v=dmarc1\s*(;|$)/i.test(x.trim()));
       if (d.length === 0) return { status: "missing", actual: d };
@@ -133,10 +169,18 @@ export async function lookupRecords(records: Array<Omit<MailDnsRecord, "status" 
         : r.type === "AAAA" ? await l.aaaa(r.name)
         : r.type === "MX" ? await (l.mx?.bind(l) ?? none)(r.name)
         : r.type === "PTR" ? await (l.ptr?.bind(l) ?? none)(r.name)
+        : r.type === "CNAME" ? await cnameOrA(l, r.name)
+        : r.type === "SRV" ? await l.srv(r.name)
         : await txt(r.name);
       return { ...r, ...judge(r, actual, c) };
     }),
   );
+}
+
+/** CNAME, en zonder CNAME de A-records (een A-record naar de mailserver werkt ook). */
+async function cnameOrA(l: DnsLookup, name: string): Promise<string[]> {
+  const c = await l.cname(name).catch(() => [] as string[]);
+  return c.length ? c : l.a(name).catch(() => [] as string[]);
 }
 
 /** ok = alle verplichte records goed; error = een verplicht record wijst ergens anders heen; anders pending. */

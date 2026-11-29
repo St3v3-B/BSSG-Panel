@@ -1,9 +1,12 @@
 "use client";
 /** Instellingen voor mailprogramma's (IMAP/SMTP) met kopieerknoppen. */
-import { Inbox, Lock, Send } from "lucide-react";
+import { Download, Inbox, Lock, Send, Sparkles } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { useState } from "react";
 import { trpc } from "@/lib/trpc";
+import { Button } from "@/app/_components/ui/button";
 import { Card } from "@/app/_components/ui/card";
+import { Input } from "@/app/_components/ui/input";
 import { Skeleton } from "@/app/_components/ui/skeleton";
 import { useT } from "@/app/_lib/i18n";
 import { CopyPill } from "./primitives";
@@ -76,6 +79,46 @@ export function ConnectionInfo({ example }: { example: string }) {
         <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
         <p className="text-muted-foreground">{t.login(example)}</p>
       </div>
+      <AutoSetup example={example} />
     </Card>
+  );
+}
+
+const EMAIL_RE = /^[^\s@<>"]{1,64}@[a-z0-9.-]+\.[a-z0-9-]{2,}$/i;
+
+/** Automatisch instellen (autoconfig/autodiscover) en het Apple-profiel (zie server/mail/autoconfig.ts). */
+function AutoSetup({ example }: { example: string }) {
+  const t = useT().mail.apps;
+  const [email, setEmail] = useState("");
+  const valid = EMAIL_RE.test(email.trim());
+  const href = `/api/mail-autoconfig/mobileconfig?email=${encodeURIComponent(email.trim().toLowerCase())}`;
+  return (
+    <div className="mt-3 grid gap-3 lg:grid-cols-2" data-testid="mail-autosetup">
+      <div className="flex items-start gap-2 rounded-xl border border-border bg-muted/20 px-4 py-3 text-sm">
+        <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+        <div className="space-y-1">
+          <p className="font-medium">{t.autoTitle}</p>
+          <p className="text-muted-foreground">{t.autoText}</p>
+        </div>
+      </div>
+      <div className="space-y-2 rounded-xl border border-border bg-muted/20 px-4 py-3 text-sm">
+        <p className="font-medium">{t.appleTitle}</p>
+        <p className="text-muted-foreground">{t.appleText}</p>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={example} aria-label={t.appleEmail} className="min-w-0 flex-1" data-testid="mail-apple-email" />
+          {valid ? (
+            <Button asChild variant="outline">
+              <a href={href} download data-testid="mail-apple-download">
+                <Download /> {t.appleDownload}
+              </a>
+            </Button>
+          ) : (
+            <Button variant="outline" disabled data-testid="mail-apple-download">
+              <Download /> {t.appleDownload}
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

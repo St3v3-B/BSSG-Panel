@@ -62,6 +62,10 @@ type Routes struct {
 	extra func() []proxy.Route
 	// relayed: true als deze node via een HTTP(S)-relay loopt; de certificaten staan dan bij de relay-node.
 	relayed func() bool
+	// mail: maildomeinen met autoconfig-/autodiscover-routes (mail_autoconfig.go, mail-autoconfig.json).
+	mail map[string]bool
+	// mailOn: autoconfig-routes zetten (SetMailAutoconfig; alleen lokale node met HTTP_MODE=direct).
+	mailOn bool
 
 	refreshMu sync.Mutex
 }
@@ -146,6 +150,9 @@ func NewRoutes(path string, router proxy.Router, mgr *server.Manager, log *slog.
 			log.Info("routes.json: DNS tokens encrypted (migrated from plaintext)")
 		}
 	}
+	if err := r.loadMail(); err != nil {
+		return nil, fmt.Errorf("mail-autoconfig.json: %w", err)
+	}
 	return r, nil
 }
 
@@ -225,6 +232,12 @@ func (r *Routes) All() []proxy.Route {
 			out = append(out, pr)
 		}
 	}
+	// Autoconfig-routes van maildomeinen: een eigen route (website) op dezelfde hostnaam gaat voor.
+	for _, pr := range r.mailRoutesLocked() {
+		if _, taken := r.routes[pr.Host]; !taken {
+			out = append(out, pr)
+		}
+	}
 	r.mu.Unlock()
 	if extra != nil {
 		own := make(map[string]bool, len(out))
@@ -263,6 +276,7 @@ func (r *Routes) RemoveServer(ctx context.Context, uuid string) error {
 			err = errors.Join(err, e)
 		}
 	}
+	r.restoreMail(ctx, hosts)
 	return err
 }
 
@@ -427,6 +441,7 @@ func (a *API) removeRoute(w http.ResponseWriter, r *http.Request) {
 	if err := a.routes.router.RemoveRoute(r.Context(), host); err != nil && !errors.Is(err, proxy.ErrNotFound) {
 		a.log.Warn("route uit Caddy halen mislukt", "host", host, "err", err)
 	}
+	a.routes.restoreMail(r.Context(), []string{host})
 	w.WriteHeader(http.StatusNoContent)
 }
 

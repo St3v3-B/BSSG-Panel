@@ -241,6 +241,8 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 		// Mail alleen op de lokale node (die heeft de panel-checkout en de compose-stack).
 		ms := mail.New(mailConfig(cfg), mail.NewDockerAdapter(dk), deps.Log)
 		d.api.SetMail(ms)
+		// Autoconfig-/autodiscover-routes van maildomeinen: alleen als deze Caddy zelf certificaten haalt.
+		d.routes.SetMailAutoconfig(cfg.HTTPMode == "direct")
 		d.webmail = webmail.New(webmail.Config{
 			Hostname:       ms.Hostname,
 			MasterPassword: func() string { return ms.EnvValue("MAIL_MASTER_PASSWORD", cfg.Mail.MasterPassword) },

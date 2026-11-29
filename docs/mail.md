@@ -6,7 +6,8 @@ eigen Redis voor Rspamd. Alles draait als containers in dezelfde compose-stack a
 compose-profiel `mail`, en staat standaard **uit**. Domeinen, mailboxen en aliassen beheer je in het panel; Postfix en
 Dovecot lezen ze direct uit de database van het panel, dus een nieuwe mailbox werkt meteen, zonder herstart.
 
-Er is een eigen webmail op `https://$MAIL_HOSTNAME/` (zie [Webmail](#webmail)). Autoconfig, quarantaine en
+Er is een eigen webmail op `https://$MAIL_HOSTNAME/` (zie [Webmail](#webmail)). Mailprogramma's vinden de
+instellingen zelf (zie [Mailprogramma's automatisch instellen](#mailprogrammas-automatisch-instellen)). Quarantaine en
 DMARC-rapporten zitten (nog) niet in deze versie.
 
 ## Hoe het in elkaar zit
@@ -113,6 +114,19 @@ Per maildomein (het panel toont ze met een kopieerknop en controleert ze live):
 
 Begin DMARC met `p=none` en ga naar `p=quarantine` als alles een tijdje goed gaat.
 
+Aanbevolen, niet verplicht (het panel toont ze apart onder "Automatisch instellen in mailprogramma's"; ze tellen niet
+mee voor de DNS-status of de verificatie):
+
+| Record | Naam | Waarde | Voor |
+|---|---|---|---|
+| CNAME | `autoconfig.voorbeeld.nl` | `mail.voorbeeld.nl` | Thunderbird |
+| CNAME | `autodiscover.voorbeeld.nl` | `mail.voorbeeld.nl` | Outlook |
+| SRV | `_autodiscover._tcp.voorbeeld.nl` | `0 1 443 mail.voorbeeld.nl` | Outlook (als `autodiscover.` niet werkt) |
+| SRV | `_imaps._tcp.voorbeeld.nl` | `0 1 993 mail.voorbeeld.nl` | RFC 6186 (o.a. Apple Mail, K-9) |
+| SRV | `_submissions._tcp.voorbeeld.nl` | `0 1 465 mail.voorbeeld.nl` | RFC 8314 |
+
+In plaats van een CNAME mag ook een A-record naar hetzelfde IP; het panel keurt beide goed.
+
 ## Poorten
 
 | Poort | Dienst | Waarvoor |
@@ -130,6 +144,50 @@ Instellingen voor een mailprogramma: server `MAIL_HOSTNAME`, gebruikersnaam = he
 Beveiliging, kort: alleen TLS 1.2 en hoger; inloggen nooit zonder TLS; relayen alleen na inloggen
 (`mynetworks` is alleen loopback); je kunt alleen versturen als je eigen adres of een alias die naar jouw mailbox
 gaat (`smtpd_sender_login_maps` op `mail.v_senders`); wachtwoorden als Argon2id-hash.
+
+## Mailprogramma's automatisch instellen
+
+Vult iemand in Outlook of Thunderbird alleen zijn adres en wachtwoord in, dan haalt het programma de instellingen zelf
+op: IMAP 993 (SSL/TLS), SMTP 465 (SSL/TLS) of 587 (STARTTLS), server `MAIL_HOSTNAME`, gebruikersnaam het volledige
+adres. Alleen voor maildomeinen die **bestaan, actief zijn en geverifieerd**; voor elk ander domein antwoordt het panel
+precies hetzelfde als op een ongeldige vraag (404, of bij autodiscover één vaste foutmelding), zonder iets over het
+domein.
+
+| Programma | Waar | Wat |
+|---|---|---|
+| Thunderbird | `https://autoconfig.<domein>/mail/config-v1.1.xml?emailaddress=…` en `https://$MAIL_HOSTNAME/.well-known/autoconfig/mail/config-v1.1.xml?emailaddress=…` | `config-v1.1.xml` |
+| Outlook | `POST https://autodiscover.<domein>/autodiscover/autodiscover.xml` (ook `/Autodiscover/Autodiscover.xml`), en via SRV `_autodiscover._tcp` op `MAIL_HOSTNAME` | POX-autodiscover (schema `outlook/responseschema/2006a`; ActiveSync niet) |
+| Apple Mail (iOS/macOS) | `https://$MAIL_HOSTNAME/apple/mail.mobileconfig?email=…`, en in het panel bij **Mailprogramma's** | configuratieprofiel zonder wachtwoord (niet ondertekend; het apparaat vraagt het wachtwoord bij installeren) |
+
+Zo werkt het:
+
+- **Certificaten zonder on-demand TLS.** Het panel geeft de daemon elke scheduler-tik (bij een wijziging, en elk uur
+  opnieuw) de set actieve, geverifieerde domeinen waarvan bij de laatste DNS-controle `autoconfig.<domein>` of
+  `autodiscover.<domein>` naar deze server wees (`PUT /api/mail/autoconfig`; zonder dat record zou Caddy steeds
+  vergeefs een certificaat aanvragen). Via `MAIL_HOSTNAME` (well-known, SRV) werkt het ook zonder die records. De daemon bewaart hem
+  (`$DATA_DIR/state/mail-autoconfig.json`) en zet per domein twee dynamische Caddy-routes, `autoconfig.<domein>` en
+  `autodiscover.<domein>`, naar het panel (`panel:3000`). Caddy haalt alleen voor die hostnamen een certificaat. Een
+  domein dat wegvalt (verwijderd, inactief) verliest zijn routes. Heeft een website al een route op zo'n hostnaam, dan
+  gaat die voor.
+- **Alleen `HTTP_MODE=direct`.** Achter Nginx Proxy Manager of een relay haalt deze Caddy geen certificaten; de daemon
+  bewaart de set dan wel, maar zet geen routes. `MAIL_HOSTNAME` zelf werkt altijd (de webmail-site,
+  `deploy/caddy/mail/on-site.caddy`): daar gaan de autoconfig-paden voor de webmail.
+- **Alleen deze paden.** Op `autoconfig.<domein>`/`autodiscover.<domein>` geeft het panel voor alles behalve de
+  autoconfig-paden 404 (`apps/web/server/proxy.ts`); panel, API en webmail zijn daar niet bereikbaar.
+- **Veilig parsen.** De autodiscover-body is maximaal 16 KB (groter: 413). Er is geen XML-parser met entiteiten: een
+  vraag met `DOCTYPE`, `ENTITY`, `CDATA` of processing instructions wordt geweigerd, en alleen het element
+  `EMailAddress` wordt gelezen.
+- Antwoorden over een domein worden een minuut gecachet; een net geverifieerd domein werkt dus na hooguit een minuut.
+  De routes volgen na de DNS-controle (elk uur, of direct met "Opnieuw controleren") en de volgende tik, plus de
+  certificaatuitgifte.
+
+Testen vanaf een andere machine:
+
+```
+curl -s 'https://autoconfig.voorbeeld.nl/mail/config-v1.1.xml?emailaddress=info@voorbeeld.nl'
+curl -s -X POST -H 'Content-Type: text/xml' https://mail.voorbeeld.nl/autodiscover/autodiscover.xml --data \
+  '<Autodiscover xmlns="http://schemas.microsoft.com/exchange/autodiscover/outlook/requestschema/2006"><Request><EMailAddress>info@voorbeeld.nl</EMailAddress><AcceptableResponseSchema>http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a</AcceptableResponseSchema></Request></Autodiscover>'
+```
 
 ## Webmail
 
@@ -265,6 +323,7 @@ Logs: `docker logs panel-postfix` (en `panel-dovecot`, `panel-rspamd`, `panel-cl
 | Mail van ons komt bij anderen in spam | PTR = `MAIL_HOSTNAME`, SPF, DKIM en DMARC in het panel groen; IP niet op een blacklist (systeemcheck). |
 | `Relay access denied` bij versturen | Het mailprogramma logt niet in of gebruikt poort 25: gebruik 465 of 587 met inloggen. |
 | `Sender address rejected: not owned by user` | Je verstuurt als een adres dat niet van jouw mailbox is. Maak een alias naar je mailbox. |
+| Outlook/Thunderbird vindt de instellingen niet | Is het domein geverifieerd en actief? Staan de aanbevolen records (CNAME `autoconfig.`/`autodiscover.`, SRV)? Test met `curl` (zie [Mailprogramma's automatisch instellen](#mailprogrammas-automatisch-instellen)); `curl -s --unix-socket /run/panel/daemon.sock -H "Authorization: Bearer $NODE_TOKEN" http://d/api/mail/autoconfig` toont de domeinen met routes. |
 | Mailbox vol | Quota in het panel verhogen; `docker exec panel-dovecot doveadm quota get -u adres@domein`. |
 | Rspamd zonder blacklists | `docker logs panel-rspamd` moet beginnen met `rspamd: DNS resolver unbound (…)`. Draait `panel-unbound`? |
 | Virusscanner traag bij de start | ClamAV laadt eerst zijn definities (enkele minuten, ~1,5 GB RAM). Tot dan levert Rspamd mail af met een melding in de log. |

@@ -61,6 +61,13 @@ export class MailDaemonClient extends DaemonClient {
   mailboxQuota(addresses: string[], timeoutMs = 5000) {
     return this.request<{ items: DaemonMailQuotaItem[] }>("POST", "/api/mail/mailboxes/quota", { addresses }, timeoutMs);
   }
+  /** Set maildomeinen met autoconfig-/autodiscover-routes vervangen (zie mail/autoconfig.ts). */
+  putMailAutoconfig(body: { domains: string[] }) {
+    return this.request<void>("PUT", "/api/mail/autoconfig", body, 30_000);
+  }
+  getMailAutoconfig() {
+    return this.request<{ domains: string[] }>("GET", "/api/mail/autoconfig", undefined, 10_000);
+  }
   deleteMailboxData(address: string) {
     return this.request<void>("DELETE", `/api/mail/mailboxes/${encodeURIComponent(address)}/data`, undefined, 60_000);
   }
