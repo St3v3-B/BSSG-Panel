@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { setCloudflareBase } from "./lib/cloudflare";
 import { setDnsLookup, type DnsLookup } from "./lib/dns";
 import { nameAllowed, resetNodeIpCache } from "./routers/domains";
+import { domainVerifyValue } from "./domain-verify";
 import { startMariadb, type TestContainer } from "./test/docker";
 import { OWNER, useHarness, type TestUser } from "./test/harness";
 
@@ -25,6 +26,8 @@ const fakeDns: DnsLookup = {
   cname: async (n) => zone[n]?.cname ?? [],
   ns: async (n) => zone[n]?.ns ?? [],
   srv: async (n) => srvZone[n] ?? [],
+  // Domeinverificatie: de eigenaar heeft zijn TXT-record staan.
+  txt: async (n) => (n.startsWith("_bssg-verify.") ? [domainVerifyValue(player.id)] : []),
 };
 
 /** Nep-Cloudflare-API. */

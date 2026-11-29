@@ -31,7 +31,7 @@ export const PHASE2 = [
 
 /** Fase 3. */
 export const PHASE3 = [
-  "domains.list", "domains.add", "domains.update", "domains.remove", "domains.check", "domains.lastCheck", "domains.target", "domains.applyDns",
+  "domains.list", "domains.add", "domains.update", "domains.remove", "domains.check", "domains.lastCheck", "domains.target", "domains.applyDns", "domains.verify", "domains.verificationValue",
   "admin.dnsProviders.list", "admin.dnsProviders.create", "admin.dnsProviders.delete", "admin.dnsProviders.refreshZones",
   "databases.list", "databases.create", "databases.resetPassword", "databases.delete", "databases.phpMyAdminInfo", "databases.phpMyAdminUrl",
   "admin.databaseHosts.list", "admin.databaseHosts.create", "admin.databaseHosts.update", "admin.databaseHosts.delete", "admin.databaseHosts.test",

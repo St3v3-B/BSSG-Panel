@@ -11,6 +11,7 @@ import { POST as relayReport } from "@/app/api/remote/relay/status/route";
 import { getDb, schema } from "./db";
 import { daemonUrlOverrides } from "./daemon";
 import { setCloudflareBase } from "./lib/cloudflare";
+import { domainVerifyValue } from "./domain-verify";
 import { setDnsLookup, type DnsLookup } from "./lib/dns";
 import { exchangeJoinCode } from "./join";
 import { checkSsl } from "./monitor";
@@ -58,7 +59,7 @@ async function startCloudflare() {
 const aRecord = (name: string) => cfRecords.find((r) => r.name === name && r.type === "A")?.content;
 
 const zone: Record<string, string[]> = {};
-const fakeDns: DnsLookup = { a: async (n) => zone[n] ?? [], aaaa: async () => [], cname: async () => [], ns: async () => [], srv: async () => [] };
+const fakeDns: DnsLookup = { a: async (n) => zone[n] ?? [], aaaa: async () => [], cname: async () => [], ns: async () => [], srv: async () => [], txt: async (n) => (n.startsWith("_bssg-verify.") ? [domainVerifyValue(player.id)] : []) };
 
 const req = (path: string, token: string, body?: unknown) =>
   new Request(`http://panel.test${path}`, {
@@ -181,7 +182,7 @@ describe("HTTP(S)-relay", () => {
     expect(ca.clients[0].hosts).toEqual([{ host: "site.node2.test", wildcard: false, dns_challenge: null }]);
     // Een domein dat gelijk is aan een node- of panel-domein stuurt de relay nooit door.
     for (const hostname of ["node1.test", "node3.test", "panel.test"]) {
-      await getDb().insert(schema.domains).values({ serverId: (await getDb().select().from(schema.servers).where(eq(schema.servers.uuid, siteUuid)))[0]!.id, hostname, protocol: "http" });
+      await getDb().insert(schema.domains).values({ serverId: (await getDb().select().from(schema.servers).where(eq(schema.servers.uuid, siteUuid)))[0]!.id, hostname, protocol: "http", verifiedAt: new Date() });
     }
     const ca2 = (await (await relayConfig(req("/api/remote/relay", h.env.NODE_TOKEN!), params)).json()) as any;
     expect(ca2.clients[0].hosts.map((x: { host: string }) => x.host)).toEqual(["site.node2.test"]);

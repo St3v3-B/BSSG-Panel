@@ -4,7 +4,7 @@
  */
 import type { Ctx, DaemonRoute, DnsCheck, Implementation, SslStatus } from "@panel/api";
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { logActivity } from "../activity";
 import { call, DaemonHttpError, daemonFor, toTrpcError, type NodeRef } from "../daemon";
 import { notifySslFailed } from "../monitor";
@@ -16,11 +16,12 @@ import { checkDomain, checkMinecraftDomain, dns } from "../lib/dns";
 import { zonesOrThrow } from "./dns-providers";
 import { domainsChanged, httpEntry, httpIp, nodeIp, sslStatuses } from "../relay";
 import { isFullAdmin, requireServer, type ServerAccess } from "../servers-data";
+import { checkOwnership, coveredForOwner, domainVerifyValue, pendingUnder, verificationOf } from "../domain-verify";
 
 type DomainRow = typeof schema.domains.$inferSelect;
 const ok = { ok: true as const };
 
-const toDomain = (d: DomainRow, serverUuid: string) => ({
+const toDomain = (d: DomainRow, serverUuid: string, ownerId: number) => ({
   id: d.id,
   serverUuid,
   hostname: d.hostname,
@@ -32,6 +33,8 @@ const toDomain = (d: DomainRow, serverUuid: string) => ({
   sslStatus: d.sslStatus,
   dnsStatus: d.dnsStatus,
   lastCheckedAt: d.lastCheckedAt,
+  verifiedAt: d.verifiedAt,
+  verification: verificationOf(d, ownerId),
 });
 
 async function domainById(ctx: Ctx, id: number, need: "any" | "domain.manage", mutates = false) {
@@ -112,7 +115,7 @@ export const domains: Implementation["domains"] = {
       try {
         const routes = await sslStatuses(a.bundle.node, 2000);
         const ssl = new Map(routes.map((r) => [r.host, r.ssl_status as SslStatus]));
-        for (const d of rows.filter((d) => !isMc(d))) {
+        for (const d of rows.filter((d) => !isMc(d) && d.verifiedAt)) {
           const st = ssl.get(routeHost(d));
           if (st && st !== d.sslStatus) {
             const was = d.sslStatus;
@@ -125,7 +128,7 @@ export const domains: Implementation["domains"] = {
         /* daemon weg: DB-status */
       }
     }
-    return rows.map((d) => toDomain(d, input.uuid));
+    return rows.map((d) => toDomain(d, input.uuid, a.bundle.server.ownerId));
   },
 
   add: async ({ input, ctx }) => {
@@ -153,19 +156,37 @@ export const domains: Implementation["domains"] = {
       if (!p) throw new TRPCError({ code: "NOT_FOUND", message: "DNS_PROVIDER_NOT_FOUND" });
     }
     if (input.redirectTo && input.redirectTo === hostname) throw new TRPCError({ code: "BAD_REQUEST", message: "REDIRECT_TO_SELF" });
-    const [dup] = await getDb().select({ id: schema.domains.id }).from(schema.domains).where(eq(schema.domains.hostname, hostname));
-    if (dup) throw new TRPCError({ code: "CONFLICT", message: "DOMAIN_TAKEN" });
+    // Domeinverificatie: admin vertrouwd; anders al gedekt door een geverifieerde naam van dezelfde eigenaar, of het
+    // TXT-record staat er al (de waarde is vooraf op te vragen met verificationValue).
+    const ownerId = a.bundle.server.ownerId;
+    let verified = isFullAdmin(ctx) || (await coveredForOwner(ownerId, hostname));
+    const check = verified ? null : await checkOwnership(hostname, ownerId);
+    if (check?.status === "ok") verified = true;
+    const [dup] = await getDb()
+      .select({ id: schema.domains.id, verifiedAt: schema.domains.verifiedAt, ownerId: schema.servers.ownerId, serverId: schema.servers.id })
+      .from(schema.domains)
+      .innerJoin(schema.servers, eq(schema.servers.id, schema.domains.serverId))
+      .where(eq(schema.domains.hostname, hostname));
+    let takenOver: number | null = null;
+    if (dup) {
+      // Een geverifieerde claim, of een eigen: bezet. Een ongeverifieerde claim van een ander wijkt voor wie het bewijs levert.
+      if (dup.verifiedAt || dup.ownerId === ownerId) throw new TRPCError({ code: "CONFLICT", message: "DOMAIN_TAKEN" });
+      if (!verified) throw new TRPCError({ code: "CONFLICT", message: "DOMAIN_TAKEN" });
+      takenOver = dup.serverId;
+      await getDb().delete(schema.domains).where(and(eq(schema.domains.id, dup.id), isNull(schema.domains.verifiedAt)));
+    }
     const fields = { hostname, protocol: input.protocol, targetPort: input.targetPort, redirectTo: input.redirectTo, wildcard, dnsProviderId: input.dnsProviderId };
-    // Minecraft: geen Caddy-route, alleen DNS (A + SRV).
-    const res = mc ? null : await call(async () => daemonFor(a.bundle.node).putRoute(await routeFor(fields, input.uuid)));
+    // Minecraft: geen Caddy-route, alleen DNS (A + SRV). Ongeverifieerd: nog niets bij de daemon.
+    const route = mc ? null : await routeFor(fields, input.uuid); // valideert ook (wildcard zonder provider)
+    const res = route && verified ? await call(() => daemonFor(a.bundle.node).putRoute(route)) : null;
     const [row] = await getDb()
       .insert(schema.domains)
-      .values({ serverId: a.bundle.server.id, ...fields, sslStatus: (res?.ssl_status as SslStatus) ?? "pending" })
+      .values({ serverId: a.bundle.server.id, ...fields, sslStatus: (res?.ssl_status as SslStatus) ?? "pending", verifiedAt: verified ? new Date() : null, verifyCheck: check })
       .returning();
     // Loopt de node via een relay, dan moet die de nieuwe hostnaam doorsturen (en het certificaat halen).
-    if (!mc) await domainsChanged(a.bundle.node);
-    await logActivity({ action: "server.domain.add", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { hostname, redirectTo: input.redirectTo, protocol: input.protocol }, ip: ctx.ip, ctx });
-    return toDomain(row!, input.uuid);
+    if (!mc && verified) await domainsChanged(a.bundle.node);
+    await logActivity({ action: "server.domain.add", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { hostname, redirectTo: input.redirectTo, protocol: input.protocol, verified, ...(takenOver ? { takenOverFromServerId: takenOver } : {}) }, ip: ctx.ip, ctx });
+    return toDomain(row!, input.uuid, ownerId);
   },
 
   update: async ({ input, ctx }) => {
@@ -174,19 +195,21 @@ export const domains: Implementation["domains"] = {
     if (isMc(d)) throw new TRPCError({ code: "BAD_REQUEST", message: "MINECRAFT_DOMAIN_OPTIONS" });
     if (a.bundle.server.type !== "web" && input.targetPort === null && !input.redirectTo) throw new TRPCError({ code: "BAD_REQUEST", message: "PORT_REQUIRED" });
     const next = { ...d, targetPort: input.targetPort, redirectTo: input.redirectTo };
-    const res = await call(async () => daemonFor(a.bundle.node).putRoute(await routeFor(next, a.bundle.server.uuid)));
+    // Ongeverifieerd: alleen de DB; de route komt bij domains.verify.
+    const route = await routeFor(next, a.bundle.server.uuid);
+    const res = d.verifiedAt ? await call(() => daemonFor(a.bundle.node).putRoute(route)) : null;
     const [row] = await getDb()
       .update(schema.domains)
       .set({ targetPort: input.targetPort, redirectTo: input.redirectTo, ...(res?.ssl_status ? { sslStatus: res.ssl_status as SslStatus } : {}) })
       .where(eq(schema.domains.id, d.id))
       .returning();
     await logActivity({ action: "server.domain.update", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { hostname: d.hostname, targetPort: input.targetPort, redirectTo: input.redirectTo }, ip: ctx.ip, ctx });
-    return toDomain(row!, a.bundle.server.uuid);
+    return toDomain(row!, a.bundle.server.uuid, a.bundle.server.ownerId);
   },
 
   remove: async ({ input, ctx }) => {
     const { d, a } = await domainById(ctx, input.id, "domain.manage", true);
-    if (!isMc(d)) {
+    if (!isMc(d) && d.verifiedAt) {
       try {
         await daemonFor(a.bundle.node).deleteRoute(routeHost(d));
       } catch (e) {
@@ -194,7 +217,7 @@ export const domains: Implementation["domains"] = {
       }
     }
     await getDb().delete(schema.domains).where(eq(schema.domains.id, d.id));
-    if (!isMc(d)) await domainsChanged(a.bundle.node);
+    if (!isMc(d) && d.verifiedAt) await domainsChanged(a.bundle.node);
     await logActivity({ action: "server.domain.remove", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { hostname: d.hostname }, ip: ctx.ip, ctx });
     return ok;
   },
@@ -215,6 +238,7 @@ export const domains: Implementation["domains"] = {
   applyDns: async ({ input, ctx }) => {
     const { d, a } = await domainById(ctx, input.id, "domain.manage", true);
     if (!d.dnsProviderId) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "NO_DNS_PROVIDER" });
+    if (!d.verifiedAt) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "DOMAIN_UNVERIFIED" });
     // Een provider is alleen door een admin te koppelen (zie `add`); dit is een tweede slot voor
     // rijen die op een andere manier een provider kregen. Niet-admins mogen alleen met een
     // door een admin gekoppelde provider werken, en nooit voor de panel-/node-domeinen.
@@ -258,12 +282,61 @@ export const domains: Implementation["domains"] = {
     if (entry.id === a.bundle.node.id) return { ip, nodeFqdn: a.bundle.node.fqdn };
     return { ip, nodeFqdn: a.bundle.node.fqdn, gameIp: await nodeIp(a.bundle.node).catch(() => undefined), relayFqdn: entry.fqdn };
   },
+
+  // ---- domeinverificatie ----
+
+  verify: async ({ input, ctx }) => {
+    const { d, a } = await domainById(ctx, input.id, "domain.manage", true);
+    const ownerId = a.bundle.server.ownerId;
+    if (input.force && !isFullAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "ADMIN_ONLY" });
+    if (d.verifiedAt) return toDomain(d, a.bundle.server.uuid, ownerId);
+    const db = getDb();
+    // Bewijs: admin (force), een geverifieerde bovenliggende naam van dezelfde eigenaar, of het TXT-record.
+    const covered = input.force || (await coveredForOwner(ownerId, d.hostname));
+    const c = covered ? { status: "ok" as const, actual: [], checkedAt: new Date().toISOString() } : await checkOwnership(d.hostname, ownerId);
+    if (c.status !== "ok") {
+      const [row] = await db.update(schema.domains).set({ verifyCheck: c }).where(eq(schema.domains.id, d.id)).returning();
+      await logActivity({ action: "server.domain.verify", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { hostname: d.hostname, status: c.status }, ip: ctx.ip, ctx });
+      return toDomain(row!, a.bundle.server.uuid, ownerId);
+    }
+    // Dit domein plus de ongeverifieerde hostnamen eronder op dezelfde server (www, subdomeinen). Hostnamen op andere
+    // servers van de eigenaar zijn daarna gedekt (coveredForOwner) en slagen bij hun eigen verify zonder record.
+    const rows = (await pendingUnder(ownerId, d.hostname)).filter((r) => r.d.serverId === d.serverId);
+    const done: string[] = [];
+    let routed = false;
+    for (const { d: r } of rows) {
+      const [upd] = await db.update(schema.domains).set({ verifiedAt: new Date(), verifyCheck: c }).where(and(eq(schema.domains.id, r.id), isNull(schema.domains.verifiedAt))).returning();
+      if (!upd) continue;
+      if (!isMc(upd)) {
+        // Nu pas de route (en dus het certificaat). Mislukt het, dan terug naar ongeverifieerd zodat verify opnieuw kan.
+        try {
+          const res = await daemonFor(a.bundle.node).putRoute(await routeFor(upd, a.bundle.server.uuid));
+          if (res?.ssl_status) await db.update(schema.domains).set({ sslStatus: res.ssl_status as SslStatus }).where(eq(schema.domains.id, upd.id));
+          routed = true;
+        } catch (e) {
+          await db.update(schema.domains).set({ verifiedAt: null }).where(eq(schema.domains.id, upd.id));
+          if (upd.id === d.id) throw toTrpcError(e);
+          continue;
+        }
+      }
+      done.push(upd.hostname);
+    }
+    if (routed) await domainsChanged(a.bundle.node);
+    await logActivity({ action: "server.domain.verify", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { hostname: d.hostname, status: "ok", forced: input.force, covered, verified: done }, ip: ctx.ip, ctx });
+    const [cur] = await db.select().from(schema.domains).where(eq(schema.domains.id, d.id));
+    return toDomain(cur!, a.bundle.server.uuid, ownerId);
+  },
+
+  verificationValue: async ({ input, ctx }) => {
+    const a = await requireServer(ctx, input.uuid, "domain.manage");
+    return { value: domainVerifyValue(a.bundle.server.ownerId) };
+  },
 };
 
 /** Bij het verwijderen van een server: alle routes weg (best effort). */
 export async function removeServerRoutes(serverId: number, node: NodeRef): Promise<void> {
   const rows = await getDb().select().from(schema.domains).where(eq(schema.domains.serverId, serverId));
-  for (const d of rows.filter((d) => !isMc(d))) await daemonFor(node).deleteRoute(routeHost(d)).catch(() => {});
+  for (const d of rows.filter((d) => !isMc(d) && d.verifiedAt)) await daemonFor(node).deleteRoute(routeHost(d)).catch(() => {});
   // De rijen gaan daarna weg met de server; de relay haalt de nieuwe set zelf binnen een minuut op.
   if (rows.some((d) => !isMc(d))) void domainsChanged(node).catch(() => {});
 }
