@@ -1,6 +1,7 @@
 /** Nederlandse UI-teksten. Het type `Dict` dwingt dezelfde sleutels af als `en.ts`. */
 import { mcExtrasNl } from "./mc-extras-nl";
 import { shellNl } from "./shell-nl";
+import { dnsSecondaryNl } from "./dns-secondary-nl";
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
@@ -1683,7 +1684,7 @@ export const nl: Dict = {
       serverCount: (n: number) => `${n} ${n === 1 ? "server" : "servers"}`,
       alerts: "Meldingen",
       noAlerts: "Niets vraagt aandacht.",
-      alertKind: { emergency_login: "Noodlogin", node_offline: "Node offline", install_failed: "Installatie mislukt", backup_failed: "Back-up mislukt", disk_low: "Schijf bijna vol", npm_error: "Nginx Proxy Manager" } as Record<string, string>,
+      alertKind: { emergency_login: "Noodlogin", node_offline: "Node offline", install_failed: "Installatie mislukt", backup_failed: "Back-up mislukt", disk_low: "Schijf bijna vol", npm_error: "Nginx Proxy Manager", dns_nameserver: "Nameserver" } as Record<string, string>,
       quick: "Snelkoppelingen",
       createServer: "Server aanmaken",
       allServers: "Alle servers",
@@ -3478,6 +3479,7 @@ export const nl: Dict = {
   maila: mailAdminsNl,
   mailsec: mailSecurityNl,
   shell: shellNl,
+  dnsSecondary: dnsSecondaryNl,
   dr: drNl,
   onb: onboardingNl,
   obs: obsNl,

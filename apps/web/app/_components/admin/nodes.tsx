@@ -22,6 +22,7 @@ import { useT } from "@/app/_lib/i18n";
 import { NodeHttpRelay } from "./node-relay";
 import { NodeMaintenance } from "./node-maintenance";
 import { NodeNpm } from "./node-npm";
+import { NodeDns } from "./node-dns";
 import { OutdatedBadge, OutdatedNotice } from "./version-notices";
 
 /** Fouttekst; NOT_IMPLEMENTED (backend nog niet klaar) krijgt een eigen, rustige melding. */
@@ -440,6 +441,7 @@ export function NodeDetail({ id, onDeleted }: { id: number; onDeleted: () => voi
       {!d.isLocal && d.httpRelayNodeId === null && <NodeDomainSupport node={d} />}
       {d.httpMode !== "npm" && <NodeHttpRelay node={d} />}
       <NodeNpm node={d} />
+      <NodeDns node={d} />
       <NodeMaintenance node={d} />
       <Card>
         <CardHeader>
