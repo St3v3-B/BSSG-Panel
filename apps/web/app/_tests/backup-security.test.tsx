@@ -11,7 +11,7 @@ afterEach(() => cleanup());
 const SMP = "8f6c1a2e-1b2c-4d3e-9f40-a1b2c3d4e5f6";
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 const base: Backup = {
-  id: 30, serverUuid: SMP, name: "nacht", sizeBytes: 1000, sha256: "c".repeat(64), status: "completed", includesDatabases: true, error: null,
+  id: 30, serverUuid: SMP, name: "nacht", sizeBytes: 1000, sha256: "c".repeat(64), md5: "d".repeat(32), status: "completed", includesDatabases: true, error: null,
   createdAt: new Date("2026-11-27T03:00:00Z"), completedAt: new Date("2026-11-27T03:01:00Z"), kind: "full", snapshotId: null, addedBytes: null,
   encrypted: true, lockedUntil: null, verification: null,
 };
@@ -82,10 +82,43 @@ describe("BackupSecuritySettings", () => {
     const { bodies } = renderWithTrpc(<BackupSecuritySettings />, { session: sessionFor("admin") });
     await screen.findByTestId("backup-security");
     fireEvent.change(screen.getByLabelText("Testen elke (dagen)"), { target: { value: "3" } });
-    fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Opslaan" })[0]!);
     await waitFor(() => expect(bodies.find((b) => b.path === "admin.backupSecurity.update")?.input).toEqual({ verifyIntervalDays: 3 }));
     fireEvent.click(screen.getByRole("button", { name: "Nu een backup testen" }));
     expect(await screen.findByText(/Hersteltest van backup #1 gestart/)).toBeTruthy();
+    await waitFor(() => expect(bodies.find((b) => b.path === "admin.backupSecurity.verifyNow")?.input).toEqual({ kind: "full" }));
+  });
+
+  it("percentage voor restic check opslaan; mailbackup en incrementele backup nu testen", async () => {
+    const { bodies } = renderWithTrpc(<BackupSecuritySettings />, { session: sessionFor("admin") });
+    await screen.findByTestId("backup-security");
+    const pct = screen.getByLabelText("Incrementele backups: gelezen data per test (%)") as HTMLInputElement;
+    expect(pct.value).toBe("5");
+    fireEvent.change(pct, { target: { value: "10" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Opslaan" })[1]!);
+    await waitFor(() => expect(bodies.filter((b) => b.path === "admin.backupSecurity.update").map((b) => b.input)).toContainEqual({ resticCheckPercent: 10 }));
+    fireEvent.change(pct, { target: { value: "101" } });
+    expect((screen.getAllByRole("button", { name: "Opslaan" })[1] as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Nu een incrementele backup testen" }));
+    await waitFor(() => expect(bodies.filter((b) => b.path === "admin.backupSecurity.verifyNow").map((b) => b.input)).toContainEqual({ kind: "incremental" }));
+  });
+});
+
+describe("BackupSafetyLine: incrementeel", () => {
+  it("toont de controle van de repository en het proefbestand", async () => {
+    const inc: Backup = {
+      ...base, id: 31, kind: "incremental", sha256: null, md5: null, encrypted: false, snapshotId: "e".repeat(64),
+      verification: { status: "ok", at: new Date("2026-11-28T04:00:00Z"), error: null, files: null, bytes: null, databases: [], durationMs: 4000, kind: "restic", md5Checked: null, readDataPercent: 5, sampleFile: "world/level.dat" },
+    };
+    renderWithTrpc(<BackupManager uuid={SMP} permissions={["backup.restore"]} />, {
+      session: sessionFor("user"),
+      patch: (m) => {
+        (m.backups as Mutable<typeof m.backups>).list = async () => [inc];
+      },
+    });
+    const v = await screen.findByTestId("backup-verification");
+    expect(v.textContent).toMatch(/Hersteltest geslaagd.*repository gecontroleerd, 5% van de data gelezen.*proefbestand world\/level\.dat teruggezet/);
+    expect(screen.queryByTestId("backup-checksums")).toBeNull();
   });
 });
 

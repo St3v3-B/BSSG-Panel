@@ -31,6 +31,11 @@ describe("BackupManager", () => {
     expect(within(row).getByText("daily 2026-11-26")).toBeTruthy();
     expect(within(row).getByText("Klaar")).toBeTruthy();
     expect(row.textContent).toContain("a".repeat(64));
+    // SHA-256 en MD5, elk met een kopieerknop.
+    expect(within(row).getByTestId("checksum-sha256").textContent).toContain("SHA-256");
+    expect(within(row).getByTestId("checksum-md5").textContent).toContain("b".repeat(32));
+    expect(within(row).getByRole("button", { name: "MD5 kopiëren" })).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "SHA-256 kopiëren" })).toBeTruthy();
   });
 
   it("toont de reden van een mislukte backup", async () => {

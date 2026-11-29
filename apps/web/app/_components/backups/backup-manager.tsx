@@ -1,6 +1,6 @@
 "use client";
 import { Archive, Database as DbIcon, Download, FolderOpen, Layers, Plus, RotateCcw, Trash2, X } from "lucide-react";
-import { BackupSafetyLine, isLocked } from "@/app/_components/backups/backup-safety";
+import { BackupSafetyLine, Checksums, isLocked } from "@/app/_components/backups/backup-safety";
 import { useEffect, useState } from "react";
 import type { Backup, BackupKind, BackupProgress, Permission } from "@panel/api";
 import { trpc } from "@/lib/trpc";
@@ -171,11 +171,7 @@ function BackupRow({ uuid, backup: b, progress: p, canCreate, canRestore }: { uu
               {t.backupsInc.snapshot}: {b.snapshotId.slice(0, 12)}
             </div>
           )}
-          {b.sha256 && (
-            <div className="truncate font-mono text-[11px] text-muted-foreground" title={b.sha256}>
-              {t.backups.checksum}: {b.sha256}
-            </div>
-          )}
+          <Checksums sha256={b.sha256} md5={b.md5} />
           <BackupSafetyLine backup={b} />
           {b.status === "failed" && b.error === "cancelled" ? (
             <div className="text-xs text-muted-foreground" data-testid="backup-error">
