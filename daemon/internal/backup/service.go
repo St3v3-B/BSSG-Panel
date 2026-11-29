@@ -183,7 +183,7 @@ func (s *Service) StartRestore(sv *server.Server, backupID int, req RestoreReque
 
 // scrub haalt geheimen uit een foutmelding.
 func scrub(msg string, s3 S3, dbs []Database) string {
-	for _, secret := range append([]string{s3.SecretKey, s3.AccessKey}, passwords(dbs)...) {
+	for _, secret := range append([]string{s3.SecretKey, s3.AccessKey, s3.Password}, passwords(dbs)...) {
 		if len(secret) >= 4 {
 			msg = strings.ReplaceAll(msg, secret, "***")
 		}
@@ -223,6 +223,7 @@ func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req 
 	if err != nil {
 		return "", 0, err
 	}
+	defer store.Close()
 	var dumpDir string
 	if len(req.Databases) > 0 {
 		if err := j.enter(PhaseDumping, 0); err != nil {
@@ -399,6 +400,7 @@ func (s *Service) runRestore(ctx context.Context, sv *server.Server, j *job, req
 	if err != nil {
 		return err
 	}
+	defer store.Close()
 	uid, gid := s.Mgr.Owner()
 	uuid := sv.UUID()
 	vol := s.Mgr.Volume(uuid)
@@ -495,7 +497,7 @@ func (s *Service) runRestore(ctx context.Context, sv *server.Server, j *job, req
 
 // download haalt het object op, pakt het uit en controleert de SHA-256 en de lengte.
 // Pas als alles klopt geeft hij nil.
-func (s *Service) download(ctx context.Context, j *job, store *objectStore, req RestoreRequest, tmp, dumpDir string, uid, gid int) error {
+func (s *Service) download(ctx context.Context, j *job, store store, req RestoreRequest, tmp, dumpDir string, uid, gid int) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	body, size, err := store.get(ctx, req.Key)

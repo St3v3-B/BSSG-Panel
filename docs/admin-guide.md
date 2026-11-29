@@ -340,7 +340,7 @@ imported.
 | General | Panel name, logo URL and accent colour; default limits for new servers; data retention of the activity log; **features** (switched-off features disappear from the menus and the server refuses them); **Discord** sign-in (OAuth2 app and bot token, these take precedence over `panel.env`); the **mail host name** (written to `panel.env` through the daemon, the panel restarts briefly); the web terminal; a Discord webhook for admin-wide notifications; default usage alarms |
 | Database hosts | The local MariaDB is registered at startup (`local`, host `panel-mariadb`); add and test more hosts |
 | DNS providers | Cloudflare API tokens, so the panel can create DNS records and issue wildcard certificates |
-| Backup storage | S3 targets, see [Backups and S3](#backups-and-s3) |
+| Backup storage | Backup locations (S3, SFTP, FTP, SMB), see [Backups and S3](#backups-and-s3) and [backups.md](backups.md#backup-locations) |
 | Image updates | Global policy `auto`, `notify` or `off` and a maintenance window; owners can override it per server. The daemon checks every `IMAGE_CHECK_INTERVAL` (default `24h`) |
 | E-mail | The SMTP server for notification e-mails and confirmation links (password stored encrypted) |
 | Updates | Panel updates from GitHub, see below |

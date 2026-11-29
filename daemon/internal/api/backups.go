@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -35,8 +36,8 @@ func (a *API) createBackup(w http.ResponseWriter, r *http.Request, s *server.Ser
 	if !decode(w, r, &req) {
 		return
 	}
-	if req.BackupID < 1 || req.Key == "" || req.S3.Bucket == "" || req.S3.Endpoint == "" {
-		writeErr(w, http.StatusBadRequest, "bad_request", "backup_id, key and s3 are required")
+	if req.BackupID < 1 || req.Key == "" || !req.S3.Valid() {
+		writeErr(w, http.StatusBadRequest, "bad_request", "backup_id, key and a valid s3 (backup location) are required")
 		return
 	}
 	if err := backup.ValidateDatabases(req.Databases); err != nil {
@@ -64,8 +65,8 @@ func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request, s *server.Se
 	if !decode(w, r, &req) {
 		return
 	}
-	if req.Key == "" || req.S3.Bucket == "" || req.S3.Endpoint == "" || len(req.SHA256) != 64 {
-		writeErr(w, http.StatusBadRequest, "bad_request", "key, sha256 and s3 are required")
+	if req.Key == "" || !req.S3.Valid() || len(req.SHA256) != 64 {
+		writeErr(w, http.StatusBadRequest, "bad_request", "key, sha256 and a valid s3 (backup location) are required")
 		return
 	}
 	if err := backup.ValidateDatabases(req.Databases); err != nil {
@@ -225,4 +226,65 @@ func backupErr(w http.ResponseWriter, err error) {
 		return
 	}
 	writeErr(w, http.StatusInternalServerError, "internal", err.Error())
+}
+
+// locationRequest: een backuplocatie (S3Credentials) plus, voor remove/download, de sleutel.
+type locationRequest struct {
+	S3  backup.S3 `json:"s3"`
+	Key string    `json:"key"`
+}
+
+// testBackupLocation schrijft, leest en verwijdert een testobject op de locatie (ook S3); voor SFTP komt de
+// host-sleutel terug zodat het panel hem kan vastleggen.
+func (a *API) testBackupLocation(w http.ResponseWriter, r *http.Request) {
+	var req locationRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if !req.S3.Valid() {
+		writeErr(w, http.StatusBadRequest, "bad_request", "a valid s3 (backup location) is required")
+		return
+	}
+	writeJSON(w, http.StatusOK, backup.TestLocation(r.Context(), req.S3))
+}
+
+// removeBackupObject verwijdert een backup op een SFTP-, FTP- of SMB-locatie (S3 doet het panel zelf).
+func (a *API) removeBackupObject(w http.ResponseWriter, r *http.Request) {
+	var req locationRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if !req.S3.Valid() || req.Key == "" {
+		writeErr(w, http.StatusBadRequest, "bad_request", "s3 (backup location) and key are required")
+		return
+	}
+	if err := backup.RemoveObject(r.Context(), req.S3, req.Key); err != nil {
+		writeErr(w, http.StatusBadGateway, "location_error", backup.Scrub(err.Error(), req.S3))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// downloadBackupObject streamt een backup van een SFTP-, FTP- of SMB-locatie (het panel geeft hem door).
+func (a *API) downloadBackupObject(w http.ResponseWriter, r *http.Request) {
+	var req locationRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if !req.S3.Valid() || req.Key == "" {
+		writeErr(w, http.StatusBadRequest, "bad_request", "s3 (backup location) and key are required")
+		return
+	}
+	rc, size, err := backup.OpenObject(r.Context(), req.S3, req.Key)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "location_error", backup.Scrub(err.Error(), req.S3))
+		return
+	}
+	defer rc.Close()
+	w.Header().Set("Content-Type", "application/zstd")
+	if size > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, rc)
 }

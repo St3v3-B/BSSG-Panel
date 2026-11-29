@@ -1186,23 +1186,69 @@ export const DatabaseHostInput = z.object({
   nodeId: Id.nullable(),
 });
 
+/** Soort backuplocatie: S3-compatibel, SFTP, FTP(S) of SMB (Windows-share, NAS). */
+export const BackupLocationKind = z.enum(["s3", "sftp", "ftp", "smb"]);
+export type BackupLocationKind = z.infer<typeof BackupLocationKind>;
+
+/** Backuplocatie (historische naam S3Target). Bij niet-S3 zijn endpoint, bucket en accessKeyPreview leeg. */
 export const S3Target = z.object({
   id: Id,
   name: z.string(),
-  endpoint: z.string().url(),
+  kind: BackupLocationKind,
+  endpoint: z.string(),
   bucket: z.string(),
   region: z.string(),
   pathStyle: z.boolean(),
   accessKeyPreview: z.string(), // alleen de eerste 4 tekens
+  host: z.string().nullable(),
+  port: z.number().int().nullable(),
+  username: z.string().nullable(),
+  path: z.string().nullable(),
+  share: z.string().nullable(),
+  domain: z.string().nullable(),
+  ftpTls: z.boolean(),
+  /** SFTP: vingerafdruk (SHA256:…) van de vastgelegde host-sleutel; null = nog niet getest. */
+  hostKeyFingerprint: z.string().nullable(),
+  /** Incrementele (restic) backups kunnen alleen naar S3. */
+  supportsIncremental: z.boolean(),
 });
-export const S3TargetInput = z.object({
+const RemoteHost = z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.:\[\]-]+$/, "host name or IP address");
+const RemotePath = z.string().trim().max(500).regex(/^[^\0\\]*$/).refine((p) => !p.split("/").includes(".."), "no .. in the path");
+/** Velden van een backuplocatie (zonder de controle per soort, zodat update er een partial van kan maken). */
+export const S3TargetFields = z.object({
+  kind: BackupLocationKind.default("s3"),
   name: z.string().min(1),
-  endpoint: z.string().url(),
-  bucket: z.string().min(1),
+  // S3
+  endpoint: z.string().url().optional(),
+  bucket: z.string().min(1).optional(),
   region: z.string().default("us-east-1"),
   pathStyle: z.boolean().default(true),
-  accessKey: z.string().min(1),
-  secretKey: z.string().min(1),
+  accessKey: z.string().min(1).optional(),
+  secretKey: z.string().min(1).optional(),
+  // SFTP, FTP, SMB
+  host: RemoteHost.optional(),
+  port: z.number().int().min(1).max(65535).nullable().optional(),
+  username: z.string().trim().min(1).max(200).optional(),
+  password: z.string().min(1).max(500).optional(),
+  path: RemotePath.nullable().optional(),
+  share: z.string().trim().min(1).max(200).regex(/^[^\\/]+$/, "share name without slashes").optional(),
+  domain: z.string().trim().max(200).nullable().optional(),
+  ftpTls: z.boolean().default(false),
+});
+/** De verplichte velden per soort (ook voor de server bij update, op de samengevoegde waarden). */
+export function backupLocationMissing(v: { kind?: BackupLocationKind; endpoint?: string | null; bucket?: string | null; accessKey?: string | null; secretKey?: string | null; host?: string | null; username?: string | null; password?: string | null; share?: string | null }): string[] {
+  const need: string[] = [];
+  const kind = v.kind ?? "s3";
+  if (kind === "s3") {
+    for (const k of ["endpoint", "bucket", "accessKey", "secretKey"] as const) if (!v[k]) need.push(k);
+  } else {
+    for (const k of ["host", "username", "password"] as const) if (!v[k]) need.push(k);
+    if (kind === "smb" && !v.share) need.push("share");
+  }
+  return need;
+}
+export const S3TargetInput = S3TargetFields.superRefine((v, ctx) => {
+  for (const k of backupLocationMissing(v)) ctx.addIssue({ code: "custom", path: [k], message: `required for ${v.kind}` });
 });
 
 export const DnsProvider = z.object({

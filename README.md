@@ -18,7 +18,7 @@
 
 ### Run Minecraft servers, websites and mail from one panel, on your own hardware.
 
-Templates · live console · files and SFTP · automatic HTTPS · S3 backups · multi-node · mail with webmail · 2FA and passkeys
+Templates · live console · files and SFTP · automatic HTTPS · backups to S3, SFTP, FTP or SMB · multi-node · mail with webmail · 2FA and passkeys
 
 <br>
 
@@ -69,7 +69,7 @@ Optional Postfix, Dovecot, Rspamd and ClamAV with webmail, DKIM, DMARC reports, 
 <td valign="top">
 
 **💾 Backups**<br>
-To any S3-compatible bucket, with database dumps, checksums, schedules and one-click restore.
+To S3-compatible storage, an SFTP or FTP server or an SMB share on your NAS, with database dumps, checksums, schedules and one-click restore.
 
 </td>
 <td valign="top">
@@ -152,7 +152,7 @@ two logins, two update cycles and two sets of quirks. BSSG Panel replaces both:
 
 ### Operations
 
-- **Backups to any S3-compatible storage**, with database dumps and checksums, **schedules** and one-click restore.
+- **Backups to S3, SFTP, FTP(S) or SMB** (any S3-compatible bucket, a remote server or a NAS share), with database dumps and checksums, **schedules** and one-click restore. Incremental backups (restic) on S3.
 - **Quotas** per user (RAM, disk, CPU, servers, databases, allowed templates and nodes) so friends can create their own servers safely.
 - **Automatic image updates** with a policy per server and a maintenance window.
 - **Discord webhooks and bot** for crashes, failed backups, full disks and offline nodes, plus `/start`, `/stop` and `/restart` commands.
@@ -327,7 +327,7 @@ The commented reference is [`deploy/panel.env.example`](deploy/panel.env.example
 | [User guide](docs/user-guide.md) | Signing in, servers, console, files, SFTP, backups, schedules, domains, databases, subusers, API keys, 2FA, passkeys, graphs, mail |
 | [Admin guide](docs/admin-guide.md) | Install, setup wizard, nodes (join), templates, settings, updates, backups and S3, network isolation, emergency login, rate limits, uninstall, troubleshooting |
 | [Multi-node](docs/multi-node.md) | Join machines, transfer servers |
-| [Backups](docs/backups.md) | S3 targets, restores, schedules |
+| [Backups](docs/backups.md) | Backup locations (S3, SFTP, FTP, SMB), restores, schedules |
 | [Minecraft](docs/minecraft.md) | Sleep mode, Velocity, Bedrock, plugins and modpacks |
 | [Steam games and Terraria](docs/steam-games.md) | Valheim, Satisfactory, Palworld, Rust, CS2 and Terraria: ports (UDP), firewall, updates |
 | [Websites](docs/websites.md) | Domains and SSL, PHP, cron, apps, databases |
@@ -484,7 +484,7 @@ Not yet. The DNS check warns about leftover AAAA records for that reason.
 <details>
 <summary><b>Where are backups stored?</b></summary>
 
-In any S3-compatible bucket you configure (AWS S3, MinIO, Backblaze B2, Cloudflare R2 and others). See [docs/backups.md](docs/backups.md).
+In any S3-compatible bucket (AWS S3, MinIO, Backblaze B2, Cloudflare R2 and others), on an SFTP or FTP server, or on an SMB share of a NAS or Windows machine. See [docs/backups.md](docs/backups.md).
 </details>
 
 <details>

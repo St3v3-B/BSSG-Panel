@@ -780,6 +780,145 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backup-locations/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Backuplocatie testen (testobject schrijven, lezen, verwijderen); SFTP geeft de host-sleutel terug */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BackupLocationRequest"];
+                };
+            };
+            responses: {
+                /** @description Resultaat */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BackupLocationTest"];
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backup-locations/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Een backup op een SFTP-, FTP- of SMB-locatie verwijderen */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BackupLocationRequest"];
+                };
+            };
+            responses: {
+                /** @description Verwijderd */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                400: components["responses"]["BadRequest"];
+                /** @description De locatie gaf een fout */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backup-locations/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Een backup van een SFTP-, FTP- of SMB-locatie streamen */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["BackupLocationRequest"];
+                };
+            };
+            responses: {
+                /** @description Het object (tar.zst) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/zstd": string;
+                    };
+                };
+                400: components["responses"]["BadRequest"];
+                /** @description De locatie gaf een fout */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/servers/{uuid}/backups": {
         parameters: {
             query?: never;
@@ -2925,14 +3064,41 @@ export interface components {
              */
             allow_special: boolean;
         };
-        /** @description Alleen voor de duur van het verzoek; de daemon bewaart ze niet */
+        /** @description Backuplocatie, alleen voor de duur van het verzoek; de daemon bewaart ze niet. `kind` s3 (standaard) gebruikt endpoint/bucket/sleutels; sftp, ftp en smb gebruiken host/port/username/password/path (smb ook share en domain, ftp ook ftp_tls) en laten de S3-velden leeg. SFTP vereist host_key (authorized_keys-formaat) voor backups. Incrementele (restic) backups gebruiken alleen S3. */
         S3Credentials: {
+            /** @enum {string} */
+            kind?: "s3" | "sftp" | "ftp" | "smb";
             endpoint: string;
             bucket: string;
             region: string;
             access_key: string;
             secret_key: string;
             path_style: boolean;
+            host?: string;
+            /** @description Standaard 22 (sftp), 21 (ftp), 445 (smb) */
+            port?: number;
+            username?: string;
+            password?: string;
+            /** @description Basismap op de server (smb: binnen de share) */
+            path?: string;
+            share?: string;
+            domain?: string;
+            /** @description FTP met expliciete TLS (AUTH TLS) */
+            ftp_tls?: boolean;
+            /** @description SFTP: verwachte host-sleutel (authorized_keys-formaat) */
+            host_key?: string;
+        };
+        BackupLocationRequest: {
+            s3: components["schemas"]["S3Credentials"];
+            /** @description Objectsleutel (remove/download) */
+            key?: string;
+        };
+        BackupLocationTest: {
+            ok: boolean;
+            error?: string;
+            /** @description SFTP: de host-sleutel van de server (authorized_keys-formaat) */
+            host_key?: string;
+            host_key_fingerprint?: string;
         };
         ResticRepo: {
             s3: components["schemas"]["S3Credentials"];

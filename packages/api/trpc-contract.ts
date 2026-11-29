@@ -1063,9 +1063,11 @@ export const contract = {
     s3Targets: {
       list: query("admin", none, z.array(s.S3Target)),
       create: mutation("admin", s.S3TargetInput, s.S3Target),
-      update: mutation("admin", byId.extend(s.S3TargetInput.extend({ region: z.string(), pathStyle: z.boolean() }).partial().shape), s.S3Target),
+      /** Weggelaten velden blijven; geheimen (sleutels, wachtwoord) alleen meesturen om ze te wijzigen. Een andere host/poort wist de SFTP-host-sleutel. */
+      update: mutation("admin", byId.extend(s.S3TargetFields.extend({ kind: s.BackupLocationKind, region: z.string(), pathStyle: z.boolean(), ftpTls: z.boolean() }).partial().shape), s.S3Target),
       delete: mutation("admin", byId, s.Ok),
-      test: mutation("admin", byId, z.object({ ok: z.boolean(), error: z.string().nullable() })),
+      /** Schrijft, leest en verwijdert een testobject (niet-S3 via de lokale daemon). SFTP: legt bij de eerste geslaagde test de host-sleutel vast. */
+      test: mutation("admin", byId, z.object({ ok: z.boolean(), error: z.string().nullable(), hostKeyFingerprint: z.string().nullable().optional() })),
     },
 
     dnsProviders: {

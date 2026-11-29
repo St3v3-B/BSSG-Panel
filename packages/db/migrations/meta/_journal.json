@@ -295,6 +295,13 @@
       "when": 1795911829458,
       "tag": "0041_cuddly_zarek",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1795950691647,
+      "tag": "0042_ancient_shocker",
+      "breakpoints": true
     }
   ]
 }

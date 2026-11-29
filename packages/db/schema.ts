@@ -171,15 +171,33 @@ export const apiKeys = pgTable("api_keys", {
 
 // ---------- infrastructuur ----------
 
+/**
+ * Backuplocaties: S3 (endpoint/bucket/sleutels) of, met `kind`, SFTP, FTP(S) of SMB (host/poort/gebruiker/wachtwoord/
+ * pad; SMB ook share en domein). Bij niet-S3 zijn de S3-kolommen leeg (sleutels: versleutelde lege string).
+ */
 export const s3Targets = pgTable("s3_targets", {
   id: pk(),
   name: text("name").notNull(),
+  /** s3 | sftp | ftp | smb */
+  kind: text("kind").notNull().default("s3"),
   endpoint: text("endpoint").notNull(),
   bucket: text("bucket").notNull(),
   region: text("region").notNull().default("us-east-1"),
   accessKeyEnc: text("access_key_enc").notNull(),
   secretKeyEnc: text("secret_key_enc").notNull(),
   pathStyle: boolean("path_style").notNull().default(true),
+  host: text("host"),
+  port: integer("port"),
+  username: text("username"),
+  passwordEnc: text("password_enc"),
+  /** Basismap op de server (SMB: binnen de share). */
+  path: text("path"),
+  share: text("share"),
+  domain: text("domain"),
+  /** FTP: expliciete TLS (FTPS). */
+  ftpTls: boolean("ftp_tls").notNull().default(false),
+  /** SFTP: vastgelegde host-sleutel (authorized_keys-formaat), bij de eerste geslaagde test (trust on first use). */
+  hostKey: text("host_key"),
   createdAt: createdAt(),
 });
 
