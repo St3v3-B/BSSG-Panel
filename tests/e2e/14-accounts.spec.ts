@@ -90,7 +90,7 @@ test("tijdelijk wachtwoord: eerst wijzigen, daarna het panel", async ({ page, co
   await expect(page.getByTestId("change-password-step")).toBeVisible();
   // Na herladen vraagt de stap ook het tijdelijke wachtwoord.
   await page.getByLabel("Temporary password").fill(password);
-  await page.getByLabel("New password").fill(PW);
+  await page.getByLabel("New password", { exact: true }).fill(PW);
   await page.getByLabel("Repeat new password").fill(PW);
   await page.getByTestId("change-password-submit").click();
   await expect(page).toHaveURL(/\/account$/);
