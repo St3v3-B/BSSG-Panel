@@ -389,6 +389,8 @@ grafiek zijn UTC-dagen (zo rapporteren de ontvangers).
 docker exec panel-postfix ls /var/spool/postfix/dmarc-reports/new     # wachtende rapporten
 docker exec panel-postfix postconf relay_domains transport_maps         # dmarc-reports@$MAIL_HOSTNAME → dmarc:
 docker logs panel-postfix 2>&1 | grep 'relay=dmarc'                     # afleveringen aan de pipe
+```
+
 ## Quarantaine en message trace
 
 **Wat er in quarantaine gaat.** Binnenkomende mail (niet ingelogd, niet via de interne poort 10025) die Rspamd zou
