@@ -143,10 +143,13 @@ export const SETUP = [
   "admin.settings.discord", "admin.settings.setDiscord", "admin.settings.testDiscord", "admin.settings.features", "admin.settings.setFeatures", "admin.settings.panelEnv", "admin.settings.setPanelEnv",
 ];
 
+/** Minecraft-extra's: BlueMap, herstart met aftellen, CurseForge-sleutel. */
+export const MC_EXTRAS = ["bluemap.status", "bluemap.enable", "bluemap.disable", "restarts.status", "restarts.start", "restarts.cancel", "admin.settings.curseforge", "admin.settings.setCurseforge"];
+
 describe("dekking fase 1 + 2 + 3", () => {
   it("elke fase-1-procedure is geïmplementeerd en bestaat in het contract", () => {
     const contract = new Set(procedurePaths().map((p) => p.path));
-    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...PUBLISH, ...MAIL, ...DMARC, ...SETUP];
+    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...PUBLISH, ...MAIL, ...DMARC, ...SETUP, ...MC_EXTRAS];
     for (const p of all) expect(contract.has(p), p).toBe(true);
     expect(implementedPaths().sort()).toEqual(all.sort());
   });

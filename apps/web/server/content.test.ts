@@ -96,8 +96,8 @@ beforeEach(() => {
 
 describe("content.info en zoeken", () => {
   it("info per template; latest wordt omgezet", async () => {
-    expect(await alice.api.content.info({ uuid: paper })).toMatchObject({ supported: true, kind: "plugin", directory: "/plugins", gameVersion: "1.21.5", sources: ["modrinth", "hangar"], modpacks: false });
-    expect(await alice.api.content.info({ uuid: fab })).toMatchObject({ kind: "mod", directory: "/mods", loaders: ["fabric"], sources: ["modrinth"], modpacks: true });
+    expect(await alice.api.content.info({ uuid: paper })).toMatchObject({ supported: true, kind: "plugin", directory: "/plugins", gameVersion: "1.21.5", sources: ["modrinth", "hangar", "curseforge"], modpacks: false, curseforgeEnabled: false });
+    expect(await alice.api.content.info({ uuid: fab })).toMatchObject({ kind: "mod", directory: "/mods", loaders: ["fabric"], sources: ["modrinth", "curseforge"], modpacks: true });
     expect(await alice.api.content.info({ uuid: vel })).toMatchObject({ kind: "plugin", loaders: ["velocity"], gameVersion: null });
     expect((await alice.api.content.info({ uuid: other })).gameVersion).toBe("1.21.5"); // nieuwste stabiele, rc overgeslagen
   });
@@ -226,7 +226,7 @@ describe("modpacks (.mrpack)", () => {
     viaModrinth(pack({ files: [modFile("mods/a.jar", "jar-a"), modFile("mods/client.jar", "zzz", { env: { server: "unsupported" } })] }, { "overrides/config/x.toml": "a=1", "overrides/config/y.toml": "y=1", "server-overrides/config/x.toml": "a=2", "client-overrides/skip.txt": "no" }));
     h.daemon.requests.length = 0;
     const r = await run();
-    expect(r).toEqual({ name: "Mijn pack", minecraftVersion: "1.21.4", loaderVersion: "0.16.13", filesInstalled: 1, filesSkipped: 1, overridesApplied: 3, reinstalled: true });
+    expect(r).toEqual({ name: "Mijn pack", minecraftVersion: "1.21.4", loaderVersion: "0.16.13", filesInstalled: 1, filesSkipped: 1, overridesApplied: 3, reinstalled: true, serverPack: false, notDownloadable: [] });
     expect(files(fab).get("/mods/a.jar")).toBe("jar-a");
     expect(files(fab).get("/config/x.toml")).toBe("a=2");
     expect(files(fab).get("/config/y.toml")).toBe("y=1");

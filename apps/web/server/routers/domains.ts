@@ -35,7 +35,10 @@ const toDomain = (d: DomainRow, serverUuid: string, ownerId: number) => ({
   lastCheckedAt: d.lastCheckedAt,
   verifiedAt: d.verifiedAt,
   verification: verificationOf(d, ownerId),
+  readOnly: d.readOnly,
 });
+
+export { toDomain };
 
 async function domainById(ctx: Ctx, id: number, need: "any" | "domain.manage", mutates = false) {
   const [r] = await getDb()
@@ -50,14 +53,14 @@ async function domainById(ctx: Ctx, id: number, need: "any" | "domain.manage", m
 /** Caddy leidt wildcard af uit de host: `*.<hostname>`. */
 export const routeHost = (d: Pick<DomainRow, "hostname" | "wildcard">) => (d.wildcard ? `*.${d.hostname}` : d.hostname);
 
-export async function routeFor(d: Pick<DomainRow, "hostname" | "targetPort" | "redirectTo" | "wildcard" | "dnsProviderId">, serverUuid: string): Promise<DaemonRoute> {
+export async function routeFor(d: Pick<DomainRow, "hostname" | "targetPort" | "redirectTo" | "wildcard" | "dnsProviderId"> & { readOnly?: boolean }, serverUuid: string): Promise<DaemonRoute> {
   let dns_challenge: DaemonRoute["dns_challenge"] = null;
   if (d.wildcard) {
     const [p] = d.dnsProviderId ? await getDb().select().from(schema.dnsProviders).where(eq(schema.dnsProviders.id, d.dnsProviderId)) : [];
     if (!p) throw new TRPCError({ code: "BAD_REQUEST", message: "WILDCARD_NEEDS_DNS_PROVIDER" });
     dns_challenge = { provider: "cloudflare", api_token: decrypt(p.apiTokenEnc) };
   }
-  return { host: routeHost(d), server_uuid: serverUuid, port: d.targetPort, redirect_to: d.redirectTo, wildcard: d.wildcard, dns_challenge };
+  return { host: routeHost(d), server_uuid: serverUuid, port: d.targetPort, redirect_to: d.redirectTo, wildcard: d.wildcard, dns_challenge, read_only: !!d.readOnly };
 }
 
 /** Namen die applyDns mag aanraken: de hostnaam, `*.hostnaam` (wildcard) en de Minecraft-SRV. */
@@ -133,60 +136,7 @@ export const domains: Implementation["domains"] = {
 
   add: async ({ input, ctx }) => {
     const a = await requireServer(ctx, input.uuid, "domain.manage", { mutates: true });
-    const isWeb = a.bundle.server.type === "web";
-    if (!a.bundle.node.supportsDomains) throw new TRPCError({ code: "FORBIDDEN", message: "NODE_HAS_NO_DOMAINS" });
-    if (isWeb && input.protocol !== "http") throw new TRPCError({ code: "BAD_REQUEST", message: "PROTOCOL_NOT_ALLOWED" });
-    if (!isWeb && !a.bundle.server.domainsAllowed) throw new TRPCError({ code: "FORBIDDEN", message: "DOMAINS_NOT_ALLOWED" });
-    const mc = input.protocol === "minecraft";
-    if (mc) {
-      if (input.targetPort !== null || input.redirectTo || input.wildcard || input.hostname.startsWith("*.")) throw new TRPCError({ code: "BAD_REQUEST", message: "MINECRAFT_DOMAIN_OPTIONS" });
-      if (primaryPort(a) === null) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "NO_ALLOCATION" });
-      const [existing] = await getDb().select({ id: schema.domains.id }).from(schema.domains).where(and(eq(schema.domains.serverId, a.bundle.server.id), eq(schema.domains.protocol, "minecraft")));
-      if (existing) throw new TRPCError({ code: "CONFLICT", message: "MINECRAFT_DOMAIN_EXISTS" });
-    } else if (!isWeb && input.targetPort === null && !input.redirectTo) {
-      throw new TRPCError({ code: "BAD_REQUEST", message: "PORT_REQUIRED" });
-    }
-    // "*.x" als hostnaam betekent wildcard op x; opgeslagen zonder "*.".
-    const wildcard = input.wildcard || input.hostname.startsWith("*.");
-    const hostname = input.hostname.toLowerCase().replace(/^\*\./, "");
-    // DNS-providers (het Cloudflare-token van de beheerder) mag alleen een volledige admin koppelen.
-    if (input.dnsProviderId && !isFullAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "DNS_PROVIDER_ADMIN_ONLY" });
-    if (input.dnsProviderId) {
-      const [p] = await getDb().select({ id: schema.dnsProviders.id }).from(schema.dnsProviders).where(eq(schema.dnsProviders.id, input.dnsProviderId));
-      if (!p) throw new TRPCError({ code: "NOT_FOUND", message: "DNS_PROVIDER_NOT_FOUND" });
-    }
-    if (input.redirectTo && input.redirectTo === hostname) throw new TRPCError({ code: "BAD_REQUEST", message: "REDIRECT_TO_SELF" });
-    // Domeinverificatie: admin vertrouwd; anders al gedekt door een geverifieerde naam van dezelfde eigenaar, of het
-    // TXT-record staat er al (de waarde is vooraf op te vragen met verificationValue).
-    const ownerId = a.bundle.server.ownerId;
-    let verified = isFullAdmin(ctx) || (await coveredForOwner(ownerId, hostname));
-    const check = verified ? null : await checkOwnership(hostname, ownerId);
-    if (check?.status === "ok") verified = true;
-    const [dup] = await getDb()
-      .select({ id: schema.domains.id, verifiedAt: schema.domains.verifiedAt, ownerId: schema.servers.ownerId, serverId: schema.servers.id })
-      .from(schema.domains)
-      .innerJoin(schema.servers, eq(schema.servers.id, schema.domains.serverId))
-      .where(eq(schema.domains.hostname, hostname));
-    let takenOver: number | null = null;
-    if (dup) {
-      // Een geverifieerde claim, of een eigen: bezet. Een ongeverifieerde claim van een ander wijkt voor wie het bewijs levert.
-      if (dup.verifiedAt || dup.ownerId === ownerId) throw new TRPCError({ code: "CONFLICT", message: "DOMAIN_TAKEN" });
-      if (!verified) throw new TRPCError({ code: "CONFLICT", message: "DOMAIN_TAKEN" });
-      takenOver = dup.serverId;
-      await getDb().delete(schema.domains).where(and(eq(schema.domains.id, dup.id), isNull(schema.domains.verifiedAt)));
-    }
-    const fields = { hostname, protocol: input.protocol, targetPort: input.targetPort, redirectTo: input.redirectTo, wildcard, dnsProviderId: input.dnsProviderId };
-    // Minecraft: geen Caddy-route, alleen DNS (A + SRV). Ongeverifieerd: nog niets bij de daemon.
-    const route = mc ? null : await routeFor(fields, input.uuid); // valideert ook (wildcard zonder provider)
-    const res = route && verified ? await call(() => daemonFor(a.bundle.node).putRoute(route)) : null;
-    const [row] = await getDb()
-      .insert(schema.domains)
-      .values({ serverId: a.bundle.server.id, ...fields, sslStatus: (res?.ssl_status as SslStatus) ?? "pending", verifiedAt: verified ? new Date() : null, verifyCheck: check })
-      .returning();
-    // Loopt de node via een relay, dan moet die de nieuwe hostnaam doorsturen (en het certificaat halen).
-    if (!mc && verified) await domainsChanged(a.bundle.node);
-    await logActivity({ action: "server.domain.add", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { hostname, redirectTo: input.redirectTo, protocol: input.protocol, verified, ...(takenOver ? { takenOverFromServerId: takenOver } : {}) }, ip: ctx.ip, ctx });
-    return toDomain(row!, input.uuid, ownerId);
+    return addDomain(ctx, a, input);
   },
 
   update: async ({ input, ctx }) => {
@@ -339,4 +289,70 @@ export async function removeServerRoutes(serverId: number, node: NodeRef): Promi
   for (const d of rows.filter((d) => !isMc(d) && d.verifiedAt)) await daemonFor(node).deleteRoute(routeHost(d)).catch(() => {});
   // De rijen gaan daarna weg met de server; de relay haalt de nieuwe set zelf binnen een minuut op.
   if (rows.some((d) => !isMc(d))) void domainsChanged(node).catch(() => {});
+}
+
+/**
+ * Domein toevoegen voor een server waarvoor `domain.manage` al gecontroleerd is (ook gebruikt door BlueMap,
+ * met `readOnly`). Zelfde regels als domains.add: domeinen toegestaan, verificatie, bezette namen.
+ */
+export async function addDomain(
+  ctx: Ctx,
+  a: ServerAccess,
+  input: { uuid: string; hostname: string; protocol: "http" | "minecraft"; targetPort: number | null; redirectTo: string | null; wildcard: boolean; dnsProviderId: number | null },
+  opts: { readOnly?: boolean } = {},
+) {
+  const isWeb = a.bundle.server.type === "web";
+  if (!a.bundle.node.supportsDomains) throw new TRPCError({ code: "FORBIDDEN", message: "NODE_HAS_NO_DOMAINS" });
+  if (isWeb && input.protocol !== "http") throw new TRPCError({ code: "BAD_REQUEST", message: "PROTOCOL_NOT_ALLOWED" });
+  if (!isWeb && !a.bundle.server.domainsAllowed) throw new TRPCError({ code: "FORBIDDEN", message: "DOMAINS_NOT_ALLOWED" });
+  const mc = input.protocol === "minecraft";
+  if (mc) {
+    if (input.targetPort !== null || input.redirectTo || input.wildcard || input.hostname.startsWith("*.")) throw new TRPCError({ code: "BAD_REQUEST", message: "MINECRAFT_DOMAIN_OPTIONS" });
+    if (primaryPort(a) === null) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "NO_ALLOCATION" });
+    const [existing] = await getDb().select({ id: schema.domains.id }).from(schema.domains).where(and(eq(schema.domains.serverId, a.bundle.server.id), eq(schema.domains.protocol, "minecraft")));
+    if (existing) throw new TRPCError({ code: "CONFLICT", message: "MINECRAFT_DOMAIN_EXISTS" });
+  } else if (!isWeb && input.targetPort === null && !input.redirectTo) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "PORT_REQUIRED" });
+  }
+  // "*.x" als hostnaam betekent wildcard op x; opgeslagen zonder "*.".
+  const wildcard = input.wildcard || input.hostname.startsWith("*.");
+  const hostname = input.hostname.toLowerCase().replace(/^\*\./, "");
+  // DNS-providers (het Cloudflare-token van de beheerder) mag alleen een volledige admin koppelen.
+  if (input.dnsProviderId && !isFullAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "DNS_PROVIDER_ADMIN_ONLY" });
+  if (input.dnsProviderId) {
+    const [p] = await getDb().select({ id: schema.dnsProviders.id }).from(schema.dnsProviders).where(eq(schema.dnsProviders.id, input.dnsProviderId));
+    if (!p) throw new TRPCError({ code: "NOT_FOUND", message: "DNS_PROVIDER_NOT_FOUND" });
+  }
+  if (input.redirectTo && input.redirectTo === hostname) throw new TRPCError({ code: "BAD_REQUEST", message: "REDIRECT_TO_SELF" });
+  // Domeinverificatie: admin vertrouwd; anders al gedekt door een geverifieerde naam van dezelfde eigenaar, of het
+  // TXT-record staat er al (de waarde is vooraf op te vragen met verificationValue).
+  const ownerId = a.bundle.server.ownerId;
+  let verified = isFullAdmin(ctx) || (await coveredForOwner(ownerId, hostname));
+  const check = verified ? null : await checkOwnership(hostname, ownerId);
+  if (check?.status === "ok") verified = true;
+  const [dup] = await getDb()
+    .select({ id: schema.domains.id, verifiedAt: schema.domains.verifiedAt, ownerId: schema.servers.ownerId, serverId: schema.servers.id })
+    .from(schema.domains)
+    .innerJoin(schema.servers, eq(schema.servers.id, schema.domains.serverId))
+    .where(eq(schema.domains.hostname, hostname));
+  let takenOver: number | null = null;
+  if (dup) {
+    // Een geverifieerde claim, of een eigen: bezet. Een ongeverifieerde claim van een ander wijkt voor wie het bewijs levert.
+    if (dup.verifiedAt || dup.ownerId === ownerId) throw new TRPCError({ code: "CONFLICT", message: "DOMAIN_TAKEN" });
+    if (!verified) throw new TRPCError({ code: "CONFLICT", message: "DOMAIN_TAKEN" });
+    takenOver = dup.serverId;
+    await getDb().delete(schema.domains).where(and(eq(schema.domains.id, dup.id), isNull(schema.domains.verifiedAt)));
+  }
+  const fields = { hostname, protocol: input.protocol, targetPort: input.targetPort, redirectTo: input.redirectTo, wildcard, dnsProviderId: input.dnsProviderId, readOnly: !!opts.readOnly };
+  // Minecraft: geen Caddy-route, alleen DNS (A + SRV). Ongeverifieerd: nog niets bij de daemon.
+  const route = mc ? null : await routeFor(fields, input.uuid); // valideert ook (wildcard zonder provider)
+  const res = route && verified ? await call(() => daemonFor(a.bundle.node).putRoute(route)) : null;
+  const [row] = await getDb()
+    .insert(schema.domains)
+    .values({ serverId: a.bundle.server.id, ...fields, sslStatus: (res?.ssl_status as SslStatus) ?? "pending", verifiedAt: verified ? new Date() : null, verifyCheck: check })
+    .returning();
+  // Loopt de node via een relay, dan moet die de nieuwe hostnaam doorsturen (en het certificaat halen).
+  if (!mc && verified) await domainsChanged(a.bundle.node);
+  await logActivity({ action: "server.domain.add", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { hostname, redirectTo: input.redirectTo, protocol: input.protocol, verified, ...(takenOver ? { takenOverFromServerId: takenOver } : {}) }, ip: ctx.ip, ctx });
+  return toDomain(row!, input.uuid, ownerId);
 }
