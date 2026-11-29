@@ -43,6 +43,19 @@ Admins also have a second workspace, **Admin**, with its own sidebar and an oran
 **Panel | Admin** in the top bar. In **Panel** an admin sees only their own servers, like everyone else. See the
 [admin guide](admin-guide.md#the-admin-area).
 
+### The tour
+
+The first time you sign in, a short tour points out the important places: your servers, opening or creating a server,
+the console, files, backups, the API, your account and the command palette. Use **Next** and **Back** (or the arrow
+keys), or **Skip tour** (Esc). Admins get a second part in **Admin**: nodes, templates, users, system settings, backup
+locations and disaster recovery.
+
+Whether you finished or skipped it is stored with your account, not in the browser, so it does not come back on another
+device. Each part has a version: when a later release adds a step, you only see the new steps. Restart it with
+**Tour › Restart tour** on the **Account** page or **Restart tour** in the command palette (admins also have
+**Restart Admin tour**). The tour never shows on the sign-in page or during the setup wizard, and waits while another
+dialog is open.
+
 ## Signing in, 2FA and recovery codes
 
 Login is with Discord. If an admin has not created your account yet, you land on a waiting
@@ -386,6 +399,9 @@ the servers you may control.
 
 If an admin gave you a quota you can create servers yourself (**New server**) within it: total RAM, disk, CPU, number of
 servers and databases, allowed templates and nodes. Your usage is shown on the home page.
+
+For Minecraft there is a guided wizard, **New Minecraft server** (on the home page and in the command palette); see
+[Minecraft › New Minecraft server wizard](minecraft.md#new-minecraft-server-wizard).
 
 ## Mail and webmail
 

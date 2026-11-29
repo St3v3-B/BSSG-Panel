@@ -19,6 +19,7 @@ import { LOCALES, useLocale, useT } from "@/app/_lib/i18n";
 import { CommandPalette, PaletteAnnouncer } from "@/app/_components/command-palette";
 import { RealtimeProvider, useLiveState } from "@/app/_lib/realtime/provider";
 import { initPwa } from "@/app/_lib/pwa";
+import { OnboardingTour } from "@/app/_components/onboarding/tour";
 
 const COLLAPSE_KEY = "panel.sidebar.collapsed";
 const CLOSED_GROUPS_KEY = "panel.nav.closedGroups";
@@ -31,6 +32,7 @@ export function AppShell({ me, children }: { me: Me; children: ReactNode }) {
     <RealtimeProvider>
       <Shell me={me}>{children}</Shell>
       <PaletteAnnouncer />
+      <OnboardingTour me={me} />
     </RealtimeProvider>
   );
 }

@@ -97,7 +97,7 @@ export const quotaAccount: Pick<Implementation["account"], "quota"> = {
     const [q] = await db.select().from(schema.userQuotas).where(eq(schema.userQuotas.userId, uid(ctx)));
     if (!q) return null;
     const [templates, nodes, usage] = await Promise.all([
-      db.select({ id: schema.templates.id, name: schema.templates.name, type: schema.templates.type }).from(schema.templates).orderBy(asc(schema.templates.type), asc(schema.templates.name)),
+      db.select({ id: schema.templates.id, slug: schema.templates.slug, name: schema.templates.name, type: schema.templates.type }).from(schema.templates).orderBy(asc(schema.templates.type), asc(schema.templates.name)),
       db.select({ id: schema.nodes.id, name: schema.nodes.name, supportsDomains: schema.nodes.supportsDomains }).from(schema.nodes).where(isNull(schema.nodes.maintenance)).orderBy(asc(schema.nodes.id)),
       usageFor(db, [uid(ctx)]),
     ]);

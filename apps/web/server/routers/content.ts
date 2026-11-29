@@ -3,7 +3,7 @@
  * Downloads gebeuren hier in het panel (hash-controle, host-allowlist, groottelimiet); het bestand gaat
  * via de daemon-bestands-API naar `plugins/` of `mods/`. Niets wordt uitgevoerd.
  */
-import { contentProfile, type ContentHit, type ContentInfo, type ContentKind, type ContentProfile, type ContentSource, type Implementation, type InstalledContent, type ModpackResult } from "@panel/api";
+import { contentProfile, type VersionOptions, type ContentHit, type ContentInfo, type ContentKind, type ContentProfile, type ContentSource, type Implementation, type InstalledContent, type ModpackResult } from "@panel/api";
 import { TRPCError } from "@trpc/server";
 import { and, eq } from "drizzle-orm";
 import { logActivity } from "../activity";
@@ -15,7 +15,7 @@ import { CF_CLASS, cfFile, cfFiles, cfFilesBulk, cfMod, cfModsBulk, cfPage, cfSh
 import { cfGameVersion, planCfPack, planServerPack } from "../lib/cfpack";
 import { DOWNLOAD_HOSTS, MAX_FILE_BYTES, downloadVerified, safeFilename, sourceClient, verifyHash, type FileTarget, type Filter } from "../lib/mc-sources";
 import { fabricGameVersions, fabricLoaderVersions, fillBuilds, fillVersions, latestGameVersion } from "../lib/mc-versions";
-import { requireServer, serverVariables, type ServerAccess } from "../servers-data";
+import { isFullAdmin, requireServer, serverVariables, type ServerAccess } from "../servers-data";
 import { setVariables } from "./network";
 
 const ok = { ok: true as const };
@@ -305,22 +305,50 @@ export const content: Implementation["content"] = {
 
   versionOptions: async ({ input, ctx }) => {
     const a = await requireServer(ctx, input.uuid, "owner");
-    const slug = a.bundle.template.slug;
-    const has = (k: string) => a.bundle.template.variables.some((v) => v.key === k);
-    const none = { variables: { version: null, build: null, loader: null }, versions: [], builds: [], loaderVersions: [] };
-    if (slug === "paper" || slug === "folia" || slug === "velocity") {
-      const versionVar = slug === "velocity" ? "VELOCITY_VERSION" : "MINECRAFT_VERSION";
-      const versions = await ext(() => fillVersions(slug));
-      const builds = input.minecraftVersion && input.minecraftVersion !== "latest" ? await ext(() => fillBuilds(slug, input.minecraftVersion!)) : [];
-      return { variables: { version: has(versionVar) ? versionVar : null, build: has("BUILD") ? "BUILD" : null, loader: null }, versions, builds, loaderVersions: [] };
+    return versionOptionsFor(a.bundle.template.slug, a.bundle.template.variables.map((v) => v.key), input.minecraftVersion);
+  },
+
+  templateVersions: async ({ input, ctx }) => {
+    const [t] = await getDb().select().from(schema.templates).where(eq(schema.templates.id, input.templateId));
+    if (!t) throw bad("TEMPLATE_NOT_FOUND", "NOT_FOUND");
+    if (!isFullAdmin(ctx)) {
+      const q = await ownQuota(ctx);
+      if (q.templateIds && !q.templateIds.includes(t.id)) throw new TRPCError({ code: "FORBIDDEN", message: "TEMPLATE_NOT_ALLOWED" });
     }
-    if (slug === "fabric") {
-      const [versions, loaderVersions] = await ext(() => Promise.all([fabricGameVersions(), fabricLoaderVersions()]));
-      return { variables: { version: has("MINECRAFT_VERSION") ? "MINECRAFT_VERSION" : null, build: null, loader: has("LOADER_VERSION") ? "LOADER_VERSION" : null }, versions, builds: [], loaderVersions };
-    }
-    return none;
+    return versionOptionsFor(t.slug, t.variables.map((v) => v.key), input.minecraftVersion);
+  },
+
+  searchModpacks: async ({ input, ctx }) => {
+    if (!isFullAdmin(ctx)) await ownQuota(ctx);
+    const profile = contentProfile("fabric")!;
+    const filter: Filter = { loaders: profile.loaders, gameVersion: null, projectType: profile.kind, serverSide: true };
+    return ext(() => sourceClient(input.source).search(filter, input.query.trim(), input.offset, true));
   },
 };
+
+/** Wie geen volledige admin is moet een quotum hebben om de wizard te gebruiken. */
+async function ownQuota(ctx: Ctx) {
+  const [q] = await getDb().select().from(schema.userQuotas).where(eq(schema.userQuotas.userId, ctx.session!.userId));
+  if (!q) throw new TRPCError({ code: "FORBIDDEN", message: "NO_QUOTA" });
+  return q;
+}
+
+/** Versiekiezer voor een template (slug + bekende variabelen); gedeeld door `versionOptions` en `templateVersions`. */
+export async function versionOptionsFor(slug: string, keys: string[], minecraftVersion: string | undefined): Promise<VersionOptions> {
+  const has = (k: string) => keys.includes(k);
+  const none = { variables: { version: null, build: null, loader: null }, versions: [], builds: [], loaderVersions: [] };
+  if (slug === "paper" || slug === "folia" || slug === "velocity") {
+    const versionVar = slug === "velocity" ? "VELOCITY_VERSION" : "MINECRAFT_VERSION";
+    const versions = await ext(() => fillVersions(slug));
+    const builds = minecraftVersion && minecraftVersion !== "latest" ? await ext(() => fillBuilds(slug, minecraftVersion)) : [];
+    return { variables: { version: has(versionVar) ? versionVar : null, build: has("BUILD") ? "BUILD" : null, loader: null }, versions, builds, loaderVersions: [] };
+  }
+  if (slug === "fabric") {
+    const [versions, loaderVersions] = await ext(() => Promise.all([fabricGameVersions(), fabricLoaderVersions()]));
+    return { variables: { version: has("MINECRAFT_VERSION") ? "MINECRAFT_VERSION" : null, build: null, loader: has("LOADER_VERSION") ? "LOADER_VERSION" : null }, versions, builds: [], loaderVersions };
+  }
+  return none;
+}
 
 /**
  * Installeert een project (en met `withDependencies` de verplichte afhankelijkheden, tot 3 niveaus diep en 10 per

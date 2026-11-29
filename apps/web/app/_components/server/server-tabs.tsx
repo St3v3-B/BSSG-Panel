@@ -67,6 +67,7 @@ export function ServerTabs({ server }: { server: ServerDetail }) {
             key={t.key}
             href={t.href}
             aria-current={active ? "page" : undefined}
+            data-tour={`server-tab-${t.key}`}
             className={cn(
               "-mb-px inline-flex min-h-11 snap-start items-center gap-2 whitespace-nowrap border-b-2 px-3.5 text-sm font-medium transition-colors [&_svg]:size-4",
               active ? "border-primary text-foreground [&_svg]:text-primary" : "border-transparent text-muted-foreground hover:text-foreground",
