@@ -276,6 +276,9 @@ describe("Domeindetail", () => {
     const apps = screen.getByRole("tab", { name: /Mailprogramma/ });
     expect(apps.getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(apps, { key: "ArrowLeft" });
+    const tls = screen.getByRole("tab", { name: /TLS-rapporten/ });
+    expect(tls.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(tls, { key: "ArrowLeft" });
     const dmarc = screen.getByRole("tab", { name: /DMARC/ });
     expect(dmarc.getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(dmarc, { key: "ArrowLeft" });
