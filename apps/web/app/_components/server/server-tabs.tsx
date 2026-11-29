@@ -1,5 +1,5 @@
 "use client";
-import { Archive, CalendarClock, Map as MapIcon, History, ChartLine, Contact, Database, FolderOpen, GitBranch, GitCompareArrows, Globe, Network, Smartphone, PackagePlus, Puzzle, ScrollText, Settings, SquareTerminal, Terminal as TerminalIcon, Users } from "lucide-react";
+import { Activity, Archive, CalendarClock, Map as MapIcon, History, ChartLine, Contact, Database, FolderOpen, GitBranch, GitCompareArrows, Globe, Network, Smartphone, PackagePlus, Puzzle, ScrollText, Settings, SquareTerminal, Terminal as TerminalIcon, Users } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
@@ -42,6 +42,8 @@ export function serverTabs(server: Pick<ServerDetail, "uuid" | "type" | "isOwner
   if (has("backup.create") || has("backup.restore")) tabs.push({ key: "backups", href: `${base}/backups`, label: l.backups, icon: Archive });
   if (has("schedule.manage")) tabs.push({ key: "schedules", href: `${base}/schedules`, label: l.schedules, icon: CalendarClock });
   if (server.isOwner) tabs.push({ key: "users", href: `${base}/users`, label: l.users, icon: Users });
+  // Uptime van buitenaf: zien met elke toegang, beheren als eigenaar (de server controleert dat).
+  tabs.push({ key: "uptime", href: `${base}/uptime`, label: getT().obs.uptime.tab, icon: Activity });
   tabs.push({ key: "settings", href: `${base}/settings`, label: l.settings, icon: Settings });
   return tabs;
 }
@@ -67,6 +69,7 @@ export function ServerTabs({ server }: { server: ServerDetail }) {
             key={t.key}
             href={t.href}
             aria-current={active ? "page" : undefined}
+            data-tour={`server-tab-${t.key}`}
             className={cn(
               "-mb-px inline-flex min-h-11 snap-start items-center gap-2 whitespace-nowrap border-b-2 px-3.5 text-sm font-medium transition-colors [&_svg]:size-4",
               active ? "border-primary text-foreground [&_svg]:text-primary" : "border-transparent text-muted-foreground hover:text-foreground",

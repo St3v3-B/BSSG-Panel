@@ -54,6 +54,8 @@ export async function toPlans(rows: PlanRow[]): Promise<Plan[]> {
     mailMailboxes: r.mailMailboxes,
     mailAliases: r.mailAliases,
     mailStorageMb: r.mailStorageMb,
+    mailSendLimitHour: r.mailSendLimitHour,
+    mailSendLimitDay: r.mailSendLimitDay,
     allocations: r.allocations,
     priceCents: r.priceCents,
     currency: r.currency,

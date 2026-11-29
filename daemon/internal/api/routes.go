@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"panel/daemon/internal/metrics"
 	"panel/daemon/internal/server"
 	"panel/daemon/internal/store"
 	"panel/daemon/proxy"
@@ -259,7 +260,9 @@ func (r *Routes) All() []proxy.Route {
 
 // Sync zet de volledige routeset in de Router.
 func (r *Routes) Sync(ctx context.Context) error {
-	return r.router.Sync(ctx, r.All())
+	err := r.router.Sync(ctx, r.All())
+	metrics.CaddySync(err)
+	return err
 }
 
 // RemoveServer haalt alle routes van een server weg.
@@ -416,6 +419,7 @@ func (a *API) setRoute(w http.ResponseWriter, r *http.Request) {
 	if err := a.routes.router.SetRoute(r.Context(), pr); err != nil {
 		// Opgeslagen; de volgende Sync probeert het opnieuw.
 		a.log.Warn("route naar Caddy mislukt", "host", host, "err", err)
+		metrics.CaddyRoute(err, rt.ServerUUID)
 		e := "router: " + err.Error()
 		out.SSLError = &e
 	} else {
@@ -443,6 +447,7 @@ func (a *API) removeRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.routes.router.RemoveRoute(r.Context(), host); err != nil && !errors.Is(err, proxy.ErrNotFound) {
 		a.log.Warn("route uit Caddy halen mislukt", "host", host, "err", err)
+		metrics.CaddyRoute(err, "")
 	}
 	a.routes.restoreMail(r.Context(), []string{host})
 	w.WriteHeader(http.StatusNoContent)

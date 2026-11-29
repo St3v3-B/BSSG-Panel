@@ -73,7 +73,7 @@ export function createMailSecurityMock(d: { mailboxes: () => MockSecMailbox[]; o
   const view = (m: MockSecMailbox): s.MailMailboxSecurity => {
     const b = sec(m.id);
     const c = customer.get(d.ownerOf(m.domainId) ?? -1);
-    const pick = (own: number | null, cust: number | null | undefined, def: number) => (own !== null ? { v: own, src: "mailbox" as const } : cust !== null && cust !== undefined ? { v: cust, src: "customer" as const } : { v: def, src: "default" as const });
+    const pick = (own: number | null, cust: number | null | undefined, def: number): { v: number; src: s.MailMailboxSecurity["effective"]["hourSource"] } => (own !== null ? { v: own, src: "mailbox" } : cust !== null && cust !== undefined ? { v: cust, src: "customer" } : { v: def, src: "default" });
     const h = pick(b.sendLimitHour, c?.h, settings.sendLimitHour);
     const dd = pick(b.sendLimitDay, c?.d, settings.sendLimitDay);
     return {

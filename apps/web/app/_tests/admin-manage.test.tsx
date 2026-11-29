@@ -136,7 +136,7 @@ describe("serverpagina", () => {
     });
     const sec = await screen.findByTestId("template-section");
     const select = await within(sec).findByLabelText("New template");
-    await within(sec).findByRole("option", { name: /Folia/ });
+    await within(sec).findAllByRole("option", { name: /Folia/ }); // de mock heeft zelf ook Folia
     expect(within(sec).queryByRole("option", { name: /Static site|Statische/ })).toBeNull(); // ander type
     fireEvent.change(select, { target: { value: "9" } });
     fireEvent.click(within(sec).getByRole("checkbox"));

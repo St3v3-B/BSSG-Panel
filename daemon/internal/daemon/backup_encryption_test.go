@@ -28,6 +28,7 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 
+	"panel/daemon/internal/agecrypt"
 	"panel/daemon/internal/backup"
 	"panel/daemon/internal/config"
 	"panel/daemon/internal/engine"
@@ -209,8 +210,8 @@ func TestRealDockerEncryptedBackupObjectLockVerify(t *testing.T) {
 	write("wp/config.php", "secret=1")
 	original := dirTree(t, vol)
 
-	panelPriv, panelPub, _ := backup.GenerateIdentity()
-	recPriv, recPub, _ := backup.GenerateIdentity()
+	panelPriv, panelPub, _ := agecrypt.Generate()
+	recPriv, recPub, _ := agecrypt.Generate()
 	dbCreds := []map[string]any{{"name": "site", "host": dbName, "port": 3306, "username": "siteu", "password": "sitepw"}}
 
 	backupReport := func(id int) map[string]any {
@@ -259,7 +260,7 @@ func TestRealDockerEncryptedBackupObjectLockVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(ct)
-	if hex.EncodeToString(sum[:]) != sha || !bytes.HasPrefix(ct, []byte(backup.AgeMagic)) {
+	if hex.EncodeToString(sum[:]) != sha || !bytes.HasPrefix(ct, []byte(agecrypt.Magic)) {
 		t.Fatalf("object: sha %s vs %x, begin %q", sha, sum, ct[:min(30, len(ct))])
 	}
 	// MD5 over dezelfde (versleutelde) bytes, in hetzelfde rapport.
@@ -328,7 +329,7 @@ func TestRealDockerEncryptedBackupObjectLockVerify(t *testing.T) {
 		t.Fatal(out)
 	}
 	changed := dirTree(t, vol)
-	otherPriv, _, _ := backup.GenerateIdentity()
+	otherPriv, _, _ := agecrypt.Generate()
 	h.expect("POST", "/api/servers/"+site+"/backups/1/restore", map[string]any{"s3": loc("locked", false), "key": key, "sha256": sha, "databases": dbCreds, "encrypted": true, "identity": otherPriv}, 202)
 	r := report("/api/remote/backups/1/restore", 1)
 	if r["successful"] != false || strings.Contains(fmt.Sprint(r["error"]), "AGE-SECRET") {

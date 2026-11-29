@@ -1,5 +1,5 @@
 "use client";
-/** Kader van een subpagina onder Beheer > Systeeminstellingen: kop, documenttitel en de kaarten eronder. */
+/** Kader van een subpagina onder Beheer > Instellingen (hub met linkerkolom, zie hub-frame.tsx): kop, documenttitel en de kaarten eronder. */
 import type { ReactNode } from "react";
 import { PageHeader } from "@/app/_components/page-header";
 import { useDocumentTitle } from "@/app/_hooks/use-document-title";

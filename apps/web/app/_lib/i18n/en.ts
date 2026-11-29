@@ -16,6 +16,8 @@ import { apiHubEn } from "./api-hub-en";
 import { backupSecurityEn } from "./backup-security-en";
 import { mailSecurityEn } from "./mail-security-en";
 import { drEn } from "./dr-en";
+import { onboardingEn } from "./onboarding-en";
+import { obsEn } from "./obs-en";
 
 export const en = {
   common: {
@@ -81,7 +83,7 @@ export const en = {
       totp_locked: { title: "Too many wrong codes", text: "For your security you were signed out after too many wrong authenticator codes. Sign in again and wait 10 minutes before entering a code." },
       denied: { title: "Sign-in cancelled", text: "You declined access in Discord." },
       state: { title: "Sign-in session expired", text: "Signing in took too long or the link was invalid. Please try again." },
-      discord_off: { title: "Discord sign-in is not set up", text: "An administrator can connect Discord in Admin > System settings > Sign-in (Discord). Sign in with your username and password instead." },
+      discord_off: { title: "Discord sign-in is not set up", text: "An administrator can connect Discord in Admin > Settings > Access and sign-in > Discord sign-in. Sign in with your username and password instead." },
     },
     totpTitle: "Two-factor authentication",
     totpText: (name: string | null) => `${name ? `Hi ${name}! ` : ""}Enter the 6-digit code from your authenticator app.`,
@@ -2418,6 +2420,8 @@ export const en = {
       panel_update: "Panel update available (admin)",
       mail_security: "Mail security: limit, block, brute force (admin)",
       mail_access: "Access to a mail domain (domain administrator)",
+      uptime: "Uptime check down or back up",
+      error_new: "New kind of error (error overview)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Notifications",
@@ -2633,6 +2637,12 @@ export const en = {
       mailMailboxes: "Mailboxes",
       mailAliases: "Aliases",
       mailStorageMb: "Mail storage (MB)",
+      mailSendLimitHour: "Send limit per hour",
+      mailSendLimitDay: "Send limit per day",
+      mailSendLimitDefault: "default",
+      mailSendLimitHelp: "Recipients per mailbox of the customer. Empty = the mail server default, 0 = no limit. A limit of the customer or of the mailbox itself takes precedence (mailbox > customer > plan > default). Changes apply at once, also to running subscriptions.",
+      mailSendLimits: (h: string, d: string) => `mail: ${h} per hour, ${d} per day`,
+      mailSendUnlimited: "unlimited",
       allocations: "Ports",
       price: "Price per month",
       currency: "Currency",
@@ -3470,6 +3480,8 @@ export const en = {
   mailsec: mailSecurityEn,
   shell: shellEn,
   dr: drEn,
+  onb: onboardingEn,
+  obs: obsEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

@@ -157,6 +157,18 @@ export const contract = {
       rename: mutation("user", byId.extend({ name: s.PasskeyName }), s.Passkey),
       delete: mutation("user", byId, s.Ok),
     },
+    /**
+     * Rondleiding bij het eerste gebruik: wat deze gebruiker per deel (Panel/Beheer) gezien heeft. Ontbreekt een deel,
+     * dan heeft hij het nooit gezien. Per gebruiker in de database, dus op elk apparaat hetzelfde.
+     */
+    tours: query("user", none, z.array(s.TourProgress)),
+    /**
+     * Doorlopen of overgeslagen tot en met `version` (nooit lager dan wat er al staat). Deel `admin` alleen voor
+     * admins (FORBIDDEN `NOT_ADMIN`). Geen API-sleutels (FORBIDDEN `NOT_WITH_API_KEY`).
+     */
+    saveTour: mutation("user", z.object({ tour: s.TourId, version: z.number().int().min(1).max(1000), status: s.TourStatus }), s.TourProgress),
+    /** "Rondleiding opnieuw": wist de stand van één deel, of zonder `tour` van beide. Geen API-sleutels. */
+    resetTour: mutation("user", z.object({ tour: s.TourId.optional() }), s.Ok),
     /** Eigen quotum met verbruik en keuzelijsten; null = geen quotum (kan zelf geen servers maken). */
     quota: query("user", none, s.QuotaOverview.nullable()),
     /** Eigen Discord-webhook voor meldingen (nooit de volledige URL terug). */
@@ -235,6 +247,24 @@ export const contract = {
     ),
     /** Zonder login; gecachet (30 s). Uit of onbekend → NOT_FOUND. */
     public: query("public", z.object({ slug: z.string().max(64) }), s.PublicStatus),
+  },
+
+  /**
+   * Uptime-checks van buitenaf (docs/monitoring.md). Alleen eigen servers: zien met elke toegang tot de server, beheren
+   * als eigenaar (of admin). Het doel is altijd een domein of allocation van die server (nooit een vrije URL/host):
+   * BAD_REQUEST `UPTIME_TARGET_INVALID` anders, CONFLICT `UPTIME_CHECK_EXISTS` als er al een check voor is.
+   */
+  uptime: {
+    /** Zonder `uuid`: alle checks van servers waar de gebruiker toegang toe heeft. */
+    list: query("user", z.object({ uuid: s.Uuid.optional() }), z.array(s.UptimeCheck)),
+    targets: query("user", server, s.UptimeTargets),
+    create: mutation("user", s.UptimeCreateInput, s.UptimeCheck),
+    update: mutation("user", s.UptimeUpdateInput, s.UptimeCheck),
+    /** Een automatische check (site met domein) wordt alleen uitgezet, niet verwijderd. */
+    delete: mutation("user", byId, s.Ok),
+    history: query("user", byId.extend({ range: s.UptimeRange.default("24h") }), s.UptimeHistory),
+    /** Nu controleren; TOO_MANY_REQUESTS binnen 30 s na de vorige check. */
+    checkNow: mutation("user", byId, s.UptimeCheck),
   },
 
   servers: {
@@ -448,6 +478,18 @@ export const contract = {
     importModpack: mutation("user", server.extend({ source: s.ModpackSource, reinstall: z.boolean().default(true) }), s.ModpackResult),
     /** Versiekiezer; `minecraftVersion` bepaalt de builds (Paper/Folia/Velocity). Eigenaar of admin. */
     versionOptions: query("user", server.extend({ minecraftVersion: z.string().max(40).optional() }), s.VersionOptions),
+    /**
+     * Wizard "Nieuwe Minecraft-server": dezelfde versiekiezer vóór de server bestaat, voor een template. Admins: elke
+     * template; anderen alleen templates uit hun quotum (FORBIDDEN `NO_QUOTA` / `TEMPLATE_NOT_ALLOWED`). Andere
+     * templates dan Paper/Folia/Velocity/Fabric geven een lege kiezer.
+     */
+    templateVersions: query("user", z.object({ templateId: s.Id, minecraftVersion: z.string().max(40).optional() }), s.VersionOptions),
+    /**
+     * Wizard: modpacks zoeken (Fabric) vóór de server bestaat, voor wie servers mag aanmaken (admin of quotum, anders
+     * FORBIDDEN `NO_QUOTA`). CurseForge zonder API-sleutel: PRECONDITION_FAILED `CURSEFORGE_DISABLED`. Importeren gaat
+     * daarna met `importModpack` op de nieuwe server.
+     */
+    searchModpacks: query("user", z.object({ source: s.ModpackSearchSource, query: z.string().max(100).default(""), offset: z.number().int().min(0).max(10000).default(0) }), s.ContentSearchResult),
   },
 
   /**
@@ -780,7 +822,7 @@ export const contract = {
     },
     /**
      * Domeinbeheerders van een domein met een eigenaar (zie packages/api/mail-admins-schemas.ts). Een admin mag ze altijd
-     * beheren. Activiteitenlog `admin.mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`).
+     * beheren. Activiteitenlog `admin.mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`), ook bij pauzeren/herstellen omdat de eigenaar zijn mail verliest of terugkrijgt (`paused`/`resumed`, server/mail/access-notify.ts).
      */
     domainAdmins: {
       list: query("admin", z.object({ domainId: s.Id }), z.array(s.MailDomainAdmin)),
@@ -1004,7 +1046,7 @@ export const contract = {
     /**
      * Domeinbeheerders van een eigen domein: alleen de eigenaar en volledige beheerders (recht `admins`); een beheerder
      * wordt nooit eigenaar en kan het domein niet verwijderen. Uitnodigen op Discord-ID of gebruikersnaam (zoals subusers).
-     * Activiteitenlog `mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`).
+     * Activiteitenlog `mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`), ook bij pauzeren/herstellen omdat de eigenaar zijn mail verliest of terugkrijgt (`paused`/`resumed`, server/mail/access-notify.ts).
      */
     domainAdmins: {
       list: query("user", z.object({ domainId: s.Id }), z.array(s.MailDomainAdmin)),
@@ -1327,11 +1369,19 @@ export const contract = {
      * met de oude herstelsleutel te openen). `verifyNow`: hersteltest van één backup of een willekeurige recente op de
      * locatie; `kind` kiest volledige backups (standaard), mailbackups (`backupId` = backup-item) of incrementele
      * (restic check + proefherstel); CONFLICT NO_BACKUP_TO_VERIFY / VERIFY_BUSY.
+     *
+     * Sleutelrotatie (panelsleutel, los van de herstelsleutel): `rotateKey` maakt een nieuw sleutelpaar dat nieuwe
+     * backups gebruiken; de oude privésleutel blijft versleuteld in de ring, zodat oude backups te herstellen en te
+     * downloaden blijven (elke backup onthoudt zijn sleutel). `deleteKey` verwijdert een oude sleutel: CONFLICT
+     * KEY_ACTIVE (de actieve sleutel) of KEY_IN_USE (een bewaarde server- of mailbackup heeft hem nog nodig),
+     * NOT_FOUND KEY_NOT_FOUND. Herstel van een backup waarvan de sleutel ontbreekt: PRECONDITION_FAILED BACKUP_KEY_MISSING.
      */
     backupSecurity: {
       get: query("admin", none, s.BackupSecurity),
       update: mutation("admin", s.BackupSecurityUpdate, s.BackupSecurity),
       createRecoveryKey: mutation("admin", z.object({ replace: z.boolean().default(false) }), s.RecoveryKeyCreated),
+      rotateKey: mutation("admin", none, s.BackupSecurity),
+      deleteKey: mutation("admin", byId, s.BackupSecurity),
       verifyNow: mutation(
         "admin",
         z.object({ backupId: s.Id.optional(), s3TargetId: s.Id.optional(), kind: z.enum(["full", "mail", "incremental"]).default("full") }),
@@ -1452,6 +1502,26 @@ export const contract = {
       users: query("admin", s.PageInput.extend({ range: s.UsageRange.default("7d"), sort: s.UsageSort.default("disk"), search: z.string().trim().max(100).optional() }), s.page(s.UserUsageRow)),
       /** NOT_FOUND als de gebruiker niet bestaat. */
       user: query("admin", z.object({ userId: s.Id, range: s.UsageRange.default("7d") }), s.UsageReport),
+    },
+
+    /** Monitoring (Overzicht > Monitoring): cijfers nu en meetreeksen (14 dagen bewaard). */
+    monitoring: {
+      overview: query("admin", z.object({ range: s.MonitoringRange.default("24h") }), s.MonitoringOverview),
+      /** Prometheus-endpoint /api/metrics: aan/uit, localhost zonder token, bearer-token (alleen de hash bewaard). */
+      metricsSettings: query("admin", none, s.MetricsSettings),
+      setMetricsSettings: mutation("admin", s.MetricsSettingsInput, s.MetricsSettings),
+      /** Nieuw token; wordt maar één keer getoond. */
+      regenerateMetricsToken: mutation("admin", none, z.object({ token: z.string() })),
+      clearMetricsToken: mutation("admin", none, s.MetricsSettings),
+    },
+
+    /** Foutenoverzicht: crashes, mislukte jobs, daemonfouten en 5xx, gegroepeerd op soort en oorzaak. */
+    errors: {
+      list: query("admin", s.ErrorListInput, s.page(s.ErrorGroup)),
+      get: query("admin", byId, s.ErrorGroupDetail),
+      summary: query("admin", none, s.ErrorSummary),
+      resolve: mutation("admin", z.object({ ids: z.array(s.Id).min(1).max(200) }), s.Ok),
+      reopen: mutation("admin", byId, s.Ok),
     },
 
     /** Verbruiksalarmen: standaard voor servers zonder eigen instelling, en wat er nu actief is. */

@@ -1,0 +1,63 @@
+# Updates van afhankelijkheden, gegroepeerd per ecosysteem (één PR per week per groep; beveiligingsupdates apart en
+# meteen). Eenmalig aanzetten: Settings > Code security > Dependabot alerts + security updates (docs/development.md).
+# Let op: Dockerfiles met `FROM ${ARG}` (panel.Dockerfile, caddy, php) ziet Dependabot niet; die basisimages staan in
+# de ARG-standaardwaarden en worden met de hand bijgewerkt.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /daemon
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "daemon"
+    groups:
+      go:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm # pnpm-workspace (pnpm-lock.yaml in de root)
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    groups:
+      npm-dev:
+        dependency-type: development
+        update-types: [minor, patch]
+      npm-prod:
+        dependency-type: production
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directories:
+      - /deploy
+      - /deploy/caddy
+      - /deploy/phpmyadmin
+      - /deploy/images/php
+      - /deploy/mail/*
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deploy"
+    groups:
+      docker:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]

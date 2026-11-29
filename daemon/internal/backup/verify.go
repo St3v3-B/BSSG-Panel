@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"panel/daemon/internal/agecrypt"
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/server"
 )
@@ -279,7 +280,7 @@ func FetchChecked(ctx context.Context, loc S3, key, wantSHA, wantMD5 string, wan
 		return 0, false, err
 	}
 	h := NewChecksums()
-	head := &headWriter{n: len(AgeMagic)}
+	head := &headWriter{n: len(agecrypt.Magic)}
 	n, err := io.Copy(io.MultiWriter(f, h, head), ctxReader{ctx, body})
 	if cerr := f.Close(); err == nil {
 		err = cerr
@@ -296,7 +297,7 @@ func FetchChecked(ctx context.Context, loc S3, key, wantSHA, wantMD5 string, wan
 	if err := h.Verify(wantSHA, wantMD5); err != nil {
 		return n, false, err
 	}
-	return n, string(head.b) == AgeMagic, nil
+	return n, string(head.b) == agecrypt.Magic, nil
 }
 
 // headWriter onthoudt de eerste n bytes.

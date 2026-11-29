@@ -4,26 +4,22 @@
 // Formaat van een panelbackup: age( zstd( tar ) ), bestandsnaam `panel-backup-<tijd>.tar.zst.age`, met ernaast
 // `<naam>.sha256` en `<naam>.md5` (SHA-256 en MD5 van het versleutelde object, in het formaat van sha256sum/md5sum). De tar maakt deploy/panel-backup.sh (manifest.json eerst).
 //
-// Versleuteling: age (https://age-encryption.org/v1) met een X25519-sleutelpaar. Het panel bewaart alleen de publieke
+// Versleuteling: age (https://age-encryption.org/v1) met een X25519-sleutelpaar, via internal/agecrypt (dezelfde
+// implementatie als de server- en mailbackups). Het panel bewaart alleen de publieke
 // sleutel (recipient, `age1…`) en kan daarmee zonder de admin backups maken; de herstelsleutel (identity,
 // `AGE-SECRET-KEY-1…`) ziet de admin één keer en staat nergens op de machine. age is streaming (ChaCha20-Poly1305 per
 // blok van 64 KiB, STREAM-constructie), authenticeert elk blok en merkt een afgekapt bestand op. Het bestand is een
 // gewoon age-bestand: `age -d -i sleutel.txt backup.tar.zst.age | zstd -d | tar -t` werkt ook zonder deze daemon.
 //
-// Sealer is de enige plek waar versleuteld wordt, zodat een andere implementatie (bv. die van de serverbackups) hem
-// kan vervangen zonder de rest te wijzigen.
+// Sealer is de enige plek waar versleuteld wordt (te vervangen in tests); AgeSealer gebruikt internal/agecrypt.
 package paneldr
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
-	"filippo.io/age"
-
+	"panel/daemon/internal/agecrypt"
 	"panel/daemon/internal/backup"
 )
 
@@ -43,75 +39,23 @@ var ErrWrongKey = errors.New("this recovery key does not open this backup (wrong
 
 // Seal implementeert Sealer.
 func (AgeSealer) Seal(dst io.Writer, recipient string) (io.WriteCloser, error) {
-	r, err := age.ParseX25519Recipient(strings.TrimSpace(recipient))
-	if err != nil {
-		return nil, fmt.Errorf("invalid recipient (public key): %w", err)
-	}
-	return age.Encrypt(dst, r)
+	return agecrypt.Encrypt(dst, recipient)
 }
 
 // Open implementeert Sealer.
 func (AgeSealer) Open(src io.Reader, identity string) (io.Reader, error) {
-	id, err := ParseIdentity(identity)
-	if err != nil {
-		return nil, err
-	}
-	r, err := age.Decrypt(src, id)
-	if err != nil {
-		var nm *age.NoIdentityMatchError
-		if errors.As(err, &nm) {
-			return nil, ErrWrongKey
-		}
+	r, err := agecrypt.Decrypt(src, identity)
+	switch {
+	case errors.Is(err, agecrypt.ErrWrongKey):
+		return nil, ErrWrongKey
+	case errors.Is(err, agecrypt.ErrInvalidIdentity):
+		return nil, errors.New("invalid recovery key: expected AGE-SECRET-KEY-1… (as shown once in the panel)")
+	case errors.Is(err, agecrypt.ErrNoIdentity):
+		return nil, errors.New("no recovery key given")
+	case err != nil:
 		return nil, fmt.Errorf("not a readable panel backup: %w", err)
 	}
 	return r, nil
-}
-
-// ParseIdentity leest een herstelsleutel: de regel AGE-SECRET-KEY-1… (een sleutelbestand met commentaarregels mag ook).
-func ParseIdentity(s string) (*age.X25519Identity, error) {
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		id, err := age.ParseX25519Identity(strings.ToUpper(line))
-		if err != nil {
-			return nil, errors.New("invalid recovery key: expected AGE-SECRET-KEY-1… (as shown once in the panel)")
-		}
-		return id, nil
-	}
-	return nil, errors.New("no recovery key given")
-}
-
-// GenerateKey maakt een nieuw sleutelpaar: de herstelsleutel (geheim) en de publieke sleutel voor het panel.
-func GenerateKey() (identity, recipient string, err error) {
-	id, err := age.GenerateX25519Identity()
-	if err != nil {
-		return "", "", err
-	}
-	return id.String(), id.Recipient().String(), nil
-}
-
-// RecipientOf geeft de publieke sleutel van een herstelsleutel.
-func RecipientOf(identity string) (string, error) {
-	id, err := ParseIdentity(identity)
-	if err != nil {
-		return "", err
-	}
-	return id.Recipient().String(), nil
-}
-
-// ValidRecipient: een age-X25519-recipient (age1…).
-func ValidRecipient(s string) bool {
-	_, err := age.ParseX25519Recipient(s)
-	return err == nil
-}
-
-// Fingerprint: korte, niet-geheime naam van een sleutelpaar (eerste 16 hex-tekens van SHA-256 over de recipient), zodat
-// de admin ziet welke herstelsleutel een backup nodig heeft. Het panel rekent hetzelfde uit (server/panel-backups.ts).
-func Fingerprint(recipient string) string {
-	h := sha256.Sum256([]byte(strings.TrimSpace(recipient)))
-	return hex.EncodeToString(h[:8])
 }
 
 // ---------- pakken en uitpakken ----------

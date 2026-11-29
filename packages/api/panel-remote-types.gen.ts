@@ -38,6 +38,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remote/node/errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fouten van de daemon zelf (Caddy, egress-filter, ...) voor het foutenoverzicht
+         * @description Periodiek (standaard elke minuut), gegroepeerd op soort, server en tekst sinds de vorige doorgifte. Het panel
+         *     schrapt persoonsgegevens en geheimen uit de tekst en groepeert verder. Bekende soorten: `caddy_sync`,
+         *     `caddy_route`, `caddy_unhealthy`, `egress`. Max 200 per verzoek.
+         */
+        post: operations["reportNodeErrors"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/remote/acme/dns": {
         parameters: {
             query?: never;
@@ -562,6 +584,48 @@ export interface operations {
         responses: {
             /** @description OK */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    reportNodeErrors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    errors: {
+                        kind: string;
+                        message: string;
+                        /** Format: uuid */
+                        server_uuid?: string;
+                        count: number;
+                        /** Format: date-time */
+                        first_at: string;
+                        /** Format: date-time */
+                        last_at: string;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ongeldige body */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

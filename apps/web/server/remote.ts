@@ -28,6 +28,7 @@ import { relayConfigFor, storeRelayReport } from "./relay";
 import { npmConfigFor, storeNpmReport } from "./npm";
 import { finishDeploy, runPendingRedeploy } from "./deploy";
 import { ingestPlayerEvents, recordStateTransition } from "./player-activity";
+import { reportError } from "./observability/errors";
 
 type NodeRow = typeof schema.nodes.$inferSelect;
 
@@ -523,5 +524,33 @@ export const reportNpmStatus = remoteHandler(async (req, node) => {
   );
   if (!b) return error(400, "bad_request");
   await storeNpmReport(node, b);
+  return noContent();
+});
+
+// ---------- fouten van de daemon (foutenoverzicht) ----------
+
+const NodeErrors = z.object({
+  errors: z
+    .array(
+      z.object({
+        kind: z.string().min(1).max(64),
+        message: z.string().min(1).max(1000),
+        server_uuid: z.string().uuid().optional(),
+        count: z.number().int().min(1).max(1_000_000),
+        first_at: z.string().datetime({ offset: true }),
+        last_at: z.string().datetime({ offset: true }),
+      }),
+    )
+    .max(200),
+});
+
+export const reportNodeErrors = remoteHandler(async (req, node) => {
+  const b = await body(req, NodeErrors);
+  if (!b) return error(400, "bad_request");
+  for (const e of b.errors) {
+    // Een server_uuid telt alleen als die server op deze node staat.
+    const s = e.server_uuid ? await serverOnNode(e.server_uuid, node) : null;
+    await reportError({ source: "daemon", kind: e.kind, message: e.message, count: e.count, at: new Date(e.last_at), nodeId: node.id, serverId: s?.id ?? null, link: s ? `/servers/${s.uuid}` : `/admin/nodes/${node.id}` });
+  }
   return noContent();
 });

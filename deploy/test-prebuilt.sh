@@ -2,6 +2,10 @@
 # Tests for the prebuilt route of deploy/install.sh (release images + daemon binary) and its fallbacks, in a temporary
 # git repo (copy of deploy/ + VERSION.md, tagged as a release) with a fake release server on 127.0.0.1 (python
 # http.server) and a fake `go`. Only --dry-run: touches nothing on the system, pulls nothing (docker compose config only).
+# Signatures: the real cosign of the version pinned in install.sh (downloaded once, checked against the pinned checksum,
+# cached in ~/.cache/panel-test) with a test key pair instead of keyless (PANEL_VERIFY_TEST_KEY): good, tampered,
+# missing, wrong key, signed checksum mismatch, image digests, and the pinned cosign download itself. Without network
+# (no cosign) those checks are skipped and the rest runs with PANEL_VERIFY=off.
 #
 #   deploy/test-prebuilt.sh     (also from deploy/test.sh and `make check`)
 set -uo pipefail
@@ -41,30 +45,79 @@ EOF
 chmod +x "$W/bin/go"
 export PATH="$W/bin:$PATH"
 
-# Fake release server: v$V/panel-daemon-linux-{amd64,arm64} + SHA256SUMS; v0.0.1 has a wrong checksum.
+# cosign of the pinned version (same checksum as install.sh), for signing the fake releases and as PANEL_COSIGN.
+case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; *) ARCH=amd64 ;; esac
+CV="$(sed -n 's/^COSIGN_VERSION=//p' "$SRC/deploy/install.sh")"
+CSUM="$(sed -n "s/^COSIGN_SHA256_${ARCH^^}=//p" "$SRC/deploy/install.sh")"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/panel-test"
+COSIGN="$CACHE/cosign-$CV-$ARCH"
+if ! { [ -f "$COSIGN" ] && [ "$(sha256sum "$COSIGN" | awk '{print $1}')" = "$CSUM" ]; }; then
+  mkdir -p "$CACHE"
+  curl -fsSL -m 300 -o "$COSIGN.tmp" "https://github.com/sigstore/cosign/releases/download/$CV/cosign-linux-$ARCH" 2>/dev/null \
+    && [ "$(sha256sum "$COSIGN.tmp" | awk '{print $1}')" = "$CSUM" ] && chmod 755 "$COSIGN.tmp" && mv -f "$COSIGN.tmp" "$COSIGN"
+  rm -f "$COSIGN.tmp"
+fi
+SIGN=0; [ -x "$COSIGN" ] && SIGN=1
+[ "$SIGN" = 1 ] || echo "  SKIP cosign $CV not available (no network?): signature checks skipped, PANEL_VERIFY=off"
+export COSIGN_PASSWORD="" HOME_COSIGN="$W/cosign-home"
+mkdir -p "$HOME_COSIGN"
+cs() { HOME="$HOME_COSIGN" "$COSIGN" "$@"; }
+if [ "$SIGN" = 1 ]; then
+  (cd "$W" && cs generate-key-pair --output-key-prefix test >/dev/null 2>&1 && cs generate-key-pair --output-key-prefix other >/dev/null 2>&1) \
+    || { echo "  FAIL cosign generate-key-pair" >&2; exit 1; }
+fi
+sign() { # sign <dir> [key prefix]: SHA256SUMS.sigstore.json for <dir>/SHA256SUMS
+  [ "$SIGN" = 1 ] || return 0
+  cs sign-blob --key "$W/${2:-test}.key" --use-signing-config=false --tlog-upload=false --yes \
+    --bundle "$1/SHA256SUMS.sigstore.json" "$1/SHA256SUMS" >/dev/null 2>&1 || { echo "  FAIL cosign sign-blob $1" >&2; exit 1; }
+}
+digest() { printf 'sha256:%s' "$(printf '%s' "$1" | sha256sum | awk '{print $1}')"; }
+IMGS=(web phpmyadmin caddy postfix dovecot rspamd unbound radicale)
+
+# Fake release server: v$V/panel-daemon-linux-{amd64,arm64} + IMAGES + SHA256SUMS + SHA256SUMS.sigstore.json (test key);
+# v0.0.1 has a wrong (but signed) checksum.
 mkdir -p "$W/srv/v$V" "$W/srv/v0.0.1"
 for a in amd64 arm64; do printf '#!/bin/sh\necho release-%s\n' "$a" > "$W/srv/v$V/panel-daemon-linux-$a"; done
-(cd "$W/srv/v$V" && sha256sum panel-daemon-linux-amd64 panel-daemon-linux-arm64 > SHA256SUMS)
-cp "$W/srv/v$V/panel-daemon-linux-"* "$W/srv/v0.0.1/"
-{ printf '%064d  panel-daemon-linux-amd64\n' 0; printf '%064d  panel-daemon-linux-arm64\n' 0; } > "$W/srv/v0.0.1/SHA256SUMS"
+for n in "${IMGS[@]}"; do printf '%s ghcr.io/st3v3-b/bssg-panel-%s@%s\n' "$n" "$n" "$(digest "$n")"; done > "$W/srv/v$V/IMAGES"
+(cd "$W/srv/v$V" && sha256sum panel-daemon-linux-amd64 panel-daemon-linux-arm64 IMAGES > SHA256SUMS)
+sign "$W/srv/v$V"
+cp "$W/srv/v$V/panel-daemon-linux-"* "$W/srv/v$V/IMAGES" "$W/srv/v0.0.1/"
+{ printf '%064d  panel-daemon-linux-amd64\n' 0; printf '%064d  panel-daemon-linux-arm64\n' 0; grep ' IMAGES$' "$W/srv/v$V/SHA256SUMS"; } > "$W/srv/v0.0.1/SHA256SUMS"
+sign "$W/srv/v0.0.1"
+# Variants of v$V, each under its own base: tampered (SHA256SUMS changed after signing), unsigned (no bundle), signed with
+# another key, IMAGES changed (no longer matches SHA256SUMS).
+variant() { mkdir -p "$W/srv/$1"; cp -a "$W/srv/v$V" "$W/srv/$1/v$V"; }
+variant tampered; printf '%064d  extra\n' 1 >> "$W/srv/tampered/v$V/SHA256SUMS"
+variant unsigned; rm -f "$W/srv/unsigned/v$V/SHA256SUMS.sigstore.json"
+variant otherkey; sign "$W/srv/otherkey/v$V" other
+variant images; echo "web ghcr.io/st3v3-b/bssg-panel-web@$(digest evil)" > "$W/srv/images/v$V/IMAGES"
+# The pinned cosign from the fake server (download path of install.sh), and a corrupt copy.
+if [ "$SIGN" = 1 ]; then
+  mkdir -p "$W/srv/cosign/$CV" "$W/srv/cosign-bad/$CV"
+  cp "$COSIGN" "$W/srv/cosign/$CV/cosign-linux-$ARCH"
+  printf 'not cosign\n' > "$W/srv/cosign-bad/$CV/cosign-linux-$ARCH"
+fi
 PORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
 python3 -I -m http.server "$PORT" --bind 127.0.0.1 --directory "$W/srv" >/dev/null 2>&1 &
 SRV_PID=$!
 for _ in $(seq 1 50); do curl -fs -o /dev/null "http://127.0.0.1:$PORT/v$V/SHA256SUMS" && break; sleep 0.1; done
 BASE="http://127.0.0.1:$PORT"
-case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; *) ARCH=amd64 ;; esac
 
-PANEL_VARS=(PANEL_DOMAIN=panel.test NODE_DOMAIN=node1.test ACME_EMAIL=it@panel.test PANEL_RELEASE_BASE_URL="$BASE")
-NODE_VARS=(PANEL_URL=https://panel.test NODE_DOMAIN=node2.test NODE_TOKEN="$(printf 'a%.0s' {1..40})" ACME_EMAIL=it@panel.test PANEL_RELEASE_BASE_URL="$BASE")
+if [ "$SIGN" = 1 ]; then SIGVARS=(PANEL_COSIGN="$COSIGN" PANEL_VERIFY_TEST_KEY="$W/test.pub" HOME="$HOME_COSIGN")
+else SIGVARS=(PANEL_VERIFY=off); fi
+PANEL_VARS=(PANEL_DOMAIN=panel.test NODE_DOMAIN=node1.test ACME_EMAIL=it@panel.test PANEL_RELEASE_BASE_URL="$BASE" "${SIGVARS[@]}")
+NODE_VARS=(PANEL_URL=https://panel.test NODE_DOMAIN=node2.test NODE_TOKEN="$(printf 'a%.0s' {1..40})" ACME_EMAIL=it@panel.test PANEL_RELEASE_BASE_URL="$BASE" "${SIGVARS[@]}")
 inst() { # inst <name> [VAR=value...] -- [install.sh args]: dry-run into $W/<name>, log in $W/<name>.log
   local name="$1"; shift
   local vars=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
   [ "${1:-}" = -- ] && shift
   rm -f "$W/go.log"
-  env -u PANEL_PREBUILT -u PANEL_IMAGE_REGISTRY "${vars[@]}" bash "$INSTALL" --dry-run --non-interactive --root "$W/$name" "$@" > "$W/$name.log" 2>&1
+  env -u PANEL_PREBUILT -u PANEL_IMAGE_REGISTRY -u PANEL_VERIFY -u PANEL_COSIGN -u PANEL_COSIGN_BASE_URL -u PANEL_VERIFY_TEST_KEY \
+    -u PANEL_TEST_IMAGE_DIGESTS "${vars[@]}" bash "$INSTALL" --dry-run --non-interactive --root "$W/$name" "$@" > "$W/$name.log" 2>&1
 }
 envv() { sed -n "s/^$2=//p" "$W/$1/etc/panel/panel.env" | tail -1; }
+sig() { [ "$SIGN" = 1 ] || { echo "  SKIP $1 (no cosign)"; return 1; }; }
 
 echo "== release checkout: prebuilt images and daemon"
 inst rel "${PANEL_VARS[@]}"; rc=$?
@@ -79,6 +132,13 @@ check "up -d --no-build" grep -q "docker compose .* up -d --no-build$" "$W/rel.l
 check "no up --build" hasnt "up -d --build" "$W/rel.log"
 check "compose config OK with the release images" has "docker compose config: OK" "$W/rel.log"
 check "summary names the images" has "images:  prebuilt ghcr.io/st3v3-b/bssg-panel-<name>:$V" "$W/rel.log"
+if sig "signature checks of the release"; then
+  check "verification defaults: daemon require, images warn" has "signature check (PANEL_VERIFY): daemon require, images warn" "$W/rel.log"
+  check "signature of SHA256SUMS verified" has "signature of SHA256SUMS OK (test key)" "$W/rel.log"
+  check "daemon: signed SHA256SUMS" has "checksum OK, SHA256SUMS signed by the release workflow" "$W/rel.log"
+  check "images: IMAGES signed and complete" has "IMAGES of release $V signed and complete" "$W/rel.log"
+  check "no warnings" hasnt "^warning:" "$W/rel.log"
+fi
 imgs="$(PANEL_ENV_FILE="$W/rel/etc/panel/panel.env" docker compose --env-file "$W/rel/etc/panel/panel.env" -f "$REPO/deploy/docker-compose.yml" --profile mail config --images 2>/dev/null | sort | tr '\n' ' ')"
 for n in web phpmyadmin caddy postfix dovecot rspamd unbound; do
   [[ " $imgs " == *" ghcr.io/st3v3-b/bssg-panel-$n:$V "* ]] || bad "compose image of $n with the release env (got: $imgs)"
@@ -88,19 +148,98 @@ cp "$W/rel/etc/panel/panel.env" "$W/rel.env.1"
 inst rel "${PANEL_VARS[@]}"
 check "second run: panel.env unchanged" cmp -s <(grep -v '^# /etc/panel' "$W/rel/etc/panel/panel.env") <(grep -v '^# /etc/panel' "$W/rel.env.1")
 
-echo "== checksum mismatch -> daemon built locally"
-inst sum "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/mismatch"
+echo "== release assets missing -> daemon built, images built (nothing to verify them with)"
+inst sum "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/mismatch"; rc=$?
+check "missing SHA256SUMS: exit 0" test "$rc" = 0
 check "missing SHA256SUMS -> fallback" has "could not download $BASE/mismatch/v$V/SHA256SUMS; building the daemon instead" "$W/sum.log"
-# Same version tag, but a server whose SHA256SUMS does not match: serve v$V from the bad directory.
-mkdir -p "$W/srv/bad"; cp -a "$W/srv/v0.0.1" "$W/srv/bad/v$V"
-inst sum2 "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/bad"
-check "mismatch reported" has "checksum mismatch for panel-daemon-linux-$ARCH" "$W/sum2.log"
-check "mismatch -> says it builds instead" has "building the daemon instead" "$W/sum2.log"
-check "mismatch -> go build ran" test -s "$W/go.log"
-check "mismatch -> locally built binary installed" grep -q built-locally "$W/sum2/usr/local/bin/panel-daemon"
-check "mismatch -> images still prebuilt" grep -q "up -d --no-build$" "$W/sum2.log"
+check "missing SHA256SUMS -> images not used unverified (built)" grep -q "docker compose .* up -d --build$" "$W/sum.log"
+check "missing SHA256SUMS -> says why" has "failed verification: could not download $BASE/mismatch/v$V/SHA256SUMS" "$W/sum.log"
 inst sum3 "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="http://127.0.0.1:1"
 check "release server unreachable -> fallback" has "could not download http://127.0.0.1:1/v$V/SHA256SUMS" "$W/sum3.log"
+
+echo "== checksum mismatch (signed SHA256SUMS): require stops, warn builds, off builds"
+# Same version tag, but a server whose SHA256SUMS does not match: serve v$V from the bad directory.
+mkdir -p "$W/srv/bad"; cp -a "$W/srv/v0.0.1" "$W/srv/bad/v$V"
+inst sum2 "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/bad"; rc=$?
+check "mismatch reported" has "checksum mismatch for panel-daemon-linux-$ARCH" "$W/sum2.log"
+if [ "$SIGN" = 1 ]; then
+  check "mismatch, require (default) -> exit 1" test "$rc" = 1
+  check "mismatch, require -> refuses with a reason" has "error: the daemon of release $V failed verification: checksum mismatch" "$W/sum2.log"
+  check "mismatch, require -> no daemon installed" test ! -e "$W/sum2/usr/local/bin/panel-daemon"
+  check "mismatch, require -> nothing started" hasnt "up -d" "$W/sum2.log"
+fi
+inst sum4 "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/bad" PANEL_VERIFY=warn; rc=$?
+check "mismatch, warn -> exit 0" test "$rc" = 0
+check "mismatch, warn -> says it builds instead" has "NOT using it (PANEL_VERIFY=warn); building the daemon from this checkout instead" "$W/sum4.log"
+check "mismatch, warn -> go build ran" test -s "$W/go.log"
+check "mismatch, warn -> locally built binary installed" grep -q built-locally "$W/sum4/usr/local/bin/panel-daemon"
+check "mismatch, warn -> images still prebuilt (IMAGES is fine)" grep -q "up -d --no-build$" "$W/sum4.log"
+inst sum5 "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/bad" PANEL_VERIFY=off; rc=$?
+check "mismatch, off -> exit 0 and built" test "$rc:$(grep -c built-locally "$W/sum5/usr/local/bin/panel-daemon")" = "0:1"
+
+echo "== signatures: tampered, missing, wrong key"
+if sig "signature failures"; then
+  for c in tampered unsigned otherkey; do
+    inst "$c" "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/$c"; rc=$?
+    check "$c, require (default) -> exit 1, no daemon" test "$rc:$(test -e "$W/$c/usr/local/bin/panel-daemon" && echo y)" = "1:"
+    check "$c -> refuses with a reason" has "error: the daemon of release $V failed verification" "$W/$c.log"
+    check "$c -> nothing started" hasnt "up -d" "$W/$c.log"
+  done
+  check "tampered -> invalid signature" has "the signature of SHA256SUMS of release v$V is not valid" "$W/tampered.log"
+  check "unsigned -> missing signature" has "release v$V has no signature ($BASE/unsigned/v$V/SHA256SUMS.sigstore.json is missing)" "$W/unsigned.log"
+  check "other key -> invalid signature" has "the signature of SHA256SUMS of release v$V is not valid" "$W/otherkey.log"
+  inst tamperedw "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/tampered" PANEL_VERIFY=warn; rc=$?
+  check "tampered, warn -> exit 0" test "$rc" = 0
+  check "tampered, warn -> daemon built locally" grep -q built-locally "$W/tamperedw/usr/local/bin/panel-daemon"
+  check "tampered, warn -> images built locally" grep -q "docker compose .* up -d --build$" "$W/tamperedw.log"
+  check "tampered, warn -> images warning" has "failed verification: the signature of SHA256SUMS of release v$V is not valid" "$W/tamperedw.log"
+  check "tampered, warn -> panel.env back to local images" test -z "$(envv tamperedw PANEL_IMAGE_PREFIX)$(envv tamperedw PANEL_IMAGE_TAG)"
+  inst tamperedo "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/tampered" PANEL_VERIFY=off; rc=$?
+  check "tampered, off -> release daemon used (checksum only)" cmp -s "$W/tamperedo/usr/local/bin/panel-daemon" "$W/srv/v$V/panel-daemon-linux-$ARCH"
+  check "tampered, off -> warns that nothing was verified" has "image signatures not checked (PANEL_VERIFY=off)" "$W/tamperedo.log"
+  check "tampered, off -> images prebuilt" grep -q "up -d --no-build$" "$W/tamperedo.log"
+  check "PANEL_VERIFY saved in panel.env" test "$(envv tamperedo PANEL_VERIFY)" = off
+  inst unsignedi "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/unsigned" PANEL_VERIFY=require -- --no-start; rc=$?
+  check "unsigned, --no-start: still refuses the daemon" test "$rc" = 1
+fi
+inst badverify "${PANEL_VARS[@]}" PANEL_VERIFY=maybe
+check "invalid PANEL_VERIFY rejected" has "PANEL_VERIFY:" "$W/badverify.log"
+
+echo "== image digests against the signed IMAGES"
+if sig "image digests"; then
+  for n in "${IMGS[@]}"; do echo "$n $(digest "$n")"; done > "$W/digests.good"
+  sed "s/^caddy .*/caddy $(digest evil)/" "$W/digests.good" > "$W/digests.bad"
+  inst dig "${PANEL_VARS[@]}" PANEL_TEST_IMAGE_DIGESTS="$W/digests.good"; rc=$?
+  check "matching digests -> exit 0, --no-build" test "$rc:$(grep -c 'up -d --no-build$' "$W/dig.log")" = "0:1"
+  check "matching digests -> reported" has "images of release $V match the signed IMAGES (digest)" "$W/dig.log"
+  inst digbad "${PANEL_VARS[@]}" PANEL_TEST_IMAGE_DIGESTS="$W/digests.bad"; rc=$?
+  check "other digest, warn (default) -> exit 0, built locally" test "$rc:$(grep -c 'up -d --build$' "$W/digbad.log")" = "0:1"
+  check "other digest -> names the image" has "image ghcr.io/st3v3-b/bssg-panel-caddy:$V has digest $(digest evil), the release signed $(digest caddy)" "$W/digbad.log"
+  check "other digest -> daemon still from the release" cmp -s "$W/digbad/usr/local/bin/panel-daemon" "$W/srv/v$V/panel-daemon-linux-$ARCH"
+  inst digreq "${PANEL_VARS[@]}" PANEL_TEST_IMAGE_DIGESTS="$W/digests.bad" PANEL_VERIFY=require; rc=$?
+  check "other digest, require -> exit 1, not started" test "$rc:$(grep -c 'docker-compose.yml up -d' "$W/digreq.log")" = "1:0"
+  check "other digest, require -> error" has "error: the prebuilt images of release $V failed verification" "$W/digreq.log"
+  grep -v '^postfix ' "$W/digests.good" > "$W/digests.nomail"
+  inst digmail "${PANEL_VARS[@]}" PANEL_TEST_IMAGE_DIGESTS="$W/digests.nomail" MAIL_HOSTNAME=mail.panel.test COMPOSE_PROFILES=mail
+  check "mail profile: the mail images are checked too" has "image ghcr.io/st3v3-b/bssg-panel-postfix:$V has digest unknown" "$W/digmail.log"
+  inst imgs "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/images"
+  check "IMAGES not matching SHA256SUMS -> images built" test "$(grep -c "IMAGES of release v$V does not match SHA256SUMS" "$W/imgs.log"):$(grep -c 'up -d --build$' "$W/imgs.log")" = "1:1"
+  check "IMAGES not matching SHA256SUMS -> daemon still fine" has "checksum OK, SHA256SUMS signed" "$W/imgs.log"
+fi
+
+echo "== cosign: pinned version, downloaded and checked"
+if sig "cosign download"; then
+  inst cos "${PANEL_VARS[@]}" PANEL_COSIGN= PANEL_COSIGN_BASE_URL="$BASE/cosign"; rc=$?
+  check "download: exit 0, signature OK" test "$rc:$(grep -c 'signature of SHA256SUMS OK' "$W/cos.log")" = "0:1"
+  check "download: announced with version" has "downloading cosign $CV ($BASE/cosign, pinned checksum)" "$W/cos.log"
+  check "download: cached in DATA_DIR/tools" cmp -s "$W/cos/var/lib/panel/tools/cosign-$CV" "$COSIGN"
+  inst cos "${PANEL_VARS[@]}" PANEL_COSIGN= PANEL_COSIGN_BASE_URL="http://127.0.0.1:1"; rc=$?
+  check "second run: cached copy, no download" test "$rc:$(grep -c 'downloading cosign' "$W/cos.log")" = "0:0"
+  inst cosbad "${PANEL_VARS[@]}" PANEL_COSIGN= PANEL_COSIGN_BASE_URL="$BASE/cosign-bad"; rc=$?
+  check "corrupt cosign -> refused (checksum), daemon not used" test "$rc" = 1
+  check "corrupt cosign -> reason" has "cannot check the signature: checksum mismatch for cosign $CV" "$W/cosbad.log"
+  check "corrupt cosign -> not kept" test ! -e "$W/cosbad/var/lib/panel/tools/cosign-$CV"
+fi
 
 echo "== pull fails -> images built locally"
 inst pull "${PANEL_VARS[@]}" PANEL_TEST_PULL_FAIL=1
@@ -146,8 +285,14 @@ check "node: up -d --no-build" grep -q "docker-compose.node.yml up -d --no-build
 check "node: image vars in panel.env" test "$(envv node PANEL_IMAGE_TAG)" = "$V"
 inst noderelay "${NODE_VARS[@]}" HTTP_MODE=relay -- --node-only
 check "node relay: nothing of ours to pull" hasnt "\.\.\. pull " "$W/noderelay.log"
-inst nodesum "${NODE_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/bad" -- --node-only
-check "node: checksum mismatch -> go build" test -s "$W/go.log"
+inst nodesum "${NODE_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/bad" PANEL_VERIFY=warn -- --node-only
+check "node: checksum mismatch, warn -> go build" test -s "$W/go.log"
+if sig "node signatures"; then
+  check "node: signature verified" has "signature of SHA256SUMS OK (test key)" "$W/node.log"
+  inst nodetamp "${NODE_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/tampered" -- --node-only; rc=$?
+  check "node: tampered -> refused" test "$rc:$(grep -c 'failed verification' "$W/nodetamp.log")" = "1:1"
+  check "node: PANEL_VERIFY in panel.env" grep -q '^PANEL_VERIFY=$' "$W/node/etc/panel/panel.env"
+fi
 inst nodeoff "${NODE_VARS[@]}" PANEL_PREBUILT=0 -- --node-only
 check "node: PANEL_PREBUILT=0 -> up --build" grep -q "docker-compose.node.yml up -d --build$" "$W/nodeoff.log"
 

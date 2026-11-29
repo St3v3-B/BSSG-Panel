@@ -30,6 +30,7 @@ import (
 	"panel/daemon/internal/egress"
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/mail"
+	"panel/daemon/internal/metrics"
 	"panel/daemon/internal/panel"
 	"panel/daemon/internal/paneldr"
 	"panel/daemon/internal/selfupdate"
@@ -99,6 +100,8 @@ type Deps struct {
 	Egress *egress.Firewall
 	// EgressInterval: hoe vaak gecontroleerd wordt of het filter er nog staat (standaard 1 min).
 	EgressInterval time.Duration
+	// ErrorInterval: hoe vaak verzamelde fouten aan het panel doorgegeven worden (standaard 1 min).
+	ErrorInterval time.Duration
 }
 
 // Daemon is een draaiende daemon.
@@ -120,6 +123,7 @@ type Daemon struct {
 	relay  *relaySvc
 	npm    *npmSvc
 	egress *egress.Firewall
+	cpu    metrics.CPUSampler
 
 	healthy   atomic.Int32 // 0 onbekend, 1 gezond, 2 ongezond
 	needSync  atomic.Bool
@@ -221,6 +225,7 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 	}
 	d.api = api.New(api.Options{NodeToken: cfg.NodeToken, AllowedOrigins: cfg.AllowedOrigins(), AuthTimeout: deps.WSAuthTimeout, TerminalIdle: deps.TerminalIdle, Update: upd.Run, Restart: restart}, d.mgr, routes, verifier, d.systemInfo, deps.Log)
 	d.api.SetBackups(d.backup)
+	d.api.SetMetricsExtra(d.writeMetrics)
 	gitImage := deps.DeployGitImage
 	if gitImage == "" {
 		gitImage = os.Getenv("DEPLOY_GIT_IMAGE")
@@ -393,6 +398,8 @@ func (d *Daemon) Start(ctx context.Context) error {
 	d.wg.Add(1)
 	go d.routerLoop()
 	d.wg.Add(1)
+	go d.errorLoop()
+	d.wg.Add(1)
 	go d.relay.loop()
 	if d.npm.router != nil {
 		d.wg.Add(1)
@@ -474,6 +481,7 @@ func (d *Daemon) routerLoop() {
 			if err != nil {
 				if d.healthy.Swap(2) != 2 {
 					d.log.Warn("Caddy ongezond", "err", err)
+					metrics.Errors.Report("caddy_unhealthy", err.Error(), "")
 				}
 				d.needSync.Store(true)
 				continue
@@ -521,6 +529,9 @@ func (d *Daemon) systemInfo(ctx context.Context) api.SystemInfo {
 		ServerCount:   d.mgr.Count(),
 	}
 	si.MemoryTotalBytes, si.MemoryUsedBytes = memInfo()
+	if pct, ok := d.cpu.Percent(); ok {
+		si.CPUUsedPct = &pct
+	}
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(d.cfg.DataDir, &st); err == nil {
 		si.DiskTotalBytes = int64(st.Blocks) * int64(st.Bsize)
@@ -668,7 +679,11 @@ func (d *Daemon) applyEgress(ctx context.Context) {
 	if fw == nil {
 		return
 	}
-	if err := fw.Apply(ctx); err != nil {
+	err := fw.Apply(ctx)
+	if fw.Enabled() {
+		metrics.Egress(err)
+	}
+	if err != nil {
 		d.log.Warn("egress filter not applied; containers can reach the host and private networks", "chain", fw.Chain(), "err", err)
 	} else if fw.Enabled() {
 		d.log.Info("egress filter active", "chain", fw.Chain())
@@ -691,4 +706,46 @@ func (d *Daemon) applyEgress(ctx context.Context) {
 		go func() { <-d.stop; cancel() }()
 		fw.Watch(wctx, interval)
 	}()
+}
+
+// errorLoop geeft verzamelde fouten (Caddy, egress-filter, …) periodiek door aan het panel (foutenoverzicht).
+// Mislukt dat, dan blijven ze in de buffer voor de volgende keer.
+func (d *Daemon) errorLoop() {
+	defer d.wg.Done()
+	iv := d.deps.ErrorInterval
+	if iv == 0 {
+		iv = time.Minute
+	}
+	t := time.NewTicker(iv)
+	defer t.Stop()
+	for {
+		select {
+		case <-d.stop:
+			return
+		case <-t.C:
+		}
+		d.flushErrors()
+	}
+}
+
+func (d *Daemon) flushErrors() {
+	entries := metrics.Errors.Drain()
+	if len(entries) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := d.panel.ReportErrors(ctx, entries); err != nil {
+		d.log.Debug("reporting errors to the panel failed", "err", err)
+		metrics.Errors.Restore(entries)
+	}
+}
+
+// writeMetrics: daemonbrede regels voor /api/metrics (egress-filter).
+func (d *Daemon) writeMetrics(m *metrics.Writer) {
+	on := 0.0
+	if d.egress != nil && d.egress.Enabled() {
+		on = 1
+	}
+	m.Gauge("panel_daemon_egress_enabled", "1 if the egress filter is switched on.", on, nil)
 }

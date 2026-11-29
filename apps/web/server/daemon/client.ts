@@ -159,6 +159,14 @@ export class DaemonClient {
   players(uuid: string, timeoutMs = 3000) {
     return this.request<{ online: number | null; max: number | null; version?: string | null; sample?: Array<{ name: string; id: string }> }>("GET", `/api/servers/${uuid}/players`, undefined, timeoutMs);
   }
+  /** Uptime-check vanaf deze node (de daemon weigert niet-publieke adressen). 404 bij een oude daemon. */
+  uptimeProbe(body: DaemonSchemas["UptimeProbeRequest"]) {
+    return this.request<DaemonSchemas["UptimeProbeResult"]>("POST", "/api/uptime/probe", body, (body.timeout_ms ?? 10_000) + 5_000);
+  }
+  /** Prometheus-tekst van de daemon. */
+  metrics(timeoutMs = 10_000) {
+    return this.send("GET", "/api/metrics", undefined, timeoutMs);
+  }
   logs(uuid: string, lines = 100) {
     return this.request<{ lines: string[] }>("GET", `/api/servers/${uuid}/logs?lines=${lines}`);
   }

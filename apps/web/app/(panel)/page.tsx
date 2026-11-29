@@ -1,5 +1,5 @@
 "use client";
-import { Plus, Server } from "lucide-react";
+import { Pickaxe, Plus, Server } from "lucide-react";
 import Link from "next/link";
 import { trpc } from "@/lib/trpc";
 import { QuotaMeters } from "@/app/_components/quota/quota-meters";
@@ -14,6 +14,7 @@ import { useDocumentTitle } from "@/app/_hooks/use-document-title";
 import { isRunning } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 import { useLiveInterval } from "@/app/_lib/realtime/provider";
+import { canCreateMinecraft } from "@/app/_components/onboarding/wizard-state";
 
 /** Panel-overzicht: alleen je eigen servers en websites (en gedeelde), ook voor admins; alle servers staan in Beheer > Servers. */
 export default function OverviewPage() {
@@ -24,6 +25,8 @@ export default function OverviewPage() {
   const sparkEvery = useLiveInterval(60_000, false);
   const servers = trpc.servers.list.useQuery(undefined, { refetchInterval: listEvery, placeholderData: (prev) => prev });
   const quota = trpc.account.quota.useQuery(undefined, { retry: false });
+  const me = trpc.auth.me.useQuery(undefined, { staleTime: 30_000 });
+  const canWizard = !!me.data && !quota.isPending && canCreateMinecraft(me.data, quota.data);
   const list = servers.data ?? [];
   const online = list.filter((s) => s.status === "online").length;
   // Sparklines voor alle draaiende servers in één aanroep (elke minuut ververst, zoals de metingen).
@@ -36,12 +39,23 @@ export default function OverviewPage() {
         title={t.overview.title}
         description={servers.data ? t.overview.summary(list.length, online) : t.overview.fallback}
         actions={
-          quota.data ? (
-            <Button asChild>
-              <Link href="/servers/new">
-                <Plus /> {t.quota.newServer}
-              </Link>
-            </Button>
+          canWizard || quota.data ? (
+            <div className="flex flex-wrap gap-2">
+              {canWizard && (
+                <Button asChild data-tour="new-server">
+                  <Link href="/servers/new/minecraft" data-testid="new-minecraft">
+                    <Pickaxe /> {t.onb.wizard.open}
+                  </Link>
+                </Button>
+              )}
+              {quota.data && (
+                <Button asChild variant={canWizard ? "outline" : "default"}>
+                  <Link href="/servers/new">
+                    <Plus /> {t.quota.newServer}
+                  </Link>
+                </Button>
+              )}
+            </div>
           ) : undefined
         }
       />

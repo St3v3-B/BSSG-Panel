@@ -139,6 +139,16 @@ export function createNotifyMock(d: Deps) {
           hours: hourly(i),
           days: daily(i),
           address: p.showAddress ? srv.primaryAddress : null,
+          checks: [
+            {
+              kind: srv.type === "web" ? ("http" as const) : ("minecraft" as const),
+              label: p.showAddress ? srv.primaryAddress : null,
+              state: state === "online" ? ("up" as const) : state === "offline" ? ("down" as const) : ("unknown" as const),
+              uptime30d: 99.4 - i,
+              latencyMs: 42 + i * 10,
+              days: Array.from({ length: 30 }, (_, k) => (k === 12 + i ? 96.5 : k < 3 ? null : 100)),
+            },
+          ],
         };
       });
       const up = servers.filter((x) => x.state === "online" || x.state === "sleeping").length;

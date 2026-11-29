@@ -52,7 +52,7 @@ export const SITE_SETTINGS = ["siteSettings.php", "siteSettings.updatePhp"];
 export const INCREMENTAL_BACKUPS = ["backups.settings", "backups.updateSettings", "backups.browse", "backups.restoreFiles"];
 
 /** Versleuteling, herstelsleutel en hersteltests van backups. */
-export const BACKUP_SECURITY = ["admin.backupSecurity.get", "admin.backupSecurity.update", "admin.backupSecurity.createRecoveryKey", "admin.backupSecurity.verifyNow"];
+export const BACKUP_SECURITY = ["admin.backupSecurity.get", "admin.backupSecurity.update", "admin.backupSecurity.createRecoveryKey", "admin.backupSecurity.verifyNow", "admin.backupSecurity.rotateKey", "admin.backupSecurity.deleteKey"];
 
 /** Fase 4: backups, schema's en S3-doelen. */
 export const PHASE4 = [
@@ -76,7 +76,7 @@ export const AUTH_HARDENING = [
 export const ADMIN2 = ["admin.servers.setSuspended", "admin.servers.changeTemplate", "admin.settings.update", "admin.servers.setDomainsAllowed", "admin.templates.create", "admin.templates.update", "admin.templates.delete", "servers.networkCandidates", "servers.updateNetwork", "servers.bedrock", "servers.setBedrock"];
 
 /** Minecraft-inhoud: plugins, mods, modpacks, versiekiezer. */
-export const CONTENT = ["content.info", "content.search", "content.resolve", "content.install", "content.list", "content.checkUpdates", "content.update", "content.uninstall", "content.importModpack", "content.versionOptions"];
+export const CONTENT = ["content.info", "content.search", "content.resolve", "content.install", "content.list", "content.checkUpdates", "content.update", "content.uninstall", "content.importModpack", "content.versionOptions", "content.templateVersions", "content.searchModpacks"];
 /** Minecraft-spelers: online, whitelist, ops, bans. */
 export const PLAYERS = ["players.info", "players.online", "players.manage"];
 /** Speleractiviteit: tijdlijn, spelers, piekuren, huidige sessies. */
@@ -93,6 +93,8 @@ export const NOTIFY2 = [
 export const NODE_JOIN = ["admin.nodes.createJoin", "admin.nodes.joinCommand", "admin.nodes.joinStatus", "admin.nodes.updateDaemon", "admin.nodes.uninstallCommand", "admin.nodes.setHttpRelay", "admin.nodes.relayStatus", "admin.nodes.npmStatus", "admin.nodes.setNpm", "admin.nodes.testNpm"];
 /** Verbruiksgrafieken. */
 export const STATS = ["servers.statsHistory", "servers.statsSparklines"];
+/** Rondleiding bij het eerste gebruik. */
+export const ONBOARDING = ["account.tours", "account.saveTour", "account.resetTour"];
 export const QUOTA = ["account.quota", "servers.create", "servers.updateOwnLimits", "servers.deleteOwn", "admin.users.getQuota", "admin.users.setQuota", "admin.users.clearQuota", "admin.quotas.usage"];
 /** Server dupliceren en verbruiksalarmen. */
 /** Staging → productie (websites publiceren). */
@@ -187,10 +189,17 @@ export const MC_EXTRAS = ["bluemap.status", "bluemap.enable", "bluemap.disable",
 /** Disaster recovery: panelbackups. */
 export const DISASTER_RECOVERY = ["admin.panelBackups.overview", "admin.panelBackups.list", "admin.panelBackups.create", "admin.panelBackups.cancel", "admin.panelBackups.delete", "admin.panelBackups.downloadUrl", "admin.panelBackups.updateSettings", "admin.panelBackups.generateKey", "admin.panelBackups.checkKey"];
 
+/** Monitoring, foutenoverzicht en uptime-checks (observability/). */
+export const OBSERVABILITY = [
+  "admin.monitoring.overview", "admin.monitoring.metricsSettings", "admin.monitoring.setMetricsSettings", "admin.monitoring.regenerateMetricsToken", "admin.monitoring.clearMetricsToken",
+  "admin.errors.list", "admin.errors.get", "admin.errors.summary", "admin.errors.resolve", "admin.errors.reopen",
+  "uptime.list", "uptime.targets", "uptime.create", "uptime.update", "uptime.delete", "uptime.history", "uptime.checkNow",
+];
+
 describe("dekking fase 1 + 2 + 3", () => {
   it("elke fase-1-procedure is geïmplementeerd en bestaat in het contract", () => {
     const contract = new Set(procedurePaths().map((p) => p.path));
-    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY];
+    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...ONBOARDING, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY, ...OBSERVABILITY];
     for (const p of all) expect(contract.has(p), p).toBe(true);
     expect(implementedPaths().sort()).toEqual(all.sort());
   });

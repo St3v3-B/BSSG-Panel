@@ -52,7 +52,7 @@ export async function startMailVerification(item: ItemRow, o: { userId: number |
       ...(item.md5 ? { md5: item.md5 } : {}),
       size: item.sizeBytes,
       encrypted,
-      ...(encrypted ? { identity: await backupIdentity() } : {}),
+      ...(encrypted ? { identity: await backupIdentity(item.encryptionKeyId) } : {}),
     });
   } catch (e) {
     await db.update(I).set(prev).where(eq(I.id, item.id));

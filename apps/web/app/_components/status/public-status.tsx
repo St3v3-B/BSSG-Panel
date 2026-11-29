@@ -23,16 +23,16 @@ const OVERALL_COLOR: Record<PublicStatus["overall"], string> = {
   unknown: "bg-muted-foreground",
 };
 
-const pctText = (v: number | null, none: string) => (v === null ? none : `${v.toFixed(v === 100 ? 0 : 2)}%`);
+export const pctText = (v: number | null, none: string) => (v === null ? none : `${v.toFixed(v === 100 ? 0 : 2)}%`);
 /** Kleur van een uptime-vakje. */
-function barColor(v: number | null): string {
+export function barColor(v: number | null): string {
   if (v === null) return "bg-muted";
   if (v >= 99.5) return "bg-success";
   if (v >= 95) return "bg-warning";
   return "bg-destructive";
 }
 
-function Bars({ values, label, title }: { values: (number | null)[]; label: string; title: (ago: number, pct: string) => string }) {
+export function Bars({ values, label, title }: { values: (number | null)[]; label: string; title: (ago: number, pct: string) => string }) {
   const none = useT().statusPage.public.noData;
   return (
     <div>
@@ -85,8 +85,39 @@ function ServerRow({ s }: { s: PublicStatusServer }) {
             <Bars values={s.days} label={t.last7d} title={t.dayBar} />
           </div>
         </div>
+        {!!s.checks?.length && <PublicChecks checks={s.checks} />}
       </CardContent>
     </Card>
+  );
+}
+
+const CHECK_VARIANT = { up: "success", down: "destructive", unknown: "secondary" } as const;
+
+/** Uptime-checks van buitenaf: één balk (30 dagen) per dienst. */
+function PublicChecks({ checks }: { checks: NonNullable<PublicStatusServer["checks"]> }) {
+  const t = useT();
+  const o = t.obs.status;
+  const none = t.statusPage.public.noData;
+  return (
+    <div className="space-y-3 border-t border-border pt-4" data-testid="public-checks">
+      <div className="text-sm font-medium">{o.checks}</div>
+      {checks.map((c, i) => (
+        <div key={i} className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="min-w-0 flex-1 truncate">
+              {o.kinds[c.kind]}
+              {c.label && <code className="ml-2 rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{c.label}</code>}
+            </span>
+            {c.latencyMs !== null && c.state === "up" && <span className="text-xs tabular-nums text-muted-foreground">{c.latencyMs} ms</span>}
+            <span className="text-xs text-muted-foreground">
+              {o.uptime30d}: <span className="font-semibold tabular-nums text-foreground">{pctText(c.uptime30d, none)}</span>
+            </span>
+            <Badge variant={CHECK_VARIANT[c.state]}>{o.states[c.state]}</Badge>
+          </div>
+          <Bars values={c.days} label={o.last30d} title={t.obs.uptime.dayBar} />
+        </div>
+      ))}
+    </div>
   );
 }
 

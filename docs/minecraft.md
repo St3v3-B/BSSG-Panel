@@ -15,6 +15,33 @@ so the JVM's off-heap use does not get the container killed. Give Paper, Folia a
 
 Change the Minecraft version on the **Settings** tab (variables) and reinstall. A version picker lists the available builds.
 
+## New Minecraft server wizard
+
+**New Minecraft server** on the home page (or in the command palette, Ctrl/Cmd+K) creates a server in a few steps. It
+is there for admins and for users with a [quota](user-guide.md#quotas-creating-your-own-servers).
+
+1. **Type**: Paper, Fabric, Folia, a Velocity network (the proxy; add the backends on its **Network** tab), or a
+   **modpack**: search Fabric modpacks on Modrinth or CurseForge (CurseForge needs an API key, see below). Types whose
+   template you may not use are greyed out.
+2. **Version**: the same version lists as the version picker (PaperMC Fill, Fabric meta), with an optional build or
+   Fabric loader. **Newest** follows the latest stable release. For a modpack the pack decides.
+3. **Name**.
+4. **Resources**: memory, CPU and disk. Users see what is left in their quota; admins start from the default limits.
+5. **Node and port**: admins choose the node and a free port; for users the panel picks the first free port.
+6. **Options**: sleep mode, a whitelist (player names) and accepting the Minecraft EULA.
+7. **Summary**, then **Create server**.
+
+Each step checks its own fields before you continue. Errors from the panel land on the step that fixes them: a full
+quota on the type or resources step, no free port on the node step. Your choices are kept in the browser tab, also after
+a refresh, until the server is created.
+
+Creating uses the normal procedures (`servers.create` with a quota, `admin.servers.create` for admins, who become the
+owner). You then land on the console of the new server and follow the installation live. A card above the console runs
+the remaining steps once the installation is done: the modpack is imported with the usual import (Minecraft and loader
+version from the pack, then a reinstall; CurseForge mods the author does not allow to be downloaded are listed with
+their folder so you can add them yourself), and the whitelist is switched on with the names you gave. A failed step
+shows its error and a **Try again** button.
+
 ## Sleep mode
 
 Enable it per server under **Settings** and choose the idle time (1 to 1440 minutes).
@@ -40,7 +67,7 @@ source's own CDN and is never executed by the panel.
 
 CurseForge is an extra source for Fabric mods and modpacks and for Bukkit plugins on Paper (not on Folia: CurseForge has no Folia
 marker). It needs an API key from [console.curseforge.com](https://console.curseforge.com): an administrator sets it under
-**Admin > System settings > CurseForge**. The panel checks the key with CurseForge before saving it, stores it encrypted, never shows it
+**Admin > Settings > Integrations > CurseForge**. The panel checks the key with CurseForge before saving it, stores it encrypted, never shows it
 again and only sends it to `api.curseforge.com` (never to the download CDN). Without a key the source is off and the tab says so.
 
 - **Mods and plugins** install like Modrinth ones, with required dependencies, and appear in the update check.

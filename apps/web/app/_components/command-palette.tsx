@@ -9,7 +9,7 @@
  */
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import type { Me, Permission, PowerAction, SearchHit, ServerStatus } from "@panel/api";
-import { Archive, ArrowLeft, ChevronRight, CornerDownLeft, Database, FileText, Globe, LineChart, Mail, Play, RotateCw, Search, Server, Square, Terminal, User, type LucideIcon } from "lucide-react";
+import { Archive, ArrowLeft, ChevronRight, CornerDownLeft, Database, FileText, Globe, GraduationCap, LineChart, Mail, Play, PlusCircle, RotateCw, Search, Server, Square, Terminal, User, type LucideIcon } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { trpc } from "@/lib/trpc";
@@ -23,6 +23,8 @@ import { useDebounced } from "@/app/_hooks/use-debounced";
 import { errorText } from "@/app/_lib/errors";
 import { applyOptimisticPower } from "@/app/_lib/optimistic-power";
 import { useT } from "@/app/_lib/i18n";
+import { startTour } from "@/app/_components/onboarding/tour";
+import { canCreateMinecraft } from "@/app/_components/onboarding/wizard-state";
 
 interface Item {
   id: string;
@@ -72,7 +74,7 @@ export function CommandPalette({ me }: { me: Me }) {
   useCommandPaletteShortcut(show);
   return (
     <>
-      <Button variant="ghost" size="icon" className="lg:w-auto lg:gap-2 lg:px-2.5" onClick={show} aria-label={`${t.open} (${mac ? t.shortcutMac : t.shortcut})`} aria-keyshortcuts={mac ? "Meta+K" : "Control+K"} aria-haspopup="dialog" data-testid="palette-open">
+      <Button variant="ghost" size="icon" className="lg:w-auto lg:gap-2 lg:px-2.5" onClick={show} aria-label={`${t.open} (${mac ? t.shortcutMac : t.shortcut})`} aria-keyshortcuts={mac ? "Meta+K" : "Control+K"} aria-haspopup="dialog" data-testid="palette-open" data-tour="command-palette">
         <Search className="size-4.5" />
         <kbd className="hidden rounded border border-border bg-muted/50 px-1.5 font-sans text-[11px] text-muted-foreground lg:inline">{mac ? t.shortcutMac : t.shortcut}</kbd>
       </Button>
@@ -88,7 +90,7 @@ function PaletteDialog({ me, onClose }: { me: Me; onClose: () => void }) {
   const pathname = usePathname() ?? "/";
   const features = useFeatures();
   const utils = trpc.useUtils();
-  const { panel, admin, workspace } = useNav(!!me.isAdmin);
+  const { panel, hubs, workspace } = useNav(!!me.isAdmin);
   const [q, setQ] = useState("");
   const [hi, setHi] = useState(0);
   const [target, setTarget] = useState<ServerTarget | null>(null);
@@ -100,6 +102,7 @@ function PaletteDialog({ me, onClose }: { me: Me; onClose: () => void }) {
 
   // De server van de huidige pagina (/servers/<uuid>/…), voor de groep "Deze server".
   const currentUuid = /^\/servers\/([0-9a-f-]{36})(?:\/|$)/.exec(pathname)?.[1] ?? null;
+  const quota = trpc.account.quota.useQuery(undefined, { retry: false, staleTime: 60_000 });
   const current = trpc.servers.get.useQuery({ uuid: currentUuid ?? "" }, { enabled: !!currentUuid, retry: false, staleTime: 10_000 });
 
   const go = useCallback(
@@ -174,10 +177,25 @@ function PaletteDialog({ me, onClose }: { me: Me; onClose: () => void }) {
         }
       return out;
     };
-    if (!admin.length) return [build(panel, null)];
-    const both = { panel: build(panel, ws.panel), admin: build(admin, ws.admin) };
+    // Beheer: elke hub en elke tab (met hub en, bij de instellingen, de sectie als groep), zodat alles vindbaar is.
+    const buildAdmin = (): Item[] => {
+      const out: Item[] = [];
+      const group = t.shell.palette.pages(ws.admin);
+      for (const h of hubs) {
+        const same = h.tabs.find((x) => x.href === h.href);
+        out.push({ id: `page:${h.href}`, group, label: h.label, sub: `${ws.admin} · ${h.href}`, icon: h.icon, run: () => go(h.href), keywords: `${ws.admin} ${h.keywords ?? ""} ${same ? `${same.label} ${same.keywords ?? ""}` : ""}` });
+        for (const x of h.tabs) {
+          if (x.href === h.href) continue;
+          const where = [h.label, x.section?.title].filter(Boolean).join(" · ");
+          out.push({ id: `page:${x.href}`, group, label: x.label, sub: `${where} · ${x.href}`, icon: x.icon, run: () => go(x.href), keywords: `${ws.admin} ${where} ${x.keywords ?? ""}` });
+        }
+      }
+      return out;
+    };
+    if (!hubs.length) return [build(panel, null)];
+    const both = { panel: build(panel, ws.panel), admin: buildAdmin() };
     return workspace === "admin" ? [both.admin, both.panel] : [both.panel, both.admin];
-  }, [panel, admin, workspace, go, p.groups.pages, t.shell]);
+  }, [panel, hubs, workspace, go, p.groups.pages, t.shell]);
 
   const items = useMemo<Item[]>(() => {
     if (target) {
@@ -192,20 +210,27 @@ function PaletteDialog({ me, onClose }: { me: Me; onClose: () => void }) {
       out.push(...(s ? acts.filter((x) => `${x.label} ${x.keywords ?? ""}`.toLowerCase().includes(s)) : acts));
     }
     const match = (x: Item) => `${x.label} ${x.sub ?? ""} ${x.keywords ?? ""}`.toLowerCase().includes(s);
+    // Vaste acties: wizard "Nieuwe Minecraft-server" (wie servers mag maken) en de rondleiding opnieuw.
+    const o = t.onb;
+    const fixed: Item[] = [];
+    if (canCreateMinecraft(me, quota.data)) fixed.push({ id: "act:new-mc", group: p.groups.actions, label: o.wizard.open, icon: PlusCircle, run: () => go("/servers/new/minecraft"), keywords: "minecraft paper fabric folia velocity modpack server new nieuw aanmaken create wizard" });
+    fixed.push({ id: "act:tour", group: p.groups.actions, label: o.tour.palette, icon: GraduationCap, run: () => (onClose(), startTour("user")), keywords: "tour rondleiding help uitleg onboarding" });
+    if (me.isAdmin && me.totpVerified) fixed.push({ id: "act:tour-admin", group: p.groups.actions, label: o.tour.paletteAdmin, icon: GraduationCap, run: () => (onClose(), startTour("admin")), keywords: "tour rondleiding beheer admin help" });
     // Zonder zoekterm: de huidige werkruimte ruim, de andere kort; met zoekterm max. 6 per werkruimte.
     pages.forEach((list, i) => out.push(...(s ? list.filter(match) : list).slice(0, s ? 6 : i === 0 ? 10 : 4)));
+    out.push(...(s ? fixed.filter(match) : fixed));
     if (s && search.data && term === q.trim()) {
       for (const h of search.data.hits) {
         const tgt: ServerTarget | undefined = (h.kind === "server" || h.kind === "website") && h.serverUuid ? { uuid: h.serverUuid, name: h.title, status: h.status, permissions: h.permissions } : undefined;
         // Resultaten die naar Beheer leiden (gebruikers, mail van anderen) staan in een eigen groep.
-        const group = admin.length && /^\/admin(\/|$)/.test(h.href) ? t.shell.palette.inWorkspace(p.groups[h.kind], t.shell.ws.admin) : p.groups[h.kind];
+        const group = hubs.length && /^\/admin(\/|$)/.test(h.href) ? t.shell.palette.inWorkspace(p.groups[h.kind], t.shell.ws.admin) : p.groups[h.kind];
         out.push({ id: `${h.kind}:${h.id}`, group, label: h.title, sub: h.subtitle, icon: KIND_ICON[h.kind], run: () => go(h.href), target: tgt });
       }
     }
     // Groepen aaneengesloten houden (volgorde van eerste voorkomen), zodat elke kop maar één keer staat.
     const order = [...new Set(out.map((x) => x.group))];
     return order.flatMap((g) => out.filter((x) => x.group === g));
-  }, [target, q, term, actionsFor, current.data, currentUuid, pages, search.data, go, p.groups, admin.length, t.shell]);
+  }, [target, q, term, actionsFor, current.data, currentUuid, pages, search.data, go, p.groups, hubs.length, t.shell, t.onb, me, quota.data, onClose]);
 
   useEffect(() => setHi(0), [q, target, search.data]);
   useEffect(() => {

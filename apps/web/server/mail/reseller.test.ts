@@ -463,7 +463,7 @@ describe("migratie 0038 (verificatie)", () => {
       await db.execute(sql`insert into mail.domains (domain) values ('nieuw.test')`);
       expect((await db.execute(sql`select domain from mail.v_domains`)).map((r) => r.domain)).toEqual(["oud.test"]);
       const [cols] = await db.execute(sql`select count(*)::int as n from information_schema.columns where table_name = 'plans' and column_name like 'mail_%'`);
-      expect(cols!.n).toBe(4);
+      expect(cols!.n).toBe(6); // mail_domains, _mailboxes, _aliases, _storage_mb (0038) + mail_send_limit_hour/_day (0053)
     } finally {
       await (db as unknown as { $client: { end: () => Promise<void> } }).$client.end();
       rmSync(dir, { recursive: true, force: true });

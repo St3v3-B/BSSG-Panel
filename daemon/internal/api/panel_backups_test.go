@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"panel/daemon/internal/agecrypt"
 	"panel/daemon/internal/paneldr"
 )
 
@@ -37,7 +38,7 @@ func TestPanelBackupEndpoints(t *testing.T) {
 	if w := do(h, "PUT", "/api/panel-backups/1", `{"key":"k.age","recipient":"nope"}`, "tok"); w.Code != 400 {
 		t.Fatalf("bad request: %d %s", w.Code, w.Body)
 	}
-	_, rec, _ := paneldr.GenerateKey()
+	_, rec, _ := agecrypt.Generate()
 	// S3-endpoint dat verbindingen aanneemt maar nooit antwoordt: de upload hangt tot hij afgebroken wordt.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

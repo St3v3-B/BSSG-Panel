@@ -7,7 +7,7 @@ Examples use `panel.example.com`, `node1.example.com` and `node2.example.com`.
 - [The admin area](#the-admin-area)
 - [Nodes: adding machines (join)](#nodes-adding-machines-join)
 - [Templates](#templates)
-- [Settings](#settings) (System settings)
+- [Settings](#settings)
 - [Updates and upgrades](#updates-and-upgrades)
 - [Backups and S3](#backups-and-s3)
 - [Network isolation](#network-isolation)
@@ -67,20 +67,35 @@ The panel has two workspaces, each with its own sidebar (and menu on a phone):
 
 Admins switch with the **Panel | Admin** control in the top bar, at the top of the menu on a phone, or in the user menu. The switch
 takes you back to the page you last had open in the other workspace. The workspace follows the URL, so links between the two (for
-example from a user's usage to **Admin, Usage**) switch automatically. The admin workspace is always marked in orange: a stripe across
+example from a user's usage to **Admin, Users, Usage**) switch automatically. The admin workspace is always marked in orange: a stripe across
 the top, an **Admin** banner in the sidebar, orange active items and an **Admin** badge in the top bar on a phone. A dot on **Admin**
 means a panel or node update is waiting. In the command palette (Ctrl/Cmd+K) pages and results are grouped per workspace (users never
 see admin pages), and notifications that lead to the admin area are labelled **Admin**.
 
-The admin sidebar is grouped (click a heading to fold it; the browser remembers this, and the group of the open page always opens):
+The admin sidebar is a short, fixed list. Each item is a *hub*: its parts are tabs at the top of the page (or, for Settings, a
+column on the left), not sub-items in the sidebar. The open tab is part of the URL, so the back button, bookmarks and links work.
+Breadcrumbs (**Admin › hub › tab**) are in the top bar, and on a phone above the page; every crumb except the last is a link.
 
-| Group | Pages |
+| Sidebar | Tabs on the page |
 |---|---|
-| Overview | Dashboard, Activity |
-| Servers and infrastructure | Servers, Nodes, Templates, Import |
-| Users and billing | Users, Usage, Plans, Billing, Billing settings |
-| Mail (when mail hosting is on) | Overview, Domains, Queue, Quarantine, Message trace, Security, DMARC reports |
-| System settings | General, Features, Sign-in (Discord), E-mail, Notifications, Updates, Image updates, Backup storage, DNS providers, Database hosts, Mail server, Terminal and SSH, CurseForge |
+| Dashboard | (start page: status tiles that link to every part, see below) |
+| Servers | Servers (`/admin/servers`), Templates (`/admin/templates`), Import (`/admin/import`) |
+| Nodes | (list and node pages) |
+| Users | Users (`/admin/users`), Usage (`/admin/usage`) |
+| Mail (when mail hosting is on) | Overview, Domains, Queue, Quarantine, Trace, Security, DMARC (`/admin/mail/...`) |
+| Backups | Storage locations (`/admin/backups`), Encryption and keys, Restore tests, Disaster recovery |
+| Billing (when plans or billing are on) | Subscriptions and invoices (`/admin/billing`), Plans (`/admin/plans`) |
+| Activity | (activity log) |
+| Settings | Left column with sections, see [Settings](#settings) |
+
+Dots stay on the main item: **Settings** when a panel update is waiting (and on *Panel updates* inside it), **Nodes** when a node runs
+older code, **Mail** when the mail server is unreachable or its last system check failed.
+
+To find something quickly: the command palette (Ctrl/Cmd+K) lists every admin page and every tab, with its hub (and section) as context,
+for example *SMTP (outgoing e-mail) · Settings · Notifications and e-mail*. Settings also have their own search field (see below).
+
+Old addresses keep working: `/admin/settings/backup-storage` goes to **Backups, Storage locations** and
+`/admin/settings/disaster-recovery` to **Backups, Disaster recovery**.
 
 The admin area is only reachable for accounts that are in the admin list **and** have two-factor authentication enabled **and**
 verified it in the current session. This is enforced on the server for every admin call, not just hidden in the interface.
@@ -95,7 +110,10 @@ sign-in is configured. Both kinds need TOTP, verified in the current session, fo
 
 ### Dashboard
 
-Shows counts and alerts: emergency login used, node offline, failed installs, failed backups and low disk space.
+The start page of the admin area. Tiles show the most important status and link to the right place: servers (how many online), nodes
+(online, needing an update), users, the mail queue (when mail is on), backups (latest restore test and panel backup), panel updates and
+warnings. Below them: the nodes with memory and disk, the alerts (emergency login used, node offline, failed installs, failed backups,
+low disk space), active usage alarms and shortcuts.
 
 ### Users
 
@@ -109,7 +127,7 @@ Shows counts and alerts: emergency login used, node offline, failed installs, fa
 
 ### Usage per user
 
-**Admin → Usage** lists every user with servers, with the CPU, memory and disk of their own servers and the storage of their backups
+**Admin, Users, Usage** lists every user with servers, with the CPU, memory and disk of their own servers and the storage of their backups
 (sort by any column, search by name or Discord ID, period 24 hours, 7 or 30 days). Click a user for the same overview they see under
 **Usage**: totals over time, backup storage per day and a table per server. CPU/memory/disk come from the existing per-minute
 measurements (`server_stats`); the panel only adds one row per user per day for the backup trend (`usage_daily`, 90 days).
@@ -146,7 +164,19 @@ while their card is on screen.
 ### Activity log
 
 Every action is logged with user, server and IP. Search by user, server or action. Old entries are removed after the
-retention period in **System settings, General** (default 90 days, 0 keeps everything).
+retention period in **Settings, General** (default 90 days, 0 keeps everything).
+
+### Monitoring and errors
+
+**Overview → Monitoring** shows the most important numbers and graphs of the last 14 days (sessions, requests and
+errors, response time, queues, scheduler, backups, mail, servers, CPU/memory/disk per node) and the settings of the
+Prometheus endpoint `/api/metrics` (bearer token, or without token from localhost). Each daemon has `/api/metrics` as
+well (node token). A ready-made Grafana dashboard is in `deploy/monitoring/`.
+
+**Overview → Errors** groups crashes, failed jobs (backups, deploys, imports, restore tests, updates), errors the
+daemons report and server errors of the panel by kind and cause, with counts, last time and a link to the details.
+Mark groups as resolved; a new kind of error notifies the admins. Personal data and secrets are removed from the texts.
+Everything about both, and about uptime checks, is in [monitoring.md](monitoring.md).
 
 ## Nodes: adding machines (join)
 
@@ -334,7 +364,7 @@ Templates are YAML files read from `TEMPLATES_DIR` (`/app/templates` in the pane
 start. The format is described in [`templates/SCHEMA.md`](../templates/SCHEMA.md) and validated by a schema, so a broken template fails CI
 instead of production.
 
-In **Admin, Templates** you can list, create, edit and validate templates in a YAML editor. Templates live in the database; at startup a
+In **Admin, Servers, Templates** you can list, create, edit and validate templates in a YAML editor. Templates live in the database; at startup a
 file from `TEMPLATES_DIR` is added when its slug is new and replaces the stored one only when its `version` is higher. So bump `version`
 when you change a template file, and keep in mind that a newer file version overwrites edits made in the editor. A template defines the image, the startup command (with `{{VARIABLES}}`),
 how to stop, the install script, config files the panel writes, user-editable variables and, for websites, the HTTP port.
@@ -345,7 +375,7 @@ Terraria, their ports and what to open in the firewall: see [Steam games and Ter
 
 ## Importing from Pterodactyl or Pelican
 
-**Admin, Import** brings users, servers and their files over from an existing Pterodactyl (1.x) or Pelican panel. The source is
+**Admin, Servers, Import** brings users, servers and their files over from an existing Pterodactyl (1.x) or Pelican panel. The source is
 **only read**: the panel sends nothing but `GET` requests to its API and only reads over SFTP. The source panel and its servers keep
 running; switch them off yourself when you are done.
 
@@ -387,25 +417,26 @@ imported.
 
 ## Settings
 
-**Admin, System settings** has these pages:
+**Admin, Settings** is one page with a column of sections on the left (on a phone: a list to pick from). The search field above it
+matches names, sections and keywords; Enter opens the first hit (for example `smtp` opens *Notifications and e-mail, SMTP*).
 
-| Page | What |
-|---|---|
-| General | Panel name, logo URL and accent colour; default limits for new servers; the MOTD of sleeping servers; data retention of the activity log |
-| Features | Switched-off features disappear from the menus and the server refuses them |
-| Sign-in (Discord) | Discord sign-in (OAuth2 app) and bot token; these take precedence over `panel.env` |
-| E-mail | The SMTP server for notification e-mails and confirmation links (password stored encrypted) |
-| Notifications | A Discord webhook for admin-wide notifications, and the default usage alarms for new servers |
-| Updates | Panel updates from GitHub, see below |
-| Image updates | Global policy `auto`, `notify` or `off` and a maintenance window; owners can override it per server. The daemon checks every `IMAGE_CHECK_INTERVAL` (default `24h`) |
-| Backup storage | Backup locations (S3, SFTP, FTP, SMB), see [Backups and S3](#backups-and-s3) and [backups.md](backups.md#backup-locations) |
-| DNS providers | Cloudflare API tokens, so the panel can create DNS records and issue wildcard certificates |
-| Database hosts | The local MariaDB is registered at startup (`local`, host `panel-mariadb`); add and test more hosts |
-| Mail server | The mail host name and public IPs (written to `panel.env` through the daemon, the panel restarts briefly) |
-| Terminal and SSH | The global switch for the web terminal and SSH shell |
-| CurseForge | The API key for CurseForge mods and modpacks |
+| Section | Page | What |
+|---|---|---|
+| General | Name, logo and limits (`/admin/settings`) | Panel name, logo URL and accent colour; default limits for new servers; the MOTD of sleeping servers; data retention of the activity log |
+| Access and sign-in | Discord sign-in (`/admin/settings/login`) | Discord sign-in (OAuth2 app) and bot token; these take precedence over `panel.env` |
+| | Features (`/admin/settings/features`) | Switched-off features disappear from the menus and the server refuses them |
+| | Terminal and SSH (`/admin/settings/terminal`) | The global switch for the web terminal and SSH shell |
+| Notifications and e-mail | SMTP (`/admin/settings/email`) | The SMTP server for notification e-mails and confirmation links (password stored encrypted) |
+| | Admin notifications (`/admin/settings/notifications`) | A Discord webhook for admin-wide notifications, and the default usage alarms for new servers |
+| Updates | Panel updates (`/admin/settings/updates`) | Panel updates from GitHub, see below |
+| | Image updates (`/admin/settings/image-updates`) | Global policy `auto`, `notify` or `off` and a maintenance window; owners can override it per server. The daemon checks every `IMAGE_CHECK_INTERVAL` (default `24h`) |
+| Integrations | DNS providers (`/admin/settings/dns-providers`) | Cloudflare API tokens, so the panel can create DNS records and issue wildcard certificates |
+| | CurseForge (`/admin/settings/curseforge`) | The API key for CurseForge mods and modpacks |
+| | Database hosts (`/admin/settings/database-hosts`) | The local MariaDB is registered at startup (`local`, host `panel-mariadb`); add and test more hosts |
+| Mail server | Mail server (`/admin/settings/mail-host`) | The mail host name and public IPs (written to `panel.env` through the daemon, the panel restarts briefly) |
+| Billing | Billing settings (`/admin/settings/billing`) | Optional plans and payments with Stripe or Mollie (off by default). Once on, **Billing** appears in the sidebar |
 
-Billing (optional plans and payments with Stripe or Mollie, off by default) is configured under **Admin, Users and billing, Billing settings**.
+Backup locations, encryption, restore tests and disaster recovery are not settings but their own item: **Admin, Backups**.
 
 Install-specific settings (domains, keys, ports) live in `/etc/panel/panel.env`, not in the database. Discord values there are a fallback for the
 ones set in the panel. After changing that file: `systemctl restart panel-daemon` and bring the Compose stack up again. Reference:
@@ -422,7 +453,7 @@ tag `v<version>` with a GitHub release.
 
 ### From the panel
 
-**Admin, System settings, Updates** shows the installed and the newest version, the changes in the new version with their CI status and an **Update panel** button
+**Admin, Settings, Updates, Panel updates** shows the installed and the newest version, the changes in the new version with their CI status and an **Update panel** button
 (optionally only when CI is green). The update runs `deploy/upgrade.sh` detached on the host: the panel is unavailable for a minute or two,
 game servers keep running, and if the health check fails the previous version is restored automatically. The page shows the steps, the result and
 the last log lines. Turn **Allow panel updates** off on a machine where you develop.
@@ -450,7 +481,7 @@ Remote nodes are not updated by this. Use **Update daemon** on the node in **Adm
 ### Server backups
 
 Backups of servers go to S3-compatible storage (AWS S3, MinIO, Backblaze B2, Cloudflare R2 and similar). Add a target under
-**Admin, System settings, Backup storage**: endpoint URL, bucket, region, path-style on or off, access key and secret key, then run the connection
+**Admin, Backups, Storage locations**: endpoint URL, bucket, region, path-style on or off, access key and secret key, then run the connection
 test. A default target can be chosen per node. Keys are stored encrypted. Users create, restore and schedule backups themselves. Each server keeps
 at most `max_backups_per_server` completed backups (default 7); the oldest is removed from S3 when a new one completes. More: [backups.md](backups.md).
 
@@ -458,7 +489,7 @@ at most `max_backups_per_server` completed backups (default 7); the oldest is re
 
 Use **panel backups**: one encrypted file with the panel database, `/etc/panel/panel.env` (with `PANEL_ENCRYPTION_KEY`, without which the
 encrypted secrets in the database cannot be read), the daemon state, all customer MariaDB databases, the Caddy certificates and the mail.
-Set them up in **Admin, Disaster recovery**: make the **recovery key** (shown once; store it outside the machine, without it a panel backup
+Set them up in **Admin, Backups, Disaster recovery**: make the **recovery key** (shown once; store it outside the machine, without it a panel backup
 cannot be restored), then a schedule, a backup location and how many to keep. From the shell: `sudo deploy/panel-backup.sh [--to DIR]`.
 Server files are not in a panel backup; they come from the server backups above.
 

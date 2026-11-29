@@ -14,7 +14,7 @@ type Db = ReturnType<typeof getDb>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /** Statussen van een abonnement waarbij de mail van het pakket geldt. */
-const LIVE_SUBSCRIPTIONS = ["active", "past_due"] as const;
+export const LIVE_SUBSCRIPTIONS = ["active", "past_due"] as const;
 /** Verplichte adressen (RFC 2142) die het panel zelf maakt; tellen niet mee voor de aliasquota. */
 export const SYSTEM_LOCAL_PARTS = ["postmaster", "abuse"] as const;
 const isSystemAddress = (address: string) => SYSTEM_LOCAL_PARTS.some((lp) => address.startsWith(`${lp}@`));

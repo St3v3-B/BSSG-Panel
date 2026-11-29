@@ -1,6 +1,9 @@
 # Hostingpanel — ontwerpdocument
 
-26 nov 2026 · Steve · versie 2
+29 nov 2026 · Steve · versie 3 (stand van release 0.5.0, met de restpunten daarna)
+
+Dit document begon als plan voor v1 (fase 0 t/m 4). De fases zijn gebouwd; de secties hieronder beschrijven nu de
+huidige stand. Waar de details in een eigen document staan, verwijst de sectie ernaar (`docs/*.md`).
 
 ## Doel en scope
 
@@ -25,7 +28,15 @@ Eén zelfgebouwd panel waarin je zowel game-servers (Minecraft en andere) als we
 - Migratie vanuit aaPanel (import uit Pterodactyl/Pelican bestaat wel, alleen lezen)
 - IPv6
 
-Later toegevoegd: mailmodule (`docs/mail.md`), optionele pakketten en facturatie.
+Later toegevoegd (zie `CHANGELOG.md` per release):
+
+- **Twee werkruimtes**, Panel en Beheer (zie Werkruimtes).
+- **Mailmodule** (optioneel): eigen mailserver met webmail, mailhosting voor klanten, domeinbeheerders (`docs/mail.md`).
+- **Pakketten en facturatie** (optioneel): pakketten met vaste limieten, ook voor mail, met Stripe of Mollie.
+- **Backups** naar S3, SFTP, FTP(S) en SMB, volledig of incrementeel (restic), versleuteld met age, met hersteltests (`docs/backups.md`).
+- **Disaster recovery**: het hele panel als één versleuteld archief, terug te zetten op een nieuwe machine (`docs/disaster-recovery.md`).
+- **Meerdere nodes**, transfers, onderhoudsmodus en import uit Pterodactyl/Pelican (`docs/multi-node.md`).
+- **Releases** met kant-en-klare images en een versienummer in `VERSION.md` (zie Releases en updates).
 
 ## Architectuur
 
@@ -33,16 +44,18 @@ Het panel is het brein en bewaart alles in PostgreSQL; op elke node voert een Go
 
 ```
 Browser ──HTTPS──► Caddy :443 ──► panel (Next.js)        $PANEL_DOMAIN
-   │                    ├───────► daemon :8080 (websocket) $NODE_DOMAIN
+   │                    ├───────► daemon (unix-socket)     $NODE_DOMAIN
    │                    └───────► site-containers        <klantdomeinen>
    └──SFTP :2022──────────────► daemon (ingebouwde SFTP)
-panel ──HTTPS + node-token──► daemon ──► Docker, Caddy admin-API (localhost:2019)
+panel ──HTTPS + node-token──► daemon ──► Docker, Caddy admin-API (unix-socket /run/panel/caddy-admin.sock)
+mailservers ──25/465/587/993──► postfix, dovecot (mailmodule, compose-profiel `mail`)
 ```
 
 - De browser praat via HTTPS met het panel en, voor console en stats, via een websocket met de daemon.
 - **De daemon wordt niet zelf aan internet blootgesteld.** Caddy zet de daemon op een eigen (sub)domein (`$NODE_DOMAIN`) en regelt TLS. De daemon luistert alleen op localhost of het interne netwerk. Bij een tweede node draait daar ook Caddy, dus dat werkt hetzelfde.
 - SFTP gaat rechtstreeks naar de daemon op poort 2022 (geen HTTP, dus niet via Caddy).
-- In v1 draait alles op één machine: panel, daemon, Caddy, PostgreSQL, Redis, MariaDB en de containers. De scheiding panel ↔ daemon blijft wel bestaan, zodat een tweede node later alleen een installatie is.
+- De panelmachine draait panel, daemon, Caddy, PostgreSQL, Redis, MariaDB, phpMyAdmin en de containers; met de mailmodule ook Postfix, Dovecot, Rspamd, ClamAV, Unbound en Redis voor mail (eigen netwerk `panel-mail`). Extra nodes zijn alleen daemon + Caddy (`docs/multi-node.md`).
+- De daemon luistert op de unix-socket `DAEMON_SOCKET` (voor Caddy) en op `127.0.0.1:$DAEMON_PORT`; Caddy-admin alleen op een unix-socket. Zie de bindende keuzes in `CLAUDE.md`.
 
 ### Configuratie via omgeving
 
@@ -64,27 +77,28 @@ Domeinen en andere installatiekeuzes staan niet in de code of de database, maar 
 - Bij elke start zet het panel de `fqdn` van de lokale node gelijk aan `NODE_DOMAIN`. Een ander domein kiezen is dus: env aanpassen, `systemctl restart panel-daemon` en `docker compose up -d`. Daarna alleen nog de redirect-URI in het Discord-developerportaal bijwerken.
 - Niets in de code mag een domein hardcoden; tests gebruiken `panel.test` en `node1.test`.
 
-### Gebruikerskant en admin-kant
+### Werkruimtes: Panel en Beheer
 
-Het panel heeft twee aparte omgevingen: de gebruikerskant op `/` voor iedereen, en de admin-kant op `/admin`, alleen zichtbaar voor admins met 2FA. Een admin kan met één klik tussen beide wisselen.
+Het panel heeft twee werkruimtes met elk een eigen navigatie. **Panel** (`/`) is voor iedereen: daar werk je aan je eigen
+servers en sites. **Beheer** (`/admin`) is alleen voor admins met 2FA en is herkenbaar aan een oranje accent; een admin
+wisselt met één klik. Beheer is in groepen ingedeeld, en de systeeminstellingen staan op aparte pagina's.
 
-| Gebruikerskant (`/`) | Admin-kant (`/admin`) |
+| Panel (`/`) | Beheer (`/admin`) |
 |---|---|
-| Overzicht van eigen servers en sites, met status en verbruik | Dashboard: alle nodes, belasting, vrije RAM/disk, fouten |
-| Server: console, start/stop/herstart, live stats | Nodes toevoegen, daemon-token genereren, installcommando kopiëren |
-| Bestanden: filemanager, editor, upload, SFTP-gegevens | Allocations: IP's en poortbereiken per node |
-| Website: domeinen koppelen, DNS-instructie, SSL-status, PHP-versie kiezen | Servers en sites aanmaken voor een gebruiker, limieten zetten, verplaatsen naar andere node |
-| Databases: aanmaken, wachtwoord resetten, link naar Adminer | Templates beheren: maken, bewerken, importeren |
-| Backups: maken, downloaden, herstellen | Gebruikers: overzicht, 2FA resetten, blokkeren, vooraf aanmaken op Discord-ID |
-| Schema's: herstarts en commando's inplannen | Admins: Discord-ID's toevoegen of weghalen |
-| Subusers uitnodigen met rechten | Database-hosts, S3-doelen en DNS-providers instellen |
-| Account: 2FA, API-sleutels, Discord-gegevens | Activiteitenlog van alles, zoeken op gebruiker of server |
-| | Instellingen: panelnaam, logo, kleur, standaardlimieten (tabel `settings`; de naam verschijnt in titel, header en loginpagina) |
+| Overzicht van eigen servers en websites, met status en verbruik | Overzicht: nodes, belasting, fouten, meldingen van het noodaccount |
+| Server: console, power, live stats, bestanden, SFTP, databases, domeinen, backups, schema's, subusers | Servers en infrastructuur: alle servers (tabel of kaarten), nodes, allocations, templates, import |
+| Websites: domeinen met DNS-hulp en SSL, PHP-instellingen, Git-deploy, staging, webterminal | Gebruikers en facturatie: gebruikers, admins, pakketten, abonnementen, facturen, verbruik |
+| Mail: eigen domeinen en mailboxen, of domeinen die je voor een ander beheert | Mail: domeinen, beveiliging (limieten, postscreen, blokkades, relay), wachtrij, quarantaine, trace, DMARC |
+| Verbruik, facturatie en pakketten (als facturatie aan staat) | Systeeminstellingen per pagina: functies, login, e-mail, meldingen, updates, image-updates, backupopslag, disaster recovery, mailhost, database-hosts, DNS-providers, terminal, CurseForge |
+| Account: 2FA, passkeys, API-sleutels, meldingen; **API-pagina** (`/developers`) | Activiteitenlog van alles |
 
-- Gebruikers kunnen zelf geen nieuwe servers aanmaken; dat doet een admin.
-- In de API zit de scheiding ook: alle admin-procedures (`admin.*` in tRPC) controleren op de server of de gebruiker admin is, niet alleen in de UI.
-- **Accounts ontstaan bij de eerste Discord-login.** Een admin kan een gebruiker ook vooraf aanmaken op Discord-ID, zodat er al een server aan gekoppeld kan worden voordat diegene inlogt. Bij de eerste login wordt het account dan gevuld met naam en avatar.
-- **Subusers uitnodigen gaat op Discord-ID** (of op gebruikersnaam van iemand die al bekend is in het panel). Een onbekend ID maakt een leeg account aan, net als hierboven.
+- **API-pagina** (`/developers`): sleutels, een snelstart met curl, Python en JavaScript voor je eigen servers, doorzoekbare
+  documentatie gefilterd op je rechten, "probeer het" voor GET-verzoeken en de SFTP/SSH-gegevens.
+- Gebruikers maken zelf geen servers, tenzij pakketten aan staan: dan kiezen ze een pakket met vaste limieten.
+- De scheiding zit ook in de API: de toegangsniveaus `public`/`pending`/`user`/`admin` staan per procedure in het contract en
+  de builder dwingt ze centraal af (`CLAUDE.md`); rechten per server controleert de implementatie zelf.
+- **Accounts ontstaan bij de eerste Discord-login** (of via de installatiewizard, passkeys of de backup-login). Een admin kan
+  een gebruiker vooraf aanmaken op Discord-ID; subusers en domeinbeheerders nodig je uit op Discord-ID of gebruikersnaam.
 
 ## Componenten
 
@@ -101,7 +115,7 @@ Eén binary per node die als systemd-service draait. Het panel stuurt opdrachten
 - Console: stdout streamen, commando's naar stdin. De laatste 500 regels blijven in het geheugen, zodat een nieuwe verbinding direct context heeft.
 - Stats elke 2 seconden: CPU, RAM, netwerk, disk.
 - Bestands-API (lijst, lezen, schrijven, uploaden, zippen/uitpakken) en een ingebouwde SFTP-server die op het panel authenticeert. Gebruikersnaam is `<discord-naam>.<server-shortid>`, het wachtwoord een SFTP-wachtwoord of een API-sleutel uit het panel.
-- Backups: `tar.zst` van de serverdata, streamen naar S3 (zie Backups).
+- Backups: volledig (`tar.zst`, versleuteld met age) of incrementeel (restic), streamen naar S3, SFTP, FTP(S) of SMB, met hersteltests; op de panelmachine ook de panelbackups (zie Backups en Disaster recovery).
 - Herstart-veilig: bij het opstarten leest de daemon de staat van alle containers terug en synchroniseert hij de Caddy-routes opnieuw (zie Domeinen en SSL).
 
 #### Websocket-protocol (onderdeel van het daemon-contract)
@@ -150,22 +164,67 @@ Hulpmiddelen in het domeinscherm: een DNS-lookup voor elk record, een propagatie
 
 ### Databases
 
-Eén of meer MariaDB-hosts, centraal geregistreerd. Het panel maakt per database een eigen gebruiker met rechten op alleen die database, en toont de gegevens in de server. Optioneel phpMyAdmin of Adminer als eigen site.
+Eén of meer MariaDB-hosts, centraal geregistreerd. Het panel maakt per database een eigen gebruiker met rechten op alleen die database, en toont de gegevens in de server. phpMyAdmin draait centraal en is ingebed op de pagina Databases (remote nodes via een tunnel van de daemon); Adminer kan ook als eigen site.
 
 ### Backups
 
-- S3-doelen staan in een eigen tabel; elke node heeft een standaarddoel. Standaard de Unraid-server via `rclone serve s3`.
-- Handmatig en via schema (bijvoorbeeld dagelijks om 04:00), met een maximum aantal per server; de oudste gaat eruit.
-- **Database-dumps**: het panel geeft de daemon bij het backup-verzoek de credentials van de databases van die server mee (alleen voor de duur van het verzoek). De daemon draait `mariadb-dump` in een tijdelijke container en voegt de dumps toe aan het archief onder `_databases/`.
-- **Checksum**: de daemon berekent SHA-256 tijdens het streamen; het panel bewaart die.
+Details en formaten: `docs/backups.md`.
+
+- **Locaties**: S3 (ook MinIO of `rclone serve s3`), SFTP (met vastgelegde host key), FTP(S) en SMB, in `s3_targets`; elke
+  node heeft een standaardlocatie. S3 kan met **object lock** (WORM, governance of compliance) per locatie.
+- **Twee soorten**: *volledig* (`tar.zst` met database-dumps onder `_databases/`) en *incrementeel* (restic, één repository per
+  server met een eigen wachtwoord, met retentie en prune).
+- **Checksums**: SHA-256 (primair) en MD5 tijdens het streamen, over de bytes zoals ze op de locatie staan; herstel en download
+  controleren beide.
+- **Versleuteling** (volledige backups en mailbackups, standaard aan): age v1 met X25519, tijdens het streamen
+  (`tar → zstd → age → upload`). Ontvangers zijn de **panelsleutel** en, als die er is, de **herstelsleutel** van de admin.
+  - De panelsleutel staat in een **sleutelring** (`backup_keys`, privésleutels versleuteld met `PANEL_ENCRYPTION_KEY`).
+    Roteren (Beheer > Backupopslag) maakt een nieuwe actieve sleutel; elke backup onthoudt zijn sleutel
+    (`encryption_key_id`), dus oude backups blijven te herstellen en te downloaden. Een oude sleutel kan pas weg als geen
+    bewaarde backup hem nog nodig heeft.
+  - De herstelsleutel ziet de admin één keer; het panel bewaart alleen de publieke helft. Daarmee opent `age -d` een backup
+    zonder panel.
+  - Eén implementatie: `daemon/internal/agecrypt` in de daemon (server-, mail- en panelbackups) en
+    `apps/web/server/lib/age-keys.ts` in het panel (sleutelbeheer).
+- **Hersteltests** (automatisch per locatie, of met de hand): een willekeurige recente backup in een wegwerpcontainer zonder
+  netwerk downloaden, checksums controleren, ontsleutelen, volledig uitpakken en de dumps in een tijdelijke MariaDB laden; voor
+  mail een geldige Maildir; voor restic `restic check` met een proefherstel. Een mislukte test geeft een melding.
+- Handmatig en via schema, met een maximum per server (of per pakket); de oudste gaat eruit.
+- **Database-dumps**: het panel geeft de daemon de credentials alleen voor de duur van het verzoek; `mariadb-dump` draait in
+  een tijdelijke container.
 - **Herstel**, veilig in stappen:
   1. Server stoppen.
-  2. Backup downloaden en de checksum controleren.
+  2. Backup downloaden, checksums en (bij versleuteling) de authenticatie van age controleren.
   3. Uitpakken naar een tijdelijke map naast de data.
   4. Pas als dat gelukt is: oude data wegzetten, tijdelijke map op zijn plek zetten, databases terugzetten.
   5. Oude data verwijderen.
 
   Faalt een stap vóór stap 4, dan blijft de oude data onaangeroerd.
+
+### Mail
+
+Optioneel (compose-profiel `mail`, `deploy/mail.sh enable`); alles in `docs/mail.md`.
+
+- Postfix (25 met postscreen, 465, 587), Dovecot (IMAP 993, ManageSieve 4190), Rspamd (spam, DKIM, uitgaande limieten),
+  ClamAV, Unbound (recursieve resolver met DNSSEC voor Rspamd, postscreen en de blacklistcontrole) en optioneel Radicale
+  (agenda en contacten). Configuratie uit de database via views in het schema `mail`, met een eigen leesrol.
+- **Mailhosting voor klanten**: limieten per klant (eigen instelling) of uit hun pakketten; verificatie van domeinen met een
+  TXT-record; webmail, autoconfig, MTA-STS en TLS-rapporten, DMARC-rapporten, quarantaine en message trace.
+- **Domeinbeheerders**: een eigenaar laat andere panelgebruikers een maildomein beheren met gekozen rechten; hun werk telt
+  voor de quota van de eigenaar. Verliest de eigenaar zijn mail, dan is hun toegang gepauzeerd (niet verwijderd); ze krijgen
+  een melding bij pauzeren en herstellen.
+- **Beveiliging**: uitgaande limieten per uur/dag (mailbox > klant > pakket > standaard) met automatische verzendblokkade,
+  blokkades na mislukte logins, app-wachtwoorden, webmail-2FA, een relay-host met verplichte TLS.
+- **Mailbackups**: per mailbox een versleuteld object, naar dezelfde locaties als serverbackups, met hersteltests.
+
+### Disaster recovery
+
+Een **panelbackup** is één versleuteld archief (`age(zstd(tar))`) met alles om het panel op een nieuwe machine terug te
+zetten: de PostgreSQL-dump, `panel.env` (met `PANEL_ENCRYPTION_KEY`), de daemon-state, alle klantdatabases, de
+Caddy-certificaten en (met de mailmodule) de mail. Het is altijd versleuteld voor een eigen herstelsleutel van de admin
+(alleen de publieke sleutel staat op de machine) en gaat volgens schema naar een backuplocatie buiten de machine, met
+SHA-256 en MD5 ernaast. Terugzetten op een nieuwe machine: `get.sh --restore <locatie>`; daarna toont het panel per server
+de laatste serverbackup, want de bestanden van servers en sites zitten er niet in. Details: `docs/disaster-recovery.md`.
 
 ### Schema's
 
@@ -191,12 +250,19 @@ PostgreSQL 16 als panel-database. Kerntabellen (Drizzle-schema in `packages/db/s
 | database_hosts | id, naam, host, poort, admin_user, admin_password (versleuteld), node_id | heeft databases |
 | databases | id, server_id, host_id, naam, gebruiker, wachtwoord (versleuteld) | hoort bij server en host |
 | s3_targets | id, naam, endpoint, bucket, region, access_key, secret_key (beide versleuteld), path_style | gebruikt door nodes en backups |
-| backups | id, server_id, s3_target_id, naam, grootte, s3_key, sha256, status, gemaakt_op, voltooid_op | hoort bij server |
+| backups | id, server_id, s3_target_id, naam, grootte, s3_key, sha256, md5, status, kind (full/incremental), snapshot_id, encryption, encryption_key_id, locked_until, verify_* | hoort bij server, sleutel uit backup_keys |
+| backup_keys | id, public_key, identity_enc, created_at, retired_at (null = actief) | sleutelring van de panelsleutel |
+| panel_backups | id, s3_target_id, sleutel, sha256, md5, status, vingerafdruk van de herstelsleutel | disaster recovery |
+| plans, subscriptions, invoices | pakketten (ook mail en verzendlimieten), abonnementen, facturen | optionele facturatie |
 | schedules | id, server_id, naam, cron, actie, payload, actief, last_run, next_run, last_result | hoort bij server |
 | api_keys | id, user_id, prefix, hash, rechten, laatst_gebruikt, expires_at | hoort bij user |
 | sftp_credentials | user_id, server_id, password_hash | optioneel, naast API-sleutels |
 | settings | sleutel, waarde (JSON) | panelnaam, logo, kleur, standaardlimieten |
 | activity_log | id, user_id, server_id, actie, metadata (JSON), ip, tijd | audittrail |
+| notifications | meldingen in het panel (voorkeuren per gebeurtenis en kanaal in `users.notification_prefs`) | hoort bij user |
+| schema `mail.*` | domeinen, mailboxen, aliassen, lijsten, domeinbeheerders, user_quotas, customer_limits, backups, quarantaine, trace, owner_access, … | mailmodule, views voor Postfix/Dovecot |
+
+De volledige lijst staat in `packages/db/schema.ts`; migraties in `packages/db/migrations/`.
 
 ## Beveiliging en rechten
 
@@ -223,12 +289,14 @@ Ook met vertrouwde gebruikers moet een gehackte WordPress-plugin of Minecraft-pl
 | Auth | Discord OAuth2, eigen sessies in Postgres, otplib voor TOTP | geen externe auth-dienst nodig |
 | Panel-database | PostgreSQL 16 | betrouwbaar, JSON-velden voor variabelen |
 | Achtergrondtaken | Redis + BullMQ | schema's, installaties, backups in de wachtrij |
-| Daemon | Go 1.23+, Docker SDK, gorilla/websocket, pkg/sftp | één binary, laag geheugen |
+| Daemon | Go 1.26+, Docker SDK, gorilla/websocket, pkg/sftp, filippo.io/age, restic | één binary, laag geheugen |
 | Reverse proxy | Caddy 2 (met `caddy-dns/cloudflare`) via admin-API | automatische SSL, routes zonder herstart |
 | Console in browser | xterm.js | volwaardige terminal met kleuren |
 | Code-editor | Monaco | syntax highlighting voor configs |
 | Databases | MariaDB 11 | compatibel met Minecraft-plugins en WordPress |
-| Backups | S3 (`rclone serve s3` op Unraid) | sluit aan op je bestaande opzet |
+| Backups | S3, SFTP, FTP(S), SMB; age-versleuteling; restic voor incrementeel | sluit aan op je bestaande opzet, leesbaar zonder panel |
+| Mail | Postfix, Dovecot, Rspamd, ClamAV, Unbound, Radicale | standaardsoftware, configuratie uit de database |
+| Releases | GitHub Actions, GHCR-images (amd64 + arm64) | installeren en updaten zonder zelf te bouwen |
 
 Eén monorepo (pnpm workspaces + Go module):
 
@@ -250,7 +318,19 @@ panel/
   docs/
 ```
 
-## Bouwvolgorde
+## Releases en updates
+
+- Het versienummer staat in `VERSION.md`. Een release is de commit op `main` die het nummer verhoogt; die krijgt de tag
+  `v<versie>` en een GitHub-release. Pushes daartussen zijn geen updates.
+- Per release bouwt CI de images (panel, phpMyAdmin, Caddy, mail, Radicale) voor amd64 en arm64 naar GHCR, en de
+  daemon-binaries met `SHA256SUMS`. Installeren, updaten en nieuwe nodes halen die op en bouwen alleen zelf als iets ontbreekt
+  (`PANEL_PREBUILT=0` bouwt altijd).
+- Het panel biedt een update pas aan als de release zijn bestanden heeft, en installeert precies die commit; admins krijgen
+  een melding. Installeren met één commando: `get.sh` (`docs/installation.md`).
+
+## Bouwvolgorde (historisch)
+
+De fases hieronder zijn afgerond; ze staan hier als verantwoording van hoe het panel gebouwd is.
 
 Vijf fases (0 t/m 4), elk afgesloten met een mijlpaal die je zelf kunt testen. Pas als die slaagt, start de volgende fase. Alleen fase 0 doet de orchestrator alleen; vanaf fase 1 werken de vijf agents tegelijk, elk aan zijn eigen deel van de fase.
 
@@ -370,6 +450,12 @@ Er is geen aparte test-VM, dus bouwen, testen en productie gebeuren op dezelfde 
 ## Besluiten
 
 - Panelnaam is instelbaar in de admin-instellingen.
+- Twee werkruimtes, Panel en Beheer, in plaats van één navigatie met een admin-tab.
+- Backups versleutelen met age (een bestaand, leesbaar formaat) in plaats van een eigen constructie; één implementatie in de
+  daemon (`internal/agecrypt`) en één in het panel (`lib/age-keys.ts`). De panelsleutel roteert via een sleutelring; de
+  herstelsleutel staat daar los van.
+- Postscreen vraagt blacklists op via de eigen Unbound (alleen `dnsblog` chrooted met een eigen `resolv.conf`), omdat
+  Spamhaus publieke resolvers weigert; geen vast IP of subnet in compose.
 - Claude Code bouwt het, met de agent-opzet hierboven.
 - Eén machine voor panel en node.
 - Discord-login is de standaard (plus passkeys/backup-login). Admin = `admin_discord_ids` of `users.is_admin`, altijd met TOTP.
@@ -385,4 +471,5 @@ Er is geen aparte test-VM, dus bouwen, testen en productie gebeuren op dezelfde 
 
 ## Open vragen
 
-- Draaien Pelican (Wings) en/of aaPanel nog op deze machine? Die gebruiken dezelfde poorten (80, 443, 2022, 8080) en dezelfde Docker. Zo ja, dan moeten we kiezen: eerst uitzetten, of het panel tijdens de bouw op andere poorten laten draaien.
+- Pelican (Wings) en aaPanel: zolang die nog op de machine draaien, botsen ze op dezelfde poorten (80, 443, 2022, 8080). De
+  poorten van het panel zijn instelbaar (`SFTP_PORT`, `DAEMON_PORT`); uitzetten blijft de aanbevolen weg.

@@ -5,8 +5,8 @@ import { useDocumentTitle } from "@/app/_hooks/use-document-title";
 import { useT } from "@/app/_lib/i18n";
 
 /**
- * Beheer > Systeeminstellingen > Algemeen: naam, logo, kleur, limieten, MOTD en bewaartermijn (één formulier).
- * Functies, Discord, mailserver, terminal, CurseForge en meldingen staan op eigen subpagina's (zie nav-items.ts).
+ * Beheer > Instellingen > Algemeen: naam, logo, kleur, limieten, MOTD en bewaartermijn (één formulier).
+ * Functies, Discord, mailserver, terminal, CurseForge en meldingen staan op eigen subpagina's in de linkerkolom (zie nav-items.ts).
  */
 export default function SettingsAdminPage() {
   const t = useT();

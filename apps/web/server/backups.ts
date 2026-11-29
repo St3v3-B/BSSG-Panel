@@ -133,7 +133,7 @@ export async function startBackup(b: ServerBundle, o: StartBackupOptions): Promi
   const lockedUntil = repo ? null : lockUntilFor(target);
   const [row] = await db
     .insert(schema.backups)
-    .values({ serverId: b.server.id, s3TargetId: target.id, name: o.name?.trim() || `Backup ${stamp()}`, s3Key: repo ? `restic/${b.server.uuid}` : "pending", status: "pending", includesDatabases: databases.length > 0, kind, encryption: recipients ? "age" : null, lockedUntil })
+    .values({ serverId: b.server.id, s3TargetId: target.id, name: o.name?.trim() || `Backup ${stamp()}`, s3Key: repo ? `restic/${b.server.uuid}` : "pending", status: "pending", includesDatabases: databases.length > 0, kind, encryption: recipients ? "age" : null, encryptionKeyId: recipients?.keyId ?? null, lockedUntil })
     .returning();
   const key = repo ? row!.s3Key : backupKey(b.server.uuid, row!.id, !!recipients);
   if (!repo) await db.update(schema.backups).set({ s3Key: key }).where(eq(schema.backups.id, row!.id));
@@ -144,7 +144,7 @@ export async function startBackup(b: ServerBundle, o: StartBackupOptions): Promi
         daemonFor(b.node).createResticBackup(b.server.uuid, { backup_id: row!.id, ...repoCredentials(repo), ignore: ["/.panel-deploy"], databases, retention: retentionOf(repo.row), prune: pruneDue(repo.row) }),
       );
     } else {
-      await call(() => daemonFor(b.node).createBackup(b.server.uuid, { backup_id: row!.id, s3: s3Credentials(target, { lockUntil: lockedUntil }), key, ignore: ["/.panel-deploy"], databases, ...(recipients ? { recipients } : {}) }));
+      await call(() => daemonFor(b.node).createBackup(b.server.uuid, { backup_id: row!.id, s3: s3Credentials(target, { lockUntil: lockedUntil }), key, ignore: ["/.panel-deploy"], databases, ...(recipients ? { recipients: recipients.recipients } : {}) }));
     }
   } catch (e) {
     await db.update(schema.backups).set({ status: "failed", error: errText(e), completedAt: new Date() }).where(eq(schema.backups.id, row!.id));

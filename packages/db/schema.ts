@@ -11,6 +11,7 @@ import {
   bigint,
   boolean,
   check,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -356,6 +357,23 @@ export const serverVariables = pgTable("server_variables", {
   value: text("value").notNull(),
 }, (t) => [primaryKey({ columns: [t.serverId, t.key] })]);
 
+/**
+ * Rondleiding bij het eerste gebruik, per gebruiker en per deel (`user` = Panel, `admin` = Beheer). `version` = de
+ * hoogste stapversie die de gebruiker gezien heeft (doorlopen of overgeslagen); stappen met een hogere versie
+ * verschijnen later alsnog. Geen rij = nooit gezien.
+ */
+export const userTours = pgTable("user_tours", {
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  tour: text("tour", { enum: ["user", "admin"] }).notNull(),
+  version: integer("version").notNull(),
+  status: text("status", { enum: ["completed", "skipped"] }).notNull(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.userId, t.tour] }),
+  check("user_tours_tour", sql`${t.tour} in ('user', 'admin')`),
+  check("user_tours_status", sql`${t.status} in ('completed', 'skipped')`),
+]);
+
 export const subusers = pgTable("subusers", {
   serverId: integer("server_id").notNull().references(() => servers.id, { onDelete: "cascade" }),
   userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -550,6 +568,21 @@ export const deploys = pgTable("deploys", {
 
 // ---------- backups en schema's ----------
 
+/**
+ * Sleutelring van de panelsleutel voor versleutelde backups (age X25519, docs/backups.md "Key rotation"). De rij
+ * zonder `retired_at` is de actieve sleutel (hoogstens één); nieuwe backups gebruiken die. Oude sleutels blijven
+ * (privésleutel versleuteld met PANEL_ENCRYPTION_KEY) zolang een bewaarde backup ze nodig heeft
+ * (backups.encryption_key_id, mail.backup_items.encryption_key_id). De herstelsleutel staat hier los van (settings).
+ */
+export const backupKeys = pgTable("backup_keys", {
+  id: pk(),
+  publicKey: text("public_key").notNull().unique(),
+  identityEnc: text("identity_enc").notNull(),
+  createdAt: createdAt(),
+  /** Moment van vervangen door een nieuwere sleutel; null = actief. */
+  retiredAt: ts("retired_at"),
+}, () => [uniqueIndex("backup_keys_one_active").on(sql`(true)`).where(sql`retired_at IS NULL`)]);
+
 export const backups = pgTable("backups", {
   id: pk(),
   serverId: integer("server_id").notNull().references(() => servers.id, { onDelete: "cascade" }),
@@ -573,6 +606,8 @@ export const backups = pgTable("backups", {
   addedBytes: bigint("added_bytes", { mode: "number" }),
   /** full: null = onversleuteld (tar.zst, oude backups), `age` = age v1 voor de panelsleutel (+ herstelsleutel). */
   encryption: text("encryption"),
+  /** Bij `age`: de panelsleutel uit backup_keys waarmee hij versleuteld is (verwijderen kan pas als niets hem meer nodig heeft). */
+  encryptionKeyId: integer("encryption_key_id").references(() => backupKeys.id, { onDelete: "restrict" }),
   /** S3 Object Lock: tot dan kan het object niet weg (verwijderen en opruimen wachten). */
   lockedUntil: ts("locked_until"),
   /**
@@ -975,6 +1010,13 @@ export const plans = pgTable("plans", {
   mailMailboxes: integer("mail_mailboxes").notNull().default(0),
   mailAliases: integer("mail_aliases").notNull().default(0),
   mailStorageMb: integer("mail_storage_mb").notNull().default(0),
+  /**
+   * Uitgaande limiet (ontvangers) per mailbox van de klant, per uur/dag; null = de standaard (settings `mail.security`),
+   * 0 = geen limiet. Volgorde: mailbox > klant (mail.customer_limits) > pakket > standaard; meerdere lopende pakketten:
+   * het ruimste (0 wint).
+   */
+  mailSendLimitHour: integer("mail_send_limit_hour"),
+  mailSendLimitDay: integer("mail_send_limit_day"),
   /** Aantal poorten (allocations) van een game-server; 0 voor websites. */
   allocations: integer("allocations").notNull().default(1),
   /** Prijs per maand in centen; 0 = gratis. */
@@ -1150,6 +1192,100 @@ export const serverEvents = pgTable("server_events", {
   at: ts("at").notNull().defaultNow(),
 }, (t) => [index("server_events_server_idx").on(t.serverId, t.at), index("server_events_at_idx").on(t.at)]);
 
+// ---------- observability (docs/monitoring.md) ----------
+
+/**
+ * Monitoringpagina in Beheer: één waarde per meetreeks per minuut (sleutel bv. `trpc.requests`, `node.3.cpu`).
+ * Bewaartermijn 14 dagen (retention.ts); geen gebruikers- of serverdata in de sleutels.
+ */
+export const monitoringSamples = pgTable("monitoring_samples", {
+  key: text("key").notNull(),
+  at: ts("at").notNull(),
+  value: doublePrecision("value").notNull(),
+}, (t) => [primaryKey({ columns: [t.key, t.at] }), index("monitoring_samples_at_idx").on(t.at)]);
+
+/**
+ * Foutenoverzicht in Beheer: fouten gegroepeerd op `fingerprint` (bron + soort + genormaliseerde oorzaak). Teksten zijn
+ * al geschoond (geen e-mailadressen, IP's, tokens, wachtwoorden). `samples`: de laatste 10 voorvallen.
+ * `resolved_at` gevuld = opgelost; een nieuw voorval daarna opent de groep opnieuw (en meldt hem opnieuw).
+ */
+export const errorGroups = pgTable("error_groups", {
+  id: pk(),
+  fingerprint: text("fingerprint").notNull().unique(),
+  /** server_crash | backup | backup_verify | deploy | install | import | update | clone | move | daemon | panel_5xx */
+  source: text("source").notNull(),
+  /** Korte soort binnen de bron, bv. `oom`, `exit`, `caddy_sync`, `servers.power`. */
+  kind: text("kind").notNull(),
+  cause: text("cause").notNull(),
+  lastMessage: text("last_message").notNull(),
+  count: integer("count").notNull().default(1),
+  firstSeenAt: ts("first_seen_at").notNull().defaultNow(),
+  lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+  resolvedAt: ts("resolved_at"),
+  resolvedBy: integer("resolved_by").references(() => users.id, { onDelete: "set null" }),
+  serverId: integer("server_id").references(() => servers.id, { onDelete: "set null" }),
+  nodeId: integer("node_id").references(() => nodes.id, { onDelete: "set null" }),
+  /** Pad binnen het panel naar de details/log. */
+  link: text("link"),
+  samples: jsonb("samples").$type<{ at: string; message: string; serverId: number | null }[]>().notNull().default(sql`'[]'::jsonb`),
+}, (t) => [index("error_groups_last_seen_idx").on(t.lastSeenAt), index("error_groups_server_idx").on(t.serverId)]);
+
+/**
+ * Uptime-checks van buitenaf (vanaf het panel en optioneel vanaf een andere node). Het doel ligt vast op een domein
+ * (`http`) of allocation (`tcp`/`minecraft`) van de server zelf: nooit een vrije URL of host (SSRF).
+ * `auto` = automatisch aangemaakt voor een site met een domein; verwijderen zet hem dan alleen uit.
+ */
+export const uptimeChecks = pgTable("uptime_checks", {
+  id: pk(),
+  serverId: integer("server_id").notNull().references(() => servers.id, { onDelete: "cascade" }),
+  /** http | tcp | minecraft */
+  kind: text("kind").notNull(),
+  domainId: integer("domain_id").references(() => domains.id, { onDelete: "cascade" }),
+  allocationId: integer("allocation_id").references(() => allocations.id, { onDelete: "cascade" }),
+  enabled: boolean("enabled").notNull().default(true),
+  auto: boolean("auto").notNull().default(false),
+  intervalSeconds: integer("interval_seconds").notNull().default(60),
+  /** Melding na zoveel mislukte checks op rij (en weer bij herstel). */
+  failThreshold: integer("fail_threshold").notNull().default(3),
+  fromNodeId: integer("from_node_id").references(() => nodes.id, { onDelete: "set null" }),
+  /** unknown | up | down */
+  state: text("state").notNull().default("unknown"),
+  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+  /** Er is een "down"-melding verstuurd (de herstelmelding volgt bij de eerste geslaagde check). */
+  alerted: boolean("alerted").notNull().default(false),
+  lastCheckedAt: ts("last_checked_at"),
+  nextCheckAt: ts("next_check_at").notNull().defaultNow(),
+  lastLatencyMs: integer("last_latency_ms"),
+  lastError: text("last_error"),
+  createdAt: createdAt(),
+}, (t) => [
+  index("uptime_checks_server_idx").on(t.serverId),
+  index("uptime_checks_due_idx").on(t.nextCheckAt),
+  uniqueIndex("uptime_checks_domain_uq").on(t.domainId, t.kind),
+  uniqueIndex("uptime_checks_allocation_uq").on(t.allocationId, t.kind),
+]);
+
+/** Elke uitkomst van een uptime-check (7 dagen; per bron: `panel` of een node). */
+export const uptimeResults = pgTable("uptime_results", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  checkId: integer("check_id").notNull().references(() => uptimeChecks.id, { onDelete: "cascade" }),
+  at: ts("at").notNull().defaultNow(),
+  ok: boolean("ok").notNull(),
+  latencyMs: integer("latency_ms"),
+  error: text("error"),
+  /** null = vanaf het panel, anders de node die de check deed. */
+  nodeId: integer("node_id").references(() => nodes.id, { onDelete: "set null" }),
+}, (t) => [index("uptime_results_check_idx").on(t.checkId, t.at), index("uptime_results_at_idx").on(t.at)]);
+
+/** Uptime per check per dag (UTC), voor de 30/90-dagenbalk; 90 dagen bewaard. */
+export const uptimeDaily = pgTable("uptime_daily", {
+  checkId: integer("check_id").notNull().references(() => uptimeChecks.id, { onDelete: "cascade" }),
+  day: text("day").notNull(),
+  okCount: integer("ok_count").notNull().default(0),
+  total: integer("total").notNull().default(0),
+  latencySumMs: bigint("latency_sum_ms", { mode: "number" }).notNull().default(0),
+}, (t) => [primaryKey({ columns: [t.checkId, t.day] })]);
+
 // ---------- mail (schema `mail`) ----------
 // Het panel schrijft; Postfix/Dovecot lezen alleen de views met de rol `mail_reader` (boot.ts).
 // Adressen en domeinen staan altijd in kleine letters.
@@ -1198,6 +1334,17 @@ export const mailDomainAdmins = mail.table("domain_admins", {
   createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 }, (t) => [primaryKey({ columns: [t.domainId, t.userId] }), index("mail_domain_admins_user_idx").on(t.userId)]);
+
+/**
+ * Laatst gezien: heeft deze eigenaar (van domeinen met beheerders) mail? De scheduler vergelijkt het met nu en meldt een
+ * overgang aan de domeinbeheerders (`mail_access` paused/resumed, server/mail/access-notify.ts). Een nieuwe rij is
+ * alleen het uitgangspunt (geen melding).
+ */
+export const mailOwnerAccess = mail.table("owner_access", {
+  userId: integer("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  hasMail: boolean("has_mail").notNull(),
+  changedAt: ts("changed_at").notNull().defaultNow(),
+});
 
 /**
  * Mailhosting per klant (override): staat er een rij, dan geldt die (ook `enabled = false`); anders de som van de
@@ -1617,6 +1764,8 @@ export const mailBackupItems = mail.table("backup_items", {
   error: text("error"),
   /** null = onversleuteld, `age` = versleuteld (zoals backups.encryption). */
   encryption: text("encryption"),
+  /** Bij `age`: de panelsleutel uit backup_keys (zoals backups.encryption_key_id). */
+  encryptionKeyId: integer("encryption_key_id").references(() => backupKeys.id, { onDelete: "restrict" }),
   /** S3 Object Lock: tot dan kan het object niet weg. */
   lockedUntil: ts("locked_until"),
   /** null | running | completed | failed */

@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { MailBackupVerification } from "./backup-verify-schemas";
 import { NodeMaintenance } from "./hostops-schemas";
+import { PublicUptimeCheck } from "./observability-schemas";
 
 // ---------- basis ----------
 
@@ -701,12 +702,33 @@ export const BackupVerification = z.object({
 export type BackupVerification = z.infer<typeof BackupVerification>;
 
 
+/** Eén panelsleutel in de sleutelring (zonder privésleutel). */
+export const BackupKeyInfo = z.object({
+  id: z.number().int(),
+  /** `age1…` */
+  publicKey: z.string(),
+  /** Eerste 16 hex-tekens van SHA-256 over de publieke sleutel. */
+  fingerprint: z.string(),
+  createdAt: z.date(),
+  /** Vervangen door een nieuwere sleutel op; null = actief. */
+  retiredAt: z.date().nullable(),
+  /** Nieuwe backups gebruiken deze sleutel (precies één). */
+  active: z.boolean(),
+  /** Bewaarde volledige serverbackups die deze sleutel nodig hebben. */
+  backups: z.number().int(),
+  /** Bewaarde mailbackups (per mailbox) die deze sleutel nodig hebben. */
+  mailBackups: z.number().int(),
+});
+export type BackupKeyInfo = z.infer<typeof BackupKeyInfo>;
+
 /** Versleuteling en hersteltests van backups (admin). */
 export const BackupSecurity = z.object({
   /** Nieuwe volledige backups en mailbackups versleutelen (standaard aan). */
   encryptionEnabled: z.boolean(),
   /** Publieke panelsleutel (`age1…`); null = nog niet aangemaakt (gebeurt bij de eerste versleutelde backup). */
   publicKey: z.string().nullable(),
+  /** Sleutelring van de panelsleutel (nieuwste eerst): de actieve en de oude die bewaarde backups nog nodig hebben. */
+  keys: z.array(BackupKeyInfo).default([]),
   /** Herstelsleutel: alleen de publieke helft en wanneer hij gemaakt is; de privésleutel heeft het panel niet. */
   recoveryKey: z.object({ publicKey: z.string(), createdAt: z.date() }).nullable(),
   /** Globale hersteltest: elke N dagen per locatie (0 = uit); per locatie te overschrijven. */
@@ -1688,8 +1710,8 @@ export type QuotaUsage = z.infer<typeof QuotaUsage>;
 export const QuotaOverview = z.object({
   quota: QuotaInput,
   usage: QuotaUsage,
-  /** Templates en nodes waaruit de gebruiker mag kiezen (al gefilterd op het quotum). */
-  templates: z.array(z.object({ id: Id, name: z.string(), type: ServerType })),
+  /** Templates en nodes waaruit de gebruiker mag kiezen (al gefilterd op het quotum). `slug` herkent de wizard (paper, fabric, …). */
+  templates: z.array(z.object({ id: Id, slug: z.string(), name: z.string(), type: ServerType })),
   nodes: z.array(z.object({ id: Id, name: z.string(), supportsDomains: z.boolean() })),
 });
 export type QuotaOverview = z.infer<typeof QuotaOverview>;
@@ -1737,9 +1759,13 @@ export const NotificationEvent = z.enum([
   "mail_security",
   /** Je bent domeinbeheerder van een maildomein geworden, je rechten veranderden of je bent verwijderd. */
   "mail_access",
+  /** Een uptime-check van buitenaf faalt N keer op rij, en weer bij herstel. */
+  "uptime",
+  /** Admin: een nieuwe soort fout in het foutenoverzicht (of een opgeloste die terugkomt). */
+  "error_new",
 ]);
 export type NotificationEvent = z.infer<typeof NotificationEvent>;
-export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "panel_update", "mail_security"];
+export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "panel_update", "mail_security", "error_new"];
 /** `push`: Web Push naar de browsers/apparaten van de gebruiker (account.push). */
 export const NotificationChannel = z.enum(["panel", "discord", "email", "push"]);
 export type NotificationChannel = z.infer<typeof NotificationChannel>;
@@ -1772,6 +1798,8 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   /** Mailserver: uitgaande limiet overschreden / mailbox geblokkeerd, IP geblokkeerd na brute force (alleen admins). */
   mail_security: { panel: true, discord: true, email: true, push: true },
   mail_access: { panel: true, discord: false, email: true, push: false },
+  uptime: { panel: true, discord: true, email: true, push: true },
+  error_new: { panel: true, discord: true, email: false, push: false },
 };
 
 export const EmailAddress = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -1887,6 +1915,8 @@ export const PublicStatusServer = z.object({
   hours: z.array(z.number().nullable()),
   days: z.array(z.number().nullable()),
   address: z.string().nullable(),
+  /** Uptime-checks van buitenaf (uptimebalk per dienst); leeg = geen checks. */
+  checks: z.array(PublicUptimeCheck).optional(),
 });
 export type PublicStatusServer = z.infer<typeof PublicStatusServer>;
 export const PublicStatus = z.object({
@@ -2253,3 +2283,21 @@ export const CurseforgeSettings = z.object({ keySet: z.boolean() });
 export type CurseforgeSettings = z.infer<typeof CurseforgeSettings>;
 /** `apiKey: null` wist de sleutel (CurseForge uit). De sleutel wordt bij het opslaan bij CurseForge gecontroleerd. */
 export const CurseforgeSettingsInput = z.object({ apiKey: z.string().trim().min(20).max(200).regex(/^[A-Za-z0-9$./+=_-]+$/).nullable() });
+
+// ---------- rondleiding bij het eerste gebruik ----------
+
+/** De twee delen van de rondleiding: Panel (iedereen) en Beheer (admins). */
+export const TourId = z.enum(["user", "admin"]);
+export type TourId = z.infer<typeof TourId>;
+export const TourStatus = z.enum(["completed", "skipped"]);
+export type TourStatus = z.infer<typeof TourStatus>;
+/** Wat de gebruiker van een deel gezien heeft: `version` = hoogste stapversie (stappen met een hogere versie komen later alsnog). */
+export const TourProgress = z.object({ tour: TourId, version: z.number().int().min(0), status: TourStatus, updatedAt: z.date() });
+export type TourProgress = z.infer<typeof TourProgress>;
+
+// ---------- wizard "Nieuwe Minecraft-server" ----------
+
+/** Modpack-bronnen in de wizard (CurseForge alleen met API-sleutel; alleen Fabric-packs). */
+export const ModpackSearchSource = z.enum(["modrinth", "curseforge"]);
+export type ModpackSearchSource = z.infer<typeof ModpackSearchSource>;
+export * from "./observability-schemas";

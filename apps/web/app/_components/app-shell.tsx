@@ -14,11 +14,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { displayName, UserAvatar } from "@/app/_components/user-avatar";
 import { NotificationBell } from "@/app/_components/notifications/notification-center";
 import { LOCALE_NAME, LocaleSwitcher } from "@/app/_components/locale-switcher";
-import { useNav, type NavGroup, type NavItem, type Workspace } from "@/app/_components/nav-items";
+import { useNav, type Crumb, type NavGroup, type NavItem, type Workspace } from "@/app/_components/nav-items";
 import { LOCALES, useLocale, useT } from "@/app/_lib/i18n";
 import { CommandPalette, PaletteAnnouncer } from "@/app/_components/command-palette";
 import { RealtimeProvider, useLiveState } from "@/app/_lib/realtime/provider";
 import { initPwa } from "@/app/_lib/pwa";
+import { OnboardingTour } from "@/app/_components/onboarding/tour";
 
 const COLLAPSE_KEY = "panel.sidebar.collapsed";
 const CLOSED_GROUPS_KEY = "panel.nav.closedGroups";
@@ -31,6 +32,7 @@ export function AppShell({ me, children }: { me: Me; children: ReactNode }) {
     <RealtimeProvider>
       <Shell me={me}>{children}</Shell>
       <PaletteAnnouncer />
+      <OnboardingTour me={me} />
     </RealtimeProvider>
   );
 }
@@ -149,7 +151,7 @@ export function WorkspaceSwitch({ me, className, size = "md" }: { me: Me; classN
     );
   };
   return (
-    <nav aria-label={t.label} className={cn("flex rounded-lg border border-border bg-muted/60 p-0.5", className)} data-testid="workspace-switch">
+    <nav aria-label={t.label} className={cn("flex rounded-lg border border-border bg-muted/60 p-0.5", className)} data-testid="workspace-switch" data-tour="workspace-switch">
       {seg("panel", t.panel, LayoutGrid)}
       {seg("admin", t.admin, ShieldCheck)}
     </nav>
@@ -198,18 +200,7 @@ function TopBar({ me, collapsed, onToggle }: { me: Me; collapsed: boolean; onTog
             <ShieldCheck className="size-3" aria-hidden /> {t.shell.ws.banner}
           </span>
         )}
-        <nav aria-label={t.nav.breadcrumb} className="hidden min-w-0 md:block">
-          <ol className="flex items-center gap-1.5 text-sm text-muted-foreground" data-testid="breadcrumbs">
-            {crumbs.map((c, i) => (
-              <Fragment key={i}>
-                {i > 0 && <ChevronRight className="size-3.5 shrink-0" aria-hidden />}
-                <li className={cn("truncate", i === crumbs.length - 1 && "font-medium text-foreground", admin && i === 0 && "font-semibold text-admin")} aria-current={i === crumbs.length - 1 ? "page" : undefined}>
-                  {c}
-                </li>
-              </Fragment>
-            ))}
-          </ol>
-        </nav>
+        <Breadcrumbs crumbs={crumbs} admin={admin} className="hidden md:block" testId="breadcrumbs" />
         <div className="ml-auto flex items-center gap-1 md:hidden">
           <CommandPalette me={me} />
           <NotificationBell />
@@ -224,6 +215,36 @@ function TopBar({ me, collapsed, onToggle }: { me: Me; collapsed: boolean; onTog
         </div>
       </div>
     </header>
+  );
+}
+
+/**
+ * Broodkruimels (kopbalk op desktop; in Beheer ook boven de pagina op mobiel). Alles behalve de laatste is een link.
+ * data-tour="breadcrumbs" voor de rondleiding.
+ */
+export function Breadcrumbs({ crumbs, admin, className, testId }: { crumbs: Crumb[]; admin: boolean; className?: string; testId: string }) {
+  const t = useT();
+  if (!crumbs.length) return null;
+  return (
+    <nav aria-label={t.nav.breadcrumb} className={cn("min-w-0", className)} data-tour={testId === "breadcrumbs" ? "breadcrumbs" : undefined}>
+      <ol className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground" data-testid={testId}>
+        {crumbs.map((c, i) => {
+          const last = i === crumbs.length - 1;
+          return (
+            <Fragment key={i}>
+              {i > 0 && <ChevronRight className="size-3.5 shrink-0" aria-hidden />}
+              <li className={cn("min-w-0 truncate", last && "font-medium text-foreground", admin && i === 0 && "font-semibold text-admin")} aria-current={last ? "page" : undefined}>
+                {last ? c.label : (
+                  <Link href={c.href} className="rounded-sm outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                    {c.label}
+                  </Link>
+                )}
+              </li>
+            </Fragment>
+          );
+        })}
+      </ol>
+    </nav>
   );
 }
 
@@ -289,7 +310,7 @@ function SidebarBody({ me, collapsed, inDrawer = false }: { me: Me; collapsed: b
       )}
       <nav className="scrollbar-none flex-1 space-y-4 overflow-y-auto overflow-x-hidden p-2.5" aria-label={admin ? `${t.nav.menu}: ${t.shell.ws.admin}` : t.nav.menu} data-testid="nav-groups">
         {groups.map((g, i) => (
-          <Group key={`${workspace}-${g.id}`} group={g} first={i === 0} collapsed={collapsed} touch={inDrawer} admin={admin} open={collapsed || isOpen(g.id)} onToggle={() => toggle(g.id)} />
+          <Group key={`${workspace}-${g.id}`} group={g} workspace={workspace} first={i === 0} collapsed={collapsed} touch={inDrawer} admin={admin} open={collapsed || !!g.flat || isOpen(g.id)} onToggle={() => toggle(g.id)} />
         ))}
       </nav>
       <div className={cn("space-y-2 border-t p-2.5", admin ? "border-admin/35" : "border-border")}>
@@ -323,15 +344,15 @@ function SidebarBody({ me, collapsed, inDrawer = false }: { me: Me; collapsed: b
   );
 }
 
-function Group({ group, first, collapsed, touch, admin, open, onToggle }: { group: NavGroup; first: boolean; collapsed: boolean; touch: boolean; admin: boolean; open: boolean; onToggle: () => void }) {
+function Group({ group, workspace, first, collapsed, touch, admin, open, onToggle }: { group: NavGroup; workspace: Workspace; first: boolean; collapsed: boolean; touch: boolean; admin: boolean; open: boolean; onToggle: () => void }) {
   const t = useT().shell.groups;
   const titleId = `nav-grp-${group.id}${touch ? "-m" : ""}`;
   const listId = `${titleId}-list`;
   if (!group.items.length) return null;
   const dot = !open ? group.items.find((i) => i.dot)?.dot : undefined;
   return (
-    <div role="group" aria-labelledby={titleId} className="space-y-1" data-testid="nav-group" data-group={group.id}>
-      {collapsed ? (
+    <div role="group" aria-labelledby={titleId} className="space-y-1" data-testid="nav-group" data-group={group.id} data-tour={`nav-group-${workspace}-${group.id}`}>
+      {collapsed || group.flat ? (
         <>
           <div id={titleId} className="sr-only">
             {group.title}
@@ -361,7 +382,7 @@ function Group({ group, first, collapsed, touch, admin, open, onToggle }: { grou
       {open && (
         <ul id={listId} className="space-y-0.5">
           {group.items.map((it) => (
-            <NavRow key={it.href} item={it} collapsed={collapsed} touch={touch} admin={admin} />
+            <NavRow key={it.href} item={it} workspace={workspace} collapsed={collapsed} touch={touch} admin={admin} />
           ))}
         </ul>
       )}
@@ -378,7 +399,7 @@ function NavDot({ label, className }: { label: string; className?: string }) {
   );
 }
 
-function NavRow({ item, collapsed, touch, admin }: { item: NavItem; collapsed: boolean; touch: boolean; admin: boolean }) {
+function NavRow({ item, workspace, collapsed, touch, admin }: { item: NavItem; workspace: Workspace; collapsed: boolean; touch: boolean; admin: boolean }) {
   const Icon = item.icon;
   return (
     <li>
@@ -388,6 +409,8 @@ function NavRow({ item, collapsed, touch, admin }: { item: NavItem; collapsed: b
         aria-label={collapsed ? item.label : undefined}
         title={collapsed ? item.label : undefined}
         data-active={item.active || undefined}
+        data-tour={`nav-${workspace}-${item.id}`}
+        data-nav-id={item.id}
         className={cn(
           "flex items-center gap-3 rounded-xl px-3 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
           touch ? "min-h-11" : "min-h-9",
@@ -415,7 +438,7 @@ function MobileNav({ me }: { me: Me }) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="ghost" size="icon" className="-ml-1 md:hidden" aria-label={t.nav.menu} data-testid="nav-open">
+        <Button variant="ghost" size="icon" className="-ml-1 md:hidden" aria-label={t.nav.menu} data-testid="nav-open" data-tour="nav-open">
           <Menu className="size-5" />
         </Button>
       </DialogTrigger>

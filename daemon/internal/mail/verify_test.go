@@ -21,6 +21,8 @@ import (
 
 	"panel/daemon/internal/backup"
 	"panel/daemon/internal/engine"
+
+	"panel/daemon/internal/agecrypt"
 )
 
 // verifyEngine: echte Docker voor de testcontainer, met de testlabels erbij (de rest van ImportEngine is niet nodig).
@@ -165,7 +167,7 @@ func TestRealDockerMailVerify(t *testing.T) {
 	s.Engine = &verifyEngine{d: d, inst: inst}
 	s.ToolBinary = tool
 
-	priv, pub, _ := backup.GenerateIdentity()
+	priv, pub, _ := agecrypt.Generate()
 	msg := "Return-Path: <a@panel.test>\nSubject: test\n\nhallo\n"
 	good := maildirObject(t, []string{pub}, map[string]string{"Maildir/cur/1.x:2,S": msg, "Maildir/new/2.x": msg, "Maildir/.Archief/cur/3.x:2,S": msg},
 		"Maildir", "Maildir/cur", "Maildir/new", "Maildir/tmp", "Maildir/.Archief", "Maildir/.Archief/cur", "Maildir/.Archief/new")

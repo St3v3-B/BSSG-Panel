@@ -115,7 +115,7 @@ export const mailSecurityEn = {
     title: (a: string) => `Security of ${a}`,
     limitsTitle: "Outgoing limit",
     effective: (h: number, d: number) => `${h === 0 ? "no limit" : `${h} per hour`}, ${d === 0 ? "no limit" : `${d} per day`}`,
-    source: { mailbox: "own", customer: "customer", default: "default" } as Record<"mailbox" | "customer" | "default", string>,
+    source: { mailbox: "own", customer: "customer", plan: "plan", default: "default" } as Record<"mailbox" | "customer" | "plan" | "default", string>,
     own: "Own limit",
     inheritHint: "Empty = inherit (customer or default)",
     blockedTitle: "This mailbox may not send",

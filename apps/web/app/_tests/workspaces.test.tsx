@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
-/** Twee werkruimtes (Panel en Beheer): wissel alleen voor admins, de werkruimte volgt het pad, groepen in Beheer, palet per werkruimte. */
-import { readdirSync, statSync } from "node:fs";
+/**
+ * Twee werkruimtes (Panel en Beheer): wissel alleen voor admins, de werkruimte volgt het pad, palet per werkruimte.
+ * Beheer: korte zijbalk met hubs; de onderdelen van een hub zijn tabs (of de linkerkolom van Instellingen) op de pagina.
+ */
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { act, cleanup, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { Search } from "lucide-react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Me } from "@panel/api";
 import { AppShell } from "@/app/_components/app-shell";
+import { AdminHubFrame, matchSettings } from "@/app/_components/admin/hub-frame";
 import { CommandPalette } from "@/app/_components/command-palette";
 import { isAdminPath, useNav, workspaceOf } from "@/app/_components/nav-items";
 import { renderWithTrpc, sessionFor } from "./utils";
@@ -20,9 +25,9 @@ import superjson from "superjson";
 import { trpc } from "@/lib/trpc";
 import { LocaleProvider } from "@/app/_lib/i18n";
 
-const nav = vi.hoisted(() => ({ path: "/" }));
+const nav = vi.hoisted(() => ({ path: "/", push: vi.fn() }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
+  useRouter: () => ({ push: nav.push, replace: () => {}, refresh: () => {} }),
   usePathname: () => nav.path,
   useParams: () => ({}),
   useSearchParams: () => new URLSearchParams(),
@@ -31,6 +36,7 @@ vi.mock("next/navigation", () => ({
 afterEach(() => {
   cleanup();
   nav.path = "/";
+  nav.push.mockClear();
   localStorage.clear();
   sessionStorage.clear();
 });
@@ -73,7 +79,7 @@ describe("werkruimte volgt het pad", () => {
     expect(screen.queryByTestId("admin-stripe")).toBeNull();
   });
 
-  it("admin op /admin/users zit in Beheer: banner, streep, groepen en kruimels", async () => {
+  it("admin op /admin/users zit in Beheer: banner, streep, hub actief en kruimels", async () => {
     shell(adminMe, "admin", "/admin/users/2");
     expect(screen.getByTestId("app-shell").getAttribute("data-workspace")).toBe("admin");
     const sb = screen.getByTestId("sidebar");
@@ -84,7 +90,9 @@ describe("werkruimte volgt het pad", () => {
     // geen Panel-items in de Beheer-zijbalk
     expect(within(sb).queryByRole("link", { name: "My servers" })).toBeNull();
     const crumbs = within(screen.getByTestId("breadcrumbs")).getAllByRole("listitem").map((li) => li.textContent);
-    expect(crumbs).toEqual(["Admin", "Users and billing", "Users"]);
+    expect(crumbs).toEqual(["Admin", "Users"]);
+    // alles behalve de laatste kruimel is een link
+    expect(within(screen.getByTestId("breadcrumbs")).getByRole("link", { name: "Admin" }).getAttribute("href")).toBe("/admin");
   });
 
   it("Account hoort bij Panel, ook voor admins", async () => {
@@ -146,43 +154,64 @@ describe("wissel tussen Panel en Beheer", () => {
   });
 });
 
-describe("groepen in Beheer", () => {
-  it("koppen in vaste volgorde, inklapbaar met aria-expanded", async () => {
+describe("korte zijbalk in Beheer", () => {
+  it("hooguit tien vaste items, zonder inklapbare koppen; Instellingen onder de lijn", async () => {
     shell(adminMe, "admin", "/admin");
     const sb = screen.getByTestId("sidebar");
-    await waitFor(() => expect(within(sb).getAllByTestId("nav-group").map((g) => g.getAttribute("data-group"))).toContain("mail"));
-    const groups = within(sb).getAllByTestId("nav-group").map((g) => g.getAttribute("data-group"));
-    expect(groups).toEqual(["overview", "infra", "users", "mail", "system"]);
-    const toggles = within(sb).getAllByTestId("nav-group-toggle");
-    expect(toggles.map((b) => b.textContent)).toEqual(["Overview", "Servers and infrastructure", "Users and billing", "Mail", "System settings"]);
-    const system = toggles[4]!;
-    expect(system.getAttribute("aria-expanded")).toBe("true");
-    expect(within(sb).getByRole("link", { name: "CurseForge" }).getAttribute("href")).toBe("/admin/settings/curseforge");
-    fireEvent.click(system);
-    expect(system.getAttribute("aria-expanded")).toBe("false");
+    await waitFor(() => expect(within(sb).queryByRole("link", { name: "Billing" })).toBeTruthy());
+    await within(sb).findByRole("link", { name: /^Mail/ });
+    expect(within(sb).getAllByTestId("nav-group").map((g) => g.getAttribute("data-group"))).toEqual(["main", "system"]);
+    expect(within(sb).queryAllByTestId("nav-group-toggle")).toEqual([]);
+    const links = within(screen.getByTestId("nav-groups")).getAllByRole("link");
+    // (zonder de tekst van stippen, die alleen voor schermlezers is)
+    expect(links.map((a) => a.querySelector("span.truncate")?.textContent)).toEqual(["Dashboard", "Servers", "Nodes", "Users", "Mail", "Backups", "Billing", "Monitoring", "Activity", "Settings"]);
+    expect(links.length).toBeLessThanOrEqual(10);
+    // stabiele haken voor de rondleiding
+    expect(links.map((a) => a.getAttribute("data-tour"))).toEqual(["dashboard", "servers", "nodes", "users", "mail", "backups", "billing", "monitoring", "activity", "settings"].map((id) => `nav-admin-${id}`));
+    // geen diepe sublijsten: tabs als Templates of CurseForge staan niet in de zijbalk
+    expect(within(sb).queryByRole("link", { name: "Templates" })).toBeNull();
     expect(within(sb).queryByRole("link", { name: "CurseForge" })).toBeNull();
-    expect(JSON.parse(localStorage.getItem("panel.nav.closedGroups")!)).toEqual(["admin:system"]);
   });
 
-  it("de groep van de open pagina gaat vanzelf open", async () => {
-    localStorage.setItem("panel.nav.closedGroups", JSON.stringify(["admin:system"]));
-    nav.path = "/admin/settings/updates";
-    renderWithTrpc(<AppShell me={adminMe}>x</AppShell>, { session: sessionFor("admin"), locale: "en" });
+  it("stippen staan op het juiste hoofditem (updates op Instellingen, verouderde nodes op Nodes, problemen op Mail)", async () => {
+    nav.path = "/admin";
+    localStorage.setItem("panel.sidebar.collapsed", "0");
+    renderWithTrpc(<AppShell me={adminMe}>x</AppShell>, {
+      session: sessionFor("admin"),
+      locale: "en",
+      patch: (m) => {
+        mailOn(m);
+        const orig = m.mail.status;
+        Object.assign(m.mail, { status: async (...a: Parameters<typeof orig>) => ({ ...(await orig(...a)), reachable: false }) });
+      },
+    });
     const sb = screen.getByTestId("sidebar");
-    const link = await within(sb).findByRole("link", { name: "Updates" });
-    expect(link.getAttribute("aria-current")).toBe("page");
-    const crumbs = within(screen.getByTestId("breadcrumbs")).getAllByRole("listitem").map((li) => li.textContent);
-    expect(crumbs).toEqual(["Admin", "System settings", "Updates"]);
+    const settings = await within(sb).findByRole("link", { name: /^Settings/ });
+    await waitFor(() => expect(within(settings).getByTestId("nav-dot").textContent).toBe("Update available"));
+    await waitFor(() => expect(within(within(sb).getByRole("link", { name: /^Mail/ })).getByTestId("nav-dot").textContent).toBe("Mail needs attention"));
+    expect(within(within(sb).getByRole("link", { name: /^Dashboard/ })).queryByTestId("nav-dot")).toBeNull();
   });
 
-  it("elke bestaande adminpagina heeft een plek (eigen item, niet terugvallend op het dashboard)", async () => {
+  it("subpagina van Instellingen: hoofditem actief, kruimels Beheer › Instellingen › pagina", async () => {
+    shell(adminMe, "admin", "/admin/settings/updates");
+    const sb = screen.getByTestId("sidebar");
+    const link = await within(sb).findByRole("link", { name: /^Settings/ });
+    expect(link.getAttribute("data-active")).toBe("true");
+    const crumbs = within(screen.getByTestId("breadcrumbs")).getAllByRole("listitem").map((li) => li.textContent);
+    expect(crumbs).toEqual(["Admin", "Settings", "Panel updates"]);
+  });
+
+  it("elke adminpagina is bereikbaar via de zijbalk of een tab van een hub, met kloppende kruimels", async () => {
     const root = join(__dirname, "..", "(panel)", "admin");
-    const pages: string[] = [];
+    const pages: { path: string; redirect: string | null }[] = [];
     const walk = (dir: string) => {
       for (const f of readdirSync(dir)) {
         const p = join(dir, f);
         if (statSync(p).isDirectory()) walk(p);
-        else if (f === "page.tsx") pages.push(`/admin/${relative(root, dir)}`.replace(/\/$/, "").replace(/\[[^\]]+\]/g, "1"));
+        else if (f === "page.tsx") {
+          const to = /redirect\("([^"]+)"\)/.exec(readFileSync(p, "utf8"))?.[1] ?? null;
+          pages.push({ path: `/admin/${relative(root, dir)}`.replace(/\/$/, "").replace(/\[[^\]]+\]/g, "1"), redirect: to });
+        }
       }
     };
     walk(root);
@@ -208,17 +237,100 @@ describe("groepen in Beheer", () => {
       </trpc.Provider>
     );
     const missing: string[] = [];
-    for (const p of pages) {
+    const tabHrefs = new Set<string>();
+    // oude URL's sturen door naar een pagina die zelf een plek heeft
+    const targets = pages.map((p) => p.redirect ?? p.path);
+    for (const p of targets) {
       nav.path = p;
       const { result, unmount } = renderHook(() => useNav(true), { wrapper });
-      // wacht tot billing.status binnen is (pakketten/facturatie verschijnen pas dan)
-      await waitFor(() => expect(result.current.admin.flatMap((g) => g.items).some((i) => i.href === "/admin/plans")).toBe(true));
-      await waitFor(() => expect(result.current.admin.some((g) => g.id === "mail")).toBe(true));
-      const active = result.current.groups.flatMap((g) => g.items).filter((i) => i.active);
-      if (result.current.workspace !== "admin" || active.length !== 1 || (p !== "/admin" && active[0]!.href === "/admin") || result.current.crumbs.length !== 3) missing.push(p);
+      // wacht tot billing.status en de functies binnen zijn (Facturatie en Mail verschijnen pas dan)
+      await waitFor(() => expect(result.current.hubs.some((h) => h.id === "billing" && h.tabs.some((x) => x.href === "/admin/plans"))).toBe(true));
+      await waitFor(() => expect(result.current.hubs.some((h) => h.id === "mail")).toBe(true));
+      const r = result.current;
+      for (const h of r.hubs) for (const x of h.tabs) tabHrefs.add(x.href);
+      const activeItems = r.groups.flatMap((g) => g.items).filter((i) => i.active);
+      const hub = r.hub;
+      const okHub = r.workspace === "admin" && activeItems.length === 1 && !!hub && activeItems[0]!.href === hub.href && (p === "/admin" || hub.id !== "dashboard");
+      const okTab = !hub || hub.tabs.length === 0 || hub.tabs.filter((x) => x.active).length === 1;
+      const c = r.crumbs.map((x) => x.label);
+      const okCrumbs = c[0] === "Admin" && c[1] === hub?.label && c.length >= 2 && c.length <= 3 && (!r.tab || r.tab.label === hub?.label || c[2] === r.tab.label);
+      if (!okHub || !okTab || !okCrumbs) missing.push(`${p} ${JSON.stringify(c)}`);
       unmount();
     }
     expect(missing).toEqual([]);
+    // en andersom: elke tab wijst naar een bestaande pagina
+    const existing = new Set(pages.map((p) => p.path));
+    expect([...tabHrefs].filter((h) => !existing.has(h))).toEqual([]);
+  });
+});
+
+describe("hubs: tabs en de instellingenkolom", () => {
+  function frame(path: string) {
+    nav.path = path;
+    return renderWithTrpc(<AdminHubFrame>pagina</AdminHubFrame>, { session: sessionFor("admin"), locale: "en", patch: mailOn });
+  }
+
+  it("Mail: tabs in vaste volgorde, de actieve tab volgt de URL (ook op een detailpagina)", async () => {
+    frame("/admin/mail/domains/3");
+    const tabs = await screen.findByTestId("hub-tabs");
+    expect(tabs.tagName).toBe("NAV");
+    expect(tabs.getAttribute("aria-label")).toBe("Sections of Mail");
+    expect(within(tabs).getAllByRole("link").map((a) => a.textContent?.trim())).toEqual(["Overview", "Domains", "Queue", "Quarantine", "Trace", "Security", "DMARC"]);
+    expect(within(tabs).getByRole("link", { name: "Domains" }).getAttribute("aria-current")).toBe("page");
+    expect(within(tabs).getByRole("link", { name: "Queue" }).getAttribute("href")).toBe("/admin/mail/queue");
+    expect(within(tabs).getByRole("link", { name: "Queue" }).getAttribute("data-tour")).toBe("hub-mail-queue");
+    // mobiele kruimels boven de pagina
+    expect(within(screen.getByTestId("breadcrumbs-mobile")).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Admin", "Mail", "Domains"]);
+  });
+
+  it("Servers: templates en import zijn tabs; Backups heeft vier tabs", async () => {
+    frame("/admin/templates");
+    const tabs = await screen.findByTestId("hub-tabs");
+    expect(within(tabs).getAllByRole("link").map((a) => a.textContent?.trim())).toEqual(["Servers", "Templates", "Import"]);
+    expect(within(tabs).getByRole("link", { name: "Templates" }).getAttribute("aria-current")).toBe("page");
+    cleanup();
+    frame("/admin/backups/restore-tests");
+    const b = await screen.findByTestId("hub-tabs");
+    expect(within(b).getAllByRole("link").map((a) => a.textContent?.trim())).toEqual(["Storage locations", "Encryption and keys", "Restore tests", "Disaster recovery"]);
+    expect(within(b).getByRole("link", { name: "Restore tests" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("pagina's zonder onderdelen (Dashboard, Nodes) hebben geen tabbalk", async () => {
+    frame("/admin/nodes/1");
+    await screen.findByText("pagina");
+    expect(screen.queryByTestId("hub-tabs")).toBeNull();
+  });
+
+  it("Instellingen: secties in de linkerkolom, keuzelijst voor mobiel, zoeken springt naar de juiste sectie", async () => {
+    frame("/admin/settings/email");
+    const navEl = await screen.findByTestId("settings-sections");
+    const sections = within(navEl).getAllByTestId("settings-section").map((x) => x.getAttribute("data-section"));
+    expect(sections).toEqual(["general", "access", "notify", "updates", "integrations", "mail", "billing"]);
+    expect(within(navEl).getByRole("link", { name: "SMTP (outgoing e-mail)" }).getAttribute("aria-current")).toBe("page");
+    const select = screen.getByTestId("settings-select") as HTMLSelectElement;
+    expect(select.value).toBe("/admin/settings/email");
+    fireEvent.change(select, { target: { value: "/admin/settings/curseforge" } });
+    expect(nav.push).toHaveBeenCalledWith("/admin/settings/curseforge");
+    const search = screen.getByTestId("settings-search");
+    fireEvent.change(search, { target: { value: "smtp" } });
+    const hits = within(screen.getByTestId("settings-sections")).getAllByRole("link");
+    expect(hits.map((a) => a.textContent)).toEqual(["SMTP (outgoing e-mail)"]);
+    expect(within(screen.getByTestId("settings-sections")).getByRole("group").textContent).toContain("Notifications and e-mail");
+    expect(screen.getByText("1 setting found")).toBeTruthy();
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(nav.push).toHaveBeenCalledWith("/admin/settings/email");
+    fireEvent.change(search, { target: { value: "zzzz" } });
+    expect(screen.getAllByText("No setting matches that.").length).toBeGreaterThan(0);
+  });
+
+  it("matchSettings: alle woorden moeten voorkomen (label, sectie of trefwoord)", () => {
+    const tabs = [
+      { id: "email", href: "/admin/settings/email", label: "SMTP", icon: Search, section: { id: "notify", title: "Notifications and e-mail" }, keywords: "smtp port", active: false, current: false },
+      { id: "dns", href: "/admin/settings/dns-providers", label: "DNS providers", icon: Search, section: { id: "integrations", title: "Integrations" }, keywords: "cloudflare", active: false, current: false },
+    ];
+    expect(matchSettings(tabs, "cloudflare").map((x) => x.id)).toEqual(["dns"]);
+    expect(matchSettings(tabs, "notifications port").map((x) => x.id)).toEqual(["email"]);
+    expect(matchSettings(tabs, "").length).toBe(2);
   });
 });
 
@@ -236,6 +348,11 @@ describe("commandopalet per werkruimte", () => {
     expect(text.indexOf("Pages · Admin")).toBeLessThan(text.indexOf("Pages · Panel"));
     fireEvent.change(within(dialog).getByRole("combobox"), { target: { value: "curse" } });
     await waitFor(() => expect(within(dialog).getAllByRole("option").some((o) => o.textContent?.includes("CurseForge"))).toBe(true));
+    // tabs van een hub zijn vindbaar, met hub en sectie als groep
+    fireEvent.change(within(dialog).getByRole("combobox"), { target: { value: "smtp" } });
+    await waitFor(() => expect(within(dialog).getAllByRole("option").some((o) => o.textContent?.includes("SMTP (outgoing e-mail)") && o.textContent.includes("Settings · Notifications and e-mail"))).toBe(true));
+    fireEvent.change(within(dialog).getByRole("combobox"), { target: { value: "restore test" } });
+    await waitFor(() => expect(within(dialog).getAllByRole("option").some((o) => o.textContent?.includes("Restore tests") && o.textContent.includes("/admin/backups/restore-tests"))).toBe(true));
   });
 
   it("admin op een Panel-pagina: Panel eerst; gebruikers-resultaten in de groep van Beheer", async () => {

@@ -43,6 +43,19 @@ Admins also have a second workspace, **Admin**, with its own sidebar and an oran
 **Panel | Admin** in the top bar. In **Panel** an admin sees only their own servers, like everyone else. See the
 [admin guide](admin-guide.md#the-admin-area).
 
+### The tour
+
+The first time you sign in, a short tour points out the important places: your servers, opening or creating a server,
+the console, files, backups, the API, your account and the command palette. Use **Next** and **Back** (or the arrow
+keys), or **Skip tour** (Esc). Admins get a second part in **Admin**: nodes, templates, users, system settings, backup
+locations and disaster recovery.
+
+Whether you finished or skipped it is stored with your account, not in the browser, so it does not come back on another
+device. Each part has a version: when a later release adds a step, you only see the new steps. Restart it with
+**Tour › Restart tour** on the **Account** page or **Restart tour** in the command palette (admins also have
+**Restart Admin tour**). The tour never shows on the sign-in page or during the setup wizard, and waits while another
+dialog is open.
+
 ## Signing in, 2FA and recovery codes
 
 Login is with Discord. If an admin has not created your account yet, you land on a waiting
@@ -221,6 +234,15 @@ average, peak and the server's limit. The panel measures every minute while the 
 24 hours, 15-minute values for 7 days and hourly values for 30 days. Gaps mean the server was off or its node was unreachable.
 **Show as table** gives the same numbers as a table. You need `console.read`.
 
+## Uptime checks
+
+The **Uptime** tab checks from outside whether your website (HTTP), a game port (TCP) or your Minecraft server (ping) can
+be reached, every 1, 5 or 15 minutes, optionally also from a second node. You see the uptime over 24 hours, 7 days and
+30 days, a bar per day and the response time, and you get a notification after a number of failed checks in a row and
+again when it is back (*Account → Notifications → Uptime check*). Websites with a verified domain get a check
+automatically. You can only check addresses of your own server, never other URLs. Status pages show an uptime bar per
+check. Details: [monitoring.md](monitoring.md).
+
 ## Usage overview
 
 **Usage** in the side bar shows CPU, memory, disk and backup storage of all servers you **own**, for 24 hours, 7 days or 30 days:
@@ -386,6 +408,9 @@ the servers you may control.
 
 If an admin gave you a quota you can create servers yourself (**New server**) within it: total RAM, disk, CPU, number of
 servers and databases, allowed templates and nodes. Your usage is shown on the home page.
+
+For Minecraft there is a guided wizard, **New Minecraft server** (on the home page and in the command palette); see
+[Minecraft › New Minecraft server wizard](minecraft.md#new-minecraft-server-wizard).
 
 ## Mail and webmail
 

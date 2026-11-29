@@ -13,6 +13,8 @@ import { apiHubNl } from "./api-hub-nl";
 import { backupSecurityNl } from "./backup-security-nl";
 import { mailSecurityNl } from "./mail-security-nl";
 import { drNl } from "./dr-nl";
+import { onboardingNl } from "./onboarding-nl";
+import { obsNl } from "./obs-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -80,7 +82,7 @@ export const nl: Dict = {
       totp_locked: { title: "Te veel foute codes", text: "Voor je veiligheid ben je uitgelogd na te veel foute codes uit je authenticator-app. Log opnieuw in en wacht 10 minuten voordat je een code invoert." },
       denied: { title: "Inloggen geannuleerd", text: "Je hebt de toegang in Discord geweigerd." },
       state: { title: "Inlogsessie verlopen", text: "Het inloggen duurde te lang of de link was ongeldig. Probeer het opnieuw." },
-      discord_off: { title: "Inloggen met Discord is niet ingesteld", text: "Een beheerder kan Discord koppelen bij Beheer > Systeeminstellingen > Inloggen (Discord). Log in met je gebruikersnaam en wachtwoord." },
+      discord_off: { title: "Inloggen met Discord is niet ingesteld", text: "Een beheerder kan Discord koppelen bij Beheer > Instellingen > Toegang en inloggen > Inloggen met Discord. Log in met je gebruikersnaam en wachtwoord." },
     },
     totpTitle: "Tweestapsverificatie",
     totpText: (name) => `${name ? `Hoi ${name}! ` : ""}Voer de 6-cijferige code uit je authenticator-app in.`,
@@ -2417,6 +2419,8 @@ export const nl: Dict = {
       panel_update: "Panelupdate beschikbaar (admin)",
       mail_security: "Mailbeveiliging: limiet, blokkade, brute force (admin)",
       mail_access: "Toegang tot een maildomein (domeinbeheerder)",
+      uptime: "Uptime-check onbereikbaar of weer bereikbaar",
+      error_new: "Nieuwe soort fout (foutenoverzicht)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Meldingen",
@@ -2632,6 +2636,12 @@ export const nl: Dict = {
       mailMailboxes: "Mailboxen",
       mailAliases: "Aliassen",
       mailStorageMb: "Mailopslag (MB)",
+      mailSendLimitHour: "Verzendlimiet per uur",
+      mailSendLimitDay: "Verzendlimiet per dag",
+      mailSendLimitDefault: "standaard",
+      mailSendLimitHelp: "Ontvangers per mailbox van de klant. Leeg = de standaard van de mailserver, 0 = geen limiet. Een limiet van de klant of van de mailbox zelf gaat voor (mailbox > klant > pakket > standaard). Wijzigingen gelden meteen, ook voor lopende abonnementen.",
+      mailSendLimits: (h: string, d: string) => `mail: ${h} per uur, ${d} per dag`,
+      mailSendUnlimited: "onbeperkt",
       allocations: "Poorten",
       price: "Prijs per maand",
       currency: "Valuta",
@@ -3469,5 +3479,7 @@ export const nl: Dict = {
   mailsec: mailSecurityNl,
   shell: shellNl,
   dr: drNl,
+  onb: onboardingNl,
+  obs: obsNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

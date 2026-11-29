@@ -18,6 +18,7 @@ import { getEnv } from "../env";
 import { decrypt, encrypt } from "../lib/crypto";
 import { mailDaemon } from "./daemon";
 import { ADMIN, customerScope, daemonCall, domainRow, log, mailboxRow, type Scope, type ScopeOf } from "./router";
+import { reportError } from "../observability/errors";
 
 type ImportRow = typeof schema.mailImports.$inferSelect;
 type MailboxRow = typeof schema.mailMailboxes.$inferSelect;
@@ -153,6 +154,7 @@ async function start(r: ImportRow, m: MailboxRow, password: string): Promise<Imp
   } catch (e) {
     const msg = e instanceof TRPCError ? e.message : (e as Error).message;
     await db.update(schema.mailImports).set({ status: "failed", error: msg.slice(0, 1000), passwordEnc: null, destTokenHash: null, destTokenExpiresAt: null, finishedAt: new Date() }).where(eq(schema.mailImports.id, r.id));
+    await reportError({ source: "import", kind: "mail_import", message: msg, link: "/admin/mail" });
     if (e instanceof DaemonHttpError && e.code === "import_host_forbidden") err("BAD_REQUEST", "MAIL_IMPORT_HOST_FORBIDDEN");
     throw e;
   }

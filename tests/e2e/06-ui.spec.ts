@@ -5,7 +5,7 @@ import { need } from "./state";
 
 
 const userPages = () => ["/", "/account", "/servers/new", `/servers/${need("game")}`, `/servers/${need("game")}/files`, `/servers/${need("game")}/backups`, `/servers/${need("game")}/schedules`, `/servers/${need("game")}/settings`, `/servers/${need("site")}`, `/servers/${need("site")}/domains`, `/servers/${need("site")}/databases`, `/servers/${need("site")}/settings`];
-const adminPages = ["/admin", "/admin/servers", "/admin/nodes", "/admin/users", "/admin/templates", "/admin/activity", "/admin/settings", "/admin/settings/database-hosts", "/admin/settings/dns-providers", "/admin/settings/backup-storage", "/admin/settings/image-updates"];
+const adminPages = ["/admin", "/admin/servers", "/admin/nodes", "/admin/users", "/admin/templates", "/admin/activity", "/admin/settings", "/admin/settings/database-hosts", "/admin/settings/dns-providers", "/admin/settings/image-updates", "/admin/settings/email", "/admin/backups", "/admin/backups/restore-tests"];
 
 test.describe("mobile 390px", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -70,17 +70,33 @@ test("sidebar: keyboard navigation, collapse state persists, aria-current", asyn
   const sb = page.getByTestId("sidebar");
   await expect(sb).toBeVisible();
   await expect(sb.getByRole("link", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
-  // Tab reaches the sidebar links in order and Enter follows
+  // short admin sidebar: Tab reaches the main items in order and Enter follows
   await sb.getByRole("link", { name: "Servers", exact: true }).focus();
   await page.keyboard.press("Tab");
-  await expect(sb.getByRole("link", { name: "Nodes" })).toBeFocused();
+  await expect(sb.getByRole("link", { name: /^Nodes/ })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(sb.getByRole("link", { name: "Users", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/admin\/users$/);
+  await expect(sb.getByRole("link", { name: "Users", exact: true })).toHaveAttribute("aria-current", "page");
+  // templates and import are tabs of Servers, not sidebar items
+  await expect(sb.getByRole("link", { name: "Templates" })).toHaveCount(0);
+  await sb.getByRole("link", { name: "Servers", exact: true }).click();
+  await page.getByTestId("hub-tabs").getByRole("link", { name: "Templates" }).click();
   await expect(page).toHaveURL(/\/admin\/templates/);
-  await expect(page.getByTestId("sidebar").getByRole("link", { name: "Templates" })).toHaveAttribute("aria-current", "page");
-  // system settings are their own group in the admin workspace
-  await page.getByTestId("sidebar").getByRole("link", { name: "Backup storage" }).click();
-  await expect(page).toHaveURL(/backup-storage/);
+  await expect(page.getByTestId("hub-tabs").getByRole("link", { name: "Templates" })).toHaveAttribute("aria-current", "page");
+  await expect(sb.getByRole("link", { name: "Servers", exact: true })).toHaveAttribute("data-active", "true");
+  await expect(page.getByTestId("breadcrumbs")).toContainText("Templates");
+  // backups have their own place; the old settings URL redirects
+  await sb.getByRole("link", { name: "Backups" }).click();
+  await expect(page).toHaveURL(/\/admin\/backups$/);
+  await page.goto("/admin/settings/backup-storage");
+  await expect(page).toHaveURL(/\/admin\/backups$/);
+  // settings: the search field jumps to the right section
+  await sb.getByRole("link", { name: /^Settings/ }).click();
+  await page.getByTestId("settings-search").fill("smtp");
+  await page.getByTestId("settings-search").press("Enter");
+  await expect(page).toHaveURL(/\/admin\/settings\/email/);
   // collapse, reload: stays collapsed; links keep an accessible name
   await page.getByTestId("sidebar-toggle").click();
   await expect(page.getByTestId("sidebar")).toHaveAttribute("data-collapsed", "true");

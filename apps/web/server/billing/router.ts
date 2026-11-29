@@ -20,6 +20,7 @@ import {
   subscriptionById,
   type ProvisionResult,
 } from "./core";
+import { pushRateLimitsSoon } from "../mail/security";
 import { toPlans, validatePlan } from "./plans";
 import { billingActive, getBillingConfig, toBillingSettings, updateBillingConfig } from "./settings";
 
@@ -147,6 +148,7 @@ export const billingAdmin: Pick<Implementation["admin"], "plans" | "subscription
       await validatePlan(input);
       const [p] = await getDb().insert(schema.plans).values(input).returning();
       await logActivity({ action: "admin.plan.create", userId: uid(ctx), metadata: { id: p!.id, name: p!.name }, ip: ctx.ip, ctx });
+      await pushRateLimitsSoon();
       return (await toPlans([p!]))[0]!;
     },
     update: async ({ input, ctx }) => {
@@ -156,6 +158,8 @@ export const billingAdmin: Pick<Implementation["admin"], "plans" | "subscription
       // Bestaande servers houden hun limieten; wijzigingen gelden voor nieuwe abonnementen.
       const [p] = await getDb().update(schema.plans).set({ ...rest, updatedAt: new Date() }).where(eq(schema.plans.id, id)).returning();
       await logActivity({ action: "admin.plan.update", userId: uid(ctx), metadata: { id, name: p!.name }, ip: ctx.ip, ctx });
+      // Uitgaande mail-limieten van het pakket gelden wel meteen voor de lopende abonnementen.
+      await pushRateLimitsSoon();
       return (await toPlans([p!]))[0]!;
     },
     delete: async ({ input, ctx }) => {

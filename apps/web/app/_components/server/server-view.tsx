@@ -23,6 +23,7 @@ import { formatCpuLimit, formatDate, formatMb, isRunning } from "@/app/_lib/form
 import { useT } from "@/app/_lib/i18n";
 import { portSuffix } from "@/app/_lib/ports";
 import { BillingSuspendedNotice } from "@/app/_components/billing/invoice-view";
+import { WizardFollowUp } from "@/app/_components/onboarding/follow-up";
 
 /** Console-tabblad: game-servers krijgen de console, websites een alleen-lezen logweergave. */
 export function ServerView({ server }: { server: ServerDetail }) {
@@ -53,6 +54,7 @@ export function ServerView({ server }: { server: ServerDetail }) {
           </div>
         )}
       </div>
+      {minecraft && <WizardFollowUp server={server} status={status} />}
       {minecraft && <RestartCountdownBanner server={server} />}
       <BillingSuspendedNotice suspended={server.suspended} />
       {live.powerError && (

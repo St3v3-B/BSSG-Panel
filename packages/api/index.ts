@@ -7,6 +7,8 @@ export {
   checkAccess,
   DEFAULT_RETRY_AFTER_SECONDS,
   createCallerFactory,
+  setProcedureObserver,
+  type ProcedureObserver,
   type AppRouter,
   type Ctx,
   type SessionCtx,

@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"panel/daemon/internal/agecrypt"
 )
 
 func TestChecksumsSameAsStdlib(t *testing.T) {
@@ -96,7 +98,7 @@ func mailTar(t *testing.T, files map[string]string, dirs ...string) []byte {
 }
 
 func TestVerifyMaildirTool(t *testing.T) {
-	priv, pub, _ := GenerateIdentity()
+	priv, pub, _ := agecrypt.Generate()
 	msg := "Return-Path: <a@panel.test>\r\nSubject: hoi\r\n\r\nbody\r\n"
 	dirs := []string{"Maildir", "Maildir/cur", "Maildir/new", "Maildir/tmp", "Maildir/.Sent", "Maildir/.Sent/cur", "Maildir/.Sent/new"}
 	good := mailTar(t, map[string]string{"Maildir/cur/1.panel:2,S": msg, "Maildir/new/2.panel": msg, "Maildir/.Sent/cur/3.panel:2,S": msg, "Maildir/dovecot-uidlist": "3 V1 N4\n"}, dirs...)

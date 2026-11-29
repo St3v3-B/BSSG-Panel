@@ -47,7 +47,7 @@ type BackupItemRequest struct {
 type BackupRequest struct {
 	S3    backup.S3           `json:"s3"`
 	Items []BackupItemRequest `json:"items"`
-	// Recipients: publieke age-sleutels; leeg = onversleuteld (zie internal/backup/crypt.go).
+	// Recipients: publieke age-sleutels; leeg = onversleuteld (zie internal/agecrypt).
 	Recipients []string `json:"recipients,omitempty"`
 }
 
