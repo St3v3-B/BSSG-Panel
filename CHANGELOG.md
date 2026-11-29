@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Security
+
+- Dependency updates for open Dependabot alerts: `decode-uri-component` 0.5.1 and `stream-json` 3.9.0 (both via
+  minio, with small patches for their ESM-only builds), `esbuild` 0.25 for drizzle-kit (dev only), and in the daemon
+  `otlptracehttp` 1.47.0 (all OpenTelemetry modules on 1.47.0) and `golang.org/x/net` 0.62.0. `pnpm audit` and
+  govulncheck report nothing the code calls. The remaining `github.com/docker/docker` alerts are about the Docker
+  engine; the daemon only uses the client API.
+
 ## [0.7.0] - 2026-11-29
 
 ### Added
