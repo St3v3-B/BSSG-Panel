@@ -7,6 +7,7 @@ import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
 import { mailFeaturesNl } from "./mail-features-nl";
 import { realtimeNl } from "./realtime-nl";
+import { apiHubNl } from "./api-hub-nl";
 import { mailSecurityNl } from "./mail-security-nl";
 
 import { webmailNl } from "./webmail-nl";
@@ -2822,6 +2823,7 @@ export const nl: Dict = {
     },
   },
   devaccess: {
+    hub: apiHubNl,
     viaApiKey: (name: string) => `via API-sleutel "${name}"`,
     terminal: {
       tab: "Terminal",
@@ -2889,11 +2891,11 @@ export const nl: Dict = {
       apiOnlySession: "Beheer sleutels terwijl je gewoon bent ingelogd (niet met een sleutel).",
     },
     developers: {
-      nav: "API-documentatie",
+      nav: "API",
       title: "API-documentatie",
       description: "Je servers scriptbaar: status, starten en stoppen, consolecommando's, bestanden, backups en databases.",
       authTitle: "Authenticatie",
-      authText: "Maak een API-sleutel onder Account → API-sleutels en stuur hem mee in de Authorization-header. Cookies werken hier niet: een sleutel is altijd nodig.",
+      authText: "Maak een API-sleutel op het tabblad Sleutels en stuur hem mee in de Authorization-header. Cookies werken hier niet: een sleutel is altijd nodig.",
       baseUrl: "Basis-URL",
       spec: "OpenAPI 3.1-document",
       rateTitle: "Limieten en fouten",

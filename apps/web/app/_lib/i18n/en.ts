@@ -10,6 +10,7 @@ import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
 import { mailFeaturesEn } from "./mail-features-en";
 import { realtimeEn } from "./realtime-en";
+import { apiHubEn } from "./api-hub-en";
 import { mailSecurityEn } from "./mail-security-en";
 
 export const en = {
@@ -2823,6 +2824,7 @@ export const en = {
     },
   },
   devaccess: {
+    hub: apiHubEn,
     viaApiKey: (name: string) => `via API key "${name}"`,
     terminal: {
       tab: "Terminal",
@@ -2890,11 +2892,11 @@ export const en = {
       apiOnlySession: "Manage keys while signed in normally (not with a key).",
     },
     developers: {
-      nav: "API documentation",
+      nav: "API",
       title: "API documentation",
       description: "Script your servers: status, power, console commands, files, backups and databases.",
       authTitle: "Authentication",
-      authText: "Create an API key under Account → API keys and send it in the Authorization header. Cookies don't work here, so a key is always needed.",
+      authText: "Create an API key on the Keys tab and send it in the Authorization header. Cookies don't work here, so a key is always needed.",
       baseUrl: "Base URL",
       spec: "OpenAPI 3.1 document",
       rateTitle: "Limits and errors",
