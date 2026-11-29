@@ -89,6 +89,49 @@ describe("BackupSecuritySettings", () => {
     await waitFor(() => expect(bodies.find((b) => b.path === "admin.backupSecurity.verifyNow")?.input).toEqual({ kind: "full" }));
   });
 
+  it("sleutelring: actieve en oude sleutel met gebruik; roteren vraagt bevestiging; in gebruik = niet te verwijderen", async () => {
+    const { bodies } = renderWithTrpc(<BackupSecuritySettings />, { session: sessionFor("admin") });
+    const ring = await screen.findByTestId("backup-keyring");
+    const rows = within(ring).getAllByTestId("backup-key");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.textContent).toMatch(/Actief.*4be1c0a9f2d3e871.*12 backups, 30 mailboxbackups/);
+    expect(rows[1]!.textContent).toMatch(/Vervangen op.*91aa07d34c6e5b20.*3 backups, 0 mailboxbackups/);
+    // De actieve sleutel heeft geen verwijderknop; de oude is nog nodig.
+    expect(within(rows[0]!).queryByRole("button")).toBeNull();
+    const del = within(rows[1]!).getByRole("button", { name: "Sleutel 91aa07d34c6e5b20 verwijderen" }) as HTMLButtonElement;
+    expect(del.disabled).toBe(true);
+    expect(del.title).toContain("Nog nodig");
+    fireEvent.click(within(ring).getByRole("button", { name: "Panelsleutel roteren" }));
+    const confirm = within(ring).getByRole("alertdialog");
+    expect(confirm.textContent).toContain("bestaande backups houden hun eigen sleutel");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Panelsleutel roteren" }));
+    await waitFor(() => expect(bodies.some((b) => b.path === "admin.backupSecurity.rotateKey")).toBe(true));
+    expect(await within(ring).findByText("Nieuwe panelsleutel is actief.")).toBeTruthy();
+    await waitFor(() => expect(within(screen.getByTestId("backup-keyring")).getAllByTestId("backup-key")).toHaveLength(3));
+  });
+
+  it("sleutelring: een oude sleutel die niemand nodig heeft verwijderen (met bevestiging)", async () => {
+    const { bodies } = renderWithTrpc(<BackupSecuritySettings />, {
+      session: sessionFor("admin"),
+      patch: (m) => {
+        const bs = m.admin.backupSecurity as Mutable<typeof m.admin.backupSecurity>;
+        const get = bs.get;
+        bs.get = async (o) => {
+          const s = await get(o);
+          return { ...s, keys: (s.keys ?? []).map((k) => (k.active ? k : { ...k, backups: 0, mailBackups: 0 })) };
+        };
+      },
+    });
+    const ring = await screen.findByTestId("backup-keyring");
+    const del = (await within(ring).findByRole("button", { name: "Sleutel 91aa07d34c6e5b20 verwijderen" })) as HTMLButtonElement;
+    expect(del.disabled).toBe(false);
+    fireEvent.click(del);
+    const confirm = within(ring).getByRole("alertdialog");
+    expect(confirm.textContent).toContain("Geen bewaarde backup heeft hem nog nodig");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Sleutel verwijderen" }));
+    await waitFor(() => expect(bodies.find((b) => b.path === "admin.backupSecurity.deleteKey")?.input).toEqual({ id: 1 }));
+  });
+
   it("percentage voor restic check opslaan; mailbackup en incrementele backup nu testen", async () => {
     const { bodies } = renderWithTrpc(<BackupSecuritySettings />, { session: sessionFor("admin") });
     await screen.findByTestId("backup-security");

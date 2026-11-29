@@ -5,7 +5,7 @@
  */
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
-import { backupIdentity } from "../backup-security";
+import { ensurePanelBackupKey } from "../backup-security";
 import { resetVerifyTick, verifyTick } from "../backup-verify";
 import { getDb, schema } from "../db";
 import { encrypt } from "../lib/crypto";
@@ -108,7 +108,7 @@ describe("mailbackups: hersteltests", () => {
     started.length = 0;
     expect(await admin.api.admin.backupSecurity.verifyNow({ kind: "mail", backupId: item })).toEqual({ backupId: item, kind: "mail" });
     const body = started.find((s) => s.path === `verifies/${item}`)!.body as Record<string, unknown>;
-    expect(body).toMatchObject({ sha256: SHA, md5: MD5, size: 500, encrypted: true, identity: await backupIdentity(), s3: { kind: "sftp", host: "sftp.backup.test" } });
+    expect(body).toMatchObject({ sha256: SHA, md5: MD5, size: 500, encrypted: true, identity: (await ensurePanelBackupKey()).identity, s3: { kind: "sftp", host: "sftp.backup.test" } });
     expect(String(body.key)).toMatch(/^mail\/klant\.test\/\d+\/.*\.tar\.zst\.age$/);
     expect(await itemRow(item)).toMatchObject({ verifyStatus: "running" });
     // Loopt al: VERIFY_BUSY.

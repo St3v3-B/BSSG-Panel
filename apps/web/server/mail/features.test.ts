@@ -4,7 +4,7 @@
  * DAV (beheer, forward_auth, webmail-lezen) en rechten (andermans id → NOT_FOUND).
  */
 import { setSetting } from "../test/settings";
-import { backupIdentity, backupRecipients } from "../backup-security";
+import { backupRecipients, ensurePanelBackupKey } from "../backup-security";
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -402,7 +402,7 @@ describe("mailbackups", () => {
     try {
       const b = await admin.api.mail.backups.create({ domainId: dKlant, ownerUserId: null, s3TargetId: null, name: null });
       const body = fake.started.find((s) => s.path === `backups/${b.id}`)!.body as { recipients?: string[]; items: Array<{ address: string; key: string }> };
-      expect(body.recipients).toEqual(await backupRecipients());
+      expect(body.recipients).toEqual((await backupRecipients())!.recipients);
       expect(JSON.stringify(body)).not.toContain("AGE-SECRET-KEY");
       expect(body.items.every((x) => x.key.endsWith(".tar.zst.age"))).toBe(true);
       Object.assign(fake.jobs.get(`backups/${b.id}`)!, { state: "completed", finished_at: new Date().toISOString(), items: body.items.map((x) => ({ address: x.address, status: "completed", sha256: "ef".repeat(32), size: 50 })) });
@@ -412,7 +412,20 @@ describe("mailbackups", () => {
       expect(row!.encryption).toBe("age");
       await klant.api.myMail.backups.restore({ itemId: item.id, folder: null });
       const rb = fake.started.find((s) => s.path === `restores/${item.id}`)!.body as { encrypted?: boolean; identity?: string };
-      expect(rb).toMatchObject({ encrypted: true, identity: await backupIdentity() });
+      expect(rb).toMatchObject({ encrypted: true, identity: (await ensurePanelBackupKey()).identity });
+      Object.assign(fake.jobs.get(`restores/${item.id}`)!, { state: "completed" });
+      await mailBackupTick();
+      // Per mailbox staat welke panelsleutel hij gebruikt; na een rotatie herstelt hij met die (oude) sleutel, en die
+      // sleutel kan niet weg zolang de mailbackup er is.
+      const before = await ensurePanelBackupKey();
+      expect(row!.encryptionKeyId).toBe(before.id);
+      await admin.api.admin.backupSecurity.rotateKey();
+      expect((await ensurePanelBackupKey()).id).not.toBe(before.id);
+      await expect(admin.api.admin.backupSecurity.deleteKey({ id: before.id })).rejects.toMatchObject({ code: "CONFLICT", message: "KEY_IN_USE" });
+      expect((await admin.api.admin.backupSecurity.get()).keys.find((k) => k.id === before.id)!.mailBackups).toBeGreaterThan(0);
+      await klant.api.myMail.backups.restore({ itemId: item.id, folder: null });
+      const rb2 = fake.started.filter((s) => s.path === `restores/${item.id}`).at(-1)!.body as { identity?: string };
+      expect(rb2.identity).toBe(before.identity);
       Object.assign(fake.jobs.get(`restores/${item.id}`)!, { state: "completed" });
       await mailBackupTick();
     } finally {

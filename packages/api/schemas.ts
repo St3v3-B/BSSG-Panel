@@ -701,12 +701,33 @@ export const BackupVerification = z.object({
 export type BackupVerification = z.infer<typeof BackupVerification>;
 
 
+/** Eén panelsleutel in de sleutelring (zonder privésleutel). */
+export const BackupKeyInfo = z.object({
+  id: z.number().int(),
+  /** `age1…` */
+  publicKey: z.string(),
+  /** Eerste 16 hex-tekens van SHA-256 over de publieke sleutel. */
+  fingerprint: z.string(),
+  createdAt: z.date(),
+  /** Vervangen door een nieuwere sleutel op; null = actief. */
+  retiredAt: z.date().nullable(),
+  /** Nieuwe backups gebruiken deze sleutel (precies één). */
+  active: z.boolean(),
+  /** Bewaarde volledige serverbackups die deze sleutel nodig hebben. */
+  backups: z.number().int(),
+  /** Bewaarde mailbackups (per mailbox) die deze sleutel nodig hebben. */
+  mailBackups: z.number().int(),
+});
+export type BackupKeyInfo = z.infer<typeof BackupKeyInfo>;
+
 /** Versleuteling en hersteltests van backups (admin). */
 export const BackupSecurity = z.object({
   /** Nieuwe volledige backups en mailbackups versleutelen (standaard aan). */
   encryptionEnabled: z.boolean(),
   /** Publieke panelsleutel (`age1…`); null = nog niet aangemaakt (gebeurt bij de eerste versleutelde backup). */
   publicKey: z.string().nullable(),
+  /** Sleutelring van de panelsleutel (nieuwste eerst): de actieve en de oude die bewaarde backups nog nodig hebben. */
+  keys: z.array(BackupKeyInfo).default([]),
   /** Herstelsleutel: alleen de publieke helft en wanneer hij gemaakt is; de privésleutel heeft het panel niet. */
   recoveryKey: z.object({ publicKey: z.string(), createdAt: z.date() }).nullable(),
   /** Globale hersteltest: elke N dagen per locatie (0 = uit); per locatie te overschrijven. */
