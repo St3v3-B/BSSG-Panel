@@ -1,5 +1,8 @@
 # Backups and schedules
 
+This page is about **server backups** (the files of game servers and websites). Backing up and restoring the panel itself
+(database, `panel.env`, certificates, mail) is [disaster recovery](disaster-recovery.md).
+
 ## Backup locations
 
 An admin adds locations under **Admin, Settings, Backup storage** and can run a connection test on each (a small file is written, read

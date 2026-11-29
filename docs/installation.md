@@ -204,6 +204,18 @@ sudo deploy/upgrade.sh          # fetch origin/main, run install.sh, health chec
 `git pull && sudo deploy/install.sh --non-interactive` also works, without the rollback. See the
 [admin guide](admin-guide.md#updates-and-upgrades).
 
+## Backups of the panel (disaster recovery)
+
+Set up panel backups right after the installation: **Admin, Disaster recovery**, make the recovery key and store it outside the
+machine, then turn on the schedule to a backup location. If the machine breaks, one command on a new machine brings the panel back:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash -s -- --restore <path-or-URL-of-the-panel-backup>
+```
+
+A panel backup holds the database, `panel.env`, daemon state, customer databases, certificates and mail, but not the files of game
+servers and websites (those come from the server backups). Everything, step by step: [disaster-recovery.md](disaster-recovery.md).
+
 ## Uninstalling
 
 ```bash

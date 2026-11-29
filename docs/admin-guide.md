@@ -419,11 +419,19 @@ Backups of servers go to S3-compatible storage (AWS S3, MinIO, Backblaze B2, Clo
 test. A default target can be chosen per node. Keys are stored encrypted. Users create, restore and schedule backups themselves. Each server keeps
 at most `max_backups_per_server` completed backups (default 7); the oldest is removed from S3 when a new one completes. More: [backups.md](backups.md).
 
-### The panel itself
+### The panel itself (disaster recovery)
 
-The panel database lives in the `panel-postgres-data` volume, customer databases in `panel-mariadb-data` and server data in `/var/lib/panel`.
-Back them up, and keep a copy of `/etc/panel/panel.env`: without `PANEL_ENCRYPTION_KEY` the encrypted secrets in the database cannot be read.
-A quick manual dump:
+Use **panel backups**: one encrypted file with the panel database, `/etc/panel/panel.env` (with `PANEL_ENCRYPTION_KEY`, without which the
+encrypted secrets in the database cannot be read), the daemon state, all customer MariaDB databases, the Caddy certificates and the mail.
+Set them up in **Admin, Disaster recovery**: make the **recovery key** (shown once; store it outside the machine, without it a panel backup
+cannot be restored), then a schedule, a backup location and how many to keep. From the shell: `sudo deploy/panel-backup.sh [--to DIR]`.
+Server files are not in a panel backup; they come from the server backups above.
+
+Restoring on a new machine is one command (`get.sh --restore <location>`); see [disaster-recovery.md](disaster-recovery.md), "Machine
+broken, what now?". Check a backup now and then without changing anything:
+`sudo deploy/panel-restore.sh --from <location> --key-file key.txt --verify-only`.
+
+A quick manual dump (not a replacement for a panel backup):
 
 ```bash
 docker exec panel-postgres pg_dump -U panel panel > panel.sql
@@ -524,7 +532,8 @@ Without `--yes` it lists everything and asks you to type the panel domain (on a 
 | Containers, networks and locally built images with **both** `panel.managed=true` and `panel.instance=<PANEL_INSTANCE>`: the Compose stack, game servers, websites, install containers | always |
 | Docker volumes with those labels (PostgreSQL, MariaDB, Caddy certificates), `/etc/panel`, `DATA_DIR` (`/var/lib/panel`, all server files), `/opt/panel-node` | only with `--purge` |
 
-Without `--purge` volumes, configuration and data stay, so running `install.sh` again brings the panel back as it was. `--backup[=DIR]` writes
+Without `--purge` volumes, configuration and data stay, so running `install.sh` again brings the panel back as it was. To move the panel to
+another machine, make a [panel backup](disaster-recovery.md) first and restore it there. `--backup[=DIR]` writes
 `postgres.sql`, `mariadb.sql` and `panel.env` to `DIR` (default `/root/panel-backup-<date>`, mode 700) and aborts before removing anything if a
 dump fails. The script never touches Docker objects without both labels, other panel instances, the git checkout, Docker itself, firewall rules
 or DNS records. A node that joined with the join script can also be removed with `join.sh --uninstall [--purge]`; delete the node in
