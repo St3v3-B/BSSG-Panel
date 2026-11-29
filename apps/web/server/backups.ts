@@ -7,7 +7,7 @@ import { notify, targetForServer } from "./notify";
 import { getDb, schema } from "./db";
 import { call, daemonFor } from "./daemon";
 import { decrypt } from "./lib/crypto";
-import { removeObject, s3Credentials } from "./lib/s3";
+import { isS3, removeObject, s3Credentials, type LocationDaemon } from "./lib/s3";
 import type { ServerBundle } from "./servers-data";
 import { defaultKind, ensureRepo, existingRepo, pruneDue, repoCredentials, retentionOf } from "./backups-restic";
 
@@ -114,7 +114,9 @@ export interface StartBackupOptions {
 /** Maakt de rij aan en laat de daemon beginnen. Bij een fout wordt de rij `failed` en gooit hij. */
 export async function startBackup(b: ServerBundle, o: StartBackupOptions): Promise<BackupRow> {
   const db = getDb();
-  const kind = o.kind ?? (await defaultKind(b.server.id));
+  // Standaard incrementeel maar de locatie is geen S3: dan een volledige backup (expliciet incrementeel geeft een fout).
+  let kind = o.kind ?? (await defaultKind(b.server.id));
+  if (!o.kind && kind === "incremental" && !isS3(await targetForNode(b.node.id).catch(() => ({ kind: "s3" })))) kind = "full";
   const repo = kind === "incremental" ? await ensureRepo(b.server.id, b.node.id) : null;
   const target = repo ? repo.target : await targetForNode(b.node.id);
   const databases = o.includeDatabases ? await databaseCredentials(b.server.id) : [];
@@ -171,7 +173,7 @@ export async function deleteBackup(row: BackupRow, force = false): Promise<void>
     const [t] = await db.select().from(schema.s3Targets).where(eq(schema.s3Targets.id, row.s3TargetId));
     if (t) {
       try {
-        await removeObject(t, row.s3Key);
+        await removeObject(t, row.s3Key, localLocationDaemon);
       } catch (e) {
         if (!force) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `S3_ERROR: ${errText(e)}`, cause: e });
         console.error(`[backups] object ${row.s3Key} not deleted:`, e);
@@ -225,4 +227,16 @@ export async function countActive(serverId: number): Promise<number> {
     .from(schema.backups)
     .where(and(eq(schema.backups.serverId, serverId), or(eq(schema.backups.status, "pending"), eq(schema.backups.status, "running"))));
   return Number(r?.n ?? 0);
+}
+
+/** De daemon op de panelmachine: die test, verwijdert en downloadt voor SFTP-, FTP- en SMB-locaties. */
+export async function localLocationDaemon(): Promise<LocationDaemon> {
+  const [n] = await getDb().select().from(schema.nodes).where(eq(schema.nodes.isLocal, true));
+  if (!n) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "NO_LOCAL_NODE" });
+  const d = daemonFor(n);
+  return {
+    testBackupLocation: (s3) => call(() => d.testBackupLocation(s3)),
+    removeBackupObject: (s3, key) => call(() => d.removeBackupObject(s3, key)),
+    downloadBackupObject: (s3, key, signal) => d.downloadBackupObject(s3, key, signal),
+  };
 }

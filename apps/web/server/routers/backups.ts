@@ -3,11 +3,13 @@ import type { Ctx, Implementation } from "@panel/api";
 import { TRPCError } from "@trpc/server";
 import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
 import { logActivity } from "../activity";
-import { databaseCredentials, deleteBackup, startBackup, toBackup } from "../backups";
+import { databaseCredentials, deleteBackup, localLocationDaemon, startBackup, toBackup } from "../backups";
 import { DaemonHttpError, call, daemonFor, toTrpcError } from "../daemon";
 import { getDb, schema } from "../db";
 import { decrypt, encrypt } from "../lib/crypto";
-import { presignGet, s3Credentials, testTarget } from "../lib/s3";
+import { isS3, presignGet, s3Credentials, testTarget } from "../lib/s3";
+import { backupLocationMissing } from "@panel/api";
+import { createHash } from "node:crypto";
 import { isFullAdmin, requireServer, type ServerAccess } from "../servers-data";
 import { assertPlanBackupRoom } from "../billing/plans";
 import { cleanPath, existingRepo, repoCredentials, restoreDirName, settingsRow, toSettings, updateSettings } from "../backups-restic";
@@ -87,7 +89,8 @@ export const backups: Implementation["backups"] = {
     const target = await targetOf(b);
     const seconds = 600;
     const filename = `${uuid.slice(0, 8)}-backup-${b.id}.tar.zst`;
-    const url = await presignGet(target, b.s3Key, seconds, filename);
+    // S3: presigned URL rechtstreeks naar de bucket; SFTP/FTP/SMB: het panel streamt via de lokale daemon (sessie-cookie).
+    const url = isS3(target) ? await presignGet(target, b.s3Key, seconds, filename) : `/api/backups/${b.id}/download`;
     await logActivity({ action: "server.backup.download", userId: uid(ctx), serverId: b.serverId, metadata: { id: b.id }, ip: ctx.ip, ctx });
     return { url, expiresAt: new Date(Date.now() + seconds * 1000) };
   },
@@ -188,10 +191,34 @@ export const backups: Implementation["backups"] = {
 };
 
 
-// ---------- admin.s3Targets ----------
+// ---------- admin.s3Targets (backuplocaties: S3, SFTP, FTP, SMB) ----------
 
-const toTarget = (t: S3Row, preview: string) => ({ id: t.id, name: t.name, endpoint: t.endpoint, bucket: t.bucket, region: t.region, pathStyle: t.pathStyle, accessKeyPreview: preview });
-const out = (t: S3Row) => toTarget(t, decrypt(t.accessKeyEnc).slice(0, 4));
+/** Vingerafdruk (SHA256:…, zoals ssh-keygen -l) van een authorized_keys-regel. */
+export function hostKeyFingerprint(line: string | null | undefined): string | null {
+  const b64 = line?.trim().split(/\s+/)[1];
+  if (!b64) return null;
+  return `SHA256:${createHash("sha256").update(Buffer.from(b64, "base64")).digest("base64").replace(/=+$/, "")}`;
+}
+
+const out = (t: S3Row) => ({
+  id: t.id,
+  name: t.name,
+  kind: (t.kind ?? "s3") as "s3" | "sftp" | "ftp" | "smb",
+  endpoint: t.endpoint,
+  bucket: t.bucket,
+  region: t.region,
+  pathStyle: t.pathStyle,
+  accessKeyPreview: isS3(t) ? decrypt(t.accessKeyEnc).slice(0, 4) : "",
+  host: t.host ?? null,
+  port: t.port ?? null,
+  username: t.username ?? null,
+  path: t.path ?? null,
+  share: t.share ?? null,
+  domain: t.domain ?? null,
+  ftpTls: t.ftpTls,
+  hostKeyFingerprint: hostKeyFingerprint(t.hostKey),
+  supportsIncremental: isS3(t),
+});
 
 async function targetById(id: number): Promise<S3Row> {
   const [t] = await getDb().select().from(schema.s3Targets).where(eq(schema.s3Targets.id, id));
@@ -199,26 +226,69 @@ async function targetById(id: number): Promise<S3Row> {
   return t;
 }
 
+const missing = (fields: string[]) => new TRPCError({ code: "BAD_REQUEST", message: `LOCATION_INCOMPLETE: ${fields.join(", ")}` });
+const cleanPathField = (p: string | null | undefined) => (p ? p.replace(/\/+$/, "") || "/" : null);
+
 export const s3Targets: Implementation["admin"]["s3Targets"] = {
   list: async () => (await getDb().select().from(schema.s3Targets).orderBy(asc(schema.s3Targets.id))).map(out),
 
   create: async ({ input, ctx }) => {
+    const s3 = input.kind === "s3";
     const [t] = await getDb()
       .insert(schema.s3Targets)
-      .values({ name: input.name, endpoint: input.endpoint.replace(/\/+$/, ""), bucket: input.bucket, region: input.region, pathStyle: input.pathStyle, accessKeyEnc: encrypt(input.accessKey), secretKeyEnc: encrypt(input.secretKey) })
+      .values({
+        name: input.name,
+        kind: input.kind,
+        endpoint: s3 ? input.endpoint!.replace(/\/+$/, "") : "",
+        bucket: s3 ? input.bucket! : "",
+        region: input.region,
+        pathStyle: input.pathStyle,
+        accessKeyEnc: encrypt(s3 ? input.accessKey! : ""),
+        secretKeyEnc: encrypt(s3 ? input.secretKey! : ""),
+        ...(s3
+          ? {}
+          : {
+              host: input.host!,
+              port: input.port ?? null,
+              username: input.username!,
+              passwordEnc: encrypt(input.password!),
+              path: cleanPathField(input.path),
+              share: input.kind === "smb" ? input.share! : null,
+              domain: input.kind === "smb" ? input.domain || null : null,
+              ftpTls: input.kind === "ftp" && input.ftpTls,
+            }),
+      })
       .returning();
-    await logActivity({ action: "admin.s3_target.create", userId: uid(ctx), metadata: { id: t!.id, name: t!.name }, ip: ctx.ip, ctx });
+    await logActivity({ action: "admin.s3_target.create", userId: uid(ctx), metadata: { id: t!.id, name: t!.name, kind: t!.kind }, ip: ctx.ip, ctx });
     return out(t!);
   },
 
   update: async ({ input, ctx }) => {
-    const { id, accessKey, secretKey, endpoint, ...rest } = input;
+    const { id, accessKey, secretKey, password, endpoint, kind, path, ...rest } = input;
+    const cur = await targetById(id);
     const set: Partial<typeof schema.s3Targets.$inferInsert> = { ...rest };
+    if (kind) set.kind = kind;
     if (endpoint) set.endpoint = endpoint.replace(/\/+$/, "");
     if (accessKey) set.accessKeyEnc = encrypt(accessKey);
     if (secretKey) set.secretKeyEnc = encrypt(secretKey);
-    await targetById(id);
-    const [t] = Object.keys(set).length ? await getDb().update(schema.s3Targets).set(set).where(eq(schema.s3Targets.id, id)).returning() : [await targetById(id)];
+    if (password) set.passwordEnc = encrypt(password);
+    if (path !== undefined) set.path = cleanPathField(path);
+    // Andere server of soort: de vastgelegde SFTP-host-sleutel geldt niet meer (opnieuw testen).
+    if ((set.host !== undefined && set.host !== cur.host) || (set.port !== undefined && set.port !== cur.port) || (kind && kind !== cur.kind)) set.hostKey = null;
+    const merged = { ...cur, ...set };
+    const need = backupLocationMissing({
+      kind: merged.kind as "s3" | "sftp" | "ftp" | "smb",
+      endpoint: merged.endpoint,
+      bucket: merged.bucket,
+      accessKey: merged.kind === "s3" ? decrypt(merged.accessKeyEnc) : null,
+      secretKey: merged.kind === "s3" ? decrypt(merged.secretKeyEnc) : null,
+      host: merged.host,
+      username: merged.username,
+      password: merged.passwordEnc ? "set" : null,
+      share: merged.share,
+    });
+    if (need.length) throw missing(need);
+    const [t] = Object.keys(set).length ? await getDb().update(schema.s3Targets).set(set).where(eq(schema.s3Targets.id, id)).returning() : [cur];
     await logActivity({ action: "admin.s3_target.update", userId: uid(ctx), metadata: { id, fields: Object.keys(input).filter((k) => k !== "id") }, ip: ctx.ip, ctx });
     return out(t!);
   },
@@ -232,5 +302,48 @@ export const s3Targets: Implementation["admin"]["s3Targets"] = {
     return ok;
   },
 
-  test: async ({ input }) => testTarget(await targetById(input.id)),
+  test: async ({ input, ctx }) => {
+    const t = await targetById(input.id);
+    const r = await testTarget(t, localLocationDaemon);
+    // SFTP: de host-sleutel bij de eerste geslaagde test vastleggen (trust on first use); daarna moet hij gelijk blijven.
+    if (r.ok && t.kind === "sftp" && !t.hostKey && r.hostKey) {
+      await getDb().update(schema.s3Targets).set({ hostKey: r.hostKey }).where(eq(schema.s3Targets.id, t.id));
+      await logActivity({ action: "admin.s3_target.host_key", userId: uid(ctx), metadata: { id: t.id, fingerprint: r.hostKeyFingerprint }, ip: ctx.ip, ctx });
+    }
+    return { ok: r.ok, error: r.error, hostKeyFingerprint: r.hostKeyFingerprint ?? hostKeyFingerprint(t.hostKey) };
+  },
 };
+
+// ---------- download van SFTP/FTP/SMB-backups (route /api/backups/[id]/download) ----------
+
+const HTTP_OF: Record<string, number> = { UNAUTHORIZED: 401, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, PRECONDITION_FAILED: 412, TOO_MANY_REQUESTS: 429 };
+
+/**
+ * Streamt een backup van een niet-S3-locatie via de lokale daemon. Zelfde controles als backups.downloadUrl
+ * (sessie, recht backup.restore, voltooid, geen incrementele backup); S3-backups gaan via de presigned URL.
+ */
+export async function streamBackupDownload(req: Request, id: number, ctxFor: (req: Request) => Promise<Ctx>): Promise<Response> {
+  try {
+    const ctx = await ctxFor(req);
+    if (!ctx.session) throw new TRPCError({ code: "UNAUTHORIZED" });
+    const { b, uuid } = await backupFor(ctx, id, "backup.restore");
+    if (b.status !== "completed" && b.status !== "restoring") throw new TRPCError({ code: "CONFLICT", message: "BACKUP_NOT_COMPLETED" });
+    if (b.kind === "incremental") throw new TRPCError({ code: "CONFLICT", message: "NOT_DOWNLOADABLE" });
+    const target = await targetOf(b);
+    if (isS3(target)) throw new TRPCError({ code: "CONFLICT", message: "USE_PRESIGNED_URL" });
+    const res = await (await localLocationDaemon()).downloadBackupObject(s3Credentials(target), b.s3Key, req.signal);
+    await logActivity({ action: "server.backup.download", userId: uid(ctx), serverId: b.serverId, metadata: { id: b.id }, ip: ctx.ip, ctx });
+    const headers = new Headers({
+      "content-type": "application/zstd",
+      "content-disposition": `attachment; filename="${uuid.slice(0, 8)}-backup-${b.id}.tar.zst"`,
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
+    const len = res.headers.get("content-length");
+    if (len) headers.set("content-length", len);
+    return new Response(res.body, { status: 200, headers });
+  } catch (e) {
+    const err: TRPCError = e instanceof TRPCError ? e : (toTrpcError(e) as TRPCError);
+    return new Response(JSON.stringify({ error: err.message || err.code }), { status: HTTP_OF[err.code] ?? 502, headers: { "content-type": "application/json" } });
+  }
+}

@@ -94,7 +94,7 @@ describe("admin.s3Targets.*", () => {
 
   it("test doet een echte put en delete; foute sleutel of onbereikbaar geeft een fout", async () => {
     objects.clear();
-    expect(await admin.api.admin.s3Targets.test({ id: targetId })).toEqual({ ok: true, error: null });
+    expect(await admin.api.admin.s3Targets.test({ id: targetId })).toMatchObject({ ok: true, error: null });
     expect(objects.size).toBe(0); // opgeruimd
     const bad = await admin.api.admin.s3Targets.update({ id: targetId, accessKey: "WRONGKEY" });
     expect(bad.accessKeyPreview).toBe("WRON");

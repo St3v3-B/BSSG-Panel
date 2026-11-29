@@ -225,6 +225,31 @@ export class DaemonClient {
     if (!res.ok) throw await this.httpError(res);
   }
 
+  // ---------- backuplocaties (SFTP, FTP, SMB; ook S3 testen) ----------
+  testBackupLocation(s3: DaemonSchemas["S3Credentials"]) {
+    return this.request<DaemonSchemas["BackupLocationTest"]>("POST", "/api/backup-locations/test", { s3 }, 90_000);
+  }
+  removeBackupObject(s3: DaemonSchemas["S3Credentials"], key: string) {
+    return this.request<void>("POST", "/api/backup-locations/remove", { s3, key }, 60_000);
+  }
+  /** Streamt een backup van de locatie (de aanroeper leest en sluit de body). */
+  async downloadBackupObject(s3: DaemonSchemas["S3Credentials"], key: string, signal?: AbortSignal): Promise<Response> {
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}/api/backup-locations/download`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
+        body: JSON.stringify({ s3, key }),
+        signal,
+        cache: "no-store",
+      });
+    } catch (e) {
+      throw new DaemonUnreachableError(this.nodeId, e);
+    }
+    if (!res.ok) throw await this.httpError(res);
+    return res;
+  }
+
   // ---------- backups ----------
   createBackup(uuid: string, body: DaemonBackupRequest) {
     return this.request<void>("POST", `/api/servers/${uuid}/backups`, body, 30_000);

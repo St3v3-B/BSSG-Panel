@@ -444,9 +444,28 @@ export function DnsProvidersAdmin() {
   );
 }
 
-// ---------- backupopslag (S3) ----------
+// ---------- backupopslag (S3, SFTP, FTP, SMB) ----------
 
-const EMPTY_S3 = { name: "", endpoint: "", bucket: "", region: "us-east-1", pathStyle: true, accessKey: "", secretKey: "" };
+type LocKind = "s3" | "sftp" | "ftp" | "smb";
+const DEFAULT_PORT: Record<Exclude<LocKind, "s3">, number> = { sftp: 22, ftp: 21, smb: 445 };
+const EMPTY_S3 = {
+  kind: "s3" as LocKind,
+  name: "",
+  endpoint: "",
+  bucket: "",
+  region: "us-east-1",
+  pathStyle: true,
+  accessKey: "",
+  secretKey: "",
+  host: "",
+  port: "",
+  username: "",
+  password: "",
+  path: "",
+  share: "",
+  domain: "",
+  ftpTls: true,
+};
 
 export function S3TargetsAdmin() {
   const t = useT();
@@ -457,25 +476,53 @@ export function S3TargetsAdmin() {
   const [form, setForm] = useState(EMPTY_S3);
   const [touched, setTouched] = useState(false);
   const [confirmDel, setConfirmDel] = useState<number | null>(null);
-  const [tested, setTested] = useState<{ id: number; ok: boolean; error: string | null } | null>(null);
+  const [tested, setTested] = useState<{ id: number; ok: boolean; error: string | null; hostKeyFingerprint?: string | null } | null>(null);
   const inv = () => void utils.admin.s3Targets.list.invalidate();
   const done = () => (setEditing(null), setForm(EMPTY_S3), setTouched(false), inv());
   const create = trpc.admin.s3Targets.create.useMutation({ onSuccess: done });
   const update = trpc.admin.s3Targets.update.useMutation({ onSuccess: done });
   const del = trpc.admin.s3Targets.delete.useMutation({ onSuccess: () => (setConfirmDel(null), inv()) });
-  const test = trpc.admin.s3Targets.test.useMutation();
+  const test = trpc.admin.s3Targets.test.useMutation({ onSuccess: inv });
   const isNew = editing === "new";
+  const s3 = form.kind === "s3";
   const urlOk = /^https?:\/\/[^\s/]+/.test(form.endpoint.trim());
-  const invalid = !form.name.trim() || !urlOk || !form.bucket.trim() || (isNew && (!form.accessKey || !form.secretKey));
+  const portNum = form.port.trim() ? Number(form.port) : null;
+  const portOk = portNum === null || (Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535);
+  const invalid =
+    !form.name.trim() ||
+    (s3
+      ? !urlOk || !form.bucket.trim() || (isNew && (!form.accessKey || !form.secretKey))
+      : !form.host.trim() || !form.username.trim() || !portOk || (isNew && !form.password) || (form.kind === "smb" && !form.share.trim()));
   const submit = () => {
     setTouched(true);
     if (invalid) return;
-    const base = { name: form.name.trim(), endpoint: form.endpoint.trim(), bucket: form.bucket.trim(), region: form.region.trim() || "us-east-1", pathStyle: form.pathStyle };
-    if (isNew) create.mutate({ ...base, accessKey: form.accessKey, secretKey: form.secretKey });
-    else if (typeof editing === "number") update.mutate({ id: editing, ...base, ...(form.accessKey ? { accessKey: form.accessKey } : {}), ...(form.secretKey ? { secretKey: form.secretKey } : {}) });
+    const name = form.name.trim();
+    if (s3) {
+      const base = { kind: "s3" as const, name, endpoint: form.endpoint.trim(), bucket: form.bucket.trim(), region: form.region.trim() || "us-east-1", pathStyle: form.pathStyle };
+      if (isNew) create.mutate({ ...base, accessKey: form.accessKey, secretKey: form.secretKey, ftpTls: false });
+      else if (typeof editing === "number") update.mutate({ id: editing, ...base, ...(form.accessKey ? { accessKey: form.accessKey } : {}), ...(form.secretKey ? { secretKey: form.secretKey } : {}) });
+      return;
+    }
+    const base = {
+      kind: form.kind,
+      name,
+      host: form.host.trim(),
+      port: portNum,
+      username: form.username.trim(),
+      path: form.path.trim() || null,
+      ...(form.kind === "smb" ? { share: form.share.trim(), domain: form.domain.trim() || null } : {}),
+      ftpTls: form.kind === "ftp" && form.ftpTls,
+    };
+    if (isNew) create.mutate({ ...base, password: form.password, region: "us-east-1", pathStyle: true });
+    else if (typeof editing === "number") update.mutate({ id: editing, ...base, ...(form.password ? { password: form.password } : {}) });
   };
-  const f = (k: "name" | "endpoint" | "bucket" | "region" | "accessKey" | "secretKey") => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
+  const f = (k: "name" | "endpoint" | "bucket" | "region" | "accessKey" | "secretKey" | "host" | "port" | "username" | "password" | "path" | "share" | "domain") => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm({ ...form, [k]: e.target.value });
   const err = create.error ?? update.error ?? del.error ?? test.error;
+  const summary = (x: NonNullable<typeof list.data>[number]) =>
+    x.kind === "s3"
+      ? `${x.endpoint} · ${x.bucket} · ${x.accessKeyPreview}…`
+      : `${x.kind}://${x.username}@${x.host}${x.port ? `:${x.port}` : ""}${x.kind === "smb" ? `/${x.share}` : ""}${x.path ? `${x.path.startsWith("/") ? "" : "/"}${x.path}` : ""}${x.kind === "ftp" && x.ftpTls ? " · TLS" : ""}`;
   return (
     <div className="space-y-4" data-testid="s3-admin">
       {editing === null ? (
@@ -495,27 +542,74 @@ export function S3TargetsAdmin() {
                 submit();
               }}
             >
+              <Field id="s3-kind" label={d.kind}>
+                <Select id="s3-kind" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as LocKind })} data-testid="s3-kind">
+                  {(["s3", "sftp", "ftp", "smb"] as const).map((k) => (
+                    <option key={k} value={k}>
+                      {d.kinds[k]}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
               <Field id="s3-name" label={d.name}>
                 <Input id="s3-name" value={form.name} onChange={f("name")} />
               </Field>
-              <Field id="s3-endpoint" label={d.endpoint}>
-                <Input id="s3-endpoint" placeholder="http://unraid.local:9000" value={form.endpoint} onChange={f("endpoint")} />
-              </Field>
-              <Field id="s3-bucket" label={d.bucket}>
-                <Input id="s3-bucket" value={form.bucket} onChange={f("bucket")} />
-              </Field>
-              <Field id="s3-region" label={d.region}>
-                <Input id="s3-region" value={form.region} onChange={f("region")} />
-              </Field>
-              <Field id="s3-access" label={d.accessKey} hint={isNew ? undefined : d.keysKeep}>
-                <Input id="s3-access" autoComplete="off" value={form.accessKey} onChange={f("accessKey")} />
-              </Field>
-              <Field id="s3-secret" label={d.secretKey}>
-                <Input id="s3-secret" type="password" autoComplete="new-password" value={form.secretKey} onChange={f("secretKey")} />
-              </Field>
-              <label className="flex items-center gap-2 text-sm sm:col-span-2">
-                <input type="checkbox" className="size-4 accent-primary" checked={form.pathStyle} onChange={(e) => setForm({ ...form, pathStyle: e.target.checked })} /> {d.pathStyle}
-              </label>
+              {s3 ? (
+                <>
+                  <Field id="s3-endpoint" label={d.endpoint}>
+                    <Input id="s3-endpoint" placeholder="http://unraid.local:9000" value={form.endpoint} onChange={f("endpoint")} />
+                  </Field>
+                  <Field id="s3-bucket" label={d.bucket}>
+                    <Input id="s3-bucket" value={form.bucket} onChange={f("bucket")} />
+                  </Field>
+                  <Field id="s3-region" label={d.region}>
+                    <Input id="s3-region" value={form.region} onChange={f("region")} />
+                  </Field>
+                  <Field id="s3-access" label={d.accessKey} hint={isNew ? undefined : d.keysKeep}>
+                    <Input id="s3-access" autoComplete="off" value={form.accessKey} onChange={f("accessKey")} />
+                  </Field>
+                  <Field id="s3-secret" label={d.secretKey}>
+                    <Input id="s3-secret" type="password" autoComplete="new-password" value={form.secretKey} onChange={f("secretKey")} />
+                  </Field>
+                  <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                    <input type="checkbox" className="size-4 accent-primary" checked={form.pathStyle} onChange={(e) => setForm({ ...form, pathStyle: e.target.checked })} /> {d.pathStyle}
+                  </label>
+                </>
+              ) : (
+                <>
+                  <Field id="loc-host" label={d.host}>
+                    <Input id="loc-host" placeholder="nas.local" autoComplete="off" value={form.host} onChange={f("host")} />
+                  </Field>
+                  <Field id="loc-port" label={d.port} hint={d.portHint(DEFAULT_PORT[form.kind as Exclude<LocKind, "s3">])}>
+                    <Input id="loc-port" inputMode="numeric" placeholder={String(DEFAULT_PORT[form.kind as Exclude<LocKind, "s3">])} value={form.port} onChange={f("port")} aria-invalid={!portOk || undefined} />
+                  </Field>
+                  {form.kind === "smb" && (
+                    <>
+                      <Field id="loc-share" label={d.share} hint={d.shareHint}>
+                        <Input id="loc-share" placeholder="backups" value={form.share} onChange={f("share")} />
+                      </Field>
+                      <Field id="loc-domain" label={d.domain} hint={d.domainHint}>
+                        <Input id="loc-domain" placeholder="WORKGROUP" value={form.domain} onChange={f("domain")} />
+                      </Field>
+                    </>
+                  )}
+                  <Field id="loc-user" label={d.username}>
+                    <Input id="loc-user" autoComplete="off" value={form.username} onChange={f("username")} />
+                  </Field>
+                  <Field id="loc-password" label={d.password} hint={isNew ? undefined : d.passwordKeep}>
+                    <Input id="loc-password" type="password" autoComplete="new-password" value={form.password} onChange={f("password")} />
+                  </Field>
+                  <Field id="loc-path" label={d.path} hint={d.pathHint}>
+                    <Input id="loc-path" placeholder={form.kind === "smb" ? "panel" : "/backups/panel"} value={form.path} onChange={f("path")} />
+                  </Field>
+                  {form.kind === "ftp" && (
+                    <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                      <input type="checkbox" className="size-4 accent-primary" checked={form.ftpTls} onChange={(e) => setForm({ ...form, ftpTls: e.target.checked })} /> {d.ftpTls}
+                    </label>
+                  )}
+                  <p className="text-xs text-muted-foreground sm:col-span-2">{form.kind === "sftp" ? d.sftpNote : d.fullOnlyNote}</p>
+                </>
+              )}
               {touched && invalid && (
                 <p className="text-sm text-destructive sm:col-span-2" role="alert">
                   {t.admin.nodes.required}
@@ -546,10 +640,18 @@ export function S3TargetsAdmin() {
             <Card key={x.id} data-testid="s3-target" className="p-4">
               <div className="flex flex-wrap items-center gap-3">
                 <div className="min-w-0">
-                  <div className="font-medium">{x.name}</div>
-                  <div className="font-mono text-xs text-muted-foreground">
-                    {x.endpoint} · {x.bucket} · {x.accessKeyPreview}…
+                  <div className="flex items-center gap-2 font-medium">
+                    {x.name}
+                    <Badge variant="secondary" className="font-mono text-[10px] uppercase">
+                      {x.kind}
+                    </Badge>
                   </div>
+                  <div className="truncate font-mono text-xs text-muted-foreground">{summary(x)}</div>
+                  {x.kind === "sftp" && (
+                    <div className={cn("mt-0.5 text-xs", x.hostKeyFingerprint ? "text-muted-foreground" : "text-warning")}>
+                      {x.hostKeyFingerprint ? d.hostKey(x.hostKeyFingerprint) : d.hostKeyMissing}
+                    </div>
+                  )}
                 </div>
                 <div className="ml-auto flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" disabled={test.isPending} onClick={() => test.mutate({ id: x.id }, { onSuccess: (r) => setTested({ id: x.id, ...r }) })}>
@@ -558,7 +660,26 @@ export function S3TargetsAdmin() {
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => (update.reset(), setForm({ name: x.name, endpoint: x.endpoint, bucket: x.bucket, region: x.region, pathStyle: x.pathStyle, accessKey: "", secretKey: "" }), setEditing(x.id))}
+                    onClick={() => (
+                      update.reset(),
+                      setForm({
+                        ...EMPTY_S3,
+                        kind: x.kind,
+                        name: x.name,
+                        endpoint: x.endpoint,
+                        bucket: x.bucket,
+                        region: x.region,
+                        pathStyle: x.pathStyle,
+                        host: x.host ?? "",
+                        port: x.port ? String(x.port) : "",
+                        username: x.username ?? "",
+                        path: x.path ?? "",
+                        share: x.share ?? "",
+                        domain: x.domain ?? "",
+                        ftpTls: x.ftpTls,
+                      }),
+                      setEditing(x.id)
+                    )}
                   >
                     <Pencil /> {d.edit}
                   </Button>
@@ -580,7 +701,7 @@ export function S3TargetsAdmin() {
               </div>
               {tested?.id === x.id && (
                 <p className={cn("mt-2 text-sm", tested.ok ? "text-success" : "text-destructive")} role="status">
-                  {tested.ok ? d.testOk : d.testFail(tested.error ?? "?")}
+                  {tested.ok ? (x.kind === "sftp" && tested.hostKeyFingerprint ? d.testOkHostKey(tested.hostKeyFingerprint) : d.testOk) : d.testFail(tested.error ?? "?")}
                 </p>
               )}
             </Card>

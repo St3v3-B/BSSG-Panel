@@ -1020,13 +1020,54 @@ export function createMock(): Implementation {
         delete: () => ok,
         test: () => ({ ok: true, error: null }),
       },
-      s3Targets: {
-        list: () => [{ id: 1, name: "Unraid", endpoint: "http://unraid.test:9000", bucket: "panel-backups", region: "us-east-1", pathStyle: true, accessKeyPreview: "AKIA" }],
-        create: ({ input }) => ({ id: id(), name: input.name, endpoint: input.endpoint, bucket: input.bucket, region: input.region, pathStyle: input.pathStyle, accessKeyPreview: input.accessKey.slice(0, 4) }),
-        update: ({ input }) => ({ id: input.id, name: input.name ?? "Unraid", endpoint: input.endpoint ?? "http://unraid.test:9000", bucket: input.bucket ?? "panel-backups", region: input.region ?? "us-east-1", pathStyle: input.pathStyle ?? true, accessKeyPreview: (input.accessKey ?? "AKIA").slice(0, 4) }),
-        delete: () => ok,
-        test: () => ({ ok: true, error: null }),
-      },
+      s3Targets: (() => {
+        type Loc = ReturnType<Implementation["admin"]["s3Targets"]["list"]> extends infer R ? (R extends Array<infer X> ? X : never) : never;
+        const blank = { host: null, port: null, username: null, path: null, share: null, domain: null, ftpTls: false, hostKeyFingerprint: null };
+        const locs: Loc[] = [
+          { id: 1, name: "Unraid", kind: "s3", endpoint: "http://unraid.test:9000", bucket: "panel-backups", region: "us-east-1", pathStyle: true, accessKeyPreview: "AKIA", ...blank, supportsIncremental: true },
+          { id: 2, name: "NAS (SMB)", kind: "smb", endpoint: "", bucket: "", region: "us-east-1", pathStyle: true, accessKeyPreview: "", ...blank, host: "nas.panel.test", username: "backup", share: "backups", path: "panel", supportsIncremental: false },
+        ];
+        const fromInput = (idv: number, i: Partial<Parameters<Implementation["admin"]["s3Targets"]["create"]>[0]["input"]>, prev?: Loc): Loc => {
+          const kind = i.kind ?? prev?.kind ?? "s3";
+          return {
+            ...(prev ?? { ...blank, endpoint: "", bucket: "", region: "us-east-1", pathStyle: true, accessKeyPreview: "" }),
+            id: idv,
+            name: i.name ?? prev?.name ?? "Backups",
+            kind,
+            endpoint: i.endpoint ?? prev?.endpoint ?? "",
+            bucket: i.bucket ?? prev?.bucket ?? "",
+            accessKeyPreview: i.accessKey ? i.accessKey.slice(0, 4) : (prev?.accessKeyPreview ?? ""),
+            host: i.host ?? prev?.host ?? null,
+            port: i.port ?? prev?.port ?? null,
+            username: i.username ?? prev?.username ?? null,
+            path: i.path ?? prev?.path ?? null,
+            share: i.share ?? prev?.share ?? null,
+            domain: i.domain ?? prev?.domain ?? null,
+            ftpTls: i.ftpTls ?? prev?.ftpTls ?? false,
+            supportsIncremental: kind === "s3",
+          };
+        };
+        return {
+          list: () => locs,
+          create: ({ input }) => {
+            const l = fromInput(id(), input);
+            locs.push(l);
+            return l;
+          },
+          update: ({ input }) => {
+            const i = locs.findIndex((l) => l.id === input.id);
+            const l = fromInput(input.id, input, locs[i]);
+            if (i >= 0) locs[i] = l;
+            return l;
+          },
+          delete: () => ok,
+          test: ({ input }) => {
+            const l = locs.find((x) => x.id === input.id);
+            if (l?.kind === "sftp" && !l.hostKeyFingerprint) l.hostKeyFingerprint = "SHA256:mockmockmockmockmockmockmockmockmockmockmo";
+            return { ok: true, error: null, hostKeyFingerprint: l?.hostKeyFingerprint ?? null };
+          },
+        };
+      })(),
       dnsProviders: {
         list: () => [{ id: 1, type: "cloudflare" as const, name: "Cloudflare", zones: [{ id: "z1", name: "blokgenoten.test" }] }],
         create: ({ input }) => ({ id: id(), type: input.type, name: input.name, zones: [] }),

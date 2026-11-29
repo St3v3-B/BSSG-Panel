@@ -169,6 +169,9 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("OPTIONS /api/servers/{uuid}/files/archive", a.cors(preflight))
 
 	mux.Handle("POST /api/servers/{uuid}/backups", p(a.withServer(a.createBackup)))
+	mux.Handle("POST /api/backup-locations/test", p(a.testBackupLocation))
+	mux.Handle("POST /api/backup-locations/remove", p(a.removeBackupObject))
+	mux.Handle("POST /api/backup-locations/download", p(a.downloadBackupObject))
 	mux.Handle("POST /api/servers/{uuid}/backups/{backup_id}/restore", p(a.withServer(a.restoreBackup)))
 	mux.Handle("GET /api/servers/{uuid}/backups/progress", p(a.withServer(a.backupProgress)))
 	mux.Handle("POST /api/servers/{uuid}/backups/{backup_id}/cancel", p(a.withServer(a.cancelBackup)))

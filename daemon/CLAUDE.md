@@ -6,7 +6,8 @@ Eigen map: `daemon/` behalve `daemon/proxy/` (web-hosting). Contract: `packages/
 
 Module `panel/daemon`, binary `cmd/panel-daemon`. Toegestane dependencies o.a.:
 `github.com/docker/docker/client` (of `github.com/moby/moby/client`), `gorilla/websocket`,
-`golang-jwt/jwt/v5`, `pkg/sftp`, `golang.org/x/crypto/ssh`, `klauspost/compress/zstd`.
+`golang-jwt/jwt/v5`, `pkg/sftp`, `golang.org/x/crypto/ssh`, `klauspost/compress/zstd`, `jlaffaye/ftp` en
+`hirochachacha/go-smb2` (backuplocaties FTP en SMB).
 
 ## Configuratie (env, zie `deploy/panel.env.example`)
 

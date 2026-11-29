@@ -1030,6 +1030,29 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /api/backup-locations/test:
+    post:
+      summary: Backuplocatie testen (testobject schrijven, lezen, verwijderen); SFTP geeft de host-sleutel terug
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/BackupLocationRequest" } } } }
+      responses:
+        "200": { description: Resultaat, content: { application/json: { schema: { $ref: "#/components/schemas/BackupLocationTest" } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/backup-locations/remove:
+    post:
+      summary: Een backup op een SFTP-, FTP- of SMB-locatie verwijderen
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/BackupLocationRequest" } } } }
+      responses:
+        "204": { description: Verwijderd }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "502": { description: De locatie gaf een fout, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/backup-locations/download:
+    post:
+      summary: Een backup van een SFTP-, FTP- of SMB-locatie streamen
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/BackupLocationRequest" } } } }
+      responses:
+        "200": { description: Het object (tar.zst), content: { application/zstd: { schema: { type: string, format: binary } } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "502": { description: De locatie gaf een fout, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/servers/{uuid}/backups:
     parameters: [{ $ref: "#/components/parameters/Uuid" }]
     post:
@@ -3629,15 +3652,45 @@ components:
 
     S3Credentials:
       type: object
-      description: Alleen voor de duur van het verzoek; de daemon bewaart ze niet
+      description: >-
+        Backuplocatie, alleen voor de duur van het verzoek; de daemon bewaart ze niet. `kind` s3 (standaard) gebruikt
+        endpoint/bucket/sleutels; sftp, ftp en smb gebruiken host/port/username/password/path (smb ook share en domain,
+        ftp ook ftp_tls) en laten de S3-velden leeg. SFTP vereist host_key (authorized_keys-formaat) voor backups.
+        Incrementele (restic) backups gebruiken alleen S3.
       required: [endpoint, bucket, region, access_key, secret_key, path_style]
       properties:
+        kind: { type: string, enum: [s3, sftp, ftp, smb] }
         endpoint: { type: string }
         bucket: { type: string }
         region: { type: string }
         access_key: { type: string }
         secret_key: { type: string }
         path_style: { type: boolean }
+        host: { type: string }
+        port: { type: integer, description: "Standaard 22 (sftp), 21 (ftp), 445 (smb)" }
+        username: { type: string }
+        password: { type: string }
+        path: { type: string, description: "Basismap op de server (smb: binnen de share)" }
+        share: { type: string }
+        domain: { type: string }
+        ftp_tls: { type: boolean, description: "FTP met expliciete TLS (AUTH TLS)" }
+        host_key: { type: string, description: "SFTP: verwachte host-sleutel (authorized_keys-formaat)" }
+
+    BackupLocationRequest:
+      type: object
+      required: [s3]
+      properties:
+        s3: { $ref: "#/components/schemas/S3Credentials" }
+        key: { type: string, description: "Objectsleutel (remove/download)" }
+
+    BackupLocationTest:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        error: { type: string }
+        host_key: { type: string, description: "SFTP: de host-sleutel van de server (authorized_keys-formaat)" }
+        host_key_fingerprint: { type: string }
 
     # ---------- incrementele backups (restic) ----------
     ResticRepo:

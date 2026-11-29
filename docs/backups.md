@@ -1,10 +1,22 @@
 # Backups and schedules
 
-## S3 targets
+## Backup locations
 
-Backups go to S3-compatible storage (AWS S3, MinIO, Backblaze B2, Cloudflare R2 and similar). An admin adds a target under **Admin,
-Settings, Backup storage** with endpoint URL, bucket, region, path-style on or off, access key and secret key, and can run a connection test. A default target
-can be chosen per node. Keys are stored encrypted.
+An admin adds locations under **Admin, Settings, Backup storage** and can run a connection test on each (a small file is written, read
+back and deleted). A default location can be chosen per node. Passwords and keys are stored encrypted and never shown again.
+
+| Type | Fields | Notes |
+|---|---|---|
+| **S3** (AWS S3, MinIO, Backblaze B2, Cloudflare R2, `rclone serve s3`) | Endpoint URL, bucket, region, path-style, access key, secret key | Full and incremental backups; downloads through a presigned link |
+| **SFTP** | Server, port (22), user, password, folder | The first successful test records the server's host key (shown as `SHA256:…`); backups are refused until then, and when the key changes. Changing the server or port clears the recorded key |
+| **FTP / FTPS** | Server, port (21), user, password, folder, TLS | Use TLS (explicit FTPS) where the server supports it; plain FTP sends the password unencrypted. Passive mode |
+| **SMB** (Windows share, Synology/QNAP/Unraid NAS) | Server, port (445), share, user, password, optional domain, folder | SMB 2/3 |
+
+For SFTP, FTP and SMB the node daemon writes each backup as `<folder>/servers/<uuid>/<id>.tar.zst`, first under a `.part` name that is renamed
+when the upload is complete, so an interrupted backup never looks like a finished one. These locations store **full backups only**:
+incremental backups (restic) need S3. A server whose default kind is incremental makes full backups there instead; asking for an
+incremental backup explicitly gives an error. Downloads stream through the panel, deletions and tests go through the daemon on the panel
+machine, so that machine must be able to reach the location too.
 
 ## Two kinds of backup
 
@@ -18,7 +30,7 @@ can be chosen per node. Keys are stored encrypted.
 | Cleanup | Maximum number of backups per server (oldest goes first) | Retention policy per server (see below) |
 
 Full is the default and works exactly as before. Incremental is meant for large worlds that should be backed up often (for example every
-hour). Both kinds go to the same S3 targets and can be mixed on one server.
+hour). Both kinds can go to the same S3 location and can be mixed on one server.
 
 The kind is chosen per backup (the **Type** field on the Backups tab), per schedule (the backup type of a `backup` schedule) or as the
 server default under **Backup settings** (used when nothing else is chosen).

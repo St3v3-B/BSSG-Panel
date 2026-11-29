@@ -220,7 +220,7 @@ describe("ScheduleManager", () => {
 describe("S3TargetsAdmin", () => {
   it("toont doelen zonder geheimen en test de verbinding", async () => {
     const { bodies } = renderWithTrpc(<S3TargetsAdmin />, { session: sessionFor("admin") });
-    const card = await screen.findByTestId("s3-target");
+    const card = (await screen.findAllByTestId("s3-target"))[0]!;
     expect(card.textContent).toContain("Unraid");
     expect(card.textContent).toContain("AKIA");
     fireEvent.click(within(card).getByRole("button", { name: "Verbinding testen" }));
@@ -234,14 +234,14 @@ describe("S3TargetsAdmin", () => {
         (m.admin.s3Targets as Mutable<typeof m.admin.s3Targets>).test = () => ({ ok: false, error: "AccessDenied: nope" });
       },
     });
-    const card = await screen.findByTestId("s3-target");
+    const card = (await screen.findAllByTestId("s3-target"))[0]!;
     fireEvent.click(within(card).getByRole("button", { name: "Verbinding testen" }));
     expect(await within(card).findByText(/Mislukt: AccessDenied: nope/)).toBeTruthy();
   });
 
   it("nieuw doel vereist alle velden en stuurt sleutels mee", async () => {
     const { bodies } = renderWithTrpc(<S3TargetsAdmin />, { session: sessionFor("admin") });
-    await screen.findByTestId("s3-target");
+    await screen.findAllByTestId("s3-target");
     fireEvent.click(screen.getByRole("button", { name: /Opslag toevoegen/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Opslaan" }));
     expect((await screen.findByRole("alert")).textContent).toBeTruthy();
@@ -253,8 +253,60 @@ describe("S3TargetsAdmin", () => {
     fireEvent.change(screen.getByLabelText("Secret key"), { target: { value: "geheim" } });
     fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
     await waitFor(() =>
-      expect(bodies.find((b) => b.path === "admin.s3Targets.create")?.input).toEqual({ name: "Nieuw", endpoint: "http://nas.test:9000", bucket: "bk", region: "us-east-1", pathStyle: true, accessKey: "AKTEST", secretKey: "geheim" }),
+      expect(bodies.find((b) => b.path === "admin.s3Targets.create")?.input).toEqual({ kind: "s3", name: "Nieuw", endpoint: "http://nas.test:9000", bucket: "bk", region: "us-east-1", pathStyle: true, accessKey: "AKTEST", secretKey: "geheim", ftpTls: false }),
     );
+  });
+
+  it("SMB-share: eigen velden, share verplicht, geen S3-sleutels", async () => {
+    const { bodies } = renderWithTrpc(<S3TargetsAdmin />, { session: sessionFor("admin") });
+    const cards = await screen.findAllByTestId("s3-target");
+    expect(cards[1]!.textContent).toContain("smb://backup@nas.panel.test/backups/panel");
+    fireEvent.click(screen.getByRole("button", { name: /Opslag toevoegen/ }));
+    fireEvent.change(await screen.findByTestId("s3-kind"), { target: { value: "smb" } });
+    expect(screen.queryByLabelText("Bucket")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Naam"), { target: { value: "NAS" } });
+    fireEvent.change(screen.getByLabelText("Server"), { target: { value: "nas.panel.test" } });
+    fireEvent.change(screen.getByLabelText("Gebruikersnaam"), { target: { value: "backup" } });
+    fireEvent.change(screen.getByLabelText("Wachtwoord"), { target: { value: "geheim" } });
+    fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    expect((await screen.findByRole("alert")).textContent).toBeTruthy();
+    expect(bodies.some((b) => b.path === "admin.s3Targets.create")).toBe(false);
+    fireEvent.change(screen.getByLabelText("Share"), { target: { value: "backups" } });
+    fireEvent.change(screen.getByLabelText("Map"), { target: { value: "panel" } });
+    fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
+    await waitFor(() =>
+      expect(bodies.find((b) => b.path === "admin.s3Targets.create")?.input).toEqual({
+        kind: "smb",
+        name: "NAS",
+        host: "nas.panel.test",
+        port: null,
+        username: "backup",
+        password: "geheim",
+        path: "panel",
+        share: "backups",
+        domain: null,
+        ftpTls: false,
+        region: "us-east-1",
+        pathStyle: true,
+      }),
+    );
+  });
+
+  it("SFTP: waarschuwing zonder host-sleutel, na de test de vingerafdruk", async () => {
+    renderWithTrpc(<S3TargetsAdmin />, {
+      session: sessionFor("admin"),
+      patch: (m) => {
+        const t = m.admin.s3Targets as Mutable<typeof m.admin.s3Targets>;
+        const blank = { endpoint: "", bucket: "", region: "us-east-1", pathStyle: true, accessKeyPreview: "", port: 2222, path: "/backups", share: null, domain: null, ftpTls: false, supportsIncremental: false };
+        t.list = () => [{ id: 7, name: "Offsite", kind: "sftp", host: "sftp.panel.test", username: "bk", hostKeyFingerprint: null, ...blank }];
+        t.test = () => ({ ok: true, error: null, hostKeyFingerprint: "SHA256:abc" });
+      },
+    });
+    const card = await screen.findByTestId("s3-target");
+    expect(card.textContent).toContain("sftp://bk@sftp.panel.test:2222/backups");
+    expect(card.textContent).toContain("Host-sleutel nog niet vastgelegd");
+    fireEvent.click(within(card).getByRole("button", { name: "Verbinding testen" }));
+    expect(await within(card).findByText(/Host-sleutel vastgelegd: SHA256:abc/)).toBeTruthy();
   });
 });
 
