@@ -944,7 +944,9 @@ export const mail: Omit<Implementation["mail"], "dmarc" | "tlsrpt" | "imports" |
             .select({ n: count() })
             .from(schema.mailAliases)
             .where(and(eq(schema.mailAliases.domainId, d.id), sql`${schema.mailAliases.address} not like 'postmaster@%' and ${schema.mailAliases.address} not like 'abuse@%'`));
-          await assertOwnerRoom(tx, next.ownerUserId, { domains: 1, mailboxes: Number(u?.n ?? 0), aliases: Number(al?.n ?? 0), storageMb: Number(u?.q ?? 0) });
+          // Lijsten tellen als alias.
+          const [ls] = await tx.select({ n: count() }).from(schema.mailLists).where(eq(schema.mailLists.domainId, d.id));
+          await assertOwnerRoom(tx, next.ownerUserId, { domains: 1, mailboxes: Number(u?.n ?? 0), aliases: Number(al?.n ?? 0) + Number(ls?.n ?? 0), storageMb: Number(u?.q ?? 0) });
         }
         const [r] = await tx
           .update(schema.mailDomains)
