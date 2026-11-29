@@ -20,7 +20,8 @@ test("tour: shows once, is stored per user (also on another device) and can be r
   await expect(page.getByTestId("tour-spotlight")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("tour")).toBeHidden();
-  expect((await s.api.account.tours.query()).find((p) => p.tour === "user")).toMatchObject({ status: "skipped" });
+  // Opslaan gebeurt op de achtergrond na Escape: wachten tot het in de database staat.
+  await expect.poll(async () => (await s.api.account.tours.query()).find((p) => p.tour === "user")?.status).toBe("skipped");
 
   await page.reload();
   await page.waitForLoadState("networkidle").catch(() => {});
@@ -53,11 +54,12 @@ test("tour: admin part in Admin, separate from the Panel part; restart from the 
   await page.getByTestId("tour-next").click();
   await expect(page.getByTestId("tour")).toHaveAttribute("data-step", "nodes");
   await page.getByTestId("tour-skip").click();
+  await expect.poll(async () => (await s.api.account.tours.query()).find((p) => p.tour === "admin")?.status).toBe("skipped");
   const tours = await s.api.account.tours.query();
   expect(tours.find((p) => p.tour === "admin")?.status).toBe("skipped");
   expect(tours.find((p) => p.tour === "user")?.version).toBe(1000); // Panel-deel onaangeroerd
 
-  await page.getByTestId("palette-open").click();
+  await page.getByTestId("palette-open").filter({ visible: true }).first().click();
   await page.getByTestId("palette-input").fill("Restart Admin tour");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("tour")).toHaveAttribute("data-tour-id", "admin");
