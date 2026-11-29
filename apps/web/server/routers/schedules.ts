@@ -5,8 +5,9 @@ import { asc, eq } from "drizzle-orm";
 import { logActivity } from "../activity";
 import { getDb, schema } from "../db";
 import { validateCron } from "../lib/cron";
+import { countdownSupported } from "../countdown";
 import { execute, nextRunAfter } from "../scheduler";
-import { requireServer } from "../servers-data";
+import { requireServer, type ServerBundle } from "../servers-data";
 
 type Row = typeof schema.schedules.$inferSelect;
 const ok = { ok: true as const };
@@ -24,10 +25,14 @@ const toSchedule = (r: Row, serverUuid: string): Schedule => ({
   nextRunAt: r.nextRunAt,
   lastResult: r.lastResult,
   lastOutput: r.lastOutput,
+  countdown: r.action === "restart" ? (r.countdown ?? null) : null,
 });
 
-function validate(i: { cron: string; action: string; payload: string | null }, serverType: string) {
+function validate(i: { cron: string; action: string; payload: string | null; countdown?: unknown }, b: ServerBundle) {
+  const serverType = b.server.type;
   if (i.action === "exec" && serverType !== "web") throw new TRPCError({ code: "BAD_REQUEST", message: "EXEC_WEB_ONLY" });
+  if (i.countdown && i.action !== "restart") throw new TRPCError({ code: "BAD_REQUEST", message: "COUNTDOWN_RESTART_ONLY" });
+  if (i.countdown && !countdownSupported(b)) throw new TRPCError({ code: "BAD_REQUEST", message: "COUNTDOWN_NOT_SUPPORTED" });
   const err = validateCron(i.cron);
   if (err) throw new TRPCError({ code: "BAD_REQUEST", message: `INVALID_CRON: ${err}` });
   if ((i.action === "command" || i.action === "exec") && !i.payload?.trim()) throw new TRPCError({ code: "BAD_REQUEST", message: "COMMAND_REQUIRED" });
@@ -59,12 +64,12 @@ export const schedules: Implementation["schedules"] = {
 
   create: async ({ input, ctx }) => {
     const a = await requireServer(ctx, input.uuid, "schedule.manage", { mutates: true });
-    validate(input, a.bundle.server.type);
+    validate(input, a.bundle);
     const existing = await getDb().select({ id: schema.schedules.id }).from(schema.schedules).where(eq(schema.schedules.serverId, a.bundle.server.id));
     if (existing.length >= MAX_PER_SERVER) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "TOO_MANY_SCHEDULES" });
     const [r] = await getDb()
       .insert(schema.schedules)
-      .values({ serverId: a.bundle.server.id, name: input.name, cron: input.cron.trim(), action: input.action, payload: payloadOf(input), active: input.active, nextRunAt: input.active ? nextRunAfter(input.cron) : null })
+      .values({ serverId: a.bundle.server.id, name: input.name, cron: input.cron.trim(), action: input.action, payload: payloadOf(input), active: input.active, nextRunAt: input.active ? nextRunAfter(input.cron) : null, countdown: input.action === "restart" ? input.countdown : null })
       .returning();
     await logActivity({ action: "server.schedule.create", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { id: r!.id, name: r!.name, cron: r!.cron, action: r!.action }, ip: ctx.ip, ctx });
     return toSchedule(r!, input.uuid);
@@ -72,10 +77,10 @@ export const schedules: Implementation["schedules"] = {
 
   update: async ({ input, ctx }) => {
     const { s, uuid, a } = await scheduleFor(ctx, input.id);
-    validate(input, a.bundle.server.type);
+    validate(input, a.bundle);
     const [r] = await getDb()
       .update(schema.schedules)
-      .set({ name: input.name, cron: input.cron.trim(), action: input.action, payload: payloadOf(input), active: input.active, nextRunAt: input.active ? nextRunAfter(input.cron) : null })
+      .set({ name: input.name, cron: input.cron.trim(), action: input.action, payload: payloadOf(input), active: input.active, nextRunAt: input.active ? nextRunAfter(input.cron) : null, countdown: input.action === "restart" ? input.countdown : null })
       .where(eq(schema.schedules.id, s.id))
       .returning();
     await logActivity({ action: "server.schedule.update", userId: ctx.session!.userId, serverId: s.serverId, metadata: { id: s.id, name: input.name, cron: input.cron, active: input.active }, ip: ctx.ip, ctx });

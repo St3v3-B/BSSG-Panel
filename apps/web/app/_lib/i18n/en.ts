@@ -2,6 +2,7 @@
  * English UI texts (default language). `nl.ts` must have exactly the same keys: its type is `Dict`.
  * Values are strings or small functions for interpolation.
  */
+import { mcExtrasEn } from "./mc-extras-en";
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
@@ -1202,6 +1203,7 @@ export const en = {
   errors: {
     unknown: "Unknown error.",
     messages: {
+      ...mcExtrasEn.errors,
       DEPLOY_RUNNING: "A deploy is already running for this website.",
       DEPLOY_NOT_RUNNING: "This deploy is no longer running.",
       NOT_CANCELLABLE: "The deploy is already publishing and can no longer be cancelled.",
@@ -3440,6 +3442,7 @@ export const en = {
   setup: setupEn,
   rt: realtimeEn,
   domainVerify: domainVerifyEn,
+  mcx: mcExtrasEn,
   dmarc: dmarcEn,
   mailq: mailQuarantineEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },

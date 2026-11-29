@@ -1,12 +1,13 @@
 /** Modrinth (API v2) en Hangar (API v1): zoeken, versies en downloadgegevens, genormaliseerd. */
 import type { ContentHit, ContentSource } from "@panel/api";
 import { createHash } from "node:crypto";
+import { curseforge } from "./curseforge";
 import { ExternalError, fetchBytes, fetchJson } from "./http";
 
 export const MODRINTH_API = "https://api.modrinth.com/v2";
 export const HANGAR_API = "https://hangar.papermc.io/api/v1";
 /** Waar plugin- en mod-bestanden vandaan mogen komen. */
-export const DOWNLOAD_HOSTS = ["cdn.modrinth.com", "hangarcdn.papermc.io", "hangar.papermc.io"] as const;
+export const DOWNLOAD_HOSTS = ["cdn.modrinth.com", "hangarcdn.papermc.io", "hangar.papermc.io", "edge.forgecdn.net", "mediafilez.forgecdn.net"] as const;
 export const MAX_FILE_BYTES = 50 * 1024 * 1024; // gelijk aan de schrijflimiet van de daemon
 
 export interface FileTarget {
@@ -17,7 +18,7 @@ export interface FileTarget {
   filename: string;
   size: number;
   url: string;
-  hash: { algo: "sha512" | "sha256"; hex: string };
+  hash: { algo: "sha512" | "sha256" | "sha1"; hex: string };
   dependencies: Array<{ projectId: string }>;
 }
 
@@ -211,4 +212,4 @@ export const hangar: SourceClient = {
   },
 };
 
-export const sourceClient = (s: ContentSource): SourceClient => (s === "modrinth" ? modrinth : hangar);
+export const sourceClient = (s: ContentSource): SourceClient => (s === "modrinth" ? modrinth : s === "hangar" ? hangar : curseforge);

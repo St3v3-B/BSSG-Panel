@@ -530,6 +530,8 @@ export const Domain = z.object({
   verifiedAt: z.date().nullable().optional(),
   /** Alleen bij een ongeverifieerd domein: welk TXT-record nodig is en de laatste controle; anders null. */
   verification: DomainVerification.nullable().optional(),
+  /** Alleen-lezen route: Caddy laat alleen GET en HEAD door (405 voor de rest). Gezet voor de BlueMap-kaart. */
+  readOnly: z.boolean().default(false),
 });
 export type Domain = z.infer<typeof Domain>;
 
@@ -826,6 +828,47 @@ export type BackupProgress = z.infer<typeof BackupProgress>;
 // ---------- schema's ----------
 
 export const ScheduleAction = z.enum(["restart", "command", "backup", "exec"]);
+
+/**
+ * Herstart met aftelberichten (Minecraft: Paper/Folia/Fabric/generiek Java en Velocity). `warnings` zijn seconden
+ * vóór de herstart (bv. 600, 300, 60, 10). `message` = eigen tekst met `{time}` (null = standaardtekst in `language`).
+ * `onlyWithPlayers`: is er bij de start niemand online, dan meteen herstarten zonder berichten (en berichten
+ * overslaan zolang niemand online is). Java: `tellraw @a`; Velocity: `tellraw @a` op de draaiende backends van het netwerk.
+ */
+export const CountdownLanguage = z.enum(["nl", "en"]);
+export const RestartCountdownConfig = z.object({
+  warnings: z
+    .array(z.number().int().min(1).max(3600))
+    .min(1)
+    .max(10)
+    .refine((w) => new Set(w).size === w.length, { message: "DUPLICATE_WARNINGS" }),
+  message: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .refine((m) => !/[\u0000-\u001f\u007f]/.test(m), { message: "MESSAGE_CONTROL_CHARS" })
+    .nullable()
+    .default(null),
+  language: CountdownLanguage.default("nl"),
+  onlyWithPlayers: z.boolean().default(true),
+});
+export type RestartCountdownConfig = z.infer<typeof RestartCountdownConfig>;
+export const DEFAULT_COUNTDOWN_WARNINGS = [600, 300, 60, 10] as const;
+
+/** Lopende aftelling op een server; null = er loopt niets. */
+export const RestartCountdownStatus = z.object({
+  restartAt: z.date(),
+  /** Seconden vóór de herstart, aflopend. */
+  warnings: z.array(z.number().int()),
+  /** Volgende waarschuwing (null = alleen de herstart nog). */
+  nextWarningAt: z.date().nullable(),
+  /** Gestart door een schema (id) of met de hand (null). */
+  scheduleId: Id.nullable(),
+  startedAt: z.date(),
+});
+export type RestartCountdownStatus = z.infer<typeof RestartCountdownStatus>;
+
 export const Schedule = z.object({
   id: Id,
   serverUuid: Uuid,
@@ -839,6 +882,11 @@ export const Schedule = z.object({
   lastResult: z.string().nullable(),
   /** Laatste 4 KiB uitvoer van de laatste run (alleen action=exec). */
   lastOutput: z.string().nullable(),
+  /**
+   * Alleen bij action=restart: aftelberichten. De aftelling begint zo dat de herstart op het cron-tijdstip valt
+   * (de eerste waarschuwing gaat `max(warnings)` seconden eerder). null = direct herstarten.
+   */
+  countdown: RestartCountdownConfig.nullable().default(null),
 });
 export type Schedule = z.infer<typeof Schedule>;
 
@@ -848,6 +896,8 @@ export const ScheduleInput = z.object({
   action: ScheduleAction,
   payload: z.string().max(1000).nullable(),
   active: z.boolean(),
+  /** Alleen bij action=restart (anders BAD_REQUEST `COUNTDOWN_RESTART_ONLY`); Minecraft-templates (`COUNTDOWN_NOT_SUPPORTED`). */
+  countdown: RestartCountdownConfig.nullable().default(null),
 });
 
 // ---------- website-instellingen (PHP) ----------
@@ -1402,7 +1452,7 @@ export const DashboardAlert = z.object({
 
 // ---------- Minecraft: plugins, mods, modpacks, versiekiezer ----------
 
-export const ContentSource = z.enum(["modrinth", "hangar"]);
+export const ContentSource = z.enum(["modrinth", "hangar", "curseforge"]);
 export type ContentSource = z.infer<typeof ContentSource>;
 /** Plugin (`plugins/`) of mod (`mods/`). */
 export const ContentKind = z.enum(["plugin", "mod"]);
@@ -1421,6 +1471,11 @@ export const ContentInfo = z.object({
   gameVersion: z.string().nullable(),
   /** Modpacks (.mrpack) importeren kan alleen op Fabric. */
   modpacks: z.boolean(),
+  /**
+   * CurseForge staat in `sources` als de template het ondersteunt; `curseforgeEnabled` is false zolang de admin geen
+   * API-sleutel heeft ingesteld (dan geeft elke CurseForge-aanroep PRECONDITION_FAILED `CURSEFORGE_DISABLED`).
+   */
+  curseforgeEnabled: z.boolean().default(false),
 });
 export type ContentInfo = z.infer<typeof ContentInfo>;
 
@@ -1480,6 +1535,11 @@ export const ModpackSource = z.discriminatedUnion("type", [
   z.object({ type: z.literal("modrinth"), projectId: z.string().min(1).max(64), versionId: z.string().min(1).max(64).optional() }),
   /** Een `.mrpack` dat al in de bestanden van de server staat (max 5 MB; groter: kies de Modrinth-bron). */
   z.object({ type: z.literal("file"), path: FilePath }),
+  /**
+   * CurseForge-modpack (numerieke project-id, optioneel file-id). Heeft het bestand een server-pack, dan wordt dat
+   * gebruikt; anders de mods uit manifest.json plus `overrides/`. Alleen Fabric-packs.
+   */
+  z.object({ type: z.literal("curseforge"), projectId: z.string().regex(/^\d{1,12}$/), fileId: z.string().regex(/^\d{1,12}$/).optional() }),
 ]);
 export type ModpackSource = z.infer<typeof ModpackSource>;
 
@@ -1492,6 +1552,13 @@ export const ModpackResult = z.object({
   filesSkipped: z.number().int(),
   overridesApplied: z.number().int(),
   reinstalled: z.boolean(),
+  /** CurseForge: het server-pack van de auteur is gebruikt in plaats van de losse mods. */
+  serverPack: z.boolean().default(false),
+  /**
+   * CurseForge: mods die de auteur niet via de API laat downloaden (of die niet meer bestaan). Ze zijn niet
+   * geïnstalleerd; zet ze zelf in de map (`path`) via SFTP of de bestandsbeheerder.
+   */
+  notDownloadable: z.array(z.object({ name: z.string(), filename: z.string().nullable(), path: z.string(), url: z.string().nullable() })).default([]),
 });
 export type ModpackResult = z.infer<typeof ModpackResult>;
 
@@ -2060,3 +2127,33 @@ export * from "./mail-schemas";
 export * from "./dmarc-schemas";
 export * from "./mail-quarantine-schemas";
 export * from "./setup-schemas";
+
+// ---------- Minecraft: BlueMap ----------
+
+/** Poort van de BlueMap-webserver in de container (nooit gepubliceerd; Caddy bereikt hem via panel-site-<uuid>). */
+export const BLUEMAP_PORT = 8100;
+
+/**
+ * BlueMap (3D-kaart) op Paper/Folia/Fabric. `supported: false` met `reason`: `NOT_SUPPORTED` (andere template),
+ * `DOMAINS_NOT_ALLOWED` (admin heeft domeinen voor deze server niet toegestaan), `NODE_HAS_NO_DOMAINS`.
+ */
+export const BlueMapStatus = z.object({
+  supported: z.boolean(),
+  reason: z.enum(["NOT_SUPPORTED", "DOMAINS_NOT_ALLOWED", "NODE_HAS_NO_DOMAINS"]).nullable(),
+  enabled: z.boolean(),
+  /** Geïnstalleerde BlueMap-versie (uit de Plugins/Mods-lijst). */
+  version: z.string().nullable(),
+  /** Het (alleen-lezen) domein van de kaart; verificatie en SSL zoals bij elk domein. */
+  domain: Domain.nullable(),
+  /** https://<hostname>/ zodra het domein geverifieerd is, anders null. */
+  url: z.string().nullable(),
+  port: z.number().int(),
+});
+export type BlueMapStatus = z.infer<typeof BlueMapStatus>;
+
+// ---------- CurseForge (admin) ----------
+
+export const CurseforgeSettings = z.object({ keySet: z.boolean() });
+export type CurseforgeSettings = z.infer<typeof CurseforgeSettings>;
+/** `apiKey: null` wist de sleutel (CurseForge uit). De sleutel wordt bij het opslaan bij CurseForge gecontroleerd. */
+export const CurseforgeSettingsInput = z.object({ apiKey: z.string().trim().min(20).max(200).regex(/^[A-Za-z0-9$./+=_-]+$/).nullable() });

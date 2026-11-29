@@ -395,7 +395,16 @@ export const domains = pgTable("domains", {
   verifiedAt: ts("verified_at"),
   /** Laatste TXT-controle van `_bssg-verify.*`: { status, actual, checkedAt } */
   verifyCheck: jsonb("verify_check"),
+  /** Alleen-lezen route (Caddy: alleen GET/HEAD), bv. de BlueMap-kaart. */
+  readOnly: boolean("read_only").notNull().default(false),
 }, (t) => [index("domains_server_idx").on(t.serverId)]);
+
+/** BlueMap per server: welk domein bij de kaart hoort (de jar staat in server_content). */
+export const serverBluemap = pgTable("server_bluemap", {
+  serverId: integer("server_id").primaryKey().references(() => servers.id, { onDelete: "cascade" }),
+  domainId: integer("domain_id").references(() => domains.id, { onDelete: "set null" }),
+  enabledAt: createdAt(),
+});
 
 /** Backend-servers achter een proxy (Minecraft-netwerk). Een backend hoort bij hooguit één proxy; positie 0 = standaardserver. */
 export const networkMembers = pgTable("network_members", {
@@ -583,6 +592,27 @@ export const schedules = pgTable("schedules", {
   nextRunAt: ts("next_run_at"),
   lastResult: text("last_result"),
   lastOutput: text("last_output"),
+  /** Alleen action=restart: RestartCountdownConfig (contract) of null. */
+  countdown: jsonb("countdown").$type<{ warnings: number[]; message: string | null; language: "nl" | "en"; onlyWithPlayers: boolean }>(),
+  createdAt: createdAt(),
+});
+
+/**
+ * Lopende herstart met aftellen (één per server). `sent` = aantal verwerkte waarschuwingen (aflopend gesorteerd);
+ * elke stap wordt geclaimd met `WHERE sent = <oud>`, de herstart met een DELETE ... RETURNING, zodat twee
+ * panelprocessen nooit dubbel sturen. Weg na herstart of annuleren.
+ */
+export const restartCountdowns = pgTable("restart_countdowns", {
+  id: pk(),
+  serverId: integer("server_id").notNull().unique().references(() => servers.id, { onDelete: "cascade" }),
+  scheduleId: integer("schedule_id").references(() => schedules.id, { onDelete: "set null" }),
+  restartAt: ts("restart_at").notNull(),
+  warnings: jsonb("warnings").$type<number[]>().notNull(),
+  sent: integer("sent").notNull().default(0),
+  message: text("message"),
+  language: text("language").notNull().default("nl"),
+  onlyWithPlayers: boolean("only_with_players").notNull().default(true),
+  startedBy: integer("started_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 });
 

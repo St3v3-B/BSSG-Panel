@@ -63,6 +63,10 @@ type Route struct {
 	// van de site (SetRoute opnieuw). Leeg = normaal proxyen; is de upstream dan toch
 	// onbereikbaar, dan toont Caddy de pagina van PlaceholderUnavailable.
 	Placeholder Placeholder
+	// ReadOnly: alleen GET en HEAD gaan naar de upstream; andere methodes krijgen 405
+	// (Allow: GET, HEAD). Voor een live-kaart (BlueMap) die geen schrijfbare endpoints
+	// publiek mag hebben. Geen effect bij RedirectTo.
+	ReadOnly bool
 }
 
 // Placeholder bepaalt welke standaardpagina Caddy toont (status 503, Retry-After).

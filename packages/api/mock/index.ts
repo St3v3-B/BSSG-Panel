@@ -11,6 +11,7 @@ import { bedrockPlatform, suggestBackendName } from "../network";
 import type * as s from "../schemas";
 import type { Implementation, SessionCtx } from "../trpc-builder";
 import { contentProfile } from "../content";
+import { BLUEMAP_PORT } from "../schemas";
 import * as data from "./data";
 import { mockHistory, mockSparkline } from "./stats";
 import { createNotifyMock } from "./notify";
@@ -104,6 +105,9 @@ export function createMock(): Implementation {
     /** Proxy-uuid → forced hosts. */
     forcedHosts: new Map<string, s.ForcedHost[]>(),
     content: [] as Array<s.InstalledContent & { serverUuid: string }>,
+    countdowns: new Map<string, s.RestartCountdownStatus>(),
+    bluemap: new Map<string, number>(),
+    curseforgeKey: false,
     subusers: [] as Array<{ serverUuid: string; userId: number; permissions: s.Permission[]; createdAt: Date }>,
     apiKeys: [] as s.ApiKey[],
     terminalDisabled: new Set<string>(),
@@ -142,6 +146,12 @@ export function createMock(): Implementation {
       allocationId: a?.id ?? null,
       freeAllocations: db.allocations.filter((f) => f.serverUuid === null).map((f) => ({ id: f.id, ip: f.ip, port: f.port })),
     };
+  };
+  const mockBluemap = (uuid: string): s.BlueMapStatus => {
+    const x = srv(uuid);
+    const ok = ["paper", "folia", "fabric"].includes(x.templateSlug);
+    const dom = db.domains.find((d) => d.id === db.bluemap.get(uuid)) ?? null;
+    return { supported: ok, reason: ok ? null : "NOT_SUPPORTED", enabled: db.bluemap.has(uuid), version: db.bluemap.has(uuid) ? "5.4" : null, domain: dom, url: dom?.verifiedAt ? `https://${dom.hostname}/` : null, port: BLUEMAP_PORT };
   };
   const isMcProxy = (x: (typeof db.servers)[number]) => x.templateName === "Velocity";
   const network = (x: (typeof db.servers)[number]): s.ServerNetwork => {
@@ -542,10 +552,12 @@ export function createMock(): Implementation {
       info: ({ input }) => {
         const p = contentProfile(srv(input.uuid).templateName.toLowerCase());
         return p
-          ? { supported: true, kind: p.kind, directory: p.directory, loaders: p.loaders, sources: p.sources, gameVersion: p.versionVar === "MINECRAFT_VERSION" ? "1.21.5" : null, modpacks: p.modpacks }
-          : { supported: false, kind: null, directory: null, loaders: [], sources: [], gameVersion: null, modpacks: false };
+          ? { supported: true, kind: p.kind, directory: p.directory, loaders: p.loaders, sources: p.sources, gameVersion: p.versionVar === "MINECRAFT_VERSION" ? "1.21.5" : null, modpacks: p.modpacks, curseforgeEnabled: db.curseforgeKey }
+          : { supported: false, kind: null, directory: null, loaders: [], sources: [], gameVersion: null, modpacks: false, curseforgeEnabled: false };
       },
       search: ({ input }) => {
+        if (input.source === "curseforge" && !db.curseforgeKey) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "CURSEFORGE_DISABLED" });
+        if (input.modpacks && input.source === "curseforge") return { hits: [{ source: "curseforge" as const, projectId: "123456", name: "Forge-free Pack", description: "A Fabric modpack on CurseForge", author: "someone", downloads: 5000, iconUrl: null, url: "https://www.curseforge.com/minecraft/modpacks/forge-free-pack" }], total: 1 };
         if (input.modpacks) return { hits: [{ source: "modrinth" as const, projectId: "cool-pack", name: "Cool Pack", description: "A Fabric modpack", author: "someone", downloads: 1000, iconUrl: null, url: "https://modrinth.com/modpack/cool-pack" }], total: 1 };
         const hits = MOCK_HITS.filter((h) => h.source === input.source && h.name.toLowerCase().includes(input.query.toLowerCase()));
         return { hits, total: hits.length };
@@ -574,7 +586,10 @@ export function createMock(): Implementation {
         return r;
       },
       uninstall: ({ input }) => ((db.content = db.content.filter((c) => !(c.id === input.id && c.serverUuid === input.uuid))), ok),
-      importModpack: () => ({ name: "Mock pack", minecraftVersion: "1.21.5", loaderVersion: "0.16.14", filesInstalled: 12, filesSkipped: 3, overridesApplied: 5, reinstalled: true }),
+      importModpack: ({ input }) =>
+        input.source.type === "curseforge"
+          ? { name: "Forge-free Pack", minecraftVersion: "1.21.5", loaderVersion: "0.16.14", filesInstalled: 40, filesSkipped: 2, overridesApplied: 9, reinstalled: true, serverPack: false, notDownloadable: [{ name: "Some Locked Mod", filename: "locked-1.0.jar", path: "mods/locked-1.0.jar", url: "https://www.curseforge.com/minecraft/mc-mods/locked/files/1" }] }
+          : { name: "Mock pack", minecraftVersion: "1.21.5", loaderVersion: "0.16.14", filesInstalled: 12, filesSkipped: 3, overridesApplied: 5, reinstalled: true, serverPack: false, notDownloadable: [] },
       versionOptions: () => ({
         variables: { version: "MINECRAFT_VERSION", build: "BUILD", loader: null },
         versions: [{ id: "1.21.5", stable: true }, { id: "1.21.4", stable: true }, { id: "1.21.3", stable: true }, { id: "1.21.4-rc1", stable: false }],
@@ -632,7 +647,7 @@ export function createMock(): Implementation {
       list: ({ input }) => db.domains.filter((x) => x.serverUuid === input.uuid),
       add: ({ input }) => {
         // Domeinverificatie: een nieuw domein is ongeverifieerd (de mock doet alsof de gebruiker geen admin is).
-        const dom: s.Domain = { id: id(), serverUuid: input.uuid, hostname: input.hostname, protocol: input.protocol, targetPort: input.targetPort, redirectTo: input.redirectTo, wildcard: input.wildcard, dnsProviderId: input.dnsProviderId, sslStatus: "pending", dnsStatus: "unchecked", lastCheckedAt: null, verifiedAt: null, verification: mockVerification(input.hostname) };
+        const dom: s.Domain = { id: id(), serverUuid: input.uuid, hostname: input.hostname, protocol: input.protocol, targetPort: input.targetPort, redirectTo: input.redirectTo, wildcard: input.wildcard, dnsProviderId: input.dnsProviderId, sslStatus: "pending", dnsStatus: "unchecked", lastCheckedAt: null, verifiedAt: null, verification: mockVerification(input.hostname), readOnly: false };
         db.domains.push(dom);
         return dom;
       },
@@ -728,7 +743,7 @@ export function createMock(): Implementation {
       list: ({ input }) => db.schedules.filter((x) => x.serverUuid === input.uuid),
       create: ({ input }) => {
         const { uuid, ...rest } = input;
-        const x: s.Schedule = { id: id(), serverUuid: uuid, ...rest, lastRunAt: null, nextRunAt: new Date(Date.now() + 86_400_000), lastResult: null, lastOutput: null };
+        const x: s.Schedule = { id: id(), serverUuid: uuid, ...rest, countdown: rest.action === "restart" ? rest.countdown : null, lastRunAt: null, nextRunAt: new Date(Date.now() + 86_400_000), lastResult: null, lastOutput: null };
         db.schedules.push(x);
         return x;
       },
@@ -740,6 +755,39 @@ export function createMock(): Implementation {
       },
       delete: ({ input }) => ((db.schedules = db.schedules.filter((x) => x.id !== input.id)), ok),
       runNow: () => ok,
+    },
+    restarts: {
+      status: ({ input }) => db.countdowns.get(input.uuid) ?? null,
+      start: ({ input }) => {
+        srv(input.uuid);
+        if (db.countdowns.has(input.uuid)) throw new TRPCError({ code: "CONFLICT", message: "COUNTDOWN_RUNNING" });
+        const w = [...input.countdown.warnings].sort((a, b) => b - a);
+        const now = Date.now();
+        const st: s.RestartCountdownStatus = { restartAt: new Date(now + w[0]! * 1000), warnings: w, nextWarningAt: w[1] !== undefined ? new Date(now + (w[0]! - w[1]) * 1000) : null, scheduleId: null, startedAt: new Date(now) };
+        db.countdowns.set(input.uuid, st);
+        return st;
+      },
+      cancel: ({ input }) => {
+        if (!db.countdowns.delete(input.uuid)) notFound("countdown");
+        return ok;
+      },
+    },
+    bluemap: {
+      status: ({ input }) => mockBluemap(input.uuid),
+      enable: ({ input }) => {
+        const x = srv(input.uuid);
+        if (!["paper", "folia", "fabric"].includes(x.templateSlug)) throw new TRPCError({ code: "BAD_REQUEST", message: "BLUEMAP_NOT_SUPPORTED" });
+        const dom: s.Domain = { id: id(), serverUuid: input.uuid, hostname: input.hostname, protocol: "http", targetPort: BLUEMAP_PORT, redirectTo: null, wildcard: false, dnsProviderId: null, sslStatus: "pending", dnsStatus: "unchecked", lastCheckedAt: null, verifiedAt: null, verification: mockVerification(input.hostname), readOnly: true };
+        db.domains.push(dom);
+        db.bluemap.set(input.uuid, dom.id);
+        return mockBluemap(input.uuid);
+      },
+      disable: ({ input }) => {
+        const did = db.bluemap.get(input.uuid);
+        db.domains = db.domains.filter((d) => d.id !== did);
+        db.bluemap.delete(input.uuid);
+        return mockBluemap(input.uuid);
+      },
     },
     siteSettings: {
       php: ({ input }) => {
@@ -1098,6 +1146,8 @@ export function createMock(): Implementation {
         get: () => db.settings,
         update: ({ input }) => Object.assign(db.settings, input),
         ...sm.settings,
+        curseforge: () => ({ keySet: db.curseforgeKey }),
+        setCurseforge: ({ input }) => ((db.curseforgeKey = input.apiKey !== null), { keySet: db.curseforgeKey }),
       },
     },
   };

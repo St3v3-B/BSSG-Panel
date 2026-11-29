@@ -1,4 +1,5 @@
 /** Nederlandse UI-teksten. Het type `Dict` dwingt dezelfde sleutels af als `en.ts`. */
+import { mcExtrasNl } from "./mc-extras-nl";
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
@@ -1202,6 +1203,7 @@ export const nl: Dict = {
   errors: {
     unknown: "Onbekende fout.",
     messages: {
+      ...mcExtrasNl.errors,
       DEPLOY_RUNNING: "Er loopt al een deploy voor deze website.",
       DEPLOY_NOT_RUNNING: "Deze deploy loopt niet meer.",
       NOT_CANCELLABLE: "De deploy is al aan het publiceren en kan niet meer afgebroken worden.",
@@ -3439,6 +3441,7 @@ export const nl: Dict = {
   setup: setupNl,
   rt: realtimeNl,
   domainVerify: domainVerifyNl,
+  mcx: mcExtrasNl,
   dmarc: dmarcNl,
   mailq: mailQuarantineNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },

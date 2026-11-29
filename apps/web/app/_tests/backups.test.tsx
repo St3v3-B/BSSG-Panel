@@ -200,7 +200,7 @@ describe("ScheduleManager", () => {
     expect(bodies.some((b) => b.path === "schedules.create")).toBe(false);
     fireEvent.change(screen.getByLabelText("Tijdstip (cron)"), { target: { value: "*/5 * * * *" } });
     fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
-    await waitFor(() => expect(bodies.find((b) => b.path === "schedules.create")?.input).toEqual({ uuid: SMP, name: "Opslaan", cron: "*/5 * * * *", action: "command", payload: "save-all", active: true }));
+    await waitFor(() => expect(bodies.find((b) => b.path === "schedules.create")?.input).toEqual({ uuid: SMP, name: "Opslaan", cron: "*/5 * * * *", action: "command", payload: "save-all", active: true, countdown: null }));
     await waitFor(() => expect(screen.getAllByTestId("schedule-row")).toHaveLength(2));
   });
 

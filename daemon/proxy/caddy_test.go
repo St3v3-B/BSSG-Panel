@@ -597,6 +597,31 @@ func (f fakeResolver) LookupIPAddr(_ context.Context, host string) ([]net.IPAddr
 	return out, nil
 }
 
+func TestReadOnlyRoute(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeAdmin(t)
+	c := newTestCaddy(t, f, CaddyOptions{})
+	if err := c.SetRoute(ctx, Route{Host: "map.site.test", ServerUUID: "u1", ReadOnly: true, Upstream: Upstream{Container: "panel-u1", Port: 8100}}); err != nil {
+		t.Fatal(err)
+	}
+	js := mustJSON(f.find("panel-dyn-map.site.test"))
+	for _, want := range []string{`"not":[{"method":["GET","HEAD"]}]`, `"status_code":405`, `"Allow":["GET, HEAD"]`, `"dial":"panel-u1:8100"`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("read-only route mist %s: %s", want, js)
+		}
+	}
+	// De wachter staat vóór de proxy.
+	if strings.Index(js, `"status_code":405`) > strings.Index(js, `"reverse_proxy"`) {
+		t.Errorf("405-wachter moet vóór de reverse_proxy staan: %s", js)
+	}
+	if err := c.SetRoute(ctx, Route{Host: "map.site.test", ServerUUID: "u1", Upstream: Upstream{Container: "panel-u1", Port: 8100}}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(mustJSON(f.find("panel-dyn-map.site.test")), `"status_code":405`) {
+		t.Error("zonder ReadOnly hoort er geen 405-wachter te zijn")
+	}
+}
+
 func TestDialUpstream(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeAdmin(t)

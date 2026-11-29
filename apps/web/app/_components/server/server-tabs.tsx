@@ -1,5 +1,5 @@
 "use client";
-import { Archive, CalendarClock, History, ChartLine, Contact, Database, FolderOpen, GitBranch, GitCompareArrows, Globe, Network, Smartphone, PackagePlus, Puzzle, ScrollText, Settings, SquareTerminal, Terminal as TerminalIcon, Users } from "lucide-react";
+import { Archive, CalendarClock, Map as MapIcon, History, ChartLine, Contact, Database, FolderOpen, GitBranch, GitCompareArrows, Globe, Network, Smartphone, PackagePlus, Puzzle, ScrollText, Settings, SquareTerminal, Terminal as TerminalIcon, Users } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
@@ -20,7 +20,7 @@ export interface ServerTab {
 }
 
 /** Welke tabbladen deze gebruiker op deze server ziet (op basis van type en rechten). */
-export function serverTabs(server: Pick<ServerDetail, "uuid" | "type" | "isOwner" | "permissions"> & { terminal?: Pick<ServerDetail["terminal"], "enabled">; domainsAllowed?: boolean; network?: Pick<ServerDetail["network"], "role">; content?: ContentKind | null; bedrock?: boolean; players?: boolean }): ServerTab[] {
+export function serverTabs(server: Pick<ServerDetail, "uuid" | "type" | "isOwner" | "permissions"> & { terminal?: Pick<ServerDetail["terminal"], "enabled">; domainsAllowed?: boolean; network?: Pick<ServerDetail["network"], "role">; content?: ContentKind | null; bedrock?: boolean; players?: boolean; bluemap?: boolean }): ServerTab[] {
   const base = `/servers/${server.uuid}`;
   const has = (p: Permission) => server.permissions.includes(p);
   const l = getT().server.tabs;
@@ -33,6 +33,7 @@ export function serverTabs(server: Pick<ServerDetail, "uuid" | "type" | "isOwner
   if (server.content && has("files.read")) tabs.push({ key: "content", href: `${base}/content`, label: server.content === "plugin" ? l.plugins : l.mods, icon: Puzzle });
   if ((server.type === "web" || server.domainsAllowed) && has("domain.manage")) tabs.push({ key: "domains", href: `${base}/domains`, label: l.domains, icon: Globe });
   if (server.network?.role === "proxy" && (server.isOwner || ALL_PERMISSIONS.every(has))) tabs.push({ key: "network", href: `${base}/network`, label: l.network, icon: Network });
+  if (server.bluemap) tabs.push({ key: "map", href: `${base}/map`, label: getT().mcx.bluemap.tab, icon: MapIcon });
   if (server.bedrock && (server.isOwner || has("files.write"))) tabs.push({ key: "bedrock", href: `${base}/bedrock`, label: l.bedrock, icon: Smartphone });
   if (server.type === "web" && has("files.write")) tabs.push({ key: "apps", href: `${base}/apps`, label: l.apps, icon: PackagePlus });
   if (server.type === "web" && has("deploy.read")) tabs.push({ key: "deploy", href: `${base}/deploy`, label: l.deploy, icon: GitBranch });
@@ -56,7 +57,7 @@ export function ServerTabs({ server }: { server: ServerDetail }) {
   const hasFiles = server.type === "game" && server.permissions.includes("files.read");
   const info = trpc.content.info.useQuery({ uuid: server.uuid }, { enabled: hasFiles, staleTime: 5 * 60_000, retry: false });
   const features = useFeatures();
-  const tabs = serverTabs({ ...server, content: info.data?.supported ? info.data.kind : null, bedrock: server.type === "game" && !!bedrockPlatform(server.templateSlug), players: server.type === "game" && !!playersPlatform(server.templateSlug) }).filter((x) => featureAllows(features, x.key));
+  const tabs = serverTabs({ ...server, content: info.data?.supported ? info.data.kind : null, bedrock: server.type === "game" && !!bedrockPlatform(server.templateSlug), players: server.type === "game" && !!playersPlatform(server.templateSlug), bluemap: server.type === "game" && ["paper", "folia", "fabric"].includes(server.templateSlug) }).filter((x) => featureAllows(features, x.key));
   return (
     <nav ref={nav} className="scrollbar-none -mx-4 flex snap-x gap-1 overflow-x-auto border-b border-border px-4 sm:mx-0 sm:px-0" aria-label={t.server.tabsLabel}>
       {tabs.map((t) => {

@@ -102,7 +102,7 @@ describe("domains.*", () => {
     const d = await player.api.domains.add({ uuid, hostname: "blokgenoten.test", targetPort: null, redirectTo: null, wildcard: false, dnsProviderId: null });
     id = d.id;
     expect(d).toMatchObject({ hostname: "blokgenoten.test", sslStatus: "active", dnsStatus: "unchecked" });
-    expect(h.daemon.last("PUT", "/api/routes/")!.body).toEqual({ host: "blokgenoten.test", server_uuid: uuid, port: null, redirect_to: null, wildcard: false, dns_challenge: null });
+    expect(h.daemon.last("PUT", "/api/routes/")!.body).toEqual({ host: "blokgenoten.test", server_uuid: uuid, port: null, redirect_to: null, wildcard: false, dns_challenge: null, read_only: false });
     await expect(player.api.domains.add({ uuid, hostname: "blokgenoten.test", targetPort: null, redirectTo: null, wildcard: false, dnsProviderId: null })).rejects.toMatchObject({ code: "CONFLICT" });
     await expect(player.api.domains.add({ uuid, hostname: "x.test", targetPort: null, redirectTo: null, wildcard: true, dnsProviderId: null })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(sub.api.domains.add({ uuid, hostname: "sub.test", targetPort: null, redirectTo: null, wildcard: false, dnsProviderId: null })).rejects.toMatchObject({ code: "FORBIDDEN" });
