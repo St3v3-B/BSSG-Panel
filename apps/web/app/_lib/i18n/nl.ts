@@ -1,6 +1,7 @@
 /** Nederlandse UI-teksten. Het type `Dict` dwingt dezelfde sleutels af als `en.ts`. */
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
+import { domainVerifyNl } from "./domain-verify-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -1308,6 +1309,7 @@ export const nl: Dict = {
       PHPMYADMIN_DISABLED: "phpMyAdmin is niet ingesteld op dit panel.",
       OWNER_ONLY: "Alleen de eigenaar van de server kan dit.",
       FILE_TOO_LARGE: "Dit bestand is te groot om in de editor te openen.",
+      DOMAIN_UNVERIFIED: "Bewijs eerst dat dit domein van jou is (TXT-record _bssg-verify).",
       DOMAIN_TAKEN: "Dit domein wordt al door een andere site gebruikt.",
       REDIRECT_TO_SELF: "Een domein kan niet naar zichzelf doorsturen.",
       WILDCARD_NEEDS_DNS_PROVIDER: "Een wildcard-domein heeft een gekoppelde DNS-provider nodig.",
@@ -3391,5 +3393,6 @@ export const nl: Dict = {
   },
   webmail: webmailNl,
   setup: setupNl,
+  domainVerify: domainVerifyNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

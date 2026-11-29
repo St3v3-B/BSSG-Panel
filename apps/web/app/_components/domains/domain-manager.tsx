@@ -21,6 +21,7 @@ import { formatDate } from "@/app/_lib/format";
 import { dnsStatus, providerHelp, recordStatus, sslStatus, warningText, wwwCounterpart } from "@/app/_lib/dns";
 import { useT } from "@/app/_lib/i18n";
 import { Table } from "@/app/_components/ui/table";
+import { DomainVerificationPanel, DomainVerifyHint } from "./domain-verification";
 
 /** Interval van de live DNS-controle zolang het scherm open is (ontwerp: 30 s). */
 export const LIVE_CHECK_MS = 30_000;
@@ -122,6 +123,7 @@ function AddDomainCard({ uuid, existing, isWeb }: { uuid: string; existing: Doma
       <CardHeader>
         <CardTitle className="text-base">{t.domains.addTitle}</CardTitle>
         <CardDescription>{t.domains.addText}</CardDescription>
+        <DomainVerifyHint uuid={uuid} />
       </CardHeader>
       <CardContent>
         <form
@@ -239,8 +241,9 @@ function DomainCard({ uuid, domain, all, isWeb }: { uuid: string; domain: Domain
             )}
           </CardTitle>
           <div className="flex flex-wrap items-center gap-2">
+            {domain.verification && <Badge variant="warning" data-testid="domain-unverified">{t.domainVerify.badge}</Badge>}
             <Badge variant={dns.variant}>{dns.label}</Badge>
-            {!mc && (
+            {!mc && !domain.verification && (
               <Badge variant={ssl.variant} title={ssl.hint} data-testid="ssl-status">
                 {ssl.label}
               </Badge>
@@ -250,6 +253,7 @@ function DomainCard({ uuid, domain, all, isWeb }: { uuid: string; domain: Domain
         <CardDescription>{mc ? t.domains.minecraftJoin(domain.hostname) : ssl.hint}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <DomainVerificationPanel uuid={uuid} domain={domain} />
         {check?.warnings.map((w) => (
           <Alert key={w} variant="warning" data-testid={`warning-${w}`}>
             <TriangleAlert />
