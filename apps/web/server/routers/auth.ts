@@ -27,7 +27,7 @@ async function userRow(id: number) {
 
 export async function meFor(s: SessionCtx): Promise<Me> {
   const u = await userRow(s.userId);
-  return { user: userPublic(u), isAdmin: s.isAdmin, isOwner: s.isOwner, isEmergency: s.isEmergency, totpEnabled: s.totpEnabled, totpVerified: s.totpVerified };
+  return { user: userPublic(u), isAdmin: s.isAdmin, isOwner: s.isOwner, isEmergency: s.isEmergency, totpEnabled: s.totpEnabled, totpVerified: s.totpVerified, passwordChangeRequired: !!s.passwordChangeRequired };
 }
 
 export const TOTP_MAX_FAILURES = 5;

@@ -210,11 +210,17 @@ func normRoute(r Route) (Route, error) {
 	}
 	r.Wildcard = strings.HasPrefix(h, "*.")
 	if d := r.DNSChallenge; d != nil {
-		if d.Provider != "cloudflare" {
-			return r, fmt.Errorf("proxy: %s: DNS provider %q not supported (only cloudflare)", h, d.Provider)
+		if d.Provider != "cloudflare" && d.Provider != "powerdns" {
+			return r, fmt.Errorf("proxy: %s: DNS provider %q not supported (cloudflare or powerdns)", h, d.Provider)
 		}
 		if !tokenRe.MatchString(d.APIToken) {
 			return r, fmt.Errorf("proxy: %s: invalid or empty DNS API token", h)
+		}
+		if d.Provider == "powerdns" && !ValidDNSServerURL(d.ServerURL) {
+			return r, fmt.Errorf("proxy: %s: powerdns needs a server URL (http(s)://host[:port]/path)", h)
+		}
+		if d.Provider == "cloudflare" {
+			d.ServerURL = ""
 		}
 	}
 	if r.RedirectTo != "" {

@@ -1688,6 +1688,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/pdns/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Eigen DNS-server starten (compose-profiel dns, docs/dns.md)
+         * @description `$PANEL_REPO_DIR/deploy/dns-primary.sh enable` met `PANEL_ENV_FILE` in de omgeving: zet `dns` in `COMPOSE_PROFILES` in
+         *     panel.env en start panel-pdns en panel-dnsdist met `--no-deps` (de rest van de stack wordt niet aangeraakt).
+         *     Synchroon (los van de aanvraag, hoogstens 10 min). Het panel maakt vooraf de database pdns aan. Exitcode 3 van het
+         *     script = 409 `dns_not_configured`, exitcode 4 = 409 `port_53_in_use`. (Niet `/api/dns`: dat is de secundaire op een node.)
+         */
+        post: operations["enablePdns"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pdns/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Eigen DNS-server stoppen (`deploy/dns-primary.sh disable`; de zones blijven in de database pdns) */
+        post: operations["disablePdns"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mail/reload": {
         parameters: {
             query?: never;
@@ -2682,6 +2722,45 @@ export interface paths {
         get: operations["relayTunnel"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Toestand van de secundaire nameserver op deze node */
+        get: operations["getDnsState"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/dns/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * DNS-configuratie nu bij het panel ophalen en toepassen
+         * @description Het panel roept dit aan na een wijziging (aan/uit, nieuwe TSIG-sleutel, andere primaire). Zonder aanroep haalt
+         *     de daemon hem elke minuut op. Synchroon: schrijft knot.conf, start/stopt de dienst (`deploy/dns.sh`, kan bij de
+         *     eerste keer een minuut duren door het ophalen van de image) en herlaadt Knot. Daarna een statusmelding.
+         */
+        post: operations["refreshDns"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4111,11 +4190,13 @@ export interface components {
              * @default false
              */
             read_only: boolean;
-            /** @description Nodig voor wildcard-certificaten */
+            /** @description Nodig voor wildcard-certificaten. `cloudflare`: API-token van Cloudflare. `powerdns`: de eigen DNS-server van het panel (docs/dns.md); `api_token` is dan een token per domein dat alleen `_acme-challenge.<host>` (TXT) mag zetten, en `server_url` de beperkte ACME-DNS-API van het panel (http(s)://.../api/remote/acme-dns) waar Caddy (caddy-dns/powerdns) naartoe praat. Nooit de echte PowerDNS-sleutel. */
             dns_challenge?: {
                 /** @enum {string} */
-                provider: "cloudflare";
+                provider: "cloudflare" | "powerdns";
                 api_token: string;
+                /** @description Alleen bij powerdns (verplicht): http(s)-URL zonder query */
+                server_url?: string;
             } | null;
         };
         RouteWithStatus: components["schemas"]["Route"] & {
@@ -4195,6 +4276,47 @@ export interface components {
             managed_hosts: number;
             conflicts: string[];
             hosts: components["schemas"]["NpmHostState"][];
+            /** Format: date-time */
+            checked_at?: string;
+        };
+        DnsZoneState: {
+            /** @description Zonenaam met punt aan het eind */
+            name: string;
+            /**
+             * Format: int64
+             * @description null = (nog) niet geladen
+             */
+            serial: number | null;
+            /** @description De catalog zone zelf */
+            catalog?: boolean;
+            /**
+             * Format: date-time
+             * @description Wanneer de daemon de huidige serial voor het eerst zag
+             */
+            last_transfer_at?: string | null;
+            /**
+             * Format: date-time
+             * @description Laatste geslaagde SOA-controle bij de primaire (uit de expire-timer)
+             */
+            last_refresh_at?: string | null;
+            /** Format: int64 */
+            expires_in_s?: number | null;
+            error?: string | null;
+        };
+        DnsSecondaryState: {
+            /** @description Het panel wil een secundaire op deze node */
+            enabled: boolean;
+            /** @description knot.conf staat er (met sleutel en primaire) */
+            configured: boolean;
+            /** @description De Knot-container draait en antwoordt op knotc */
+            running: boolean;
+            tsig_key_name?: string;
+            catalog?: string;
+            primaries?: string[];
+            error?: string | null;
+            zones: components["schemas"]["DnsZoneState"][];
+            /** @description Laatste fout- en waarschuwingsregels uit de log van Knot (max 20) */
+            errors: string[];
             /** Format: date-time */
             checked_at?: string;
         };
@@ -6653,6 +6775,73 @@ export interface operations {
             404: components["responses"]["MailNotLocal"];
         };
     };
+    enablePdns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gestart */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            /** @description `dns_not_configured` (PDNS_API_KEY of PDNS_DB_PASSWORD leeg) of `port_53_in_use` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description dns-primary.sh faalde (`message` bevat het einde van stderr) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    disablePdns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gestopt */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["MailNotLocal"];
+            /** @description dns-primary.sh faalde */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     reloadMail: {
         parameters: {
             query?: never;
@@ -8374,6 +8563,66 @@ export interface operations {
             };
             /** @description Deze node is niet aan deze edge toegewezen */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDnsState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnsSecondaryState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    refreshDns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Toegepast; de nieuwe toestand */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DnsSecondaryState"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description `dns_apply_failed`: dns.sh of knotc faalde (`message`) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `panel_unreachable`: configuratie niet op te halen */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

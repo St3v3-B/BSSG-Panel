@@ -1,4 +1,5 @@
 import { npmAlerts } from "../npm";
+import { dnsAlerts } from "../dns-secondary";
 import { assertServerTypeEnabled } from "../setup/features";
 import { deleteUserSessions } from "../session";
 import { emergencyAlerts } from "../emergency";
@@ -17,7 +18,10 @@ import { assertNotInMaintenance, maintenanceOut } from "../node-maintenance";
 import { activityPage } from "../activity-query";
 import { DaemonHttpError, call, daemonFor } from "../daemon";
 import { getDb, schema, type Db } from "../db";
+import { assertHostNode } from "../node-role";
 import { getOwnerDiscordId } from "../owner";
+import { accountsAdmin } from "../accounts";
+import { notify } from "../notify";
 import { buildServerSpec, mapServerPorts, templateExtras, templatePorts, validateVariables } from "../spec";
 import { imagePolicyOf, fetchServerByUuid, fetchServers, limitsOf, sleepOf, autoRestartOf, serverVariables, toDetail, toSummary, liveViews, userPublic, type ServerBundle } from "../servers-data";
 import { adminImageRows, checkAllNodes } from "../image-updates";
@@ -55,6 +59,7 @@ export function nodeOut(n: NodeRow): NodeOut {
     httpRelayNodeId: n.httpRelayNodeId,
     maintenance: maintenanceOut(n.maintenance),
     httpMode: n.npmSettings ? "npm" : n.httpRelayNodeId ? "relay" : "direct",
+    role: n.role === "dns" ? "dns" : "full",
   };
 }
 
@@ -67,6 +72,7 @@ export async function nodeHealth(n: NodeRow, serverCount: number): Promise<NodeH
   const base: NodeHealth = {
     nodeId: n.id,
     online: false,
+    role: n.role === "dns" ? "dns" : "full",
     version: n.daemonVersion,
     diskQuotaMode: n.diskQuotaMode,
     cpuCount: null,
@@ -201,16 +207,31 @@ async function adminUsers(where: SQL | undefined, opts: { cursor?: number | null
     .from(schema.servers)
     .groupBy(schema.servers.ownerId)
     .as("sc");
+  const passkeyCount = getDb()
+    .select({ userId: schema.passkeys.userId, n: count().as("pk_n") })
+    .from(schema.passkeys)
+    .groupBy(schema.passkeys.userId)
+    .as("pkc");
+  // Open uitnodiging: niet gebruikt, niet ingetrokken, niet verlopen (de laatste telt).
+  const openInvite = getDb()
+    .select({ userId: schema.userInvites.userId, expiresAt: sql<Date>`max(${schema.userInvites.expiresAt})`.mapWith(schema.userInvites.expiresAt).as("inv_exp") })
+    .from(schema.userInvites)
+    .where(and(isNull(schema.userInvites.usedAt), isNull(schema.userInvites.revokedAt), gt(schema.userInvites.expiresAt, sql`now()`)))
+    .groupBy(schema.userInvites.userId)
+    .as("inv");
   let q = getDb()
-    .select({ u: schema.users, admin: adminIds.discordId, servers: serverCount.n })
+    .select({ u: schema.users, admin: adminIds.discordId, servers: serverCount.n, passkeys: passkeyCount.n, inviteExpiresAt: openInvite.expiresAt })
     .from(schema.users)
     .leftJoin(adminIds, eq(adminIds.discordId, schema.users.discordId))
     .leftJoin(serverCount, eq(serverCount.ownerId, schema.users.id))
+    .leftJoin(passkeyCount, eq(passkeyCount.userId, schema.users.id))
+    .leftJoin(openInvite, eq(openInvite.userId, schema.users.id))
     .where(and(where, eq(schema.users.isEmergency, false), opts.cursor ? gt(schema.users.id, opts.cursor) : undefined))
     .orderBy(asc(schema.users.id))
     .$dynamic();
   if (opts.limit) q = q.limit(opts.limit);
   const rows = await q;
+  const owner = await getOwnerDiscordId();
   return rows.map((r) => ({
     ...userPublic(r.u),
     blocked: r.u.blocked,
@@ -220,6 +241,13 @@ async function adminUsers(where: SQL | undefined, opts: { cursor?: number | null
     lastLoginAt: r.u.lastLoginAt,
     serverCount: Number(r.servers ?? 0),
     passwordLogin: r.u.loginUsername !== null && r.u.passwordHash !== null,
+    loginUsername: r.u.loginUsername,
+    hasDiscord: r.u.discordId !== null,
+    passkeyCount: Number(r.passkeys ?? 0),
+    isOwner: !!owner && r.u.discordId === owner,
+    email: r.u.email && r.u.emailVerifiedAt ? r.u.email : null,
+    inviteExpiresAt: r.inviteExpiresAt ?? null,
+    passwordChangeRequired: r.u.passwordChangeRequired,
   }));
 }
 
@@ -312,6 +340,7 @@ export const admin = {
         .filter((h) => h.online && h.diskTotalBytes && h.diskFreeBytes !== null && h.diskFreeBytes / h.diskTotalBytes < 0.1)
         .map((h) => ({ kind: "disk_low" as const, message: `Less than 10% disk space free on node ${nodes.find((n) => n.id === h.nodeId)?.name}`, at: now, serverUuid: null, nodeId: h.nodeId })),
       ...npmAlerts(nodes, now),
+      ...(await dnsAlerts(now)),
     ];
     return { nodes: health, alerts, serverCount: srv?.n ?? 0, userCount: usr?.n ?? 0 };
   }) satisfies A["dashboard"],
@@ -346,7 +375,7 @@ export const admin = {
       return rows.map(({ a, uuid, bedrockId }) => ({ id: a.id, nodeId: a.nodeId, ip: a.ip, port: a.port, serverUuid: uuid, primary: a.isPrimary, role: uuid && bedrockId === a.id ? ("bedrock" as const) : ("game" as const), protocol: a.protocol, label: null }));
     },
     create: async ({ input, ctx }) => {
-      await nodeById(input.nodeId);
+      assertHostNode(await nodeById(input.nodeId));
       const ports = parsePorts(input.ports);
       const rows = await getDb()
         .insert(schema.allocations)
@@ -392,6 +421,7 @@ export const admin = {
       const node = await nodeById(input.nodeId).catch(() => {
         throw bad("NODE_NOT_FOUND");
       });
+      assertHostNode(node);
       const [template] = await db.select().from(schema.templates).where(eq(schema.templates.id, input.templateId));
       if (!template) throw bad("TEMPLATE_NOT_FOUND");
       await assertServerTypeEnabled(template.type);
@@ -657,7 +687,7 @@ export const admin = {
   users: {
     list: async ({ input }) => {
       const s = input.search?.trim();
-      const rows = await adminUsers(s ? or(ilike(schema.users.name, `%${s}%`), ilike(schema.users.discordId, `${s}%`)) : undefined, {
+      const rows = await adminUsers(s ? or(ilike(schema.users.name, `%${s}%`), ilike(schema.users.discordId, `${s}%`), ilike(schema.users.loginUsername, `%${s}%`)) : undefined, {
         cursor: cursorNum(input.cursor),
         limit: input.limit + 1,
       });
@@ -691,6 +721,8 @@ export const admin = {
       return { revoked };
     },
 
+    ...accountsAdmin(adminUser),
+
     resetTotp: async ({ input, ctx }) => {
       await adminUser(input.id);
       await getDb().update(schema.users).set({ totpEnabled: false, totpSecretEnc: null }).where(eq(schema.users.id, input.id));
@@ -721,12 +753,30 @@ export const admin = {
     },
     add: async ({ input, ctx }) => {
       const r = await getDb().insert(schema.adminDiscordIds).values({ discordId: input.discordId, addedBy: uid(ctx) }).onConflictDoNothing().returning();
-      if (r.length) await logActivity({ action: "admin.admins.add", userId: uid(ctx), metadata: { discordId: input.discordId }, ip: ctx.ip, ctx });
+      if (r.length) {
+        await logActivity({ action: "admin.admins.add", userId: uid(ctx), metadata: { discordId: input.discordId }, ip: ctx.ip, ctx });
+        const [u] = await getDb().select().from(schema.users).where(eq(schema.users.discordId, input.discordId));
+        const by = await viewer(ctx);
+        await notify(
+          { kind: "admin_created", userId: u?.id ?? 0, name: u?.name ?? u?.loginUsername ?? input.discordId, username: u?.loginUsername ?? null, by: by.name ?? by.discordId ?? `user ${by.id}`, promoted: true },
+          { server: null, hooks: [], admin: true },
+        );
+      }
       return ok;
     },
     remove: async ({ input, ctx }) => {
       if (input.discordId === (await getOwnerDiscordId())) throw new TRPCError({ code: "FORBIDDEN", message: "CANNOT_REMOVE_OWNER" });
-      const r = await getDb().delete(schema.adminDiscordIds).where(eq(schema.adminDiscordIds.discordId, input.discordId)).returning();
+      const r = await getDb().transaction(async (tx) => {
+        // Zelfde slot en regel als accounts.setAdmin: de laatste actieve admin blijft.
+        await tx.execute(sql`select pg_advisory_xact_lock(4242011)`);
+        const [c] = (await tx.execute(sql`
+          select count(*)::int as n from ${schema.users} u
+          where (u.discord_id is null or u.discord_id <> ${input.discordId}) and not u.blocked and not u.is_emergency
+            and (u.is_admin or exists (select 1 from ${schema.adminDiscordIds} a where a.discord_id = u.discord_id))
+        `)) as unknown as Array<{ n: number }>;
+        if (!c || Number(c.n) === 0) throw new TRPCError({ code: "FORBIDDEN", message: "LAST_ADMIN" });
+        return tx.delete(schema.adminDiscordIds).where(eq(schema.adminDiscordIds.discordId, input.discordId)).returning();
+      });
       if (!r.length) throw notFound("ADMIN_NOT_FOUND");
       await logActivity({ action: "admin.admins.remove", userId: uid(ctx), metadata: { discordId: input.discordId }, ip: ctx.ip, ctx });
       return ok;

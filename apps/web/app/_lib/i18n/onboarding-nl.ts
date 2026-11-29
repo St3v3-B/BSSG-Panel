@@ -14,7 +14,7 @@ export const onboardingNl: typeof onboardingEn = {
     user: {
       welcome: { title: "Welkom", body: "Een korte rondleiding langs de belangrijkste plekken. Het duurt nog geen minuut; je kunt hem altijd overslaan en later opnieuw starten via je accountpagina of het commandopalet." },
       servers: { title: "Je servers", body: "Alles wat van jou is of met je gedeeld is staat hier, met status, adres en verbruik in één oogopslag." },
-      open: { title: "Server openen of aanmaken", body: "Klik op een server om hem te beheren. Met een quotum (of als beheerder) maak je hier in een paar stappen een nieuwe Minecraft-server." },
+      open: { title: "Server openen of aanmaken", body: "Klik op een server om hem te beheren. Met een quotum (of als beheerder) maak je hier met Nieuwe server in een paar stappen een Minecraft-server, een andere game of een website, of zet je meteen WordPress, Grav of Nextcloud neer." },
       console: { title: "Console", body: "Een server opent op zijn console: live log, commando's, aan/uit-knoppen en verbruik. Tijdens de installatie zie je hier de voortgang." },
       files: { title: "Bestanden", body: "Het tabblad Bestanden is een bestandsbeheerder met editor, upload en download. Verbinden met SFTP kan ook; de gegevens staan op hetzelfde tabblad." },
       backups: { title: "Backups", body: "Onder Backups maak je met één klik een backup, zet je er een terug of plan je ze automatisch." },
@@ -146,6 +146,11 @@ export const onboardingNl: typeof onboardingEn = {
     dismiss: "Sluiten",
     notDownloadable: "Deze mods konden niet automatisch gedownload worden (de auteur staat dat niet toe). Zet ze zelf in de map mods:",
     allDone: "Je server is klaar.",
+    failedTitle: "Er ging iets mis bij het instellen",
+    app: (n: string) => `${n} installeren`,
+    appProgress: "Voortgang en inloggegevens",
+    domain: (h: string) => `Domein ${h} koppelen`,
+    domainOpen: "Naar Domeinen",
     installFailed: "De installatie is mislukt. Zie de console voor details; opnieuw installeren kan op het tabblad Instellingen.",
   },
 };

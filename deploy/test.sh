@@ -45,10 +45,10 @@ done
 docker run --rm "${LABELS[@]}" \
   -v "$DEPLOY:/deploy:ro" -v "$WORK/sc:/templates:ro" \
   koalaman/shellcheck:stable -x /deploy/install.sh /deploy/test.sh /deploy/join/join.sh /deploy/uninstall.sh /deploy/test-uninstall.sh \
-    /deploy/mail.sh /deploy/test/mail-stack.sh /deploy/panel-env-apply.sh /deploy/test-prebuilt.sh \
+    /deploy/mail.sh /deploy/dns-primary.sh /deploy/dns.sh /deploy/test/mail-stack.sh /deploy/panel-env-apply.sh /deploy/test-prebuilt.sh \
     /deploy/panel-backup.sh /deploy/panel-restore.sh /deploy/test-panel-dr.sh /deploy/mail/postfix/dns-resolver.sh \
   || fail "shellcheck deploy/*.sh"
-pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/test/mail-stack.sh, deploy/panel-env-apply.sh, deploy/test-prebuilt.sh"
+pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/dns-primary.sh, deploy/test/mail-stack.sh, deploy/panel-env-apply.sh, deploy/test-prebuilt.sh"
 docker run --rm "${LABELS[@]}" -v "$DEPLOY/mail:/mail:ro" koalaman/shellcheck:stable -s sh \
   /mail/tls.sh /mail/postfix/entrypoint.sh /mail/postfix/mail-reload.sh /mail/dovecot/entrypoint.sh /mail/dovecot/mail-reload.sh \
   /mail/rspamd/entrypoint.sh /mail/rspamd/mail-reload.sh || fail "shellcheck deploy/mail (POSIX sh)"
@@ -206,6 +206,41 @@ sed -i 's/^MAIL_HOSTNAME=.*/MAIL_HOSTNAME=/' "$MS_ENV"
 rc=0; PATH="$WORK/stubbin:$PATH" PANEL_ENV_FILE="$MS_ENV" bash "$DEPLOY/mail.sh" enable >/dev/null 2>&1 || rc=$?
 [ "$rc" = 3 ] && grep -qx 'COMPOSE_PROFILES=other' "$MS_ENV" && pass "mail.sh enable without MAIL_HOSTNAME: exit 3 (mail_not_configured), nothing changed" || fail "mail.sh enable without MAIL_HOSTNAME: rc=$rc"
 
+# Own DNS (profile dns, docs/dns.md): compose config without and with the profile, and deploy/dns-primary.sh.
+check_cfg "without the profile dns: no pdns/dnsdist, nothing on port 53; postgres on panel-dns-db, panel on panel-dns-api" \
+  "!c.services.pdns&&!c.services.dnsdist&&'dns-db' in c.services.postgres.networks&&'dns-api' in c.services.panel.networks&&c.networks['dns-db'].internal===true&&c.networks['dns-api'].internal===true"
+DNS_ENV="$WORK/dns.env"
+{ grep -v '^COMPOSE_PROFILES=\|^DNS_PRIMARY_HOSTNAME=\|^PDNS_API_KEY=\|^PDNS_DB_PASSWORD=' "$TEST_ENV"; printf 'DNS_BIND_ADDR=192.0.2.53\nDNS_PRIMARY_HOSTNAME=ns1.panel.test\nPDNS_API_KEY=%s\nPDNS_DB_PASSWORD=%s\nCOMPOSE_PROFILES=other\n' "$(printf 'k%.0s' {1..32})" "$(printf 'p%.0s' {1..24})"; } > "$DNS_ENV"
+chmod 600 "$DNS_ENV"
+DCFG="$(PANEL_ENV_FILE="$DNS_ENV" COMPOSE_PROFILES=dns docker compose --env-file "$DNS_ENV" -f "$DEPLOY/docker-compose.yml" config --format json)" \
+  || fail "compose config with COMPOSE_PROFILES=dns"
+check_dns() { node -e "const c=JSON.parse(require('fs').readFileSync(0,'utf8')); if(!($2)) process.exit(1)" <<<"$DCFG" && pass "$1" || fail "$1"; }
+check_dns "profile dns: panel-pdns + panel-dnsdist, upstream images pinned by digest, labels role=dns" \
+  "c.services.pdns.container_name==='panel-pdns'&&c.services.dnsdist.container_name==='panel-dnsdist'&&/^powerdns\/pdns-auth-50:5\.0\.\d+@sha256:[0-9a-f]{64}$/.test(c.services.pdns.image)&&/^powerdns\/dnsdist-20:2\.0\.\d+@sha256:[0-9a-f]{64}$/.test(c.services.dnsdist.image)&&['pdns','dnsdist'].every(s=>c.services[s].labels['panel.role']==='dns'&&c.services[s].labels['panel.managed']==='true')"
+check_dns "port 53 UDP+TCP only on dnsdist; PowerDNS (API 8081) publishes nothing" \
+  "(c.services.dnsdist.ports||[]).map(p=>p.published+'/'+p.protocol).sort().join()==='53/tcp,53/udp'&&!c.services.pdns.ports"
+check_dns "pdns: read-only, caps dropped, no-new-privileges, secrets from the env, on dns + dns-db + dns-api" \
+  "(p=>p.read_only&&p.cap_drop.includes('ALL')&&p.security_opt.some(o=>o.startsWith('no-new-privileges'))&&p.environment.PDNS_API_KEY.length>=32&&p.environment.PDNS_DB_PASSWORD.length>=16&&Object.keys(p.networks).sort().join()==='dns,dns-api,dns-db')(c.services.pdns)&&Object.keys(c.services.dnsdist.networks).join()==='dns'&&!('PDNS_API_KEY' in c.services.dnsdist.environment)"
+grep -qx 'launch=gpgsql' "$DEPLOY/dns/pdns.conf" && grep -qx 'gpgsql-dnssec=yes' "$DEPLOY/dns/pdns.conf" && grep -qx 'webserver-address=0.0.0.0' "$DEPLOY/dns/pdns.conf" \
+  && grep -q '^proxy-protocol-from=' "$DEPLOY/dns/pdns.conf" && grep -qx 'allow-axfr-ips=' "$DEPLOY/dns/pdns.conf" && grep -qx 'default-ksk-algorithm=ecdsap256sha256' "$DEPLOY/dns/pdns.conf" \
+  && grep -q 'api-key={{ PDNS_API_KEY }}' "$DEPLOY/dns/templates.d/panel.j2" && ! grep -q 'api-key' "$DEPLOY/dns/pdns.conf" \
+  && pass "pdns.conf: gpgsql with DNSSEC, AXFR only via zone metadata, ECDSAP256SHA256, proxy protocol; API key only in the template" || fail "deploy/dns/pdns.conf"
+grep -qx 'send-signed-notify=no' "$DEPLOY/dns/pdns.conf" && grep -qx 'zone-metadata-cache-ttl=0' "$DEPLOY/dns/pdns.conf" \
+  && pass "pdns.conf: unsigned NOTIFY (secondaries each have their own key), no metadata cache" || fail "deploy/dns/pdns.conf: send-signed-notify/zone-metadata-cache-ttl"
+grep -q 'MaxQPSIPRule' "$DEPLOY/dns/dnsdist.conf" && grep -q 'QTypeRule(DNSQType.ANY)' "$DEPLOY/dns/dnsdist.conf" && grep -q 'useProxyProtocol = true' "$DEPLOY/dns/dnsdist.conf" \
+  && pass "dnsdist.conf: rate limit per source (TC), ANY over UDP -> TC, proxy protocol to PowerDNS" || fail "deploy/dns/dnsdist.conf"
+PANEL_ENV_FILE="$DNS_ENV" bash "$DEPLOY/dns-primary.sh" bogus >/dev/null 2>&1 && fail "dns.sh bogus should fail" || true
+printf '#!/bin/sh\necho "docker $*" >> "%s"\n' "$WORK/dnssh-docker.log" > "$WORK/stubbin/docker"; chmod +x "$WORK/stubbin/docker"
+PATH="$WORK/stubbin:$PATH" PANEL_ENV_FILE="$DNS_ENV" bash "$DEPLOY/dns-primary.sh" enable || fail "dns.sh enable"
+grep -qx 'COMPOSE_PROFILES=other,dns' "$DNS_ENV" && [ "$(stat -c %a "$DNS_ENV")" = 600 ] && grep -q 'pull --quiet pdns dnsdist$' "$WORK/dnssh-docker.log" \
+  && grep -q 'up -d --no-build --no-deps pdns dnsdist$' "$WORK/dnssh-docker.log" && pass "dns.sh enable: COMPOSE_PROFILES=other,dns, pull + up --no-deps pdns dnsdist" || { cat "$WORK/dnssh-docker.log"; fail "dns.sh enable"; }
+PATH="$WORK/stubbin:$PATH" PANEL_ENV_FILE="$DNS_ENV" bash "$DEPLOY/dns-primary.sh" disable || fail "dns.sh disable"
+grep -qx 'COMPOSE_PROFILES=other' "$DNS_ENV" && grep -q -- '--profile dns stop pdns dnsdist$' "$WORK/dnssh-docker.log" && pass "dns.sh disable: dns out of COMPOSE_PROFILES, services stopped" || fail "dns.sh disable"
+sed -i 's/^PDNS_API_KEY=.*/PDNS_API_KEY=/' "$DNS_ENV"
+rc=0; PATH="$WORK/stubbin:$PATH" PANEL_ENV_FILE="$DNS_ENV" bash "$DEPLOY/dns-primary.sh" enable >/dev/null 2>&1 || rc=$?
+[ "$rc" = 3 ] && grep -qx 'COMPOSE_PROFILES=other' "$DNS_ENV" && pass "dns.sh enable without PDNS_API_KEY: exit 3 (dns_not_configured), nothing changed" || fail "dns.sh enable without PDNS_API_KEY: rc=$rc"
+out="$(PANEL_ENV_FILE="$DNS_ENV" DNS_DRY_RUN=1 bash "$DEPLOY/dns-primary.sh" status)" && grep -q 'ps -a pdns dnsdist' <<<"$out" && pass "dns.sh status (dry run)" || fail "dns.sh status"
+
 # deploy/panel-env-apply.sh (started by the daemon after PUT /api/panel-env): dry run, commands only printed.
 PE_ENV="$WORK/panelenv.env"; cp "$MAIL_ENV" "$PE_ENV"
 pe() { PANEL_ENV_FILE="$PE_ENV" PANEL_ENV_APPLY_DRY_RUN=1 bash "$DEPLOY/panel-env-apply.sh" "$@"; }
@@ -336,6 +371,55 @@ env "${node_env[@]}" NODE_TOKEN=short bash "$DEPLOY/install.sh" --node-only --dr
   && fail "short node token accepted" || pass "node: invalid token rejected"
 env -u PANEL_URL "${node_env[@]:1}" bash "$DEPLOY/install.sh" --node-only --dry-run --non-interactive --root "$WORK/noderoot4" --daemon-bin "$BIN_STUB" >/dev/null 2>&1 \
   && fail "node without PANEL_URL accepted" || pass "node: PANEL_URL required"
+
+step "secondary nameserver on a node (--dns-secondary, dns.sh, compose profile dns)"
+grep -q '^DNS_SECONDARY=0$' "$NE" && grep -q "^NODE_COMPOSE_DIR=$DEPLOY$" "$NE" && pass "node: DNS_SECONDARY=0 by default, NODE_COMPOSE_DIR = deploy/" || fail "node DNS defaults"
+DROOT="$WORK/noderoot-dns"
+env "${node_env[@]}" NODE_PUBLIC_IP=192.0.2.7 bash "$DEPLOY/install.sh" --node-only --dry-run --non-interactive --root "$DROOT" --daemon-bin "$BIN_STUB" \
+  --dns-secondary --ipv6 2001:db8::7 > "$WORK/node-dns.log" 2>&1 || { cat "$WORK/node-dns.log"; fail "install.sh --node-only --dns-secondary"; }
+DE="$DROOT/etc/panel/panel.env"
+grep -q '^DNS_SECONDARY=1$' "$DE" && grep -q '^NODE_PUBLIC_IPV6=2001:db8::7$' "$DE" && grep -q 'allow 53/udp and 53/tcp' "$WORK/node-dns.log" \
+  && pass "node: --dns-secondary sets DNS_SECONDARY=1 + IPv6 and explains the firewall" || fail "--dns-secondary"
+env "${node_env[@]}" bash "$DEPLOY/install.sh" --node-only --dry-run --non-interactive --root "$WORK/noderoot-dns2" --daemon-bin "$BIN_STUB" --ipv6 nope >/dev/null 2>&1 \
+  && fail "invalid --ipv6 accepted" || pass "node: invalid --ipv6 rejected"
+ncompose() { PANEL_ENV_FILE="$DE" COMPOSE_PROFILES="$1" docker compose --env-file "$DE" -f "$DEPLOY/docker-compose.node.yml" config --format json; }
+KCFG="$(ncompose dns)"
+kcheck() { node -e "const c=JSON.parse(require('fs').readFileSync(0,'utf8')).services.knot; process.exit(($1)?0:1)" <<<"$KCFG"; }
+kcheck "c.user==='53:53'&&c.read_only&&c.cap_drop.includes('ALL')&&c.security_opt.some(o=>o.startsWith('no-new-privileges'))&&c.sysctls['net.ipv4.ip_unprivileged_port_start']==='53'" \
+  && pass "knot: uid 53, read-only, no capabilities, no-new-privileges" || fail "knot hardening"
+kcheck "c.ports.map(p=>p.published+'/'+p.protocol).sort().join()==='53/tcp,53/udp'&&c.ports.every(p=>!p.host_ip)&&/@sha256:[0-9a-f]{64}$/.test(c.image)" \
+  && pass "knot: 53/udp + 53/tcp on all addresses, image pinned by digest" || fail "knot ports/image"
+kcheck "c.volumes.some(v=>v.target==='/config'&&v.read_only&&v.source.endsWith('/dns'))&&c.volumes.some(v=>v.target==='/storage'&&v.source==='knot_data')" \
+  && pass "knot: knot.conf read-only from DATA_DIR/dns, zone data on its own volume" || fail "knot volumes"
+KCFG="$(echo DNS_BIND_ADDR=192.0.2.7 >> "$DE"; ncompose dns)"
+kcheck "c.ports.every(p=>p.host_ip==='192.0.2.7')" && pass "knot: DNS_BIND_ADDR publishes on one address" || fail "DNS_BIND_ADDR"
+[ "$(ncompose caddy | node -e "process.stdout.write(String('knot' in JSON.parse(require('fs').readFileSync(0,'utf8')).services))")" = false ] \
+  && pass "knot only with the dns profile" || fail "knot without profile"
+mkdir -p "$WORK/dnsconf"
+rc=0; out="$(PANEL_ENV_FILE="$DE" DNS_CONF_DIR="$WORK/dnsconf" DNS_DRY_RUN=1 bash "$DEPLOY/dns.sh" enable 2>&1)" || rc=$?
+[ "$rc" = 3 ] && pass "dns.sh enable without knot.conf: exit 3" || { echo "$out"; fail "dns.sh enable without knot.conf ($rc)"; }
+touch "$WORK/dnsconf/knot.conf"
+out="$(PANEL_ENV_FILE="$DE" DNS_CONF_DIR="$WORK/dnsconf" DNS_DRY_RUN=1 bash "$DEPLOY/dns.sh" enable 2>&1)" \
+  && grep -q 'COMPOSE_PROFILES=dns' <<<"$out" && grep -q 'up -d --no-deps --force-recreate knot' <<<"$out" \
+  && pass "dns.sh enable: only the knot service, only the dns profile" || { echo "$out"; fail "dns.sh enable"; }
+out="$(PANEL_ENV_FILE="$DE" DNS_DRY_RUN=1 bash "$DEPLOY/dns.sh" disable 2>&1)" && grep -q 'rm -sf knot' <<<"$out" && pass "dns.sh disable: stops and removes only knot" || { echo "$out"; fail "dns.sh disable"; }
+rc=0; PANEL_ENV_FILE="$DE" bash "$DEPLOY/dns.sh" bogus >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] && pass "dns.sh: usage exit 2" || fail "dns.sh usage"
+
+step "install.sh --node-only --dns-only (machine that is only a DNS server)"
+OROOT="$WORK/noderoot-dnsonly"
+env "${node_env[@]}" bash "$DEPLOY/install.sh" --node-only --dns-only --dry-run --non-interactive --root "$OROOT" --daemon-bin "$BIN_STUB" \
+  > "$WORK/node-dnsonly.log" 2>&1 || { cat "$WORK/node-dnsonly.log"; fail "install.sh --node-only --dns-only"; }
+OE="$OROOT/etc/panel/panel.env"
+grep -q '^NODE_ROLE=dns$' "$OE" && grep -q '^DNS_SECONDARY=1$' "$OE" && grep -q '^DAEMON_TLS_PORT=8443$' "$OE" && grep -q '^CADDY_ADMIN_URL=$' "$OE" \
+  && pass "dns-only: NODE_ROLE=dns, DNS_SECONDARY=1, https on 8443, no Caddy admin" || fail "dns-only env"
+! grep -q 'docker compose --env-file.* up -d' "$WORK/node-dnsonly.log" && grep -q 'no Caddy, no MariaDB' "$WORK/node-dnsonly.log" \
+  && pass "dns-only: no compose up (no Caddy, no MariaDB); the daemon starts Knot" || { cat "$WORK/node-dnsonly.log"; fail "dns-only started compose"; }
+grep -q 'Open 53/udp, 53/tcp and 8443/tcp' "$WORK/node-dnsonly.log" && grep -q 'run install.sh --node-only again without --dns-only' "$WORK/node-dnsonly.log" \
+  && pass "dns-only: firewall (53 + daemon port) and how to make it a full node" || fail "dns-only summary"
+bash "$DEPLOY/install.sh" --dns-only --dry-run --non-interactive --root "$WORK/noderoot-x" >/dev/null 2>&1 && fail "--dns-only without --node-only accepted" || pass "--dns-only needs --node-only"
+env "${node_env[@]}" bash "$DEPLOY/install.sh" --node-only --dry-run --non-interactive --root "$OROOT" --daemon-bin "$BIN_STUB" > "$WORK/node-dnsonly2.log" 2>&1 || fail "dns-only -> full"
+grep -q '^NODE_ROLE=full$' "$OE" && grep -q '^CADDY_ADMIN_URL=unix:///run/panel/caddy-admin.sock$' "$OE" && grep -q 'becomes a full node' "$WORK/node-dnsonly2.log" \
+  && grep -q 'docker compose config: OK' "$WORK/node-dnsonly2.log" && pass "dns-only -> full: one run without --dns-only (Caddy + MariaDB, NODE_ROLE=full)" || { cat "$WORK/node-dnsonly2.log"; fail "dns-only -> full"; }
 
 # ------------------------------------------------------------------ prebuilt release route
 step "install.sh: prebuilt images/daemon of a release and the fallbacks (deploy/test-prebuilt.sh)"

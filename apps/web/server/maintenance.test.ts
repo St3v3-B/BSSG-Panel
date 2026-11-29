@@ -182,7 +182,8 @@ describe("evacueren", () => {
     await waitEvacuations();
     await flushNotify();
     expect(ft.max()).toBe(2);
-    expect(ft.calls[0]).toEqual({ uuid: uuids[0], nodeId: node3 });
+    // Twee lopen tegelijk: de volgorde van de aanroepen ligt niet vast, het handmatige doel wel.
+    expect(ft.calls).toContainEqual({ uuid: uuids[0], nodeId: node3 });
     const done = (await admin.api.admin.maintenance.evacuation({ id: h.localNodeId }))!;
     expect(done.status).toBe("completed");
     expect(done.items.map((i) => i.status)).toEqual(["done", "failed", "done", "done"]);

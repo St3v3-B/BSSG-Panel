@@ -24,7 +24,7 @@ Eén zelfgebouwd panel waarin je zowel game-servers (Minecraft en andere) als we
 ### Niet in v1
 
 - Publieke registratie
-- Eigen DNS-server (nameservers); het panel helpt wel met DNS, zie DNS-hulp
+- (Was buiten scope, nu optioneel:) eigen DNS-server met PowerDNS en secundaires op nodes, zie docs/dns.md
 - Migratie vanuit aaPanel (import uit Pterodactyl/Pelican bestaat wel, alleen lezen)
 - IPv6
 

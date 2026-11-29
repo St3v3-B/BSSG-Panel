@@ -3,6 +3,7 @@
  * Eigenaar: orchestrator. Agents wijzigen dit bestand niet; vraag een wijziging aan.
  */
 import { z } from "zod";
+import { DnsZoneCheck } from "./dns-schemas";
 import { MailBackupVerification } from "./backup-verify-schemas";
 import { NodeMaintenance } from "./hostops-schemas";
 import { PublicUptimeCheck } from "./observability-schemas";
@@ -89,6 +90,11 @@ export const Me = z.object({
   totpEnabled: z.boolean(),
   /** false = sessie wacht nog op de TOTP-code; alleen `pending`-procedures werken dan. */
   totpVerified: z.boolean(),
+  /**
+   * Tijdelijk wachtwoord van een admin: eerst `auth.changeRequiredPassword`, tot dan alleen `pending`-procedures
+   * (user/admin → FORBIDDEN `PASSWORD_CHANGE_REQUIRED`). Ontbreekt = false.
+   */
+  passwordChangeRequired: z.boolean().optional(),
 });
 export type Me = z.infer<typeof Me>;
 
@@ -108,6 +114,19 @@ export const AdminUser = UserPublic.extend({
   serverCount: z.number().int(),
   /** Backup-login met gebruikersnaam + wachtwoord staat aan (zie PasswordLoginStatus). */
   passwordLogin: z.boolean(),
+  /** Eigen loginnaam (ook gereserveerd zolang een uitnodiging openstaat); null = geen. */
+  loginUsername: z.string().nullable().default(null),
+  /** Er is een echt Discord-ID gekoppeld (anders is `discordId` een plaatshouder). */
+  hasDiscord: z.boolean().default(true),
+  passkeyCount: z.number().int().default(0),
+  /** Eigenaar van het panel (niet te blokkeren, admin-recht niet af te nemen). */
+  isOwner: z.boolean().default(false),
+  /** Geverifieerd e-mailadres (meldingen). */
+  email: z.string().nullable().default(null),
+  /** Een uitnodiging staat open (niet gebruikt, niet ingetrokken, niet verlopen): verloopt dan. */
+  inviteExpiresAt: z.date().nullable().default(null),
+  /** Tijdelijk wachtwoord: de gebruiker moet het bij de volgende login wijzigen. */
+  passwordChangeRequired: z.boolean().default(false),
 });
 export type AdminUser = z.infer<typeof AdminUser>;
 
@@ -552,6 +571,11 @@ export const DnsCheck = z.object({
   provider: z.string(),
   warnings: z.array(z.enum(["cloudflare_proxy", "stale_aaaa", "cname_at_apex"])),
   checkedAt: z.date(),
+  /**
+   * Het domein valt in een zone op de eigen DNS-server (docs/dns.md): delegatie bij de registrar, serial op alle
+   * nameservers en DNSSEC. Ontbreekt of null = geen eigen DNS.
+   */
+  ownDns: DnsZoneCheck.nullable().optional(),
 });
 export type DnsCheck = z.infer<typeof DnsCheck>;
 
@@ -1074,8 +1098,14 @@ export const Node = z.object({
   maintenance: NodeMaintenance.nullable().optional(),
   /** HTTP(S)-ingang: direct (Caddy op 80/443), relay (via httpRelayNodeId) of npm (achter Nginx Proxy Manager). */
   httpMode: z.lazy(() => HttpMode),
+  /** full = gewone node; dns = alleen DNS (nooit een host voor servers, sites, databases of relay). */
+  role: z.lazy(() => NodeRole),
 });
 export type Node = z.infer<typeof Node>;
+
+/** full: servers en sites; dns: alleen een secundaire nameserver (install.sh/join.sh --dns-only). */
+export const NodeRole = z.enum(["full", "dns"]);
+export type NodeRole = z.infer<typeof NodeRole>;
 
 export const HttpMode = z.enum(["direct", "relay", "npm"]);
 export type HttpMode = z.infer<typeof HttpMode>;
@@ -1144,6 +1174,89 @@ export const NodeNpmStatus = z.object({
   modeCommand: z.string().nullable(),
 });
 export type NodeNpmStatus = z.infer<typeof NodeNpmStatus>;
+
+// ---------- secundaire nameservers op nodes (docs/dns.md) ----------
+
+/** unknown: nog geen melding; lagging: een zone heeft een oudere serial dan de primaire; disabled: uit. */
+export const DnsHealth = z.enum(["unknown", "ok", "lagging", "unreachable", "disabled"]);
+export type DnsHealth = z.infer<typeof DnsHealth>;
+
+/** Eén zone op een secundaire, vergeleken met de primaire. */
+export const DnsZoneSync = z.object({
+  name: z.string(),
+  serial: z.number().int().nullable(),
+  /** null = serial van de primaire onbekend. */
+  primarySerial: z.number().int().nullable(),
+  inSync: z.boolean(),
+  lastTransferAt: z.date().nullable(),
+  lastRefreshAt: z.date().nullable(),
+  /** Sinds wanneer de zone achterloopt (null = in sync). */
+  lagSince: z.date().nullable(),
+  error: z.string().nullable(),
+});
+
+/** Regel in het overzicht van alle nameservers. */
+export const DnsNameserverSummary = z.object({
+  id: Id,
+  hostname: z.string(),
+  role: z.enum(["primary", "secondary"]),
+  nodeId: Id.nullable(),
+  nodeName: z.string().nullable(),
+  ipv4: z.string().nullable(),
+  ipv6: z.string().nullable(),
+  enabled: z.boolean(),
+  health: DnsHealth,
+  reportedAt: z.date().nullable(),
+  zones: z.number().int(),
+  /** Zones met een oudere serial dan de primaire. */
+  behind: z.number().int(),
+});
+
+/** Een glue-record (A/AAAA voor een NS-hostnaam). auto: het panel zet hem zelf (het NS-domein staat op de eigen DNS). */
+export const DnsGlueRecord = z.object({ hostname: z.string(), type: z.enum(["A", "AAAA"]), value: z.string(), auto: z.boolean() });
+
+export const DnsWarning = z.object({
+  kind: z.enum(["single_nameserver", "same_machine", "same_network", "no_ip", "port_closed", "lagging", "unreachable", "listener_failed"]),
+  message: z.string(),
+});
+
+/** Controle van poort 53 vanaf het panel (SOA-vraag voor de catalog zone, UDP en TCP). */
+export const DnsPortCheck = z.object({ udp: z.boolean(), tcp: z.boolean(), error: z.string().nullable(), checkedAt: z.date() });
+export type DnsPortCheck = z.infer<typeof DnsPortCheck>;
+
+export const NodeDnsStatus = z.object({
+  /** false op de lokale node: daar draait de primaire. */
+  available: z.boolean(),
+  enabled: z.boolean(),
+  hostname: z.string().nullable(),
+  /** Voorstel als er nog geen hostnaam is (ns<n>.<NS-domein>). */
+  suggestedHostname: z.string(),
+  ipv4: z.string().nullable(),
+  ipv6: z.string().nullable(),
+  /** IP's die de node zelf meldt (join/hello), als voorstel. */
+  nodeIpv4: z.string().nullable(),
+  tsig: z.object({ name: z.string(), algorithm: z.string(), rotatedAt: z.date().nullable() }).nullable(),
+  health: DnsHealth,
+  report: z.object({ running: z.boolean(), error: z.string().nullable(), errors: z.array(z.string()), reportedAt: z.date() }).nullable(),
+  zones: z.array(DnsZoneSync),
+  portCheck: DnsPortCheck.nullable(),
+  nsDomain: z.string(),
+  catalog: z.string(),
+  /** Minuten achterstand voordat er een melding gaat. */
+  lagMinutes: z.number().int(),
+  nameservers: z.array(DnsNameserverSummary),
+  glue: z.array(DnsGlueRecord),
+  warnings: z.array(DnsWarning),
+});
+export type NodeDnsStatus = z.infer<typeof NodeDnsStatus>;
+
+export const NodeDnsInput = z.object({
+  enabled: z.boolean(),
+  hostname: Hostname,
+  ipv4: z.ipv4().nullable(),
+  ipv6: z.ipv6().nullable(),
+});
+export type NodeDnsInput = z.infer<typeof NodeDnsInput>;
 
 /** "Test verbinding": login bij NPM vanaf de node. */
 export const NpmTestResult = z.object({
@@ -1223,6 +1336,11 @@ export const NodeJoinInput = z.object({
   allocationPorts: z.string().max(100).default("25565-25600"),
   /** HTTP(S) via deze node (die zelf 80/443 heeft): de nieuwe node heeft geen 80/443 nodig. Vereist supportsDomains. */
   httpRelayNodeId: Id.nullable().default(null),
+  /**
+   * dns = een machine die alleen DNS-server is (join.sh --dns-only): geen domeinen (public_port standaard 8443), geen
+   * allocaties, geen relay; hij wordt meteen als secundaire nameserver aangemeld.
+   */
+  role: z.lazy(() => NodeRole).default("full"),
 });
 
 export const NodeJoinStatus = z.object({
@@ -1255,11 +1373,15 @@ export const NodeInput = z.object({
   /** Alleen te zetten van aan naar uit als er geen websites/domeinen op de node staan (NODE_HAS_DOMAINS). */
   supportsDomains: z.boolean().default(true),
   publicPort: z.number().int().min(1).max(65535).default(443),
+  /** Leeg = ongewijzigd (create: full). full → dns alleen zonder servers en allocaties (NODE_HAS_SERVERS). */
+  role: z.lazy(() => NodeRole).optional(),
 });
 
 export const NodeHealth = z.object({
   nodeId: Id,
   online: z.boolean(),
+  /** dns: telt mee voor online/offline, niet voor de capaciteit (RAM, schijf, servers). */
+  role: z.lazy(() => NodeRole).optional(),
   version: z.string().nullable(),
   diskQuotaMode: DiskQuotaMode.nullable(),
   cpuCount: z.number().int().nullable(),
@@ -1297,15 +1419,18 @@ export const TemplateSummary = z.object({
   serverCount: z.number().int(),
 });
 export type TemplateSummary = z.infer<typeof TemplateSummary>;
+/** Een poort uit `ports` van de template (zie templates/SCHEMA.md). */
+export const TemplatePortInfo = z.object({ env: z.string(), name: z.string().nullable(), protocol: z.enum(["tcp", "udp", "both"]), offset: z.number().int().nullable(), exact: z.boolean(), required: z.boolean() });
+export type TemplatePortInfo = z.infer<typeof TemplatePortInfo>;
+/** Aanbevolen limieten uit de template. */
+export const TemplateRecommended = z.object({ ramMb: z.number().int().nullable(), diskMb: z.number().int().nullable() });
 export const TemplateDetail = TemplateSummary.extend({
   yaml: z.string(), // bron, zie templates/SCHEMA.md
   variables: z.array(TemplateVariable),
   /** `ports` uit de template (leeg = elke allocation tcp + udp); zie templates/SCHEMA.md. */
-  ports: z
-    .array(z.object({ env: z.string(), name: z.string().nullable(), protocol: z.enum(["tcp", "udp", "both"]), offset: z.number().int().nullable(), exact: z.boolean(), required: z.boolean() }))
-    .default([]),
+  ports: z.array(TemplatePortInfo).default([]),
   /** Aanbevolen limieten uit de template. */
-  recommended: z.object({ ramMb: z.number().int().nullable(), diskMb: z.number().int().nullable() }).nullable().default(null),
+  recommended: TemplateRecommended.nullable().default(null),
 });
 export type TemplateDetail = z.infer<typeof TemplateDetail>;
 
@@ -1549,7 +1674,7 @@ export const UpdatesSummary = z.object({
 export type UpdatesSummary = z.infer<typeof UpdatesSummary>;
 
 export const DashboardAlert = z.object({
-  kind: z.enum(["emergency_login", "node_offline", "install_failed", "backup_failed", "disk_low", "npm_error"]),
+  kind: z.enum(["emergency_login", "node_offline", "install_failed", "backup_failed", "disk_low", "npm_error", "dns_nameserver"]),
   message: z.string(),
   at: z.date(),
   serverUuid: Uuid.nullable(),
@@ -1711,7 +1836,20 @@ export const QuotaOverview = z.object({
   quota: QuotaInput,
   usage: QuotaUsage,
   /** Templates en nodes waaruit de gebruiker mag kiezen (al gefilterd op het quotum). `slug` herkent de wizard (paper, fabric, …). */
-  templates: z.array(z.object({ id: Id, slug: z.string(), name: z.string(), type: ServerType })),
+  templates: z.array(
+    z.object({
+      id: Id,
+      slug: z.string(),
+      name: z.string(),
+      type: ServerType,
+      /** Voor de wizard "Nieuwe server" (optioneel, zodat oudere implementaties geldig blijven). */
+      description: z.string().nullable().optional(),
+      /** Alleen de variabelen die de gebruiker zelf mag invullen (`user_editable`), met hun patroon. */
+      variables: z.array(TemplateVariable).optional(),
+      ports: z.array(TemplatePortInfo).optional(),
+      recommended: TemplateRecommended.nullable().optional(),
+    }),
+  ),
   nodes: z.array(z.object({ id: Id, name: z.string(), supportsDomains: z.boolean() })),
 });
 export type QuotaOverview = z.infer<typeof QuotaOverview>;
@@ -1763,9 +1901,11 @@ export const NotificationEvent = z.enum([
   "uptime",
   /** Admin: een nieuwe soort fout in het foutenoverzicht (of een opgeloste die terugkomt). */
   "error_new",
+  /** Admin: er is een nieuw admin-account aangemaakt of een gebruiker is admin gemaakt (in de inbox altijd aan). */
+  "admin_security",
 ]);
 export type NotificationEvent = z.infer<typeof NotificationEvent>;
-export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "panel_update", "mail_security", "error_new"];
+export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "panel_update", "mail_security", "error_new", "admin_security"];
 /** `push`: Web Push naar de browsers/apparaten van de gebruiker (account.push). */
 export const NotificationChannel = z.enum(["panel", "discord", "email", "push"]);
 export type NotificationChannel = z.infer<typeof NotificationChannel>;
@@ -1800,6 +1940,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   mail_access: { panel: true, discord: false, email: true, push: false },
   uptime: { panel: true, discord: true, email: true, push: true },
   error_new: { panel: true, discord: true, email: false, push: false },
+  admin_security: { panel: true, discord: true, email: true, push: true },
 };
 
 export const EmailAddress = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -2253,6 +2394,7 @@ export * from "./mail-security-schemas";
 export * from "./mail-admins-schemas";
 export * from "./setup-schemas";
 export * from "./dr-schemas";
+export * from "./dns-schemas";
 
 // ---------- Minecraft: BlueMap ----------
 
@@ -2301,3 +2443,63 @@ export type TourProgress = z.infer<typeof TourProgress>;
 export const ModpackSearchSource = z.enum(["modrinth", "curseforge"]);
 export type ModpackSearchSource = z.infer<typeof ModpackSearchSource>;
 export * from "./observability-schemas";
+
+// ---------- accounts aanmaken (Beheer › Gebruikers › Nieuwe gebruiker) ----------
+
+/** Geldigheid van een uitnodigingslink. */
+export const INVITE_TTL_HOURS = 72;
+export const UserRole = z.enum(["user", "admin"]);
+export type UserRole = z.infer<typeof UserRole>;
+/** `invite`: eenmalige link (aanbevolen); `password`: tijdelijk wachtwoord dat bij de eerste login gewijzigd moet worden. */
+export const AccountAccess = z.enum(["invite", "password"]);
+export type AccountAccess = z.infer<typeof AccountAccess>;
+export const DisplayName = z.string().trim().min(1).max(64);
+
+export const CreateAccountInput = z.object({
+  username: LoginUsername,
+  displayName: DisplayName,
+  discordId: DiscordId.optional(),
+  /** Voor meldingen; geverifieerd zodra de gebruiker een gemailde uitnodiging accepteert, anders via een verificatiemail. */
+  email: EmailAddress.optional(),
+  role: UserRole.default("user"),
+  quota: QuotaInput.optional(),
+  access: AccountAccess.default("invite"),
+  /** Uitnodiging ook mailen (alleen met `email` en ingestelde SMTP). */
+  sendEmail: z.boolean().default(false),
+});
+export type CreateAccountInput = z.infer<typeof CreateAccountInput>;
+
+/** De link komt maar één keer terug (alleen de hash staat in de database). */
+export const InviteLink = z.object({
+  url: z.string(),
+  expiresAt: z.date(),
+  /** Per e-mail verstuurd. */
+  emailed: z.boolean(),
+  /** Mailen gevraagd maar mislukt of SMTP niet ingesteld: de link is wel geldig. */
+  emailError: z.enum(["SMTP_NOT_CONFIGURED", "NO_EMAIL", "EMAIL_FAILED"]).nullable(),
+});
+export type InviteLink = z.infer<typeof InviteLink>;
+
+export const TemporaryPassword = z.object({ username: z.string(), password: z.string() });
+export type TemporaryPassword = z.infer<typeof TemporaryPassword>;
+
+export const CreateAccountResult = z.object({
+  user: AdminUser,
+  invite: InviteLink.nullable(),
+  temporaryPassword: TemporaryPassword.nullable(),
+});
+export type CreateAccountResult = z.infer<typeof CreateAccountResult>;
+
+export const InviteToken = z.string().min(20).max(200).regex(/^[A-Za-z0-9_-]+$/);
+/**
+ * Wat de uitnodigingspagina toont. `totp`: `setup` = een admin moet nu TOTP instellen; `verify` = het account heeft
+ * TOTP al (code vereist); `none` = niet nodig.
+ */
+export const InviteInfo = z.object({
+  username: z.string(),
+  displayName: z.string().nullable(),
+  isAdmin: z.boolean(),
+  totp: z.enum(["setup", "verify", "none"]),
+  expiresAt: z.date(),
+});
+export type InviteInfo = z.infer<typeof InviteInfo>;

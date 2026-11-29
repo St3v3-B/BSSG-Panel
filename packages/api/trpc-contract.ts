@@ -79,6 +79,31 @@ export const contract = {
     logout: mutation("pending", none, s.Ok),
     /** Verificatielink uit de e-mail (/verify-email?token=…); werkt ook zonder sessie. Ongeldig of verlopen → BAD_REQUEST `INVALID_TOKEN`. */
     verifyEmail: mutation("public", z.object({ token: z.string().min(20).max(200) }), z.object({ ok: z.literal(true), email: z.string() })),
+    // ---- uitnodigingen (/invite/<token>, zonder sessie) ----
+    /**
+     * Wat de uitnodigingspagina toont. Elk ongeldig token (onbekend, verlopen, gebruikt, ingetrokken, geblokkeerde
+     * gebruiker) geeft hetzelfde BAD_REQUEST `INVALID_INVITE`; TOO_MANY_REQUESTS `TOO_MANY_ATTEMPTS` per IP.
+     */
+    inviteInfo: query("public", z.object({ token: s.InviteToken }), s.InviteInfo),
+    /** Admin-uitnodiging zonder TOTP: nieuw secret voor de QR-code (vervangt een eerder). BAD_REQUEST `INVALID_INVITE` / `TOTP_NOT_NEEDED`. */
+    inviteTotpSetup: mutation("public", z.object({ token: s.InviteToken }), z.object({ secret: z.string(), otpauthUrl: z.string() })),
+    /**
+     * Accepteert de uitnodiging: wachtwoord (Argon2id) zetten, bij `totp: setup|verify` de code controleren,
+     * link verbruiken, oude sessies beëindigen en een nieuwe sessie zetten (cookie). `recoveryCodes` alleen als
+     * TOTP hier is aangezet. BAD_REQUEST `INVALID_INVITE`, `INVALID_CODE`, `TOTP_SETUP_FIRST`; TOO_MANY_REQUESTS.
+     */
+    acceptInvite: mutation(
+      "public",
+      z.object({ token: s.InviteToken, password: s.LoginPassword, code: z.string().regex(/^\d{6}$/).optional() }),
+      z.object({ ok: z.literal(true), recoveryCodes: z.array(z.string()).nullable() }),
+    ),
+    /**
+     * Na een login met een tijdelijk wachtwoord (Me.passwordChangeRequired): nieuw wachtwoord kiezen. Pending-niveau,
+     * maar met TOTP aan moet de sessie eerst geverifieerd zijn (FORBIDDEN `TOTP_PENDING`). UNAUTHORIZED
+     * `INVALID_CREDENTIALS` (huidig wachtwoord fout), BAD_REQUEST `PASSWORD_UNCHANGED` / `PASSWORD_CHANGE_NOT_REQUIRED`.
+     * Roteert het sessietoken en beëindigt de andere sessies.
+     */
+    changeRequiredPassword: mutation("pending", z.object({ currentPassword: z.string().min(1).max(200), newPassword: s.LoginPassword }), s.Ok),
   },
 
   /**
@@ -565,6 +590,52 @@ export const contract = {
      * Zo kan de echte eigenaar een domein overnemen dat een ander ongeverifieerd heeft toegevoegd.
      */
     verificationValue: query("user", server, z.object({ value: z.string() })),
+  },
+
+  /**
+   * Eigen DNS (docs/dns.md): zones en records op de eigen nameservers (PowerDNS op de panelmachine plus de secundaires).
+   * Alles behalve `status` geeft PRECONDITION_FAILED `DNS_DISABLED` als de DNS-server uit staat. Rechten per zone: zie
+   * DnsZoneRole in dns-schemas.ts (eigenaar, subuser met domain.manage, maildomeinbeheerder met `dns`, admin). Elke
+   * mutatie komt in het activiteitenlog (`dns.zone.<actie>`, `dns.record.<actie>`, met dns_zone_id).
+   */
+  dns: {
+    status: query("user", none, s.DnsServiceStatus),
+    zones: {
+      /** Zones waar de aanroeper een rol op heeft (admin: alle). */
+      list: query("user", none, z.array(s.DnsZone)),
+      /**
+       * Nieuwe zone. Eigendom: admin (ook voor een ander met `ownerUserId`), al gedekt door een geverifieerd domein of
+       * maildomein van de eigenaar, of het TXT-record `_bssg-verify.<zone>` staat er al; anders `pending_verification`
+       * (nog niet op de nameservers) tot `verify`. CONFLICT `DNS_ZONE_TAKEN` als een ander hem geverifieerd heeft; een
+       * ongeverifieerde claim van een ander wijkt voor wie het bewijs levert (zoals bij domeinen). FORBIDDEN
+       * `DNS_ZONE_RESERVED` voor het panel-/nodedomein (behalve admin).
+       */
+      create: mutation("user", z.object({ name: s.DnsZoneName, ownerUserId: s.Id.nullable().default(null) }), s.DnsZoneDetail),
+      get: query("user", byId, s.DnsZoneDetail),
+      /** TXT-controle; klopt het, dan komt de zone op de nameservers. `force`: alleen volledige admin. */
+      verify: mutation("user", byId.extend({ force: z.boolean().default(false) }), s.DnsZoneDetail),
+      /** Eigenaar of admin. De zone verdwijnt van alle nameservers. */
+      delete: mutation("user", byId, s.Ok),
+      /** Eigenaar of admin: DNSSEC aan/uit (aan = ECDSAP256SHA256, één CSK) en de standaard-TTL. */
+      update: mutation("user", byId.extend({ dnssec: z.boolean().optional(), defaultTtl: s.DnsTtl.optional() }), s.DnsZoneDetail),
+      /** De panelrecords nu opnieuw zetten (gebeurt ook vanzelf bij elke wijziging en elke 5 minuten). */
+      sync: mutation("user", byId, s.DnsZoneDetail),
+      /** NS bij de registrar, serial op alle nameservers, DS bij de parent. */
+      check: mutation("user", byId, s.DnsZoneCheck),
+      lastCheck: query("user", byId, s.DnsZoneCheck.nullable()),
+      /** Zonebestand (RFC 1035) van de actieve zone, zonder DNSSEC-records. */
+      export: query("user", byId, z.object({ filename: z.string(), text: z.string() })),
+      /** Zonebestand plakken of AXFR bij de oude provider. Beheerde records en de apex-NS worden nooit overschreven. */
+      import: mutation("user", s.DnsImportInput, s.DnsImportResult),
+      /** Activiteitenlog van de zone (eigenaar, admin; nieuwste eerst). */
+      activity: query("user", s.PageInput.extend({ id: s.Id }), s.page(s.ActivityEntry)),
+    },
+    records: {
+      /** Eén RRset zetten (eigen waarden; beheerde waarden blijven). CONFLICT `DNS_RECORD_MANAGED` bij een botsing met een panelrecord. */
+      set: mutation("user", s.DnsRecordSetInput, s.DnsZoneDetail),
+      /** De eigen waarden van een RRset weghalen (beheerde blijven). */
+      delete: mutation("user", s.DnsRecordDeleteInput, s.DnsZoneDetail),
+    },
   },
 
   databases: {
@@ -1185,6 +1256,22 @@ export const contract = {
        * de proxy hosts. Wijzigt niets. PRECONDITION_FAILED NPM_PASSWORD_REQUIRED, daemon onbereikbaar: DAEMON_UNREACHABLE.
        */
       testNpm: mutation("admin", byId.extend({ url: z.string().max(200).optional(), email: z.string().max(200).optional(), password: z.string().max(200).optional() }), s.NpmTestResult),
+      /**
+       * Secundaire nameserver op deze node (docs/dns.md): instellingen, sync per zone met de primaire, poortcontrole,
+       * het overzicht van alle nameservers, glue-records en waarschuwingen (één nameserver, alles op één machine of /24).
+       */
+      dnsStatus: query("admin", byId, s.NodeDnsStatus),
+      /**
+       * Nameserver aan/uit, NS-hostnaam en IP's. De eerste keer aan maakt een TSIG-sleutel. Werkt de lijst bij, roept de
+       * primaire bij (NS-set, allow-axfr, also-notify) en vraagt de daemon de configuratie op te halen.
+       * Fouten: BAD_REQUEST DNS_LOCAL_IS_PRIMARY (lokale node), DNS_IP_REQUIRED (geen IPv4 of IPv6),
+       * CONFLICT DNS_HOSTNAME_TAKEN.
+       */
+      setDns: mutation("admin", byId.extend(s.NodeDnsInput.shape), s.NodeDnsStatus),
+      /** Nieuwe TSIG-sleutel (de oude vervalt direct). PRECONDITION_FAILED DNS_NOT_CONFIGURED. */
+      rotateDnsTsig: mutation("admin", byId, s.NodeDnsStatus),
+      /** Poort 53 (UDP en TCP) van buitenaf controleren, vanaf het panel. PRECONDITION_FAILED DNS_NOT_CONFIGURED / DNS_IP_REQUIRED. */
+      checkDnsPort: mutation("admin", byId, s.DnsPortCheck),
     },
 
     /**
@@ -1307,6 +1394,31 @@ export const contract = {
       get: query("admin", byId, s.AdminUser),
       /** Vooraf aanmaken op Discord-ID; naam en avatar komen bij de eerste login. */
       create: mutation("admin", z.object({ discordId: s.DiscordId }), s.AdminUser),
+      /**
+       * Volledig account (Beheer › Gebruikers › Nieuwe gebruiker): gebruikersnaam, weergavenaam, optioneel Discord-ID,
+       * e-mail en quotum, rol, en toegang via een uitnodigingslink of een tijdelijk wachtwoord (beide maar één keer
+       * terug). Een nieuwe admin → melding `admin_security` naar alle admins. CONFLICT `USERNAME_TAKEN` /
+       * `DISCORD_ID_TAKEN`, TOO_MANY_REQUESTS `RATE_LIMITED`.
+       */
+      createAccount: mutation("admin", s.CreateAccountInput, s.CreateAccountResult),
+      /**
+       * Admin-recht geven of afnemen (users.is_admin, en bij afnemen ook admin_discord_ids). FORBIDDEN
+       * `CANNOT_DEMOTE_OWNER`, `LAST_ADMIN` (zou geen andere actieve admin overlaten), `EMERGENCY_ACCOUNT`.
+       */
+      setAdmin: mutation("admin", byId.extend({ admin: z.boolean() }), s.Ok),
+      /**
+       * Nieuwe uitnodigingslink (opnieuw uitnodigen of wachtwoord resetten); eerdere open links vervallen.
+       * `username` is verplicht als het account nog geen loginnaam heeft (BAD_REQUEST `USERNAME_REQUIRED`).
+       * FORBIDDEN `BLOCKED` / `EMERGENCY_ACCOUNT`, TOO_MANY_REQUESTS `RATE_LIMITED`.
+       */
+      invite: mutation("admin", byId.extend({ username: s.LoginUsername.optional(), sendEmail: z.boolean().default(false) }), s.InviteLink),
+      /** Trekt open uitnodigingen in. */
+      revokeInvite: mutation("admin", byId, z.object({ revoked: z.number().int() })),
+      /**
+       * Tijdelijk wachtwoord (één keer terug): de gebruiker moet het bij de volgende login wijzigen; zijn sessies
+       * worden beëindigd. `username` zoals bij `invite`. FORBIDDEN `EMERGENCY_ACCOUNT`, TOO_MANY_REQUESTS.
+       */
+      temporaryPassword: mutation("admin", byId.extend({ username: s.LoginUsername.optional() }), s.TemporaryPassword),
       setBlocked: mutation("admin", byId.extend({ blocked: z.boolean() }), s.Ok),
       resetTotp: mutation("admin", byId, s.Ok),
       /** Backup-login van een gebruiker (ook van de admin zelf). */
@@ -1413,6 +1525,19 @@ export const contract = {
       generateKey: mutation("admin", z.object({ replace: z.boolean().default(false) }), s.RecoveryKey),
       /** Controleert of een ingevoerde herstelsleutel bij de huidige publieke sleutel hoort (de sleutel wordt niet bewaard). */
       checkKey: mutation("admin", z.object({ key: z.string().trim().min(10).max(200) }), z.object({ matches: z.boolean(), fingerprint: z.string().nullable() })),
+    },
+
+    /** De eigen DNS-server (PowerDNS, compose-profiel `dns`) op de panelmachine. Zie docs/dns.md. */
+    dnsServer: {
+      status: query("admin", none, s.DnsServerStatus),
+      /**
+       * Aan: database `pdns` klaarzetten, de daemon start het profiel (deploy/dns-primary.sh enable), catalog zone en de primaire
+       * in dns_nameservers. Uit: de containers stoppen (zones blijven in de database). PRECONDITION_FAILED
+       * `DNS_NOT_CONFIGURED` zonder PDNS_API_KEY/PDNS_DB_PASSWORD.
+       */
+      setEnabled: mutation("admin", z.object({ enabled: z.boolean() }), s.DnsServerStatus),
+      /** Alle zones opnieuw synchroniseren (panelrecords, NS-set, AXFR-rechten). */
+      syncAll: mutation("admin", none, z.object({ zones: z.number().int(), errors: z.number().int() })),
     },
 
     dnsProviders: {

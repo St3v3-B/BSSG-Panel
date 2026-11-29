@@ -4,19 +4,23 @@
  */
 import { mcExtrasEn } from "./mc-extras-en";
 import { shellEn } from "./shell-en";
+import { dnsSecondaryEn } from "./dns-secondary-en";
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
+import { dnsEn } from "./dns-en";
 import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
 import { mailFeaturesEn } from "./mail-features-en";
 import { mailAdminsEn } from "./mail-admins-en";
+import { accountsEn } from "./accounts-en";
 import { realtimeEn } from "./realtime-en";
 import { apiHubEn } from "./api-hub-en";
 import { backupSecurityEn } from "./backup-security-en";
 import { mailSecurityEn } from "./mail-security-en";
 import { drEn } from "./dr-en";
 import { onboardingEn } from "./onboarding-en";
+import { serverWizardEn } from "./server-wizard-en";
 import { obsEn } from "./obs-en";
 
 export const en = {
@@ -1683,7 +1687,7 @@ export const en = {
       serverCount: (n: number) => `${n} ${n === 1 ? "server" : "servers"}`,
       alerts: "Alerts",
       noAlerts: "Nothing needs attention.",
-      alertKind: { emergency_login: "Emergency login", node_offline: "Node offline", install_failed: "Install failed", backup_failed: "Backup failed", disk_low: "Disk almost full", npm_error: "Nginx Proxy Manager" } as Record<string, string>,
+      alertKind: { emergency_login: "Emergency login", node_offline: "Node offline", install_failed: "Install failed", backup_failed: "Backup failed", disk_low: "Disk almost full", npm_error: "Nginx Proxy Manager", dns_nameserver: "Nameserver" } as Record<string, string>,
       quick: "Shortcuts",
       createServer: "Create server",
       allServers: "All servers",
@@ -2422,6 +2426,7 @@ export const en = {
       mail_access: "Access to a mail domain (domain administrator)",
       uptime: "Uptime check down or back up",
       error_new: "New kind of error (error overview)",
+      admin_security: "New admin account or user made admin (admin, always in the inbox)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Notifications",
@@ -3472,15 +3477,19 @@ export const en = {
   rt: realtimeEn,
   bsec: backupSecurityEn,
   domainVerify: domainVerifyEn,
+  ownDns: dnsEn,
   mcx: mcExtrasEn,
   dmarc: dmarcEn,
   mailq: mailQuarantineEn,
   mailx: mailFeaturesEn,
   maila: mailAdminsEn,
+  accounts: accountsEn,
   mailsec: mailSecurityEn,
   shell: shellEn,
+  dnsSecondary: dnsSecondaryEn,
   dr: drEn,
   onb: onboardingEn,
+  swz: serverWizardEn,
   obs: obsEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };

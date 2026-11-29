@@ -43,9 +43,14 @@ type Upstream struct {
 }
 
 // DNSChallenge is nodig voor wildcard-certificaten.
+//
+// Provider "cloudflare": APIToken is een Cloudflare-API-token. Provider "powerdns" (de eigen DNS-server van het
+// panel, docs/dns.md): APIToken is een token per domein dat alleen _acme-challenge.<host> mag zetten, ServerURL de
+// beperkte ACME-DNS-API van het panel (caddy-dns/powerdns praat daarmee, nooit met PowerDNS zelf).
 type DNSChallenge struct {
-	Provider string // "cloudflare"
-	APIToken string
+	Provider  string // "cloudflare" of "powerdns"
+	APIToken  string
+	ServerURL string // alleen powerdns
 }
 
 // Route koppelt één hostnaam aan een upstream of een redirect.

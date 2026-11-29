@@ -58,6 +58,8 @@ type Options struct {
 	TerminalIdle, TerminalMax time.Duration
 	// AllowPrivateProbe: uptime-probes ook naar loopback/privé-adressen (alleen tests).
 	AllowPrivateProbe bool
+	// DNSOnly (NODE_ROLE=dns): alleen DNS, systeem, statistieken, uptime-probes en updates; al het andere 409 node_dns_only.
+	DNSOnly bool
 }
 
 // API bundelt de handlers.
@@ -74,7 +76,9 @@ type API struct {
 	panelBak PanelBackups
 	relay    Relay
 	npm      NPM
+	dns      DNS
 	mail     Mail
+	pdns     PDNS
 	webmail  *webmail.Service
 	panelEnv PanelEnv
 	system   func(ctx context.Context) SystemInfo
@@ -210,6 +214,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("PUT /api/db/databases/{name}/import", p(a.dbImport))
 
 	a.mailRoutes(mux)
+	a.pdnsRoutes(mux)
 	a.mailQuarantineRoutes(mux)
 	a.mailSecurityRoutes(mux)
 	a.webmailRoutes(mux)
@@ -217,6 +222,8 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /api/relay", p(a.relayState))
 	mux.Handle("POST /api/relay/refresh", p(a.relayRefresh))
 	mux.HandleFunc("GET /api/relay/tunnel", a.relayTunnel)
+	mux.Handle("GET /api/dns", p(a.dnsState))
+	mux.Handle("POST /api/dns/refresh", p(a.dnsRefresh))
 	mux.Handle("GET /api/npm", p(a.npmState))
 	mux.Handle("POST /api/npm/refresh", p(a.npmRefresh))
 	mux.Handle("POST /api/npm/test", p(a.npmTest))
@@ -228,7 +235,32 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "unknown path")
 	})
+	if a.opt.DNSOnly {
+		return recoverer(a.log, a.dnsOnlyGate(mux))
+	}
 	return recoverer(a.log, mux)
+}
+
+// dnsOnlyAllowed: wat een node met NODE_ROLE=dns aanbiedt.
+var dnsOnlyAllowed = []string{"/api/system", "/api/metrics", "/api/stats", "/api/uptime/probe", "/api/update", "/api/dns"}
+
+// dnsOnlyGate weigert op een DNS-only node alles wat servers, routes, databases, mail of HTTP(S) betreft.
+// Zonder geldig node-token gaat het verzoek gewoon door (401/404 zoals altijd): de rol lekt niet naar buiten.
+func (a *API) dnsOnlyGate(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, p := range dnsOnlyAllowed {
+			if r.URL.Path == p || strings.HasPrefix(r.URL.Path, p+"/") {
+				h.ServeHTTP(w, r)
+				return
+			}
+		}
+		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if strings.HasPrefix(r.URL.Path, "/api/") && auth.TokenEqual(strings.TrimSpace(tok), a.opt.NodeToken) {
+			writeErr(w, http.StatusConflict, "node_dns_only", "this node only runs DNS (NODE_ROLE=dns)")
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 func recoverer(log *slog.Logger, h http.Handler) http.Handler {

@@ -1,11 +1,12 @@
 "use client";
-import { Ban, KeyRound, Search, ShieldCheck, UserPlus } from "lucide-react";
+import { Ban, Clock, Fingerprint, KeyRound, MessageCircle, Search, ShieldCheck, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import type { AdminUser } from "@panel/api";
 import { DiscordId } from "@panel/api/schemas";
 import { trpc } from "@/lib/trpc";
 import { AdminError } from "@/app/_components/admin/nodes";
+import { NewUserButton } from "@/app/_components/admin/new-user";
 import { CopyButton } from "@/app/_components/copy-button";
 import { QueryError } from "@/app/_components/query-error";
 import { Badge } from "@/app/_components/ui/badge";
@@ -46,6 +47,9 @@ export function UsersAdmin() {
             {create.isPending ? <Spinner /> : <UserPlus />} {u.precreate}
           </Button>
         )}
+        <div className="ml-auto max-sm:w-full max-sm:[&>*]:w-full">
+          <NewUserButton />
+        </div>
         {create.isSuccess && (
           <span className="text-sm text-success" role="status">
             {u.created}
@@ -64,6 +68,8 @@ export function UsersAdmin() {
               <thead className="border-b border-border bg-muted/30 text-left text-xs text-muted-foreground">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">{u.colUser}</th>
+                  <th className="px-4 py-2.5 font-medium">{t.accounts.list.colRole}</th>
+                  <th className="px-4 py-2.5 font-medium">{t.accounts.list.colLogin}</th>
                   <th className="px-4 py-2.5 font-medium">{u.colStatus}</th>
                   <th className="px-4 py-2.5 font-medium">{u.colServers}</th>
                   <th className="px-4 py-2.5 font-medium">{u.colLastLogin}</th>
@@ -73,7 +79,7 @@ export function UsersAdmin() {
               <tbody className="divide-y divide-border">
                 {items.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="px-4 py-10 text-center text-muted-foreground">
+                    <td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">
                       {q ? u.noMatch(q) : u.empty}
                     </td>
                   </tr>
@@ -109,6 +115,7 @@ function UserRow({ user }: { user: AdminUser }) {
   const block = trpc.admin.users.setBlocked.useMutation({ onSuccess: (_r, v) => (setBlocked(v.blocked), setConfirm(null), void invalidate()) });
   const reset = trpc.admin.users.resetTotp.useMutation({ onSuccess: () => (setTotp(false), setConfirm(null), void invalidate()) });
   const error = block.error ?? reset.error;
+  const l = t.accounts.list;
   return (
     <tr className="align-top hover:bg-muted/30" data-testid="user-row">
       <td className="px-4 py-3">
@@ -118,25 +125,56 @@ function UserRow({ user }: { user: AdminUser }) {
             <Link href={`/admin/users/${user.id}`} className="block truncate font-medium hover:underline">
               {displayName(user)}
             </Link>
-            <div className="flex items-center gap-0.5 font-mono text-xs text-muted-foreground">
-              {user.discordId}
-              <CopyButton value={user.discordId} label={t.common.copyX(u.discordId)} className="size-6" />
-            </div>
+            {user.hasDiscord ? (
+              <div className="flex items-center gap-0.5 font-mono text-xs text-muted-foreground">
+                {user.discordId}
+                <CopyButton value={user.discordId} label={t.common.copyX(u.discordId)} className="size-6" />
+              </div>
+            ) : (
+              user.loginUsername && <div className="font-mono text-xs text-muted-foreground">{user.loginUsername}</div>
+            )}
           </div>
+        </div>
+      </td>
+      <td className="px-4 py-3" data-testid="user-role">
+        {user.isOwner ? <Badge variant="warning">{l.owner}</Badge> : user.isAdmin ? <Badge variant="warning">{l.admin}</Badge> : <span className="text-muted-foreground">{l.user}</span>}
+      </td>
+      <td className="px-4 py-3">
+        <div className="flex flex-wrap gap-1" data-testid="user-login-methods">
+          {user.hasDiscord && (
+            <Badge variant="outline">
+              <MessageCircle /> {l.discord}
+            </Badge>
+          )}
+          {user.passwordLogin && (
+            <Badge variant="outline" title={u.passwordLoginTitle} data-testid="user-password-badge">
+              <KeyRound /> {l.password}
+            </Badge>
+          )}
+          {user.passkeyCount > 0 && (
+            <Badge variant="outline">
+              <Fingerprint /> {l.passkeys(user.passkeyCount)}
+            </Badge>
+          )}
+          {!user.hasDiscord && !user.passwordLogin && user.passkeyCount === 0 && <span className="text-xs text-muted-foreground">{l.noLogin}</span>}
         </div>
       </td>
       <td className="px-4 py-3">
         <div className="flex flex-wrap gap-1">
           {blocked ? <Badge variant="destructive">{u.blocked}</Badge> : <Badge variant="success">{u.active}</Badge>}
-          {user.isAdmin && <Badge variant="warning">{u.admin}</Badge>}
           {totp && (
             <Badge variant="secondary">
               <ShieldCheck /> {u.totp}
             </Badge>
           )}
-          {user.passwordLogin && (
-            <Badge variant="outline" title={u.passwordLoginTitle} data-testid="user-password-badge">
-              <KeyRound /> {u.passwordLogin}
+          {user.inviteExpiresAt && (
+            <Badge variant="secondary" title={l.invitePendingTitle(user.inviteExpiresAt)} data-testid="user-invite-badge">
+              <Clock /> {l.invitePending}
+            </Badge>
+          )}
+          {user.passwordChangeRequired && (
+            <Badge variant="warning" title={l.mustChangeTitle} data-testid="user-must-change-badge">
+              <KeyRound /> {l.mustChange}
             </Badge>
           )}
         </div>

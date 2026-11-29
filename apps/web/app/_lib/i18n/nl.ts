@@ -1,19 +1,23 @@
 /** Nederlandse UI-teksten. Het type `Dict` dwingt dezelfde sleutels af als `en.ts`. */
 import { mcExtrasNl } from "./mc-extras-nl";
 import { shellNl } from "./shell-nl";
+import { dnsSecondaryNl } from "./dns-secondary-nl";
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
+import { dnsNl } from "./dns-nl";
 import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
 import { mailFeaturesNl } from "./mail-features-nl";
 import { mailAdminsNl } from "./mail-admins-nl";
+import { accountsNl } from "./accounts-nl";
 import { realtimeNl } from "./realtime-nl";
 import { apiHubNl } from "./api-hub-nl";
 import { backupSecurityNl } from "./backup-security-nl";
 import { mailSecurityNl } from "./mail-security-nl";
 import { drNl } from "./dr-nl";
 import { onboardingNl } from "./onboarding-nl";
+import { serverWizardNl } from "./server-wizard-nl";
 import { obsNl } from "./obs-nl";
 
 import { webmailNl } from "./webmail-nl";
@@ -1683,7 +1687,7 @@ export const nl: Dict = {
       serverCount: (n: number) => `${n} ${n === 1 ? "server" : "servers"}`,
       alerts: "Meldingen",
       noAlerts: "Niets vraagt aandacht.",
-      alertKind: { emergency_login: "Noodlogin", node_offline: "Node offline", install_failed: "Installatie mislukt", backup_failed: "Back-up mislukt", disk_low: "Schijf bijna vol", npm_error: "Nginx Proxy Manager" } as Record<string, string>,
+      alertKind: { emergency_login: "Noodlogin", node_offline: "Node offline", install_failed: "Installatie mislukt", backup_failed: "Back-up mislukt", disk_low: "Schijf bijna vol", npm_error: "Nginx Proxy Manager", dns_nameserver: "Nameserver" } as Record<string, string>,
       quick: "Snelkoppelingen",
       createServer: "Server aanmaken",
       allServers: "Alle servers",
@@ -2421,6 +2425,7 @@ export const nl: Dict = {
       mail_access: "Toegang tot een maildomein (domeinbeheerder)",
       uptime: "Uptime-check onbereikbaar of weer bereikbaar",
       error_new: "Nieuwe soort fout (foutenoverzicht)",
+      admin_security: "Nieuw admin-account of gebruiker admin gemaakt (admin, altijd in de inbox)",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Meldingen",
@@ -3471,15 +3476,19 @@ export const nl: Dict = {
   rt: realtimeNl,
   bsec: backupSecurityNl,
   domainVerify: domainVerifyNl,
+  ownDns: dnsNl,
   mcx: mcExtrasNl,
   dmarc: dmarcNl,
   mailq: mailQuarantineNl,
   mailx: mailFeaturesNl,
   maila: mailAdminsNl,
+  accounts: accountsNl,
   mailsec: mailSecurityNl,
   shell: shellNl,
+  dnsSecondary: dnsSecondaryNl,
   dr: drNl,
   onb: onboardingNl,
+  swz: serverWizardNl,
   obs: obsNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

@@ -1,4 +1,5 @@
 "use client";
+import { hostNodes } from "@/app/_lib/nodes";
 import { CheckCircle2, CircleAlert, FileCode2, Play, PlugZap, RefreshCw, Square, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -447,7 +448,7 @@ function UsersTab({ s }: { s: ImportSession }) {
 
 function ServersTab({ s }: { s: ImportSession }) {
   const t = useT().hostops.imp;
-  const nodes = trpc.admin.nodes.list.useQuery();
+  const nodes = trpc.admin.nodes.list.useQuery(undefined, { select: hostNodes });
   const save = useSetMapping();
   const locked = s.state === "running";
   const eggName = new Map(s.eggs.map((e) => [e.id, e.name]));

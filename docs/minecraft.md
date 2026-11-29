@@ -17,8 +17,9 @@ Change the Minecraft version on the **Settings** tab (variables) and reinstall. 
 
 ## New Minecraft server wizard
 
-**New Minecraft server** on the home page (or in the command palette, Ctrl/Cmd+K) creates a server in a few steps. It
-is there for admins and for users with a [quota](user-guide.md#quotas-creating-your-own-servers).
+**New server › Minecraft** on the home page (or **New Minecraft server** in the command palette, Ctrl/Cmd+K) creates a
+server in a few steps. It is there for admins and for users with a [quota](user-guide.md#quotas-creating-your-own-servers);
+other games and websites have their own wizard, see [New server](user-guide.md#new-server).
 
 1. **Type**: Paper, Fabric, Folia, a Velocity network (the proxy; add the backends on its **Network** tab), or a
    **modpack**: search Fabric modpacks on Modrinth or CurseForge (CurseForge needs an API key, see below). Types whose

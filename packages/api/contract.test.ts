@@ -43,6 +43,14 @@ describe("toegang", () => {
   });
   it("niet-admin → NOT_ADMIN", () => expect(() => checkAccess("admin", ctx(mockSession("user")))).toThrow(/NOT_ADMIN/));
   it("geblokkeerd → BLOCKED", () => expect(() => checkAccess("pending", ctx({ ...admin, blocked: true }))).toThrow(/BLOCKED/));
+  it("tijdelijk wachtwoord: alleen pending, user/admin → PASSWORD_CHANGE_REQUIRED", () => {
+    const s = { ...admin, passwordChangeRequired: true };
+    expect(() => checkAccess("pending", ctx(s))).not.toThrow();
+    expect(() => checkAccess("user", ctx(s))).toThrow(/PASSWORD_CHANGE_REQUIRED/);
+    expect(() => checkAccess("admin", ctx(s))).toThrow(/PASSWORD_CHANGE_REQUIRED/);
+    // TOTP gaat voor: eerst de code, dan het wachtwoord
+    expect(() => checkAccess("user", ctx({ ...s, totpVerified: false }))).toThrow(/TOTP_PENDING/);
+  });
   it("admin met 2FA mag", () => expect(() => checkAccess("admin", ctx(admin))).not.toThrow());
   it("TOO_MANY_REQUESTS zet Retry-After (standaard, of wat de procedure zelf zette)", async () => {
     const impl = notImplemented() as unknown as { auth: { branding: (o: { ctx: Ctx }) => unknown; me: (o: { ctx: Ctx }) => unknown } };

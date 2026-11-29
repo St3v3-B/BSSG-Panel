@@ -16,6 +16,7 @@ import { Label } from "@/app/_components/ui/label";
 import { Spinner } from "@/app/_components/ui/spinner";
 import { useDocumentTitle } from "@/app/_hooks/use-document-title";
 import { safeRedirect } from "@/app/_lib/auth-routing";
+import { LOGIN_PASSWORD_MIN } from "@panel/api/schemas";
 import { errorInfo, errorText } from "@/app/_lib/errors";
 import { useT } from "@/app/_lib/i18n";
 
@@ -61,7 +62,9 @@ function LoginFlow() {
   const callbackError = params.get("error");
   const me = trpc.auth.me.useQuery(undefined, { retry: false });
   const [step, setStep] = useState<"discord" | "password" | "emergency">("discord");
-  const done = !!me.data && (!me.data.totpEnabled || me.data.totpVerified);
+  const done = !!me.data && (!me.data.totpEnabled || me.data.totpVerified) && !me.data.passwordChangeRequired;
+  // Het wachtwoord van PasswordStep, zodat de verplichte wijziging (tijdelijk wachtwoord) het niet opnieuw vraagt.
+  const [typed, setTyped] = useState("");
   // Discord nog niet gekoppeld (installatiewizard overgeslagen): meteen gebruikersnaam + wachtwoord.
   const setupStatus = trpc.setup.status.useQuery(undefined, { retry: false, staleTime: 60_000 });
   const discordOn = setupStatus.data?.discordConfigured ?? true;
@@ -81,6 +84,7 @@ function LoginFlow() {
     );
   }
   if (me.data && me.data.totpEnabled && !me.data.totpVerified) return <TotpStep redirectTo={redirectTo} name={me.data.user.name} />;
+  if (me.data?.passwordChangeRequired) return <ChangePasswordStep redirectTo={redirectTo} initial={typed} />;
 
   // Foutcodes die de Discord-callback als ?error= kan meegeven.
   const callbacks = t.login.callback as Record<string, { title: string; text: string }>;
@@ -102,7 +106,7 @@ function LoginFlow() {
       {step === "emergency" ? (
         <EmergencyStep redirectTo={redirectTo} onBack={() => setStep(discordOn ? "discord" : "password")} />
       ) : step === "password" ? (
-        <PasswordStep redirectTo={redirectTo} onBack={discordOn ? () => setStep("discord") : undefined} />
+        <PasswordStep redirectTo={redirectTo} onBack={discordOn ? () => setStep("discord") : undefined} onPassword={setTyped} />
       ) : (
         <DiscordStep redirectTo={redirectTo} />
       )}
@@ -157,18 +161,19 @@ function DiscordStep({ redirectTo }: { redirectTo: string }) {
 }
 
 /** Backup-login met eigen gebruikersnaam + wachtwoord. Met 2FA aan is de sessie daarna pending: LoginFlow toont dan TotpStep. */
-function PasswordStep({ redirectTo, onBack }: { redirectTo: string; onBack?: () => void }) {
+function PasswordStep({ redirectTo, onBack, onPassword }: { redirectTo: string; onBack?: () => void; onPassword?: (pw: string) => void }) {
   const router = useRouter();
   const utils = trpc.useUtils();
   const t = useT();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const login = trpc.auth.passwordLogin.useMutation({
-    onSuccess: async () => {
+    onSuccess: async (_r, v) => {
+      onPassword?.(v.password);
       await utils.invalidate();
       const me = await utils.auth.me.fetch().catch(() => null);
-      // zonder 2FA meteen door; met 2FA neemt LoginFlow het over (TotpStep)
-      if (me && (!me.totpEnabled || me.totpVerified)) router.replace(redirectTo);
+      // zonder 2FA meteen door; met 2FA of een tijdelijk wachtwoord neemt LoginFlow het over (TotpStep / ChangePasswordStep)
+      if (me && (!me.totpEnabled || me.totpVerified) && !me.passwordChangeRequired) router.replace(redirectTo);
     },
     onError: () => setPassword(""),
   });
@@ -371,6 +376,76 @@ function TotpStep({ redirectTo, name }: { redirectTo: string; name: string | nul
           </Button>
           <Button variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={() => logout.mutate()} disabled={logout.isPending}>
             <LogOut /> {t.nav.logout}
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Na een login met een tijdelijk wachtwoord van een admin: eerst een eigen wachtwoord kiezen (auth.changeRequiredPassword). */
+function ChangePasswordStep({ redirectTo, initial }: { redirectTo: string; initial: string }) {
+  const router = useRouter();
+  const utils = trpc.useUtils();
+  const t = useT();
+  const c = t.accounts.change;
+  const [current, setCurrent] = useState(initial);
+  const [next, setNext] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const change = trpc.auth.changeRequiredPassword.useMutation({
+    onSuccess: async () => {
+      await utils.invalidate();
+      router.replace(redirectTo);
+    },
+  });
+  const logout = trpc.auth.logout.useMutation({ onSettled: () => window.location.assign("/login") });
+  const long = next.length >= LOGIN_PASSWORD_MIN;
+  const same = next === repeat;
+  const valid = current !== "" && long && same && next !== current;
+  return (
+    <Card data-testid="change-password-step" className="bg-card/70 backdrop-blur-xl">
+      <CardHeader className="text-center">
+        <span className="mx-auto mb-2 grid size-10 place-items-center rounded-full bg-primary/15 text-primary">
+          <KeyRound className="size-5" />
+        </span>
+        <CardTitle className="text-lg">{c.title}</CardTitle>
+        <CardDescription>{c.text}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid) change.mutate({ currentPassword: current, newPassword: next });
+          }}
+        >
+          {!initial && (
+            <div className="space-y-2">
+              <Label htmlFor="change-current">{c.current}</Label>
+              <Input id="change-current" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} disabled={change.isPending} />
+            </div>
+          )}
+          <div className="space-y-2">
+            <Label htmlFor="change-next">{c.next}</Label>
+            <Input id="change-next" type="password" autoComplete="new-password" autoFocus value={next} onChange={(e) => setNext(e.target.value)} disabled={change.isPending} aria-invalid={(!!next && !long) || undefined} aria-describedby="change-hint" />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="change-repeat">{c.repeat}</Label>
+            <Input id="change-repeat" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} disabled={change.isPending} aria-invalid={(!!repeat && !same) || undefined} aria-describedby="change-hint" />
+          </div>
+          <p id="change-hint" className={repeat && !same ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+            {repeat && !same ? c.mismatch : c.hint(LOGIN_PASSWORD_MIN)}
+          </p>
+          {change.error && (
+            <p className="text-center text-sm text-destructive" role="alert" data-testid="change-password-error">
+              {errorText(change.error)}
+            </p>
+          )}
+          <Button type="submit" className="w-full" disabled={!valid || change.isPending} data-testid="change-password-submit">
+            {change.isPending && <Spinner />} {c.submit}
+          </Button>
+          <Button type="button" variant="ghost" size="sm" className="w-full text-muted-foreground" onClick={() => logout.mutate()} disabled={logout.isPending}>
+            <LogOut /> {c.logout}
           </Button>
         </form>
       </CardContent>

@@ -6,7 +6,32 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-11-30
+## [0.7.0] - 2026-11-29
+
+### Added
+
+- **Own DNS**: an optional authoritative nameserver on the panel machine (PowerDNS behind dnsdist, no recursion, rate
+  limiting against amplification), switched on in Admin, Settings, DNS server. Users add zones (proven with the same TXT
+  record as domains), edit records (A, AAAA, CNAME, MX, TXT, SRV, CAA, NS, ALIAS) and import or export zone files. The
+  panel sets and maintains the records it needs itself (sites, game server SRV, the full mail set, verification, CAA)
+  without overwriting your own. Changes are on all nameservers within seconds (default TTL 60 s). DNSSEC is on by default,
+  with the DS records for the registrar and a check. Wildcard certificates work through the own DNS, without Cloudflare.
+- **Nodes as secondary nameservers** (Knot DNS): zones follow automatically through a catalog zone and TSIG-signed
+  transfers, one key per node. Admin, Nodes, DNS shows sync status, port 53 and the glue records for the registrar, and
+  warns about a single nameserver or nameservers in one network; outages and lag are notified.
+- **DNS-only nodes**: `install.sh --node-only --dns-only` or `join.sh … --dns-only` installs only the daemon and the
+  nameserver. The node shows up in Admin, Nodes as "Only DNS" and is never used to host servers or sites.
+- **New server** on My servers: a chooser for Minecraft, other games, websites and one-click apps, and a wizard for games and
+  websites (settings from the template, resources within your quota, ports, optionally a domain).
+- **Admins create accounts**: users or admins with an invitation link (one-time, 72 hours) or a temporary password that must
+  be changed at first login. Admins can grant or take away the admin role; all admins are notified about new admins.
+
+### Changed
+
+- The owner and the last active admin can no longer lose the admin role, also not through the old admin list.
+- The panel backup includes the DNS database (zones and DNSSEC keys).
+
+## [0.6.0] - 2026-11-29
 
 ### Added
 
@@ -153,7 +178,8 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.3.0...v0.4.0

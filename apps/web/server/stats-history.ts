@@ -123,7 +123,7 @@ function rate(prev: Counter | undefined, cur: Counter, field: "rx" | "tx"): numb
 export async function collectStats(now = new Date(), fetcher: NodeStatsFetcher = defaultFetcher): Promise<number> {
   const db = getDb();
   const [nodes, servers] = await Promise.all([
-    db.select().from(schema.nodes),
+    db.select().from(schema.nodes).then((ns) => ns.filter((n) => n.role !== "dns")),
     db.select({ id: schema.servers.id, uuid: schema.servers.uuid, nodeId: schema.servers.nodeId }).from(schema.servers),
   ]);
   const byUuid = new Map(servers.map((s) => [s.uuid, s]));

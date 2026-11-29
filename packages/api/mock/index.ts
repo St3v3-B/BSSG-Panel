@@ -22,6 +22,7 @@ import { createCloneMock } from "./clone";
 import { createHostopsMock } from "./hostops";
 import { createDeployMock } from "./deploy";
 import { createMailMock } from "./mail";
+import { createDnsMock } from "./dns";
 import { createPublishMock } from "./publish";
 import { createSetupMock } from "./setup";
 import { createRealtimeUiMock } from "./realtime-ui";
@@ -49,6 +50,33 @@ function npmStatusOf(n: s.Node): s.NodeNpmStatus {
         }
       : null,
     modeCommand: n.isLocal ? "sudo bash deploy/install.sh --http-mode npm" : `curl -fsSL https://panel.test/join | sudo bash -s -- --http-mode ${settings ? "npm" : "direct"}`,
+  };
+}
+
+/** Secundaire nameservers in de mock (per node-id). */
+const nodeDnsMock = new Map<number, { enabled: boolean; hostname: string; ipv4: string | null; ipv6: string | null; gen: number; rotatedAt: Date }>();
+function dnsStatusOf(n: s.Node): s.NodeDnsStatus {
+  const r = nodeDnsMock.get(n.id);
+  const now = new Date();
+  const primary = { id: 1, hostname: "ns1.panel.test", role: "primary" as const, nodeId: 1, nodeName: "node1", ipv4: "192.0.2.1", ipv6: null, enabled: true, health: "ok" as const, reportedAt: null, zones: 3, behind: 0 };
+  const secs = [...nodeDnsMock.entries()].map(([id, x]) => ({ id: 10 + id, hostname: x.hostname, role: "secondary" as const, nodeId: id, nodeName: `node${id}`, ipv4: x.ipv4, ipv6: x.ipv6, enabled: x.enabled, health: (x.enabled ? "ok" : "disabled") as s.DnsHealth, reportedAt: x.enabled ? now : null, zones: 3, behind: 0 }));
+  const list = [primary, ...secs];
+  const on = list.filter((x) => x.enabled);
+  const warnings: s.NodeDnsStatus["warnings"] = [];
+  if (on.length < 2) warnings.push({ kind: "single_nameserver", message: "Only one nameserver: if it fails, all your domains stop resolving." });
+  else if (new Set(on.map((x) => x.ipv4?.split(".").slice(0, 3).join("."))).size === 1) warnings.push({ kind: "same_network", message: "All nameservers are in the same /24 network." });
+  const zones = r?.enabled
+    ? ["example.test.", "shop.test.", "panel.test."].map((name, i) => ({ name, serial: 2026112900 + i, primarySerial: 2026112900 + i, inSync: true, lastTransferAt: new Date(now.getTime() - 3_600_000), lastRefreshAt: new Date(now.getTime() - 60_000), lagSince: null, error: null }))
+    : [];
+  return {
+    available: !n.isLocal, enabled: r?.enabled ?? false, hostname: r?.hostname ?? null, suggestedHostname: r?.hostname ?? `ns${nodeDnsMock.size + 2}.panel.test`,
+    ipv4: r?.ipv4 ?? null, ipv6: r?.ipv6 ?? null, nodeIpv4: "198.51.100.20",
+    tsig: r ? { name: `panel-ns-node${n.id}-g${r.gen}.`, algorithm: "hmac-sha256", rotatedAt: r.rotatedAt } : null,
+    health: r ? (r.enabled ? "ok" : "disabled") : "disabled",
+    report: r?.enabled ? { running: true, error: null, errors: [], reportedAt: now } : null,
+    zones, portCheck: null, nsDomain: "panel.test", catalog: "catalog.invalid.", lagMinutes: 15, nameservers: list,
+    glue: on.flatMap((x) => [...(x.ipv4 ? [{ hostname: x.hostname, type: "A" as const, value: x.ipv4, auto: false }] : []), ...(x.ipv6 ? [{ hostname: x.hostname, type: "AAAA" as const, value: x.ipv6, auto: false }] : [])]),
+    warnings,
   };
 }
 
@@ -143,6 +171,12 @@ export function createMock(): Implementation {
     quotas: new Map<number, s.QuotaInput>([[2, { maxRamMb: 4096, maxDiskMb: 50_000, maxCpuPct: 300, maxServers: 3, maxDatabases: 2, templateIds: null, nodeIds: null, maxPortsPerServer: 2 }]]),
     webhooks: new Map<string, s.WebhookStatus>(),
     notif: new Map<string, s.ServerNotifications>(),
+    /** Open uitnodiging per gebruiker (verloopt op). */
+    invites: new Map<number, Date>(),
+    /** Gebruikers met een tijdelijk wachtwoord. */
+    mustChange: new Set<number>(),
+    /** users.is_admin (admins zonder Discord-ID). */
+    adminFlags: new Set<number>(),
     nextId: 1000,
   };
   const hookStatus = (url: string | null | undefined): s.WebhookStatus => (url ? { set: true, hint: `…${url.slice(-4)}` } : { set: false, hint: null });
@@ -209,6 +243,7 @@ export function createMock(): Implementation {
     isEmergency: false,
     totpEnabled: session.totpEnabled,
     totpVerified: session.totpVerified,
+    passwordChangeRequired: false,
   });
   const uid = (ctx: { session: SessionCtx | null }) => ctx.session!.userId;
   const fakeStats = (x: (typeof db.servers)[number]): s.Stats => ({
@@ -224,13 +259,25 @@ export function createMock(): Implementation {
   const adminUser = (u: s.UserPublic): s.AdminUser => ({
     ...u,
     blocked: false,
-    isAdmin: db.admins.includes(u.discordId),
+    isAdmin: db.admins.includes(u.discordId) || db.adminFlags.has(u.id),
     totpEnabled: db.totpEnabled.get(u.id) ?? false,
     createdAt: new Date("2026-11-20T09:00:00Z"),
     lastLoginAt: u.name ? new Date("2026-11-26T08:00:00Z") : null,
     serverCount: db.servers.filter((x) => x.ownerId === u.id).length,
-    passwordLogin: db.passwordLogins.has(u.id),
+    passwordLogin: db.passwordLogins.has(u.id) && !db.invites.has(u.id),
+    loginUsername: db.passwordLogins.get(u.id)?.username ?? null,
+    hasDiscord: !u.discordId.startsWith("000"),
+    passkeyCount: db.passkeys.get(u.id)?.length ?? 0,
+    isOwner: u.discordId === "100000000000000001",
+    email: null,
+    inviteExpiresAt: db.invites.get(u.id) ?? null,
+    passwordChangeRequired: db.mustChange.has(u.id),
   });
+  const mockInvite = (userId: number, emailed: boolean): s.InviteLink => {
+    const expiresAt = new Date(Date.now() + 72 * 3_600_000);
+    db.invites.set(userId, expiresAt);
+    return { url: `http://panel.test/invite/mock-invite-${userId}-abcdefghijklmnop`, expiresAt, emailed, emailError: null };
+  };
   const pwStatus = (userId: number): s.PasswordLoginStatus => {
     const p = db.passwordLogins.get(userId);
     return p ? { enabled: true, username: p.username, updatedAt: p.updatedAt, setByAdmin: p.setByAdmin } : { enabled: false, username: null, updatedAt: null, setByAdmin: false };
@@ -258,7 +305,7 @@ export function createMock(): Implementation {
     return {
       quota: q,
       usage: usageOf(uid),
-      templates: db.templates.filter((t) => !q.templateIds || q.templateIds.includes(t.id)).map((t) => ({ id: t.id, slug: t.slug, name: t.name, type: t.type })),
+      templates: db.templates.filter((t) => !q.templateIds || q.templateIds.includes(t.id)).map((t) => ({ id: t.id, slug: t.slug, name: t.name, type: t.type, description: t.description, variables: t.variables.filter((v) => v.userEditable), ports: t.ports, recommended: t.recommended })),
       nodes: db.nodes.filter((n) => !q.nodeIds || q.nodeIds.includes(n.id)).map((n) => ({ id: n.id, name: n.name, supportsDomains: n.supportsDomains })),
     };
   };
@@ -358,7 +405,9 @@ export function createMock(): Implementation {
     isAdmin: (ctx) => !!ctx.session?.isAdmin,
     nextId: id,
   });
+  const dnsMock = createDnsMock({ id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null });
   return {
+    dns: dnsMock.dns,
     uptime: obs.uptime,
     deploy,
     setup: sm.setup,
@@ -386,6 +435,19 @@ export function createMock(): Implementation {
       passkeyVerify: () => ok,
       logout: () => ok,
       verifyEmail: nm.verifyEmail,
+      inviteInfo: ({ input }) => {
+        if (!input.token.startsWith("mock-invite-")) throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_INVITE" });
+        const admin = input.token.includes("admin");
+        return { username: admin ? "nieuwe.admin" : "nieuwe.gebruiker", displayName: admin ? "Nieuwe admin" : "Nieuwe gebruiker", isAdmin: admin, totp: admin ? ("setup" as const) : ("none" as const), expiresAt: new Date(Date.now() + 48 * 3_600_000) };
+      },
+      inviteTotpSetup: () => ({ secret: "JBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Blokgenoten%20Panel:nieuwe.admin?secret=JBSWY3DPEHPK3PXP&issuer=Blokgenoten%20Panel" }),
+      acceptInvite: ({ input }) => {
+        if (!input.token.startsWith("mock-invite-")) throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_INVITE" });
+        const admin = input.token.includes("admin");
+        if (admin && input.code !== "123456") throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_CODE (mock: use 123456)" });
+        return { ok: true as const, recoveryCodes: admin ? mockRecoveryCodes() : null };
+      },
+      changeRequiredPassword: () => ok,
     },
     account: {
       get: ({ ctx }) => me(ctx.session!),
@@ -971,13 +1033,13 @@ export function createMock(): Implementation {
           return { ...n, health: nodeHealth(n) };
         },
         create: ({ input }) => {
-          const n: s.Node = { id: id(), ...input, diskQuotaMode: null, isLocal: false, publicIp: null, joinState: null, httpRelayNodeId: null, httpMode: "direct" };
+          const n: s.Node = { id: id(), ...input, role: input.role ?? "full", diskQuotaMode: null, isLocal: false, publicIp: null, joinState: null, httpRelayNodeId: null, httpMode: "direct" };
           db.nodes.push(n);
           return { node: n, token: "mock-node-token", installCommand: `curl -fsSL https://panel.test/install-node.sh | bash -s -- --panel https://panel.test --token mock-node-token` };
         },
         update: ({ input }) => {
           const n = db.nodes.find((x) => x.id === input.id) ?? notFound("node");
-          Object.assign(n, input);
+          Object.assign(n, { ...input, role: input.role ?? n.role });
           return n;
         },
         delete: ({ input }) => ((db.nodes = db.nodes.filter((x) => x.id !== input.id)), ok),
@@ -986,7 +1048,7 @@ export function createMock(): Implementation {
           const n: s.Node = {
             id: id(), name: input.name, fqdn: input.fqdn ?? `${input.name}.panel.test`, daemonPort: input.daemonPort, sftpPort: input.sftpPort, maxRamMb: input.maxRamMb, maxDiskMb: input.maxDiskMb,
             s3TargetId: input.s3TargetId, diskQuotaMode: null, isLocal: false, supportsDomains: input.supportsDomains, publicPort: input.publicPort ?? (input.supportsDomains ? 443 : 8443), publicIp: null, joinState: "waiting",
-            httpRelayNodeId: input.httpRelayNodeId, httpMode: input.httpRelayNodeId ? "relay" : "direct",
+            httpRelayNodeId: input.httpRelayNodeId, httpMode: input.httpRelayNodeId ? "relay" : "direct", role: input.role,
           };
           db.nodes.push(n);
           return { node: n, joinCommand: "curl -fsSL https://panel.test/join | sudo bash -s -- mock-join-code", expiresAt: new Date(Date.now() + 3_600_000) };
@@ -1041,6 +1103,20 @@ export function createMock(): Implementation {
           input.password === "wrong"
             ? { state: "login_failed" as const, error: "NPM answered 401: Invalid email or password", version: "2.17.1", proxyHosts: 0, managedHosts: 0 }
             : { state: "ok" as const, error: null, version: "2.17.1", proxyHosts: 4, managedHosts: npmMock.has(input.id) ? 2 : 0 },
+        dnsStatus: ({ input }) => dnsStatusOf(db.nodes.find((x) => x.id === input.id) ?? notFound("node")),
+        setDns: ({ input }) => {
+          const n = db.nodes.find((x) => x.id === input.id) ?? notFound("node");
+          const cur = nodeDnsMock.get(n.id);
+          nodeDnsMock.set(n.id, { enabled: input.enabled, hostname: input.hostname, ipv4: input.ipv4, ipv6: input.ipv6, gen: cur?.gen ?? 1, rotatedAt: cur?.rotatedAt ?? new Date() });
+          return dnsStatusOf(n);
+        },
+        rotateDnsTsig: ({ input }) => {
+          const n = db.nodes.find((x) => x.id === input.id) ?? notFound("node");
+          const cur = nodeDnsMock.get(n.id);
+          if (cur) nodeDnsMock.set(n.id, { ...cur, gen: cur.gen + 1, rotatedAt: new Date() });
+          return dnsStatusOf(n);
+        },
+        checkDnsPort: () => ({ udp: true, tcp: true, error: null, checkedAt: new Date() }),
       },
       allocations: {
         list: ({ input }) => db.allocations.filter((a) => a.nodeId === input.nodeId),
@@ -1131,6 +1207,42 @@ export function createMock(): Implementation {
           const u = { id: id(), discordId: input.discordId, name: null, avatarUrl: null };
           db.users.push(u);
           return adminUser(u);
+        },
+        createAccount: ({ input }) => {
+          if ([...db.passwordLogins.values()].some((p) => p.username === input.username)) throw new TRPCError({ code: "CONFLICT", message: "USERNAME_TAKEN" });
+          const u = { id: id(), discordId: input.discordId ?? "000000000000000", name: input.displayName, avatarUrl: null };
+          db.users.push(u);
+          db.passwordLogins.set(u.id, { username: input.username, updatedAt: new Date(), setByAdmin: true });
+          if (input.role === "admin") db.adminFlags.add(u.id);
+          if (input.quota) db.quotas.set(u.id, input.quota);
+          if (input.access === "password") {
+            db.mustChange.add(u.id);
+            return { user: adminUser(u), invite: null, temporaryPassword: { username: input.username, password: "mock-Tijdelijk-1234" } };
+          }
+          return { user: adminUser(u), invite: mockInvite(u.id, input.sendEmail && !!input.email), temporaryPassword: null };
+        },
+        setAdmin: ({ input }) => {
+          const u = user(input.id);
+          if (u.discordId === "100000000000000001") throw new TRPCError({ code: "FORBIDDEN", message: "CANNOT_DEMOTE_OWNER" });
+          if (input.admin) db.adminFlags.add(u.id);
+          else {
+            db.adminFlags.delete(u.id);
+            db.admins = db.admins.filter((d) => d !== u.discordId);
+          }
+          return ok;
+        },
+        invite: ({ input }) => {
+          user(input.id);
+          if (input.username) db.passwordLogins.set(input.id, { username: input.username, updatedAt: new Date(), setByAdmin: true });
+          return mockInvite(input.id, input.sendEmail);
+        },
+        revokeInvite: ({ input }) => ({ revoked: db.invites.delete(input.id) ? 1 : 0 }),
+        temporaryPassword: ({ input }) => {
+          user(input.id);
+          const username = input.username ?? db.passwordLogins.get(input.id)?.username ?? `user${input.id}`;
+          db.passwordLogins.set(input.id, { username, updatedAt: new Date(), setByAdmin: true });
+          db.mustChange.add(input.id);
+          return { username, password: "mock-Tijdelijk-1234" };
         },
         setBlocked: () => ok,
         resetTotp: ({ input }) => (db.totpEnabled.set(input.id, false), ok),
@@ -1266,6 +1378,7 @@ export function createMock(): Implementation {
         },
       },
       panelBackups: createDisasterRecoveryMock({ targets: () => [{ id: 1, name: "Unraid" }, { id: 2, name: "NAS (SMB)" }] }),
+      dnsServer: dnsMock.dnsServer,
       dnsProviders: {
         list: () => [{ id: 1, type: "cloudflare" as const, name: "Cloudflare", zones: [{ id: "z1", name: "blokgenoten.test" }] }],
         create: ({ input }) => ({ id: id(), type: input.type, name: input.name, zones: [] }),

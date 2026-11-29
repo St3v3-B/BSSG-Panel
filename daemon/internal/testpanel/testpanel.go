@@ -39,12 +39,20 @@ type Panel struct {
 	sftp     map[string]SFTPUser
 	relay    any
 	npm      any
+	dns      any
 }
 
 // SetNPM zet het antwoord van GET /api/remote/npm (nil = 204, geen NPM).
 func (p *Panel) SetNPM(cfg any) {
 	p.mu.Lock()
 	p.npm = cfg
+	p.mu.Unlock()
+}
+
+// SetDNS zet het antwoord van GET /api/remote/dns (nil = 204, ouder panel zonder DNS).
+func (p *Panel) SetDNS(cfg any) {
+	p.mu.Lock()
+	p.dns = cfg
 	p.mu.Unlock()
 }
 
@@ -103,11 +111,14 @@ func (p *Panel) serve(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []any{jwk}})
 		return
 	}
-	if (r.URL.Path == "/api/remote/relay" || r.URL.Path == "/api/remote/npm") && r.Method == http.MethodGet {
+	if (r.URL.Path == "/api/remote/relay" || r.URL.Path == "/api/remote/npm" || r.URL.Path == "/api/remote/dns") && r.Method == http.MethodGet {
 		p.mu.Lock()
 		cfg := p.relay
-		if r.URL.Path == "/api/remote/npm" {
+		switch r.URL.Path {
+		case "/api/remote/npm":
 			cfg = p.npm
+		case "/api/remote/dns":
+			cfg = p.dns
 		}
 		p.mu.Unlock()
 		if cfg == nil {

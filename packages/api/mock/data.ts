@@ -10,7 +10,7 @@ export const users: s.UserPublic[] = [
 ];
 
 export const nodes: s.Node[] = [
-  { id: 1, name: "node1", fqdn: "node1.test", daemonPort: 8080, sftpPort: 2022, maxRamMb: 6144, maxDiskMb: 200_000, s3TargetId: 1, diskQuotaMode: "soft", isLocal: true, supportsDomains: true, publicPort: 443, publicIp: null, joinState: null, httpRelayNodeId: null, httpMode: "direct" },
+  { id: 1, name: "node1", fqdn: "node1.test", daemonPort: 8080, sftpPort: 2022, maxRamMb: 6144, maxDiskMb: 200_000, s3TargetId: 1, diskQuotaMode: "soft", isLocal: true, supportsDomains: true, publicPort: 443, publicIp: null, joinState: null, httpRelayNodeId: null, httpMode: "direct", role: "full" },
 ];
 
 export const templates: s.TemplateDetail[] = [
@@ -97,6 +97,38 @@ export const templates: s.TemplateDetail[] = [
     ports: [],
     recommended: { ramMb: 2048, diskMb: 4096 },
   },
+  {
+    id: 7,
+    slug: "satisfactory",
+    name: "Satisfactory",
+    type: "game",
+    version: 1,
+    description: "Satisfactory dedicated server (SteamCMD)",
+    serverCount: 0,
+    yaml: "schema: 1\nslug: satisfactory\n# zie templates/game/satisfactory.yaml\n",
+    variables: [{ key: "MAX_PLAYERS", name: "Max players", description: "1-64", default: "4", userEditable: true, pattern: "^([1-9]|[1-5][0-9]|6[0-4])$" }],
+    ports: [
+      { env: "SERVER_PORT", name: "Game + server API", protocol: "both", offset: null, exact: false, required: false },
+      { env: "RELIABLE_PORT", name: "Reliable messaging", protocol: "tcp", offset: 1111, exact: false, required: true },
+    ],
+    recommended: { ramMb: 12288, diskMb: 15360 },
+  },
+  ...(["8.3", "8.4"] as const).map((v, i): s.TemplateDetail => ({
+    id: 8 + i,
+    slug: `php-${v.replace(".", "-")}`,
+    name: `PHP ${v} (nginx + PHP-FPM)`,
+    type: "web",
+    version: 1,
+    description: `nginx with PHP ${v}`,
+    serverCount: 0,
+    yaml: `schema: 1\nslug: php-${v.replace(".", "-")}\n`,
+    variables: [
+      { key: "PHP_MEMORY_LIMIT", name: "PHP memory limit", description: "e.g. 256M", default: "256M", userEditable: true, pattern: "^[0-9]{2,5}M$" },
+      { key: "PHP_INI_SCAN_DIR", name: "PHP ini scan dir", description: null, default: "/usr/local/etc/php/conf.d", userEditable: false, pattern: null },
+    ],
+    ports: [],
+    recommended: null,
+  })),
 ];
 
 export const allocations: s.Allocation[] = [

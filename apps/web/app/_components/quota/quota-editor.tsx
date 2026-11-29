@@ -1,4 +1,5 @@
 "use client";
+import { hostNodes } from "@/app/_lib/nodes";
 import { useState } from "react";
 import type { QuotaInput } from "@panel/api";
 import { trpc } from "@/lib/trpc";
@@ -27,7 +28,7 @@ function QuotaForm({ userId, current }: { userId: number; current: QuotaInput | 
   const c = useT().common;
   const utils = trpc.useUtils();
   const templates = trpc.admin.templates.list.useQuery();
-  const nodes = trpc.admin.nodes.list.useQuery();
+  const nodes = trpc.admin.nodes.list.useQuery(undefined, { select: hostNodes });
   const [on, setOn] = useState(!!current);
   const [v, setV] = useState<QuotaInput>(current ?? DEFAULT);
   const done = () => Promise.all([utils.admin.users.getQuota.invalidate({ id: userId }), utils.admin.quotas.usage.invalidate(), utils.admin.activity.search.invalidate()]);

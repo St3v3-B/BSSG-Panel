@@ -1,5 +1,6 @@
 "use client";
-import { ArrowRight, ExternalLink, Globe, Plus, RefreshCw, Trash2, TriangleAlert, Wand2 } from "lucide-react";
+import { ArrowRight, ExternalLink, Globe, Plus, Radio, RefreshCw, Trash2, TriangleAlert, Wand2 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { DnsCheck, Domain } from "@panel/api";
 import { Hostname } from "@panel/api/schemas";
@@ -264,6 +265,21 @@ function DomainCard({ uuid, domain, all, isWeb }: { uuid: string; domain: Domain
           </Alert>
         ))}
 
+        {check?.ownDns && (
+          <Alert variant="info" data-testid="domain-own-dns">
+            <Radio />
+            <div className="min-w-0">
+              <AlertTitle>{t.ownDns.domainCheck.title}</AlertTitle>
+              <AlertDescription>
+                {t.ownDns.domainCheck.text(check.ownDns.zone)}{" "}
+                <Link href={`/dns/${check.ownDns.zoneId}`} className="font-medium underline underline-offset-2">
+                  {t.ownDns.domainCheck.open}
+                </Link>
+              </AlertDescription>
+            </div>
+          </Alert>
+        )}
+
         {!check ? (
           <Skeleton className="h-24" />
         ) : (
@@ -309,7 +325,7 @@ function DomainCard({ uuid, domain, all, isWeb }: { uuid: string; domain: Domain
           </div>
         )}
 
-        {check && check.records.some((r) => r.status !== "ok") && (
+        {check && !check.ownDns && check.records.some((r) => r.status !== "ok") && (
           <details className="rounded-lg border border-border p-3 text-sm" open={domain.dnsStatus !== "ok"} data-testid="provider-help">
             <summary className="cursor-pointer font-medium">{t.domains.howTo(help.name)}</summary>
             <ol className="mt-2 list-decimal space-y-1 pl-5 text-muted-foreground">

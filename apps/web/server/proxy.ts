@@ -17,7 +17,8 @@ import { isWebmailRequest, webmailMockOpen } from "./webmail/site";
 
 // /manifest.webmanifest: de browser haalt het PWA-manifest ook zonder sessie op (de extensie is te lang voor de regex hieronder);
 // een redirect naar /login gaf in `next dev` een herlaadlus (elke manifest-aanvraag renderde /login opnieuw → HMR "restart").
-const PUBLIC_PREFIXES = ["/login", "/api/", "/_next/", "/join", "/status/", "/verify-email", "/manifest.webmanifest"];
+// /invite/<token>: uitnodigingslink voor een nieuw account (zonder sessie; zie server/accounts.ts).
+const PUBLIC_PREFIXES = ["/login", "/api/", "/_next/", "/join", "/status/", "/verify-email", "/invite/", "/manifest.webmanifest"];
 
 const under = (pathname: string, prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
 /** Statische bestanden uit public/ die ook op het mail-domein mogen (iconen, lettertypen). */

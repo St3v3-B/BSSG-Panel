@@ -1,4 +1,5 @@
 "use client";
+import { hostNodes } from "@/app/_lib/nodes";
 import { AlertTriangle, CheckCircle2, Circle, Copy, Loader2, MinusCircle, X, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -92,7 +93,7 @@ function CloneFields({ server, o, pending, error, onSubmit }: { server: ServerDe
   const [nodeId, setNodeId] = useState<number | null>(null);
   const [ownerSearch, setOwnerSearch] = useState("");
   const users = trpc.admin.users.list.useQuery({ limit: 50, search: ownerSearch || undefined }, { enabled: o.isAdmin, placeholderData: (p) => p });
-  const nodes = trpc.admin.nodes.list.useQuery(undefined, { enabled: o.isAdmin });
+  const nodes = trpc.admin.nodes.list.useQuery(undefined, { enabled: o.isAdmin, select: hostNodes });
   const n = (v: string) => (/^\d+$/.test(v.trim()) ? Number(v) : NaN);
   const limits = { cpuPct: n(cpu), ramMb: n(ram), diskMb: n(disk) };
   const limitsChanged = limits.cpuPct !== o.limits.cpuPct || limits.ramMb !== o.limits.ramMb || limits.diskMb !== o.limits.diskMb;

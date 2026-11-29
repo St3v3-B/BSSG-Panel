@@ -1,4 +1,5 @@
 "use client";
+import { hostNodes } from "@/app/_lib/nodes";
 import { Check, Star, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Limits as LimitsT, ServerDetail, ServerType } from "@panel/api";
@@ -57,7 +58,7 @@ export function CreateServerForm({ onCreated, initialKind = "game" }: { onCreate
   const f = i18n.createForm;
 
   // ---------- data ----------
-  const nodes = trpc.admin.nodes.list.useQuery();
+  const nodes = trpc.admin.nodes.list.useQuery(undefined, { select: hostNodes });
   const templates = trpc.admin.templates.list.useQuery();
   const settings = trpc.admin.settings.get.useQuery();
 

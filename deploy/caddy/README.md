@@ -9,7 +9,7 @@ Owner: web-hosting. Caddy is the only entry point for HTTP(S) on the node.
 | `Caddyfile.npm`, `Caddyfile.npm-panel` | HTTP-only variants behind Nginx Proxy Manager, see below. |
 | `relay-client.json` | Config of the `caddy-relay` service on a node whose HTTP(S) goes through another node (`HTTP_MODE=relay`). |
 | `mail/on-site.caddy` | Site for `MAIL_HOSTNAME` (webmail, mail autoconfig paths), imported only when compose sets `MAIL_CADDY=on`; see [docs/mail.md](../../docs/mail.md). |
-| `Dockerfile` | `panel-caddy:local`: Caddy with `caddy-dns/cloudflare` (versions pinned); its command deletes an old `autosave.json` and runs `caddy run` without `--resume`. |
+| `Dockerfile` | `panel-caddy:local`: Caddy with `caddy-dns/cloudflare` and `caddy-dns/powerdns` (versions pinned; powerdns talks to the ACME-DNS API of the panel, docs/dns.md); its command deletes an old `autosave.json` and runs `caddy run` without `--resume`. |
 | `global.d/` | Extra global options (`*.caddy`). No `*.caddy` in production; those files are not committed (`.gitignore`). |
 | `global.d/headers/` | Security headers (defaults only) for the fixed sites, imported in their site blocks: `panel.caddyfile` (panel; phpMyAdmin frameable by the panel only), `site.caddyfile` (node, webmail). Committed; not `*.caddy`, so not read as global options. Customer sites are not affected. Test: `bash deploy/caddy/test-headers.sh`. |
 | `global.d/encode/` | Compression (`encode zstd gzip`, no Brotli in the stock build) for the panel, phpMyAdmin and the webmail: only text types (HTML, CSS, JS, JSON, RSC, SVG, fonts …) from 1 KiB, never `text/event-stream`, websockets, archives or the backup/attachment downloads. Customer sites get the same list from the daemon (`daemon/proxy/encode.go`; not for relay routes). Next does not compress itself (`compress: false`). Tested in `test-headers.sh`. |
@@ -34,7 +34,7 @@ Owner: web-hosting. Caddy is the only entry point for HTTP(S) on the node.
 ```yaml
 services:
   caddy:
-    build: ./caddy                      # deploy/caddy/Dockerfile: caddy + caddy-dns/cloudflare
+    build: ./caddy                      # deploy/caddy/Dockerfile: caddy + caddy-dns/cloudflare + caddy-dns/powerdns
     image: panel-caddy:local
     container_name: panel-caddy         # = CADDY_CONTAINER in panel.env
     restart: unless-stopped
@@ -94,7 +94,7 @@ Points that matter:
 
 ## Wildcards and the DNS challenge
 
-The image is built from `Dockerfile` (xcaddy, with Caddy and `caddy-dns/cloudflare` pinned).
+The image is built from `Dockerfile` (xcaddy, with Caddy, `caddy-dns/cloudflare` and `caddy-dns/powerdns` pinned).
 A route with `DNSChallenge{Provider: "cloudflare", APIToken}` gets a TLS policy
 `panel-tls-<host>` in `apps/tls/automation/policies` with subjects `*.domain` and `domain`,
 the ACME issuers (email, CA) of the base config and `challenges.dns.provider`. The router

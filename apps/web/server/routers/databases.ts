@@ -4,6 +4,7 @@ import { TRPCError } from "@trpc/server";
 import { and, asc, count, eq, isNull, or } from "drizzle-orm";
 import { logActivity } from "../activity";
 import { getDb, schema } from "../db";
+import { assertHostNode } from "../node-role";
 import { decrypt, encrypt, randomToken } from "../lib/crypto";
 import { createDatabase, dropDatabase, setPassword, testHost } from "../lib/mariadb";
 import { apiKeyOf } from "../apikey";
@@ -196,8 +197,9 @@ export const databaseHosts: Implementation["admin"]["databaseHosts"] = {
 
   create: async ({ input, ctx }) => {
     if (input.nodeId) {
-      const [n] = await getDb().select({ id: schema.nodes.id }).from(schema.nodes).where(eq(schema.nodes.id, input.nodeId));
+      const [n] = await getDb().select({ id: schema.nodes.id, name: schema.nodes.name, role: schema.nodes.role }).from(schema.nodes).where(eq(schema.nodes.id, input.nodeId));
       if (!n) throw new TRPCError({ code: "NOT_FOUND", message: "NODE_NOT_FOUND" });
+      assertHostNode(n);
     }
     const [h] = await getDb()
       .insert(schema.databaseHosts)
@@ -209,6 +211,10 @@ export const databaseHosts: Implementation["admin"]["databaseHosts"] = {
 
   update: async ({ input, ctx }) => {
     const { id, adminPassword, ...rest } = input;
+    if (rest.nodeId) {
+      const [n] = await getDb().select({ name: schema.nodes.name, role: schema.nodes.role }).from(schema.nodes).where(eq(schema.nodes.id, rest.nodeId));
+      if (n) assertHostNode(n);
+    }
     const set: Partial<typeof schema.databaseHosts.$inferInsert> = { ...rest };
     if (adminPassword) set.adminPasswordEnc = encrypt(adminPassword);
     if (Object.keys(set).length) {

@@ -41,6 +41,8 @@ type Client struct {
 	MaxRetry time.Duration
 	// MinBackoff/MaxBackoff voor herhalingen (tests zetten ze laag).
 	MinBackoff, MaxBackoff time.Duration
+	// NodeRole gaat mee in de hello ("full" of "dns"); leeg = niet meesturen.
+	NodeRole string
 
 	mu      sync.Mutex
 	status  map[string]*statusSlot
@@ -154,7 +156,11 @@ func (c *Client) Hello(version, diskQuotaMode string, hasMariaDB bool) {
 
 // HelloNow meldt de daemon synchroon (zonder retry); de fout is die van het panel of het netwerk.
 func (c *Client) HelloNow(ctx context.Context, version, diskQuotaMode string, hasMariaDB bool) error {
-	return c.do(ctx, http.MethodPost, "/api/remote/node/hello", map[string]any{"version": version, "disk_quota_mode": diskQuotaMode, "has_mariadb": hasMariaDB}, nil)
+	body := map[string]any{"version": version, "disk_quota_mode": diskQuotaMode, "has_mariadb": hasMariaDB}
+	if c.NodeRole != "" {
+		body["node_role"] = c.NodeRole
+	}
+	return c.do(ctx, http.MethodPost, "/api/remote/node/hello", body, nil)
 }
 
 // ImageSettings haalt de globale instellingen voor image-updates op.
@@ -430,6 +436,37 @@ func (c *Client) ReportNPM(st any) {
 			c.Log.Debug("npm status to panel failed", "err", err)
 		}
 	}()
+}
+
+// DNSConfig haalt de configuratie van de secundaire nameserver op (GET /api/remote/dns). found=false bij een panel
+// zonder deze route (404), zodat een nieuwe daemon tegen een ouder panel blijft werken.
+func (c *Client) DNSConfig(ctx context.Context, out any) (found bool, err error) {
+	return c.getOptional(ctx, "/api/remote/dns", out)
+}
+
+// DNSEnroll meldt dat deze node als secundaire nameserver wil meedoen (POST /api/remote/dns/enroll).
+func (c *Client) DNSEnroll(ctx context.Context, body, out any) error {
+	return c.do(ctx, http.MethodPost, "/api/remote/dns/enroll", body, out)
+}
+
+// ReportDNS meldt de toestand van de secundaire nameserver (POST /api/remote/dns/status); synchroon.
+func (c *Client) ReportDNS(ctx context.Context, st any) error {
+	return c.do(ctx, http.MethodPost, "/api/remote/dns/status", st, nil)
+}
+
+func (c *Client) getOptional(ctx context.Context, path string, out any) (bool, error) {
+	var raw json.RawMessage
+	err := c.do(ctx, http.MethodGet, path, nil, &raw)
+	if se, ok := err.(*StatusError); ok && se.Code == http.StatusNotFound {
+		return false, nil
+	}
+	if err == io.EOF || (err == nil && len(raw) == 0) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, json.Unmarshal(raw, out)
 }
 
 // ReportErrors geeft gegroepeerde fouten van de daemon door (POST /api/remote/node/errors). entries is een

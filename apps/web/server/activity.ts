@@ -9,6 +9,8 @@ export interface ActivityInput {
   serverId?: number | null;
   /** Maildomein (activiteitenlog per domein, zie mail/access.ts). */
   mailDomainId?: number | null;
+  /** DNS-zone (activiteitenlog per zone, zie dns/router.ts). */
+  dnsZoneId?: number | null;
   metadata?: Record<string, unknown>;
   ip?: string | null;
   /** Voor de inlogmethode (method=api_key bij een API-sleutel). */
@@ -22,6 +24,7 @@ export async function logActivity(a: ActivityInput): Promise<void> {
       userId: a.userId ?? null,
       serverId: a.serverId ?? null,
       mailDomainId: a.mailDomainId ?? null,
+      dnsZoneId: a.dnsZoneId ?? null,
       metadata: apiKeyOf(a.ctx) ? { ...a.metadata, method: "api_key", apiKeyId: apiKeyOf(a.ctx)!.id, apiKeyName: apiKeyOf(a.ctx)!.name } : (a.metadata ?? {}),
       ip: a.ip ?? null,
     });

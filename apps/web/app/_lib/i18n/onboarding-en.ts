@@ -12,7 +12,7 @@ export const onboardingEn = {
     user: {
       welcome: { title: "Welcome", body: "A short tour of the most important places. It takes under a minute; you can skip it at any time and restart it later from your account page or the command palette." },
       servers: { title: "Your servers", body: "Everything you own or share with others is here, with status, address and usage at a glance." },
-      open: { title: "Open or create a server", body: "Click a server to manage it. With a quota (or as an administrator) you create a new Minecraft server here in a few steps." },
+      open: { title: "Open or create a server", body: "Click a server to manage it. With a quota (or as an administrator) you use New server here to create a Minecraft server, another game or a website in a few steps, or to set up WordPress, Grav or Nextcloud right away." },
       console: { title: "Console", body: "A server opens on its console: live log, commands, power buttons and usage. During installation you see the progress here." },
       files: { title: "Files", body: "The Files tab is a file manager with an editor, upload and download. You can also connect with SFTP; the details are in the same tab." },
       backups: { title: "Backups", body: "Under Backups you make a backup in one click, restore one, or schedule them automatically." },
@@ -152,6 +152,11 @@ export const onboardingEn = {
     dismiss: "Close",
     notDownloadable: "These mods could not be downloaded automatically (the author does not allow it). Put them in the mods folder yourself:",
     allDone: "Your server is ready.",
+    failedTitle: "Something went wrong while setting up",
+    app: (n: string) => `Install ${n}`,
+    appProgress: "Progress and login details",
+    domain: (h: string) => `Connect domain ${h}`,
+    domainOpen: "Go to Domains",
     installFailed: "The installation failed. See the console for details; reinstall from the Settings tab.",
   },
 };

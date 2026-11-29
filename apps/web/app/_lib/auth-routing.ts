@@ -29,13 +29,15 @@ export function decideGate(opts: {
   pathname: string;
   me: Me | null | undefined;
   meError?: unknown;
-  accountError?: { blocked: boolean; totpPending: boolean; unauthorized: boolean } | null;
+  accountError?: { blocked: boolean; totpPending: boolean; unauthorized: boolean; passwordChange?: boolean } | null;
 }): GateDecision {
   const { me, pathname, accountError } = opts;
   if (accountError?.blocked) return { kind: "blocked" };
   if (me === undefined) return opts.meError ? { kind: "redirect", to: loginHref(pathname) } : { kind: "loading" };
   if (me === null) return { kind: "redirect", to: loginHref(pathname) };
   if (me.totpEnabled && !me.totpVerified) return { kind: "redirect", to: loginHref(pathname) };
+  // Tijdelijk wachtwoord: de loginpagina vraagt eerst een nieuw wachtwoord (auth.changeRequiredPassword).
+  if (me.passwordChangeRequired || accountError?.passwordChange) return { kind: "redirect", to: loginHref(pathname) };
   if (accountError?.totpPending || accountError?.unauthorized) return { kind: "redirect", to: loginHref(pathname) };
   return { kind: "ok" };
 }

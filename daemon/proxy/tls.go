@@ -28,7 +28,20 @@ const PolicyIDPrefix = "panel-tls-"
 
 const policiesPath = "/config/apps/tls/automation/policies"
 
-var tokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{30,64}$`) // Cloudflare-API-token (40 tekens)
+var tokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{30,64}$`) // Cloudflare-API-token (40 tekens) of ACME-token van het panel
+
+var serverURLRe = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$`)
+
+// ValidDNSServerURL: de ACME-DNS-API van het panel voor provider powerdns (geen query, geen gebruikersnaam).
+func ValidDNSServerURL(u string) bool { return serverURLRe.MatchString(u) }
+
+// providerConfig: de dns.providers-module voor Caddy.
+func providerConfig(ch DNSChallenge) map[string]any {
+	if ch.Provider == "powerdns" {
+		return map[string]any{"name": "powerdns", "server_url": ch.ServerURL, "api_token": ch.APIToken, "server_id": "localhost"}
+	}
+	return map[string]any{"name": ch.Provider, "api_token": ch.APIToken}
+}
 
 func policyID(host string) string { return PolicyIDPrefix + strings.ReplaceAll(host, "*", "_") }
 
@@ -75,7 +88,7 @@ func buildPolicy(host string, subjects []string, ch DNSChallenge, base []map[str
 			n[k] = v
 		}
 		n["challenges"] = map[string]any{"dns": map[string]any{
-			"provider": map[string]any{"name": ch.Provider, "api_token": ch.APIToken},
+			"provider": providerConfig(ch),
 		}}
 		iss = append(iss, n)
 	}
@@ -94,8 +107,9 @@ func tokenFromPolicy(p any) (DNSChallenge, bool) {
 		prov, _ := dns["provider"].(map[string]any)
 		name, _ := prov["name"].(string)
 		tok, _ := prov["api_token"].(string)
+		srv, _ := prov["server_url"].(string)
 		if name != "" && tok != "" {
-			return DNSChallenge{Provider: name, APIToken: tok}, true
+			return DNSChallenge{Provider: name, APIToken: tok, ServerURL: srv}, true
 		}
 	}
 	return DNSChallenge{}, false

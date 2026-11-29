@@ -29,6 +29,8 @@ export async function setupProxy(req: NextRequest): Promise<NextResponse | null>
     return isSetupPath(pathname) ? NextResponse.rewrite(new URL("/_setup-not-found", req.url)) : null;
   }
   if (isSetupPath(pathname)) return NextResponse.next();
+  // Uitnodigingslinks (/invite/<token>) zijn er pas na de wizard; de pagina toont dan gewoon "ongeldig", zonder omleiding.
+  if (pathname.startsWith("/invite/")) return null;
   if (state === "in_progress" && pathname === "/login") return null;
   const url = req.nextUrl.clone();
   url.pathname = "/setup";

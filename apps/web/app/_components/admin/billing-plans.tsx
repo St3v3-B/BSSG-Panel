@@ -1,4 +1,5 @@
 "use client";
+import { hostNodes } from "@/app/_lib/nodes";
 import type { Plan, PlanInput } from "@panel/api";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -61,7 +62,7 @@ function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; o
   const t = all.billing.admin;
   const utils = trpc.useUtils();
   const templates = trpc.admin.templates.list.useQuery();
-  const nodes = trpc.admin.nodes.list.useQuery();
+  const nodes = trpc.admin.nodes.list.useQuery(undefined, { select: hostNodes });
   const [f, setF] = useState<Form>(initial);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
   const done = async () => {

@@ -70,6 +70,9 @@ export const AUTH_HARDENING = [
   "auth.passkeyLoginOptions", "auth.passkeyLogin", "auth.passkeyVerifyOptions", "auth.passkeyVerify",
   "account.passkeys.list", "account.passkeys.registerOptions", "account.passkeys.register", "account.passkeys.rename", "account.passkeys.delete",
   "admin.users.passkeys", "admin.users.deletePasskeys",
+  // Accounts aanmaken (Beheer › Gebruikers › Nieuwe gebruiker), uitnodigingen, tijdelijk wachtwoord, admin-rol.
+  "admin.users.createAccount", "admin.users.setAdmin", "admin.users.invite", "admin.users.revokeInvite", "admin.users.temporaryPassword",
+  "auth.inviteInfo", "auth.inviteTotpSetup", "auth.acceptInvite", "auth.changeRequiredPassword",
 ];
 
 /** Admin-beheer (opschorten, template wisselen, instellingen). */
@@ -90,7 +93,7 @@ export const NOTIFY2 = [
   "statusPages.list", "statusPages.create", "statusPages.update", "statusPages.delete", "statusPages.candidates", "statusPages.serverPage", "statusPages.setServerPage", "statusPages.public",
 ];
 /** Node-join: join-codes, voortgang, daemon bijwerken. */
-export const NODE_JOIN = ["admin.nodes.createJoin", "admin.nodes.joinCommand", "admin.nodes.joinStatus", "admin.nodes.updateDaemon", "admin.nodes.uninstallCommand", "admin.nodes.setHttpRelay", "admin.nodes.relayStatus", "admin.nodes.npmStatus", "admin.nodes.setNpm", "admin.nodes.testNpm"];
+export const NODE_JOIN = ["admin.nodes.createJoin", "admin.nodes.joinCommand", "admin.nodes.joinStatus", "admin.nodes.updateDaemon", "admin.nodes.uninstallCommand", "admin.nodes.setHttpRelay", "admin.nodes.relayStatus", "admin.nodes.npmStatus", "admin.nodes.setNpm", "admin.nodes.testNpm", "admin.nodes.dnsStatus", "admin.nodes.setDns", "admin.nodes.rotateDnsTsig", "admin.nodes.checkDnsPort"];
 /** Verbruiksgrafieken. */
 export const STATS = ["servers.statsHistory", "servers.statsSparklines"];
 /** Rondleiding bij het eerste gebruik. */
@@ -196,10 +199,17 @@ export const OBSERVABILITY = [
   "uptime.list", "uptime.targets", "uptime.create", "uptime.update", "uptime.delete", "uptime.history", "uptime.checkNow",
 ];
 
+/** Eigen DNS (primaire): zones, records en de DNS-server (dns/router.ts). */
+export const OWN_DNS = [
+  "dns.status", "dns.zones.list", "dns.zones.create", "dns.zones.get", "dns.zones.verify", "dns.zones.delete", "dns.zones.update", "dns.zones.sync",
+  "dns.zones.check", "dns.zones.lastCheck", "dns.zones.export", "dns.zones.import", "dns.zones.activity", "dns.records.set", "dns.records.delete",
+  "admin.dnsServer.status", "admin.dnsServer.setEnabled", "admin.dnsServer.syncAll",
+];
+
 describe("dekking fase 1 + 2 + 3", () => {
   it("elke fase-1-procedure is geïmplementeerd en bestaat in het contract", () => {
     const contract = new Set(procedurePaths().map((p) => p.path));
-    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...ONBOARDING, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY, ...OBSERVABILITY];
+    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...ONBOARDING, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY, ...OBSERVABILITY, ...OWN_DNS];
     for (const p of all) expect(contract.has(p), p).toBe(true);
     expect(implementedPaths().sort()).toEqual(all.sort());
   });

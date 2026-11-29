@@ -134,6 +134,47 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
 
+  # Secundaire nameserver (COMPOSE_PROFILES=dns; aan/uit door de daemon via deploy/dns.sh, zie docs/dns.md).
+  # Knot DNS: alleen autoritatief (geen recursie), response rate limiting (mod-rrl), zones via de catalog zone van de
+  # primaire met AXFR/IXFR + TSIG. knot.conf schrijft de daemon in $DATA_DIR/dns met de instellingen uit het panel
+  # (0640, groep 53). Zonedata (LMDB: journal, timers, catalogus) op het eigen volume panel-knot-data.
+  # Poort 53 UDP/TCP publiek; DNS_BIND_ADDR = één adres (bv. het publieke IP, als systemd-resolved 127.0.0.53:53 bezet).
+  # Vaste digest: dezelfde image op elke node, ook zonder eigen build (zie release.yml, "Pinned third-party images").
+  knot:
+    image: ${DNS_IMAGE:-cznic/knot:3.4@sha256:87c31a79960b8401eda340e121c8110e02176496693e1ca2eae2a97bf6978f92}
+    container_name: ${DNS_CONTAINER:-panel-knot}
+    profiles: ["dns"]
+    restart: unless-stopped
+    labels: *labels
+    user: "53:53"
+    command: ["knotd", "-c", "/config/knot.conf"]
+    ports:
+      - "${DNS_BIND_ADDR:+${DNS_BIND_ADDR}:}53:53/udp"
+      - "${DNS_BIND_ADDR:+${DNS_BIND_ADDR}:}53:53/tcp"
+    # Poort 53 binden zonder root en zonder capabilities (alleen in de netwerk-namespace van de container).
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "53"
+    volumes:
+      - ${DATA_DIR:-/var/lib/panel}/dns:/config:ro
+      - knot_data:/storage
+    read_only: true
+    tmpfs:
+      - /tmp:uid=53,gid=53
+      - /rundir:uid=53,gid=53
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 512m
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "knotc", "-s", "/rundir/knot.sock", "status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
 networks:
   # Alleen MariaDB; sites worden per site-netwerk gekoppeld door de daemon. Intern: geen internet.
   db:
@@ -144,6 +185,9 @@ networks:
 volumes:
   mariadb_data:
     name: panel-mariadb-data
+    labels: *labels
+  knot_data:
+    name: panel-knot-data
     labels: *labels
   caddy_data:
     labels: *labels

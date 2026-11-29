@@ -22,6 +22,7 @@ import { and, asc, count, eq, isNull } from "drizzle-orm";
 import { logActivity } from "../activity";
 import { DaemonHttpError, call, daemonFor } from "../daemon";
 import { getDb, schema } from "../db";
+import { assertHostNode } from "../node-role";
 import { bedrockAllocation } from "../bedrock";
 import { decrypt } from "../lib/crypto";
 import { DEFAULT_BEDROCK_PORT, geyserConfig, geyserConfigPath } from "../lib/geyser";
@@ -56,6 +57,7 @@ export const transfer: Implementation["admin"]["servers"]["transfer"] = async ({
     throw new TRPCError({ code: "BAD_REQUEST", message: "NODE_NOT_FOUND" });
   });
   if (target.id === b.node.id) throw new TRPCError({ code: "BAD_REQUEST", message: "SAME_NODE" });
+  assertHostNode(target);
   assertNotInMaintenance(target);
   if (inProgress.has(b.server.uuid)) throw new TRPCError({ code: "CONFLICT", message: "TRANSFER_IN_PROGRESS" });
   const db = getDb();

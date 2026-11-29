@@ -310,6 +310,16 @@ pgq "do \$\$ begin if not exists (select 1 from pg_roles where rolname = 'mail_r
 docker exec -i "$PG_CONTAINER" sh -c 'exec psql -X -q -v ON_ERROR_STOP=1 --single-transaction -U "${POSTGRES_USER:-panel}" -d "${POSTGRES_DB:-panel}"' \
   < "$X/postgres.sql" >/dev/null || die "restoring the PostgreSQL dump failed"
 
+# Own DNS (docs/dns.md): database pdns with its tables; the panel gives the user pdns its password and rights at start.
+if [ -s "$X/pdns.sql" ]; then
+  log "restoring the DNS database pdns"
+  pgq "do \$\$ begin if not exists (select 1 from pg_roles where rolname = 'pdns') then create role pdns nologin; end if; end \$\$" >/dev/null
+  pgq "create database pdns owner pdns" >/dev/null 2>&1 || true
+  # shellcheck disable=SC2016
+  docker exec -i "$PG_CONTAINER" sh -c 'exec psql -X -q -v ON_ERROR_STOP=1 --single-transaction -U "${POSTGRES_USER:-panel}" -d pdns' \
+    < "$X/pdns.sql" >/dev/null || die "restoring the pdns dump failed"
+fi
+
 if [ -s "$X/mariadb.sql" ] || [ -s "$X/mariadb-users.sql" ]; then
   log "restoring MariaDB (${B_DBS:-users only})"
   for _ in $(seq 1 120); do

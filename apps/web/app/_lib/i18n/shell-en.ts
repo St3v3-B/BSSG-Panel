@@ -28,6 +28,7 @@ export const shellEn = {
     terminal: { title: "Terminal and SSH", description: "Whether users may open a web terminal or SSH shell for their servers." },
     curseforge: { title: "CurseForge", description: "The API key used to search and install CurseForge mods and modpacks." },
     mailHost: { title: "Mail server", description: "The host name and public IPs of the mail server." },
+    dnsServer: { title: "DNS server", description: "The panel's own authoritative nameservers (PowerDNS): on/off, status and nameservers." },
   },
   /** Beheer: korte zijbalk (hoofdonderdelen) met per onderdeel tabs of een tweede kolom op de pagina zelf. */
   admin: {
@@ -114,6 +115,7 @@ export const shellEn = {
       curseforge: "CurseForge",
       dbHosts: "Database hosts",
       mailHost: "Mail server",
+      dnsServer: "DNS server",
       billing: "Billing settings",
     },
     keywords: {
@@ -129,6 +131,7 @@ export const shellEn = {
       curseforge: "curseforge api key mods modpacks",
       dbHosts: "database mariadb mysql host phpmyadmin",
       mailHost: "mail hostname ip mx",
+      dnsServer: "dns nameserver powerdns zone dnssec primary secondary port 53",
       billing: "billing stripe mollie payments plans currency tax vat",
     },
   },

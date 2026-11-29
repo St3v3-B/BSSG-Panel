@@ -265,6 +265,7 @@ export class FakeDaemon {
     if (r.method === "GET" && path === "/api/relay") return send(200, query.get("ssl") === "1" ? this.relayState : { ...this.relayState, clients: this.relayState.clients.map(({ ssl: _ssl, ...c }) => c) });
     if (r.method === "POST" && path === "/api/relay/refresh") return send(204);
     if (r.method === "POST" && path === "/api/npm/refresh") return send(204);
+    if (r.method === "POST" && path === "/api/dns/refresh") return send(200, { enabled: true, configured: true, running: true, zones: [], errors: [] });
     if (r.method === "POST" && path === "/api/npm/test") {
       // Nep-NPM: wachtwoord "npm-good" logt in.
       const b = (r.body ?? {}) as { password?: string };
