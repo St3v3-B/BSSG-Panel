@@ -21,16 +21,21 @@ const owner = alias(schema.users, "owner");
 export async function fetchServers(where: SQL | undefined, opts: { orderBy?: "name" | "id_desc"; limit?: number } = {}) {
   const db = getDb();
   let q = db
-    .select({ server: schema.servers, owner, node: schema.nodes, template: schema.templates })
+    .select({ server: schema.servers, owner, node: schema.nodes })
     .from(schema.servers)
     .innerJoin(owner, eq(owner.id, schema.servers.ownerId))
     .innerJoin(schema.nodes, eq(schema.nodes.id, schema.servers.nodeId))
-    .innerJoin(schema.templates, eq(schema.templates.id, schema.servers.templateId))
     .where(where)
     .$dynamic();
   q = opts.orderBy === "id_desc" ? q.orderBy(desc(schema.servers.id)) : q.orderBy(asc(schema.servers.name), asc(schema.servers.id));
   if (opts.limit) q = q.limit(opts.limit);
-  const rows = await q;
+  const base = await q;
+  // Templates apart (één keer per template, niet per server meegejoind): een template is ~10 KB (YAML, installscript,
+  // variabelen), dus bij honderden servers scheelt dat megabytes per lijst. servers.template_id is NOT NULL met FK.
+  const tplIds = [...new Set(base.map((r) => r.server.templateId))];
+  const tpls = tplIds.length ? await db.select().from(schema.templates).where(inArray(schema.templates.id, tplIds)) : [];
+  const tplBy = new Map(tpls.map((t) => [t.id, t]));
+  const rows = base.filter((r) => tplBy.has(r.server.templateId)).map((r) => ({ ...r, template: tplBy.get(r.server.templateId)! }));
   const ids = rows.map((r) => r.server.id);
   const allocs = ids.length
     ? await db.select().from(schema.allocations).where(inArray(schema.allocations.serverId, ids)).orderBy(asc(schema.allocations.port))

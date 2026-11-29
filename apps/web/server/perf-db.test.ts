@@ -62,6 +62,8 @@ async function seed(nodeId: number, templateId: number) {
   await q(`insert into notifications (user_id, event, level, title, body, read_at, created_at)
     select u.id, 'server_crashed', 'error', 'Server gecrasht', 'tekst', case when g % 3 = 0 then null else now() end, now() - g * interval '1 minute'
     from generate_series(1, 20000) g join lateral (select id from users where name = 'seed-' || (1 + g % 100)) u on true`);
+  // Template zo groot als een echte (paper.yaml ~7 KB YAML, installscript ~3 KB).
+  await q(`update templates set source_yaml = repeat('# template-regel met wat tekst erin ', 200), install_script = repeat('echo install-stap; ', 150) where id = ${templateId}`);
   await q("analyze");
 }
 
