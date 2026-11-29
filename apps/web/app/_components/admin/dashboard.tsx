@@ -118,7 +118,7 @@ export function AdminDashboard() {
           )}
           <Stat
             label={t.shell.admin.items.backups}
-            value={testLabel ?? "–"}
+            value={testLabel ?? (x.dr?.lastCompletedAt ? "✓" : "–")}
             sub={
               <>
                 <div>{test ? s.lastTest(testLabel ?? "", formatDate(test.at)) : s.noTest}</div>

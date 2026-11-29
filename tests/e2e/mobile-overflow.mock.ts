@@ -21,6 +21,10 @@ const PAGES = [
   "/admin/templates",
   "/admin/activity",
   "/admin/settings",
+  "/admin/settings/email",
+  "/admin/backups",
+  "/admin/backups/restore-tests",
+  "/admin/mail",
 ];
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });

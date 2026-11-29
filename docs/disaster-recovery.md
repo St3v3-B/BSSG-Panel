@@ -34,7 +34,7 @@ config autosave. Remote nodes keep their own data; they reconnect to the restore
 ## The recovery key
 
 Every panel backup is encrypted with [age](https://age-encryption.org) (X25519). The panel only stores the **public** half; it can make
-backups, but it cannot open them. The **recovery key** (`AGE-SECRET-KEY-1…`) is shown once, when you make it, in **Admin, Disaster
+backups, but it cannot open them. The **recovery key** (`AGE-SECRET-KEY-1…`) is shown once, when you make it, in **Admin, Backups, Disaster
 recovery**. Copy it or download it as a file and keep it outside this machine: a password manager, a printed copy in a safe, both.
 
 > **Without the recovery key a panel backup cannot be restored.** Not by you, not by anyone else. If the machine dies and the key was only
@@ -52,11 +52,11 @@ The archive is a normal age file: with the key you can also inspect it without t
 
 ### From the panel
 
-**Admin, Disaster recovery**:
+**Admin, Backups, Disaster recovery**:
 
 1. *Make recovery key* and store the key (see above).
 2. Under *Schedule and retention*: tick *Make a panel backup automatically*, choose the schedule (cron, `Europe/Amsterdam`, default
-   every night at 03:30), the backup location (S3, SFTP, FTP or SMB from **Admin, Backup locations**; default: the default location of
+   every night at 03:30), the backup location (S3, SFTP, FTP or SMB from **Admin, Backups, Storage locations**; default: the default location of
    this node) and how many to keep. Older panel backups are deleted from the location when a new one completes.
 3. *Make panel backup now* for one right away. A failed scheduled backup is reported like a failed server backup (admin notifications).
 

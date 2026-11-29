@@ -21,7 +21,7 @@ There is no IPv6 support yet. Remove stale AAAA records for your domains.
 ## 1. Create the Discord application (optional)
 
 Without Discord the first admin signs in with a username, password and authenticator code; you can connect Discord later in the
-installation wizard or in **Admin, System settings, Sign-in (Discord)**. To prepare it now:
+installation wizard or in **Admin, Settings, Access and sign-in, Discord sign-in**. To prepare it now:
 
 1. Open the [Discord developer portal](https://discord.com/developers/applications) and create an application.
 2. Under **OAuth2**, add the redirect URI `https://panel.example.com/api/auth/discord/callback`
@@ -147,7 +147,7 @@ Open `https://panel.example.com/setup` (until the wizard is finished every page 
 4. **Features**: switch off what you do not need (game servers, websites, databases, backups, Git deploy, status pages, mail).
    Switched-off features disappear from the menus and the server refuses them.
 5. **Mail** (optional): the mail host name and public IPs, see [mail.md](mail.md).
-6. **Finish**: after this `/setup` no longer exists. Everything can be changed later in **Admin, System settings**.
+6. **Finish**: after this `/setup` no longer exists. Everything can be changed later in **Admin, Settings**.
 
 Then open **Admin, Nodes**, add a port range to the local node (allocations) and create your first server or website.
 
@@ -165,7 +165,7 @@ daemon's systemd unit. The commented reference is
 | `PANEL_DOMAIN`, `NODE_DOMAIN` | Domains of the panel and of this node's daemon |
 | `ACME_EMAIL` | E-mail for Let's Encrypt |
 | `OWNER_DISCORD_ID` | Optional owner, always admin, can never be removed; empty means the wizard creates the first admin and asks for the owner's Discord ID (stored in the database). A value here takes precedence |
-| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Optional Discord OAuth2 application (fallback; values from the wizard or **Admin, System settings, Sign-in (Discord)** take precedence) |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Optional Discord OAuth2 application (fallback; values from the wizard or **Admin, Settings, Access and sign-in, Discord sign-in** take precedence) |
 | `DISCORD_BOT_TOKEN` | Optional slash-command bot; empty means off |
 | `PANEL_ENCRYPTION_KEY` | 32 bytes base64, AES-256-GCM for secrets in the database (generated) |
 | `NODE_TOKEN` | Token of the local node (generated) |
@@ -194,7 +194,7 @@ daemon's systemd unit. The commented reference is
 
 ## Updating
 
-Use **Admin, System settings, Updates** in the panel, run the one-liner from step 2 again, or on the host:
+Use **Admin, Settings, Updates** in the panel, run the one-liner from step 2 again, or on the host:
 
 ```bash
 cd /opt/bssg-panel              # or wherever you cloned it
@@ -206,7 +206,7 @@ sudo deploy/upgrade.sh          # fetch origin/main, run install.sh, health chec
 
 ## Backups of the panel (disaster recovery)
 
-Set up panel backups right after the installation: **Admin, Disaster recovery**, make the recovery key and store it outside the
+Set up panel backups right after the installation: **Admin, Backups, Disaster recovery**, make the recovery key and store it outside the
 machine, then turn on the schedule to a backup location. If the machine breaks, one command on a new machine brings the panel back:
 
 ```bash

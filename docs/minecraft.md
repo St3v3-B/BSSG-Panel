@@ -40,7 +40,7 @@ source's own CDN and is never executed by the panel.
 
 CurseForge is an extra source for Fabric mods and modpacks and for Bukkit plugins on Paper (not on Folia: CurseForge has no Folia
 marker). It needs an API key from [console.curseforge.com](https://console.curseforge.com): an administrator sets it under
-**Admin > System settings > CurseForge**. The panel checks the key with CurseForge before saving it, stores it encrypted, never shows it
+**Admin > Settings > Integrations > CurseForge**. The panel checks the key with CurseForge before saving it, stores it encrypted, never shows it
 again and only sends it to `api.curseforge.com` (never to the download CDN). Without a key the source is off and the tab says so.
 
 - **Mods and plugins** install like Modrinth ones, with required dependencies, and appear in the update check.
