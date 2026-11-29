@@ -44,6 +44,8 @@ type Config struct {
 	// NetworkPool (DOCKER_NETWORK_POOL): IPv4-blok waaruit elk netwerk van de daemon een eigen
 	// subnet krijgt (standaard 10.213.0.0/16; "docker" = Docker kiest zelf). Nul = Docker kiest.
 	NetworkPool netip.Prefix
+	// Egress: het filter op uitgaand verkeer van de containers (internal/egress).
+	Egress EgressConfig
 	// HTTP(S)-relay (zie internal/relay).
 	// RelaySocket (RELAY_SOCKET): unix-socket waarop deze node als edge het verkeer van andere nodes
 	// aanneemt (standaard relay.sock naast DAEMON_SOCKET; "off" = uit).
@@ -65,6 +67,16 @@ type Config struct {
 	ImageCheckInterval time.Duration
 	// Mail: de mailmodule (alleen op de lokale node, zie internal/mail).
 	Mail MailConfig
+}
+
+// EgressConfig: verkeer uit de netwerkpool naar de host zelf en naar privé-bereiken weigeren
+// (security-review punt 4). Standaard aan, behalve op een testinstallatie (NODE_DOMAIN op
+// .test: tests raken de firewall van de host niet aan). Er is (nog) geen omgevingsvariabele
+// voor; zie de contractvraag in docs/security-review.md (DOCKER_EGRESS_FILTER, DOCKER_EGRESS_ALLOW).
+type EgressConfig struct {
+	Enabled bool
+	// Allow: bestemmingen die wél bereikbaar blijven (bijvoorbeeld een databasehost op het LAN).
+	Allow []netip.Prefix
 }
 
 // MailConfig zijn de mail-instellingen; lege waarden krijgen in internal/mail hun standaard.
@@ -190,6 +202,7 @@ func Load(getenv func(string) string) (Config, error) {
 			c.NetworkPool = p.Masked()
 		}
 	}
+	c.Egress.Enabled = !strings.HasSuffix(c.NodeDomain, ".test")
 	if c.ExtraLabels, err = ParseLabels(getenv("DOCKER_EXTRA_LABELS")); err != nil {
 		errs = append(errs, fmt.Errorf("DOCKER_EXTRA_LABELS: %w", err))
 	}

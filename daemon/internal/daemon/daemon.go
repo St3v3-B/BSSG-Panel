@@ -27,6 +27,7 @@ import (
 	"panel/daemon/internal/config"
 	"panel/daemon/internal/dbadmin"
 	"panel/daemon/internal/deploy"
+	"panel/daemon/internal/egress"
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/mail"
 	"panel/daemon/internal/panel"
@@ -89,6 +90,11 @@ type Deps struct {
 	// DeployGitImage vervangt deploy.DefaultGitImage; DeployAllowHTTP staat http://-repo's toe (alleen tests).
 	DeployGitImage  string
 	DeployAllowHTTP bool
+	// Egress vervangt het egress-filter (tests). Nil: met echte Docker en Config.Egress.Enabled een
+	// filter op de netwerkpool (egress.New); anders geen.
+	Egress *egress.Firewall
+	// EgressInterval: hoe vaak gecontroleerd wordt of het filter er nog staat (standaard 1 min).
+	EgressInterval time.Duration
 }
 
 // Daemon is een draaiende daemon.
@@ -107,6 +113,7 @@ type Daemon struct {
 	sftp    *sftpd.Server
 	relay   *relaySvc
 	npm     *npmSvc
+	egress  *egress.Firewall
 
 	healthy   atomic.Int32 // 0 onbekend, 1 gezond, 2 ongezond
 	needSync  atomic.Bool
@@ -171,6 +178,14 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 		sc.TerminalImage = cfg.TerminalImage
 	}
 	d.mgr = server.NewManager(sc, deps.Engine, d.panel, deps.Log)
+	d.egress = deps.Egress
+	if _, real := deps.Engine.(*engine.Docker); d.egress == nil && real && (cfg.Egress.Enabled || egressWasOn(cfg.DataDir)) {
+		// Ook als het filter uit staat maar eerder aan stond: dan ruimt Apply de keten op.
+		d.egress = egress.New(egress.Config{Enabled: cfg.Egress.Enabled, Pool: sc.NetworkPool, Allow: cfg.Egress.Allow, Instance: cfg.Instance}, nil, deps.Log)
+	}
+	if d.egress != nil && d.egress.Enabled() {
+		d.mgr.SetEgress(d.egress)
+	}
 	ic := deps.Image
 	if ic.Interval == 0 {
 		ic.Interval = cfg.ImageCheckInterval
@@ -274,6 +289,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 			return err
 		}
 	}
+	d.applyEgress(ctx)
 	if err := d.mgr.Recover(ctx); err != nil {
 		return fmt.Errorf("staat herstellen: %w", err)
 	}
@@ -610,4 +626,46 @@ func mailConfig(cfg config.Config) mail.Config {
 		DKIMDir: m.DKIMDir, DKIMOwner: m.DKIMOwner, VmailDir: m.VmailDir,
 		CaddyTLSAddr: cfg.CaddyTLSAddr, DNSBLResolver: m.DNSBLResolver, NTPServer: m.NTPServer, DiskPath: m.DiskPath,
 	}
+}
+
+// egressMarker bestaat zolang het egress-filter aan staat; zo weet de daemon na het uitzetten
+// dat hij een oude keten moet opruimen (en raakt hij iptables anders nooit aan).
+func egressMarker(dataDir string) string { return filepath.Join(dataDir, "state", "egress-filter") }
+
+func egressWasOn(dataDir string) bool {
+	_, err := os.Stat(egressMarker(dataDir))
+	return err == nil
+}
+
+// applyEgress zet het egress-filter vóór het herstellen van de servers en houdt het daarna
+// in de gaten. Een fout is niet fataal (bijvoorbeeld geen iptables of geen DOCKER-USER-keten
+// bij de nftables-backend van Docker): dan een waarschuwing en draait alles zoals voorheen.
+func (d *Daemon) applyEgress(ctx context.Context) {
+	fw := d.egress
+	if fw == nil {
+		return
+	}
+	if err := fw.Apply(ctx); err != nil {
+		d.log.Warn("egress filter not applied; containers can reach the host and private networks", "chain", fw.Chain(), "err", err)
+	} else if fw.Enabled() {
+		d.log.Info("egress filter active", "chain", fw.Chain())
+	}
+	marker := egressMarker(d.cfg.DataDir)
+	if !fw.Enabled() {
+		_ = os.Remove(marker)
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(marker), 0o711)
+	_ = os.WriteFile(marker, []byte(fw.Chain()+"\n"), 0o600)
+	interval := d.deps.EgressInterval
+	if interval == 0 {
+		interval = time.Minute
+	}
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		wctx, cancel := context.WithCancel(context.Background())
+		go func() { <-d.stop; cancel() }()
+		fw.Watch(wctx, interval)
+	}()
 }

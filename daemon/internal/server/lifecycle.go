@@ -84,6 +84,14 @@ func (s *Server) containerConfig(sp spec.ServerSpec) engine.ContainerConfig {
 	}
 }
 
+// InstallCaps zijn de enige capabilities van de install-container (root, na CapDrop ALL).
+// Install-scripts draaien als root in een eigen rootfs: apk/dpkg pakken uit met eigenaar en
+// rechten (CHOWN, FOWNER), schrijven in /home/container dat van uid 1000 is (DAC_OVERRIDE) en
+// sommige pakketscripts wisselen van gebruiker (SETUID, SETGID). Niet nodig en dus weg o.a.:
+// NET_RAW (ping/raw sockets), NET_BIND_SERVICE, MKNOD, SYS_CHROOT, AUDIT_WRITE, KILL, SETPCAP,
+// SETFCAP en FSETID. De PID-limiet komt uit limits.pids (zoals de server zelf).
+var InstallCaps = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID"}
+
 func (s *Server) installConfig(sp spec.ServerSpec) engine.ContainerConfig {
 	vars := sp.Vars()
 	env := map[string]string{"HOME": spec.ContainerHome}
@@ -105,9 +113,12 @@ func (s *Server) installConfig(sp spec.ServerSpec) engine.ContainerConfig {
 		User:        "0:0",
 		WorkingDir:  spec.ContainerHome,
 		Mounts:      []engine.Mount{{Source: s.m.volume(sp.UUID), Target: spec.ContainerHome}},
+		CapDrop:     []string{"ALL"},
+		CapAdd:      InstallCaps,
 		SecurityOpt: []string{"no-new-privileges"},
 		Resources:   r,
 		NetworkMode: SiteNetwork(sp.UUID),
+		Init:        true,
 	}
 }
 
