@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-11-30
+
+### Changed
+
+- **Own DNS only for users with access**: admins give a user a number of DNS zones (Admin, Users, user, Own DNS, or
+  per plan); 0 means no access. Admin, Settings, DNS server chooses who may create zones: only admins, users with access
+  (default) or everyone (with a default limit). Users without access do not see DNS in the menu. Users who lose access
+  keep their zones (still answered and kept up to date) and can view, export or delete them, but no longer edit them.
+  Existing zone owners keep access for the zones they have.
+
 ## [0.7.1] - 2026-11-29
 
 ### Added
@@ -204,7 +214,8 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.5.0...v0.6.0
