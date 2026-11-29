@@ -18,6 +18,7 @@ import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { DaemonHttpError, daemonFor } from "./daemon";
 import { getDb, schema } from "./db";
 import { getNodeLive } from "./node-cache";
+import { publish } from "./realtime/bus";
 
 type NodeRow = typeof schema.nodes.$inferSelect;
 
@@ -165,6 +166,8 @@ export async function collectStats(now = new Date(), fetcher: NodeStatsFetcher =
   for (const id of counters.keys()) if (!seen.has(id)) counters.delete(id);
   if (rows.length) await db.insert(schema.serverStats).values(rows).onConflictDoNothing();
   await rollup(now);
+  // Nieuwe meetminuut: open grafieken en sparklines verversen (realtime-kanaal, zonder gegevens).
+  if (rows.length) publish({ type: "stats.tick" }, { kind: "all" });
   if (now.getTime() - lastPrune >= PRUNE_EVERY_MS) {
     lastPrune = now.getTime();
     await prune(now);

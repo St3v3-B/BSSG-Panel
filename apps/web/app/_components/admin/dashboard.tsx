@@ -14,6 +14,7 @@ import { formatBytes, formatDate } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 import { ActiveAlarms } from "@/app/_components/admin/alarms";
 import { OutdatedBadge, UpdateNotices } from "@/app/_components/admin/version-notices";
+import { useLiveInterval } from "@/app/_lib/realtime/provider";
 
 function Stat({ label, value, href, testId, icon: Icon }: { label: string; value: ReactNode; href?: string; testId: string; icon: LucideIcon }) {
   const body = (
@@ -38,7 +39,7 @@ function Stat({ label, value, href, testId, icon: Icon }: { label: string; value
 export function AdminDashboard() {
   const t = useT();
   const d = t.admin2.dashboard;
-  const q = trpc.admin.dashboard.useQuery(undefined, { refetchInterval: 30_000 });
+  const q = trpc.admin.dashboard.useQuery(undefined, { refetchInterval: useLiveInterval(30_000, 120_000) });
   const nodes = trpc.admin.nodes.list.useQuery();
   if (q.error) return <QueryError error={q.error} />;
   if (!q.data)

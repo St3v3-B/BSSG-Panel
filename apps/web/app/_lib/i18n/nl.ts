@@ -4,6 +4,7 @@ import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
 import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
+import { realtimeNl } from "./realtime-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -2396,8 +2397,9 @@ export const nl: Dict = {
       maintenance: "Node-onderhoud en verhuizingen",
       deploy_failed: "Deploy mislukt",
       deploy_succeeded: "Deploy geslaagd",
+      panel_update: "Panelupdate beschikbaar (admin)",
     },
-    channels: { panel: "Panel", discord: "Discord", email: "E-mail" },
+    channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Meldingen",
     prefsText: "Kies per gebeurtenis waar je een melding van wilt. Discord gebruikt je eigen webhook hieronder; e-mail vraagt een bevestigd adres.",
     event: "Gebeurtenis",
@@ -3435,6 +3437,7 @@ export const nl: Dict = {
   },
   webmail: webmailNl,
   setup: setupNl,
+  rt: realtimeNl,
   domainVerify: domainVerifyNl,
   dmarc: dmarcNl,
   mailq: mailQuarantineNl,

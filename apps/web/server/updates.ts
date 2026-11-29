@@ -8,6 +8,8 @@ import { eq } from "drizzle-orm";
 import { logActivity } from "./activity";
 import { DaemonHttpError, call, daemonFor, toTrpcError } from "./daemon";
 import { getDb, schema } from "./db";
+import { notify } from "./notify";
+import { publish } from "./realtime/bus";
 
 /** Alleen tests: vervangt de GitHub-aanroepen. */
 export const githubTransport = { fetch: (...a: Parameters<typeof fetch>) => fetch(...a) };
@@ -289,9 +291,38 @@ async function panelUpdates(now: number): Promise<PanelPart> {
       /* geen checkout (NOT_LOCAL) of daemon onbereikbaar: onbekend */
     }
   }
+  const prev = panelCache?.value;
   panelCache = { at: now, value };
+  // Update-badge live bijwerken bij admins die het panel open hebben.
+  if (prev && (prev.panelUpdates !== value.panelUpdates || prev.latestVersion !== value.latestVersion)) publish({ type: "updates.changed" }, { kind: "admins" });
   return value;
 }
+
+const NOTIFIED_KEY = "panel_update_notified";
+let lastUpdatesTick = 0;
+
+/**
+ * Vanuit de scheduler (hooguit elk half uur; origin zelf hooguit elke 6 uur): is er een nieuwe panelversie, dan één
+ * melding `panel_update` naar de admins (per versie, ook na een herstart niet opnieuw).
+ */
+export async function updatesTick(now = Date.now()): Promise<boolean> {
+  if (now - lastUpdatesTick < 30 * 60_000) return false;
+  lastUpdatesTick = now;
+  if (!(await updatesEnabled())) return false;
+  const p = await panelUpdates(now);
+  if (!p.panelUpdates) return false;
+  const key = p.latestVersion ?? p.latest?.sha ?? null;
+  if (!key) return false;
+  const db = getDb();
+  const [row] = await db.select().from(schema.settings).where(eq(schema.settings.key, NOTIFIED_KEY));
+  if (row?.value === key) return false;
+  await db.insert(schema.settings).values({ key: NOTIFIED_KEY, value: key }).onConflictDoUpdate({ target: schema.settings.key, set: { value: key } });
+  await notify({ kind: "panel_update", version: p.latestVersion, behind: p.panelUpdates }, { server: null, hooks: [], admin: true });
+  return true;
+}
+
+/** Alleen tests. */
+export const resetUpdatesTick = () => void (lastUpdatesTick = 0);
 
 export async function updatesSummary(outdatedNodes: UpdatesSummary["outdatedNodes"], now = Date.now()): Promise<UpdatesSummary> {
   const p = await panelUpdates(now);

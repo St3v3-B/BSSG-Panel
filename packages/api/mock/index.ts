@@ -23,6 +23,7 @@ import { createDeployMock } from "./deploy";
 import { createMailMock } from "./mail";
 import { createPublishMock } from "./publish";
 import { createSetupMock } from "./setup";
+import { createRealtimeUiMock } from "./realtime-ui";
 
 const MOCK_HITS: s.ContentHit[] = [
   { source: "modrinth", projectId: "fabric-api", name: "Fabric API", description: "Core API for Fabric mods", author: "modmuss50", downloads: 100000000, iconUrl: null, url: "https://modrinth.com/mod/fabric-api" },
@@ -308,6 +309,7 @@ export function createMock(): Implementation {
   const hostops = createHostopsMock({ nodes: () => db.nodes, servers: () => db.servers, users: () => db.users, templates: () => db.templates, id });
   const deploy = createDeployMock({ servers: () => db.servers, nextId: id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null });
   const publish = createPublishMock({ servers: () => db.servers, id, clone: (o) => cm.servers.clone(o), hostOf: (uuid) => db.domains.find((x) => x.serverUuid === uuid && !x.redirectTo)?.hostname ?? null });
+  const rt = createRealtimeUiMock({ servers: () => db.servers, users: () => db.users, databases: () => databases, domains: () => db.domains, backups: () => db.backups, nextId: id });
   const sm = createSetupMock({ recoveryCodes: () => mockRecoveryCodes() });
   return {
     deploy,
@@ -396,7 +398,10 @@ export function createMock(): Implementation {
       testWebhook: () => ok,
       quota: ({ ctx }) => overview(uid(ctx)),
       ...nm.account,
+      push: rt.push,
     },
+    search: rt.search,
+    usage: rt.usage,
     inbox: nm.inbox,
     statusPages: nm.statusPages,
     servers: {
@@ -768,6 +773,7 @@ export function createMock(): Implementation {
     admin: {
       ...billing.admin,
       ...cm.admin,
+      usage: rt.adminUsage,
       maintenance: hostops.maintenance,
       importer: hostops.importer,
       dashboard: () => ({

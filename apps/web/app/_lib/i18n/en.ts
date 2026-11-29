@@ -7,6 +7,7 @@ import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
 import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
+import { realtimeEn } from "./realtime-en";
 
 export const en = {
   common: {
@@ -2397,8 +2398,9 @@ export const en = {
       maintenance: "Node maintenance and server moves",
       deploy_failed: "Deploy failed",
       deploy_succeeded: "Deploy succeeded",
+      panel_update: "Panel update available (admin)",
     },
-    channels: { panel: "Panel", discord: "Discord", email: "E-mail" },
+    channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Notifications",
     prefsText: "Choose per event where you want to be notified. Discord uses your own webhook below; e-mail needs a confirmed address.",
     event: "Event",
@@ -3436,6 +3438,7 @@ export const en = {
   },
   webmail: webmailEn,
   setup: setupEn,
+  rt: realtimeEn,
   domainVerify: domainVerifyEn,
   dmarc: dmarcEn,
   mailq: mailQuarantineEn,

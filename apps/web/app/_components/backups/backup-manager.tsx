@@ -18,6 +18,7 @@ import { Spinner } from "@/app/_components/ui/spinner";
 import { errorText } from "@/app/_lib/errors";
 import { formatBytes, formatDate, formatDuration } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
+import { useLive } from "@/app/_lib/realtime/provider";
 
 const ACTIVE = new Set<Backup["status"]>(["pending", "running", "restoring"]);
 const VARIANT: Record<Backup["status"], BadgeVariant> = { pending: "secondary", running: "info", completed: "success", failed: "destructive", restoring: "warning" };
@@ -26,12 +27,14 @@ export function BackupManager({ uuid, permissions }: { uuid: string; permissions
   const t = useT();
   const canCreate = permissions.includes("backup.create");
   const canRestore = permissions.includes("backup.restore");
-  // Zolang er iets loopt, elke 2 s verversen (de daemon meldt het resultaat aan het panel).
-  const list = trpc.backups.list.useQuery({ uuid }, { refetchInterval: (q) => (q.state.data?.some((b) => ACTIVE.has(b.status)) ? 2000 : false) });
+  // Zolang er iets loopt, elke 2 s verversen (de daemon meldt het resultaat aan het panel). Met het realtime-kanaal
+  // komen begin/einde (backup.changed) en de voortgang (backup.progress) vanzelf; dan alleen een traag vangnet.
+  const pushed = useLive();
+  const list = trpc.backups.list.useQuery({ uuid }, { refetchInterval: (q) => (q.state.data?.some((b) => ACTIVE.has(b.status)) ? (pushed ? 30_000 : 2000) : false) });
   // Live voortgang van de daemon (ook na herladen: de daemon weet wat er loopt).
   const anyActive = !!list.data?.some((b) => ACTIVE.has(b.status));
-  const progress = trpc.backups.progress.useQuery({ uuid }, { enabled: anyActive, refetchInterval: anyActive ? 1000 : false });
-  const live = anyActive ? (progress.data ?? null) : null;
+  const progress = trpc.backups.progress.useQuery({ uuid }, { enabled: anyActive, refetchInterval: anyActive ? (pushed ? 15_000 : 1000) : false });
+  const current = anyActive ? (progress.data ?? null) : null;
   return (
     <div className="max-w-4xl space-y-6" data-testid="backup-manager">
       {canCreate && <CreateBackup uuid={uuid} />}
@@ -45,7 +48,7 @@ export function BackupManager({ uuid, permissions }: { uuid: string; permissions
       ) : (
         <div className="grid gap-3">
           {list.data.map((b) => (
-            <BackupRow key={b.id} uuid={uuid} backup={b} progress={live?.backupId === b.id ? live : null} canCreate={canCreate} canRestore={canRestore} />
+            <BackupRow key={b.id} uuid={uuid} backup={b} progress={current?.backupId === b.id ? current : null} canCreate={canCreate} canRestore={canRestore} />
           ))}
         </div>
       )}

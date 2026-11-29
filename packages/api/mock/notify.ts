@@ -33,7 +33,7 @@ export function createNotifyMock(d: Deps) {
   const mine = (ctx: Parameters<Deps["uid"]>[0]) => inbox.filter((x) => x.userId === d.uid(ctx));
   const settings = (ctx: Parameters<Deps["uid"]>[0], isAdmin: boolean): s.NotificationSettings => {
     const p = structuredClone(prefs);
-    if (!isAdmin) for (const e of ADMIN_NOTIFICATION_EVENTS) p[e] = { panel: false, discord: false, email: false };
+    if (!isAdmin) for (const e of ADMIN_NOTIFICATION_EVENTS) p[e] = { panel: false, discord: false, email: false, push: false };
     void ctx;
     return { prefs: p, email, discordSet: false, emailAvailable: !!smtp.host };
   };
@@ -52,7 +52,7 @@ export function createNotifyMock(d: Deps) {
   const account: Pick<I["account"], "notificationSettings" | "setNotificationPrefs" | "setEmail" | "resendEmailVerification" | "testEmail"> = {
     notificationSettings: ({ ctx }) => settings(ctx, !!ctx.session?.isAdmin),
     setNotificationPrefs: ({ input, ctx }) => {
-      prefs = { ...prefs, ...(input.prefs as Partial<s.NotificationPrefs>) };
+      for (const [k, v] of Object.entries(input.prefs)) if (v) prefs[k as s.NotificationEvent] = { ...v, push: v.push ?? prefs[k as s.NotificationEvent].push };
       return settings(ctx, !!ctx.session?.isAdmin);
     },
     setEmail: ({ input }) => {

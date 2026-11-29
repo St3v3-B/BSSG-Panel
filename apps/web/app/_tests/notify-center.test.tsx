@@ -40,7 +40,7 @@ describe("meldingsinstellingen op het account", () => {
     const box = screen.getByLabelText("Server crashed: E-mail") as HTMLInputElement;
     expect(box.checked).toBe(true);
     fireEvent.click(box);
-    await waitFor(() => expect(inputs(bodies, "account.setNotificationPrefs")).toEqual([{ prefs: { server_crashed: { panel: true, discord: true, email: false } } }]));
+    await waitFor(() => expect(inputs(bodies, "account.setNotificationPrefs")).toEqual([{ prefs: { server_crashed: { panel: true, discord: true, email: false, push: true } } }]));
     await waitFor(() => expect((screen.getByLabelText("Server crashed: E-mail") as HTMLInputElement).checked).toBe(false));
   });
 

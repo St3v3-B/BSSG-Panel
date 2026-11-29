@@ -15,6 +15,7 @@
     "./template-schema": "./template-schema.ts",
     "./template-ports": "./template-ports.ts",
     "./openapi.yaml": "./openapi.yaml",
+    "./realtime": "./realtime.ts",
     "./webmail": "./webmail.ts",
     "./webmail-schemas": "./webmail-schemas.ts",
     "./webmail-util": "./webmail-util.ts",
