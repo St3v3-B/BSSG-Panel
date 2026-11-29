@@ -34,6 +34,8 @@ beforeAll(async () => {
   admin = await h.user({ discordId: OWNER, name: "eigenaar", admin: true, totp: true });
   alice = await h.user({ discordId: "297000000000000001", name: "alice" });
   await admin.api.admin.dnsServer.setEnabled({ enabled: true });
+  // Alice heeft toegang tot eigen DNS (anders is haar zone alleen-lezen; zie access.test.ts).
+  await admin.api.admin.users.setDnsZones({ id: alice.id, maxZones: 5 });
   zoneId = (await admin.api.dns.zones.create({ name: ZONE, ownerUserId: alice.id })).id;
 }, 180_000);
 
