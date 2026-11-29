@@ -6,6 +6,31 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
+### Added
+
+- **Two workspaces, Panel and Admin**: everyone works in Panel (own servers, websites, mail, usage, billing, account, API);
+  admins switch to a clearly marked Admin workspace (orange accent) with grouped sections: overview, servers and
+  infrastructure, users and billing, mail, and system settings split into separate pages. Admin > Servers can show all servers
+  as table or cards.
+- **API page per user** (`/developers`): keys, quick start with curl/Python/JavaScript for your own servers, searchable docs
+  filtered to your permissions, "try it" for GET requests, and SFTP/SSH details.
+- **Mail domain admins**: owners and admins can let other panel users manage a mail domain with chosen permissions; their
+  work counts against the owner's plan, everything is logged per domain, and access pauses when the owner loses mail hosting.
+- **Encrypted backups**: full and mail backups are encrypted with age while uploading (on by default), with a recovery key
+  you keep offline (`age -d` works without the panel). S3 object lock (WORM) per location.
+- **Automatic restore tests** for full, mail and incremental backups (throwaway container without network, checksums,
+  decrypt, unpack, databases; `restic check` plus a sample restore), with a notification when one fails.
+- **MD5 next to SHA-256** for server, mail and panel backups (stored, shown, checked on restore and download; `.md5` files in
+  md5sum format and S3 metadata). SHA-256 stays the primary integrity check.
+- **Disaster recovery**: back up the whole panel (database, panel.env with keys, daemon state, MariaDB, certificates, mail)
+  as one encrypted archive on a schedule, and restore it on a new machine with `get.sh --restore <location>`.
+
+### Changed
+
+- The test-login limit is configurable (`PANEL_TEST_LOGIN_IP_MAX`, only for test environments).
+
 ## [0.4.0] - 2026-11-29
 
 ### Added
@@ -100,7 +125,8 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/St3v3-B/BSSG-Panel/releases/tag/v0.2.0
