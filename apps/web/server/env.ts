@@ -95,6 +95,29 @@ const EnvSchema = z
     /** Radicale (agenda/contacten) zoals het panel het bereikt; leeg = http://radicale:5232 (netwerk frontend). */
     MAIL_DAV_URL: optional.pipe(z.url().optional()).transform((v) => (v ?? "http://radicale:5232").replace(/\/+$/, "")),
     PANEL_INSECURE_TEST_LOGIN: optional.transform((v) => v === "1" || v === "true"),
+    /** Eigen DNS (docs/dns.md): hostnaam en IP's van de primaire, SOA-contact, catalog zone, PowerDNS-API en -database. */
+    DNS_PRIMARY_HOSTNAME: optional.transform((v, ctx) => {
+      if (v === undefined) return undefined;
+      const h = v.toLowerCase().replace(/\.$/, "");
+      if (!/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(h)) {
+        ctx.addIssue({ code: "custom", message: `invalid host name: ${v}` });
+        return z.NEVER;
+      }
+      return h;
+    }),
+    DNS_PRIMARY_IPV4: optional.pipe(z.ipv4().optional()),
+    DNS_PRIMARY_IPV6: optional.pipe(z.ipv6().optional()),
+    DNS_HOSTMASTER: optional,
+    DNS_CATALOG_ZONE: optional.transform((v) => (v ?? "catalog.invalid").toLowerCase().replace(/\.$/, "")),
+    PDNS_API_KEY: optional,
+    PDNS_DB_PASSWORD: optional,
+    PDNS_API_URL: optional.transform((v) => (v ?? "http://panel-pdns:8081").replace(/\/+$/, "")),
+    /**
+     * Hoe Caddy de beperkte ACME-DNS-API van het panel bereikt (wildcards op eigen DNS). Lokale node: via het
+     * compose-netwerk (panel-web); remote nodes: https://PANEL_DOMAIN. Alleen tests zetten ze.
+     */
+    ACME_DNS_URL_LOCAL: optional,
+    ACME_DNS_URL_REMOTE: optional,
   })
   .transform((e) => ({
     ...e,
@@ -103,6 +126,9 @@ const EnvSchema = z
     MARIADB_ADMIN_ADDR: e.MARIADB_ADMIN_ADDR ?? `${e.MARIADB_CONTAINER}:3306`,
     encryptionKey: Buffer.from(e.PANEL_ENCRYPTION_KEY, "base64"),
     isTestDomain: e.PANEL_DOMAIN.endsWith(".test"),
+    DNS_HOSTMASTER: e.DNS_HOSTMASTER ?? `hostmaster@${e.PANEL_DOMAIN}`,
+    ACME_DNS_URL_LOCAL: (e.ACME_DNS_URL_LOCAL ?? "http://panel-web:3000/api/remote/acme-dns").replace(/\/+$/, ""),
+    ACME_DNS_URL_REMOTE: (e.ACME_DNS_URL_REMOTE ?? `https://${e.PANEL_DOMAIN}/api/remote/acme-dns`).replace(/\/+$/, ""),
   }));
 
 export type Env = z.output<typeof EnvSchema>;
