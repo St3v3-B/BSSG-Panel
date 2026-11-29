@@ -6,6 +6,34 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-30
+
+### Added
+
+- **Monitoring**: Prometheus metrics for panel and daemon (`/api/metrics`, token or localhost) with a ready-made Grafana
+  dashboard, a Monitoring page in Admin with history, and an error overview that groups crashes, failed jobs, daemon errors
+  and server errors, with "resolved" and a notification for new kinds of errors.
+- **Uptime checks from outside** per server or site (HTTP, TCP, Minecraft ping), optionally confirmed from a second node,
+  with notifications and an uptime bar on status pages. Only your own domains and ports can be checked.
+- **Signed releases**: images, daemon binaries and checksums are signed with cosign (keyless) and come with SBOMs; installs
+  and updates verify them (`PANEL_VERIFY`), and the panel only offers signed releases. Images are scanned with Trivy,
+  dependencies with govulncheck and pnpm audit; Dependabot is configured and the browser tests run in CI.
+- **First-run tour** for Panel and Admin, remembered per user (also on other devices), restartable from the account page.
+- **New Minecraft server wizard**: type or modpack (Modrinth/CurseForge), version, resources within your quota, and straight
+  to the console.
+- **Backup key rotation** with a key ring; every backup remembers its key.
+- **Send limits per mail plan** (mailbox > customer > plan > default) and notifications when domain admins are paused or
+  resumed.
+
+### Changed
+
+- **Admin is much easier to navigate**: a short sidebar (Dashboard, Servers, Nodes, Users, Mail, Backups, Billing,
+  Monitoring, Activity, Settings) with tabs on the pages themselves, Settings as one page with sections and a search box,
+  Backups in one place, and dashboard tiles that link to every part. Old addresses redirect.
+- postscreen looks up blocklists through the panel's own resolver (unbound), so DNSBL checks work behind public resolvers.
+- One shared age implementation for backups and disaster recovery (format unchanged).
+- New README, screenshots and GitHub page.
+
 ## [0.5.0] - 2026-11-29
 
 ### Added
@@ -125,7 +153,8 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.2.0...v0.3.0

@@ -155,7 +155,7 @@ describe("wissel tussen Panel en Beheer", () => {
 });
 
 describe("korte zijbalk in Beheer", () => {
-  it("hooguit negen vaste items, zonder inklapbare koppen; Instellingen onder de lijn", async () => {
+  it("hooguit tien vaste items, zonder inklapbare koppen; Instellingen onder de lijn", async () => {
     shell(adminMe, "admin", "/admin");
     const sb = screen.getByTestId("sidebar");
     await waitFor(() => expect(within(sb).queryByRole("link", { name: "Billing" })).toBeTruthy());
@@ -164,10 +164,10 @@ describe("korte zijbalk in Beheer", () => {
     expect(within(sb).queryAllByTestId("nav-group-toggle")).toEqual([]);
     const links = within(screen.getByTestId("nav-groups")).getAllByRole("link");
     // (zonder de tekst van stippen, die alleen voor schermlezers is)
-    expect(links.map((a) => a.querySelector("span.truncate")?.textContent)).toEqual(["Dashboard", "Servers", "Nodes", "Users", "Mail", "Backups", "Billing", "Activity", "Settings"]);
-    expect(links.length).toBeLessThanOrEqual(9);
+    expect(links.map((a) => a.querySelector("span.truncate")?.textContent)).toEqual(["Dashboard", "Servers", "Nodes", "Users", "Mail", "Backups", "Billing", "Monitoring", "Activity", "Settings"]);
+    expect(links.length).toBeLessThanOrEqual(10);
     // stabiele haken voor de rondleiding
-    expect(links.map((a) => a.getAttribute("data-tour"))).toEqual(["dashboard", "servers", "nodes", "users", "mail", "backups", "billing", "activity", "settings"].map((id) => `nav-admin-${id}`));
+    expect(links.map((a) => a.getAttribute("data-tour"))).toEqual(["dashboard", "servers", "nodes", "users", "mail", "backups", "billing", "monitoring", "activity", "settings"].map((id) => `nav-admin-${id}`));
     // geen diepe sublijsten: tabs als Templates of CurseForge staan niet in de zijbalk
     expect(within(sb).queryByRole("link", { name: "Templates" })).toBeNull();
     expect(within(sb).queryByRole("link", { name: "CurseForge" })).toBeNull();
