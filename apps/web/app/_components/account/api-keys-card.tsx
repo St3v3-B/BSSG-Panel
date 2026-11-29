@@ -1,6 +1,5 @@
 "use client";
-import { BookOpen, KeyRound, Plus, Trash2 } from "lucide-react";
-import Link from "next/link";
+import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { ALL_PERMISSIONS, type ApiKey, type Permission } from "@panel/api/schemas";
 import { trpc } from "@/lib/trpc";
@@ -21,6 +20,8 @@ import { errorText } from "@/app/_lib/errors";
 import { formatDate } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 
+/** API-sleutels: maken (rechten, servers, verloopdatum), tonen en intrekken. Staat op de API-pagina (/developers#keys). */
+
 /** Rechten van een alleen-lezen-sleutel. */
 export const READ_ONLY: Permission[] = ["console.read", "files.read"];
 const EXPIRY_DAYS = [0, 30, 90, 365] as const;
@@ -35,18 +36,11 @@ export function ApiKeysCard() {
   const [created, setCreated] = useState<string | null>(null);
 
   return (
-    <Card data-testid="api-keys-card" id="api-keys" className="scroll-mt-20">
+    <Card data-testid="api-keys-card">
       <CardHeader>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2 text-base">
-            <KeyRound className="size-5 text-muted-foreground" /> {k.title}
-          </CardTitle>
-          <Button asChild variant="ghost" size="sm">
-            <Link href="/developers">
-              <BookOpen /> {k.docs}
-            </Link>
-          </Button>
-        </div>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <KeyRound className="size-5 text-muted-foreground" aria-hidden /> {k.title}
+        </CardTitle>
         <CardDescription>{k.description}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

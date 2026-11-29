@@ -4,7 +4,11 @@ import type { ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { serverTabs } from "@/app/_components/server/server-tabs";
 import { ApiKeysCard } from "@/app/_components/account/api-keys-card";
-import { ApiDocs, groupEndpoints, schemaSketch, type OpenApiDoc } from "@/app/_components/developers/api-docs";
+import { endpointVisibility, groupEndpoints, schemaSketch, searchGroups, visibleGroups, type OpenApiDoc } from "@/app/_components/developers/openapi-doc";
+import { ApiHub, tabFromHash } from "@/app/_components/developers/api-hub";
+import { sshCommand } from "@/app/_components/developers/access";
+import { planTry } from "@/app/_components/developers/try-it";
+import AccountPage from "@/app/(panel)/account/page";
 import { apiKeyName, metadataText } from "@/app/_components/admin/activity";
 import { closeText, WebTerminal } from "@/app/_components/server/web-terminal";
 import { TerminalAllowedSection, TerminalSettingsCard } from "@/app/_components/admin/terminal-toggles";
@@ -66,7 +70,7 @@ describe("terminal-tab", () => {
   });
 });
 
-describe("API-sleutels (Account)", () => {
+describe("API-sleutels (tabblad Sleutels)", () => {
   it("sleutel maken beperkt tot één server, eenmalig tonen, intrekken", async () => {
     const { bodies } = renderWithTrpc(<ApiKeysCard />, { session: sessionFor("user") });
     expect(await screen.findByText("Nog geen API-sleutels.")).toBeTruthy();
@@ -105,47 +109,176 @@ describe("API-sleutels (Account)", () => {
   });
 });
 
-describe("API-documentatie", () => {
+describe("API-pagina", () => {
   const doc = buildOpenApi("https://panel.test") as unknown as OpenApiDoc;
+  const OWN = "3a1d9b7c-5e6f-4a8b-9c0d-112233445566"; // server van gebruiker 2 in de mock
+  const docFetch = (other?: (url: string) => Response) =>
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => (String(url).endsWith("openapi.json") ? new Response(JSON.stringify(doc)) : (other?.(String(url)) ?? new Response("[]"))));
+  const ALL_ON = { games: true, websites: true, databases: true, backups: true, gitDeploy: true, statusPages: true, mail: true };
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/");
+  });
+
   it("groepeert per tag en schetst schema's", () => {
     const g = groupEndpoints(doc);
     expect(g.map((x) => x.tag)).toEqual(["account", "servers", "files", "backups", "databases"]);
     expect(schemaSketch({ type: "object", properties: { a: { type: "string", format: "uuid" }, b: { type: "integer" } }, required: ["a"] })).toEqual({ a: "string (uuid)", "b?": "integer" });
   });
 
-  it("rendert endpoints en voorbeelden met het eigen domein; taal wisselen", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(doc), { headers: { "content-type": "application/json" } }));
-    renderWithTrpc(<ApiDocs origin="https://panel.test" />, { session: sessionFor("user"), locale: "en" });
-    expect(screen.getByTestId("api-base-url").textContent).toBe("https://panel.test/api/v1");
-    expect(screen.getByTestId("api-example").textContent).toContain("curl -s -H \"Authorization: Bearer $PANEL_KEY\" https://panel.test/api/v1/servers");
-    fireEvent.click(screen.getByRole("tab", { name: "Python" }));
-    expect(screen.getByTestId("api-example").textContent).toContain('BASE = "https://panel.test/api/v1"');
-    const eps = await screen.findAllByTestId("api-endpoint");
-    expect(eps.map((e) => e.getAttribute("data-operation"))).toContain("powerServer");
-    const power = eps.find((e) => e.getAttribute("data-operation") === "powerServer")!;
-    expect(power.textContent).toContain("Permission: power");
-    expect(power.textContent).toContain("Start, stop, restart or kill");
-    expect(fetchSpy).toHaveBeenCalledWith("/api/v1/openapi.json");
-    fetchSpy.mockRestore();
+  it("zichtbaarheid: rechten, uitgezette functies en admin-only", () => {
+    const g = groupEndpoints(doc);
+    const access = { permissions: new Set(["files.read"]), isAdmin: false, features: { ...ALL_ON, backups: false } };
+    const { groups, hidden } = visibleGroups(g, access);
+    const ops = groups.flatMap((x) => x.endpoints.map((e) => e.op.operationId));
+    expect(ops).toEqual(expect.arrayContaining(["getMe", "listServers", "getServer", "listFiles", "readFile"]));
+    expect(ops).not.toContain("powerServer");
+    expect(ops).not.toContain("writeFile");
+    expect(ops).not.toContain("listBackups");
+    expect(hidden.feature).toBe(3); // de drie backup-endpoints
+    expect(hidden.permission).toBeGreaterThan(0);
+    const adminEp = { method: "GET", path: "/admin/x", op: { operationId: "adminX", tags: ["servers"], summary: "x", "x-permission": null, "x-admin": true, responses: {} } };
+    expect(endpointVisibility(adminEp, access)).toBe("admin");
+    expect(endpointVisibility(adminEp, { ...access, isAdmin: true })).toBe("visible");
+    expect(searchGroups(g, "backup", (e) => e.op.summary).map((x) => x.tag)).toEqual(["backups"]);
   });
 
-  it("probeer het: GET met de geplakte sleutel, zonder cookies", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
-      String(url).endsWith("openapi.json") ? new Response(JSON.stringify(doc)) : new Response(JSON.stringify([{ uuid: SITE }]), { status: 200 }),
+  it("standaard het tabblad Sleutels; #api-keys en #docs openen het juiste tabblad", async () => {
+    docFetch();
+    expect(tabFromHash("#api-keys")).toBe("keys");
+    expect(tabFromHash("#docs")).toBe("docs");
+    expect(tabFromHash("#onzin")).toBeNull();
+    renderWithTrpc(<ApiHub origin="https://panel.test" />, { session: sessionFor("user") });
+    expect(screen.getByTestId("api-tab-keys").getAttribute("aria-selected")).toBe("true");
+    expect(await screen.findByTestId("api-keys-card")).toBeTruthy();
+    expect(await screen.findByText("Nog geen API-sleutels.")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("api-tab-docs"));
+    expect(window.location.hash).toBe("#docs");
+    expect(await screen.findAllByTestId("api-endpoint")).not.toHaveLength(0);
+    fireEvent.keyDown(screen.getByTestId("api-tab-docs"), { key: "ArrowRight" });
+    expect(screen.getByTestId("api-tab-access").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("snel starten: eigen adres en eigen server, nooit een echte sleutel", async () => {
+    docFetch();
+    const { bodies } = renderWithTrpc(
+      <>
+        <ApiKeysCard />
+        <ApiHub origin="https://panel.test" initialTab="quickstart" />
+      </>,
+      { session: sessionFor("user"), locale: "en" },
     );
-    renderWithTrpc(<ApiDocs origin="https://panel.test" />, { session: sessionFor("user") });
+    // eerst een echte sleutel maken: die mag nergens in de voorbeelden terechtkomen
+    fireEvent.click(await screen.findByTestId("api-key-new"));
+    fireEvent.change(within(screen.getByTestId("api-key-form")).getByLabelText("Name"), { target: { value: "ci" } });
+    fireEvent.click(screen.getByTestId("api-key-submit"));
+    const key = (await screen.findByTestId("api-key-value")).textContent!;
+    expect(inputs(bodies, "account.createApiKey")).toHaveLength(1);
+    expect(screen.getByTestId("api-base-url").textContent).toBe("https://panel.test/api/v1");
+    await waitFor(() => expect(screen.getByTestId("api-example").textContent).toContain(`https://panel.test/api/v1/servers/${OWN}/power`));
+    const curl = screen.getByTestId("api-example").textContent!;
+    expect(curl).toContain('curl -s -H "Authorization: Bearer $PANEL_KEY" https://panel.test/api/v1/servers');
+    expect(curl).not.toContain(key);
+    expect(curl).not.toMatch(/pk_/);
+    fireEvent.click(screen.getByRole("tab", { name: "Python" }));
+    expect(screen.getByTestId("api-example").textContent).toContain('BASE = "https://panel.test/api/v1"');
+    expect(screen.getByTestId("api-example").textContent).toContain(`uuid = "${OWN}"`);
+    fireEvent.click(screen.getByRole("tab", { name: "JavaScript" }));
+    expect(screen.getByTestId("api-example").textContent).toContain("process.env.PANEL_KEY");
+    expect(screen.getByTestId("api-example").textContent).not.toContain(key);
+  });
+
+  it("subuser: docs en voorbeelden alleen met zijn rechten; uitgezette functie verborgen; zoeken", async () => {
+    docFetch();
+    renderWithTrpc(<ApiHub origin="https://panel.test" initialTab="docs" />, {
+      session: sessionFor("user"),
+      locale: "en",
+      patch: (m) => {
+        const srv = m.servers as unknown as Record<string, (a: unknown) => unknown>;
+        const list = srv.list!;
+        srv.list = (a) => (list(a) as Array<object>).map((s) => ({ ...s, isOwner: false }));
+        const get = srv.get!;
+        srv.get = (a) => ({ ...(get(a) as object), isOwner: false, permissions: ["console.read", "files.read"] });
+        const setup = m.setup as unknown as Record<string, (a: unknown) => unknown>;
+        const status = setup.status!;
+        setup.status = (a) => {
+          const s = status(a) as { features: object };
+          return { ...s, features: { ...s.features, databases: false } };
+        };
+      },
+    });
+    const ops = () => screen.getAllByTestId("api-endpoint").map((e) => e.getAttribute("data-operation"));
+    await waitFor(() => expect(ops()).toContain("listFiles"));
+    await waitFor(() => expect(ops()).not.toContain("powerServer"));
+    expect(ops()).not.toContain("writeFile");
+    expect(ops()).not.toContain("listDatabases");
+    await waitFor(() => expect(screen.getByTestId("api-doc-hidden").textContent).toMatch(/turned off/));
+    fireEvent.change(screen.getByLabelText("Search endpoints"), { target: { value: "files" } });
+    expect(screen.getAllByTestId("api-endpoint").every((e) => e.textContent!.includes("files"))).toBe(true);
+    fireEvent.change(screen.getByLabelText("Search endpoints"), { target: { value: "zzz-niets" } });
+    expect(screen.getByText("No endpoints match your search.")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("api-tab-quickstart"));
+    await waitFor(() => expect(screen.getByTestId("api-example").textContent).toContain("/stats"));
+    expect(screen.getByTestId("api-example").textContent).not.toContain("/power");
+    expect(screen.getByTestId("api-example").textContent).not.toContain("files/contents");
+  });
+
+  it("probeer het: GET met de geplakte sleutel, zonder cookies, niets opgeslagen", async () => {
+    const fetchSpy = docFetch(() => new Response(JSON.stringify([{ uuid: SITE }]), { status: 200 }));
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    renderWithTrpc(<ApiHub origin="https://panel.test" initialTab="docs" />, { session: sessionFor("user") });
     const eps = await screen.findAllByTestId("api-endpoint");
     const list = eps.find((e) => e.getAttribute("data-operation") === "listServers")!;
+    expect((within(list).getByTestId("try-send") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText(/API-sleutel/), { target: { value: "geheim-sleutel" } });
     fireEvent.click(within(list).getByTestId("try-send"));
     expect(await within(list).findByText("Antwoord 200")).toBeTruthy();
     const call = fetchSpy.mock.calls.find(([u]) => String(u) === "/api/v1/servers")!;
-    expect(call[1]).toMatchObject({ headers: { authorization: "Bearer geheim-sleutel" }, credentials: "omit" });
-    fetchSpy.mockRestore();
+    expect(call[1]).toMatchObject({ method: "GET", headers: { authorization: "Bearer geheim-sleutel" }, credentials: "omit" });
+    expect(setItem.mock.calls.some((c) => String(c[1]).includes("geheim-sleutel"))).toBe(false);
+    expect(window.location.href).not.toContain("geheim-sleutel");
+    // alleen GET-endpoints hebben een probeerknop
+    const power = await waitFor(() => {
+      const p = screen.getAllByTestId("api-endpoint").find((e) => e.getAttribute("data-operation") === "powerServer");
+      if (!p) throw new Error("powerServer nog niet zichtbaar");
+      return p;
+    });
+    expect(within(power).queryByTestId("try-send")).toBeNull();
   });
 
-  it("voorbeelden in drie talen bevatten de basis-URL", () => {
-    for (const l of ["curl", "python", "js"] as const) expect(quickstart("https://x.panel.test/", l)).toContain("https://x.panel.test/api/v1");
+  it("probeer het weigert andere methodes, vreemde adressen en een lege sleutel", () => {
+    expect(planTry("POST", "/servers/{uuid}/power", { uuid: SITE }, "k")).toEqual({ ok: false, reason: "method" });
+    expect(planTry("DELETE", "/servers", {}, "k")).toEqual({ ok: false, reason: "method" });
+    expect(planTry("PUT", "/servers", {}, "k")).toEqual({ ok: false, reason: "method" });
+    expect(planTry("GET", "https://evil.test/x", {}, "k")).toEqual({ ok: false, reason: "path" });
+    expect(planTry("GET", "//evil.test/x", {}, "k")).toEqual({ ok: false, reason: "path" });
+    expect(planTry("GET", "/../auth", {}, "k")).toEqual({ ok: false, reason: "path" });
+    expect(planTry("GET", "/servers", {}, "  ")).toEqual({ ok: false, reason: "key" });
+    expect(planTry("get", "/servers/{uuid}/files", { uuid: "a/b" }, "k", [{ name: "uuid", in: "path" }, { name: "path", in: "query" }])).toEqual({ ok: true, url: "/api/v1/servers/a%2Fb/files?path=%2F" });
+  });
+
+  it("SFTP en SSH: gegevens en ssh-commando van een eigen server", async () => {
+    docFetch();
+    renderWithTrpc(<ApiHub origin="https://panel.test" initialTab="access" />, { session: sessionFor("user") });
+    expect(await screen.findByTestId("sftp-card")).toBeTruthy();
+    expect((await screen.findByTestId("ssh-command")).textContent).toBe("ssh -p 2022 sanne.3a1d9b7c@node1.test");
+    expect(sshCommand({ host: "node1.test", port: 2022, username: "a.b" })).toBe("ssh -p 2022 a.b@node1.test");
+  });
+
+  it("voorbeelden in drie talen bevatten de basis-URL en geen sleutel", () => {
+    for (const l of ["curl", "python", "js"] as const) {
+      const ex = quickstart("https://x.panel.test/", l);
+      expect(ex).toContain("https://x.panel.test/api/v1");
+      expect(ex).toContain("PANEL_KEY");
+    }
+    expect(quickstart("https://panel.test", "curl", { uuid: SITE, permissions: [] })).not.toContain("/power");
+  });
+
+  it("accountpagina verwijst naar API in plaats van de sleutels te tonen", async () => {
+    renderWithTrpc(<AccountPage />, { session: sessionFor("user") });
+    const card = await screen.findByTestId("api-link-card");
+    expect(within(card).getByTestId("api-link").getAttribute("href")).toBe("/developers#keys");
+    expect(screen.queryByTestId("api-keys-card")).toBeNull();
   });
 });
 

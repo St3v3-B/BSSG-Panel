@@ -1,0 +1,61 @@
+/** Nederlandse teksten voor de API-pagina (/developers): tabbladen, snel starten, probeer het, docs-navigatie en toegang. */
+import type { apiHubEn } from "./api-hub-en";
+
+export const apiHubNl: typeof apiHubEn = {
+  title: "API",
+  description: "Alles om je servers te scripten op één plek: sleutels, voorbeelden, documentatie en verbindingsgegevens.",
+  tabsLabel: "Onderdelen van de API",
+  tabs: { keys: "Sleutels", quickstart: "Snel starten", docs: "Documentatie", access: "SFTP en SSH" },
+  account: {
+    title: "API-sleutels en ontwikkelaarstoegang",
+    text: "API-sleutels, voorbeelden, de API-documentatie en je SFTP/SSH-gegevens staan nu op de pagina API.",
+    open: "Naar API",
+  },
+  quickstart: {
+    stepsTitle: "In drie stappen aan de slag",
+    step1: "Maak op het tabblad Sleutels een sleutel met alleen de rechten die je nodig hebt.",
+    step2: "Zet hem in een omgevingsvariabele, bijvoorbeeld PANEL_KEY. Nooit in je code of een repository.",
+    step3: "Draai een van de voorbeelden hieronder. Ze gebruiken al het adres van dit panel en een van je servers.",
+    toKeys: "Naar de sleutels",
+    examplesFor: "Voorbeelden voor",
+    noServers: "Je hebt nog geen servers. De voorbeelden gebruiken <uuid> als plaatshouder.",
+    limitedNote: "Alleen acties die je op deze server mag staan in het voorbeeld.",
+    placeholderNote: "De voorbeelden bevatten nooit een echte sleutel: vervang $PANEL_KEY door je eigen sleutel.",
+  },
+  tryIt: {
+    title: "Probeer het",
+    text: "Stuur een leesverzoek (GET) naar dit panel met een sleutel die je plakt. De sleutel blijft alleen in het geheugen van deze pagina, wordt nooit opgeslagen, en je browsersessie gaat niet mee.",
+    endpoint: "Endpoint",
+    keyLabel: "API-sleutel (blijft alleen op deze pagina)",
+    clear: "Sleutel vergeten",
+    needKey: "Plak eerst een sleutel.",
+    rejected: "Hier mogen alleen GET-verzoeken naar de API van dit panel.",
+  },
+  docs: {
+    sections: "Onderdelen",
+    search: "Endpoints zoeken",
+    searchPlaceholder: "Zoek op pad, naam of recht…",
+    noResults: "Geen endpoints gevonden.",
+    count: (shown) => (shown === 1 ? "1 endpoint" : `${shown} endpoints`),
+    hiddenPerm: (n) =>
+      n === 1 ? "1 endpoint is verborgen omdat je het recht ervoor op geen van je servers hebt." : `${n} endpoints zijn verborgen omdat je het recht ervoor op geen van je servers hebt.`,
+    hiddenFeature: (n) => (n === 1 ? "1 endpoint is verborgen omdat de functie in dit panel uit staat." : `${n} endpoints zijn verborgen omdat de functie in dit panel uit staat.`),
+    adminOnly: "Alleen admins",
+    general: "Algemeen",
+  },
+  access: {
+    title: "SFTP en SSH",
+    text: "Verbindingsgegevens per server. Log in met je eigen SFTP-wachtwoord voor die server of met een API-sleutel als wachtwoord.",
+    server: "Server",
+    noServers: "Je hebt nog geen servers.",
+    noFiles: "Je hebt op deze server geen recht om bestanden te lezen, dus SFTP is niet beschikbaar.",
+    sshTitle: "SSH-shell",
+    sshText: "Met dezelfde login kom je via SSH in de shell van deze server.",
+    sshUnavailable: "De SSH-shell is op deze server niet beschikbaar (daarvoor is het terminalrecht nodig en moet de beheerder hem toestaan).",
+    openTerminal: "Webterminal openen",
+    deployTitle: "Git-deploy en webhooks",
+    deployText: "Zet een website live vanuit een Git-repository; de webhook-URL voor GitHub, GitLab of Gitea staat op het tabblad Deploy van de site.",
+    openDeploy: "Deploy openen",
+    settings: "Serverinstellingen",
+  },
+};
