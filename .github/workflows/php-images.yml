@@ -31,7 +31,7 @@ jobs:
       matrix:
         php: ["8.2", "8.3", "8.4"]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Image-naam
         id: meta
@@ -40,10 +40,10 @@ jobs:
           echo "image=ghcr.io/$owner/bssg-php" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -52,7 +52,7 @@ jobs:
       # Eerst amd64 lokaal bouwen en controleren zoals een site hem gebruikt (uid 1000,
       # read-only rootfs): extensies laden, intl met nl_NL.
       - name: Bouwen en controleren (amd64)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: deploy/images/php
           build-args: PHP_VERSION=${{ matrix.php }}
@@ -74,7 +74,7 @@ jobs:
               nginx -v; php-fpm -v | head -1'
 
       - name: Publiceren (amd64 + arm64)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: deploy/images/php
           build-args: PHP_VERSION=${{ matrix.php }}
