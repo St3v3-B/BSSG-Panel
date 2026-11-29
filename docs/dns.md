@@ -11,15 +11,16 @@ as before.
 
 ## Switching it on (admin)
 
-1. `panel.env` needs `PDNS_API_KEY` and `PDNS_DB_PASSWORD` (install.sh generates both). Optionally
-   `DNS_PRIMARY_HOSTNAME` (default `ns1.<NS domain>`: the setting `dns_ns_domain`, else the panel domain without its first
-   label) and `DNS_PRIMARY_IPV4`/`DNS_PRIMARY_IPV6` (default `NODE_PUBLIC_IP`).
+1. `panel.env` needs `PDNS_API_KEY` and `PDNS_DB_PASSWORD` (install.sh generates both). The nameserver names and
+   addresses are set in the panel (see [Choosing your nameserver names](#choosing-your-nameserver-names));
+   `DNS_PRIMARY_HOSTNAME` and `DNS_PRIMARY_IPV4`/`DNS_PRIMARY_IPV6` in panel.env are only the first value.
 2. Open **Admin, Settings, DNS server** and switch it on. The panel creates the database `pdns` with its own user `pdns`
    on the existing Postgres (schema of PowerDNS 5.0), the daemon runs `deploy/dns-primary.sh enable` (compose profile
    `dns`, kept in `COMPOSE_PROFILES`, so upgrades start it again), the panel adds the primary to `dns_nameservers` and
    creates the catalog zone.
-3. Give the primary host name an A (and AAAA) record. If that name is in a zone on the panel's own DNS, the panel sets
-   it there and you add **glue** at the registrar (see below).
+3. Under **Nameservers** on the same page, check the host names, the IP address of the primary and the order. Give each
+   host name an A (and AAAA) record: if the name is in a zone on the panel's own DNS, the panel sets it there and you add
+   **glue** at the registrar (see below).
 4. Open 53/udp and 53/tcp in the firewall.
 
 By hand: `sudo deploy/dns-primary.sh enable|disable|status` (exit 3 = not configured, 4 = port 53 is taken).
@@ -45,6 +46,73 @@ Switching off stops the containers; zones, keys and records stay in the database
   `DNS_BIND_ADDR` to the public IPv4; `dns-primary.sh enable` refuses with `port_53_in_use` until then.
 - **Backups:** the panel backup (docs/disaster-recovery.md) includes the database `pdns` as `pdns.sql` (zones, records,
   DNSSEC and TSIG keys); `panel-restore.sh` puts it back.
+
+## Choosing your nameserver names
+
+**Admin, Settings, DNS server, Nameservers** lists every nameserver of your own DNS in one place: the primary (this
+machine) and the secondaries on nodes. Per line you edit the **host name**, the **IPv4/IPv6** address, switch a
+secondary **on or off**, and move it **up or down**. The same host name and addresses can also be edited per node
+(Admin, Nodes, node, DNS); both screens change the same row.
+
+**One source of truth.** The table `dns_nameservers` (and the setting `dns_ns_domain`) is what counts:
+
+- `DNS_PRIMARY_HOSTNAME`, `DNS_PRIMARY_IPV4` and `DNS_PRIMARY_IPV6` in panel.env are only the **start value**: they are
+  used when the primary row is created (the first time own DNS or a secondary is switched on). A restart never puts them
+  back over a value you set in the panel. One exception: when the primary has **no IP address at all** (for example
+  `NODE_PUBLIC_IP` was empty when the row was made), the start values fill it in at the next start.
+- `DNS_PRIMARY_OVERRIDE=1` turns them into an **override**: at every start the panel sets the primary's host name and
+  addresses to the variables that are set, and the screen shows those fields read-only with an explanation. Remove the
+  variable (and restart) to edit them in the panel again.
+- Without a value, the primary is `ns1.<NS domain>` and its IPv4 comes from `NODE_PUBLIC_IP`, then `MAIL_PUBLIC_IPV4`, then
+  the reported IP of the local node. The screen also suggests the public A/AAAA record of the node or panel domain (asked
+  through the resolvers of the DNS check; no "what is my IP" service is used).
+
+**Order.** The list is the order of the NS set: the first line is `ns1`, the second `ns2`, and so on. It decides the
+numbering, the list for the registrar, and the order in which the panel shows the NS records of every zone. The primary
+does not have to be first; it stays the primary in the SOA record (MNAME) wherever it is. DNS itself has no order within a
+record set: resolvers pick a nameserver themselves.
+
+**Rules** (checked in the browser and again on the server):
+
+- a valid host name with at least two labels (`ns1.example.com`; no `_`, no wildcard), unique across all nameservers
+  (`DNS_NS_INVALID`, `DNS_NS_DUPLICATE`, `DNS_HOSTNAME_TAKEN`);
+- not the apex of a zone on the panel (`example.com` itself would collide with the records of that zone; use
+  `ns1.example.com`, `DNS_NS_ZONE_APEX`);
+- every enabled nameserver, and always the primary, needs an IPv4 or IPv6 address (`DNS_IP_REQUIRED`).
+
+**Set the NS domain.** Type a domain (`example.com`) and press **Suggest names**: every nameserver gets
+`ns1.example.com`, `ns2.example.com`, … in the current order (a host name fixed by panel.env stays). Saving also stores
+the domain in `dns_ns_domain`, so new secondaries get `ns<n>.example.com` as suggestion.
+
+**Inside or outside your own DNS.** For each host name the screen tells you:
+
+- **in a zone on this DNS** (`ns1.example.com` while `example.com` is a verified zone here): the panel sets the A/AAAA
+  records in that zone itself. At the registrar of `example.com` you also register `ns1.example.com` with its IP as an own
+  nameserver (**glue**). Without glue, a resolver asking `ns1.example.com` about `example.com` would first need the address
+  of `ns1.example.com`, which is inside the zone it cannot read yet; the registrar breaks that loop by publishing the
+  address in the parent zone (`.com`);
+- **outside** (the domain is hosted somewhere else): set an A (and AAAA) record for the name yourself at the DNS host of
+  that domain. The panel cannot do it.
+
+**When you save.** `nameserversChanged()` runs at once: the NS records of every zone, the A/AAAA (glue) of nameserver
+host names inside a zone on this DNS, the SOA MNAME, ALSO-NOTIFY, the TSIG keys of the secondaries, and a NOTIFY. The
+secondaries are poked to fetch their configuration again (otherwise they do within a minute). Below the list, **What to
+change at the registrar** shows the nameservers to set for every domain on this DNS, the glue records per zone, and the
+A records you have to set yourself elsewhere. Remember that registrars and resolvers cache the old NS set for up to the
+TTL of the parent zone (often one or two days): keep the old names working until then.
+
+**The secondaries know the primary by IP.** Knot gets the addresses of the primary (`primaries` in
+`GET /api/remote/dns`), never its host name: its NOTIFY ACL and transfer source are IP addresses, and transfers are signed
+with the node's TSIG key. Renaming the primary therefore changes nothing on the nodes; changing its **IP** does (they get
+the new address with the poke or the next poll, and Knot reloads).
+
+**Warnings.** The screen, the DNS card of a node and the dashboard warn when:
+
+- the **primary DNS server is off** while secondaries are on (they wait for it and do not answer for your zones);
+- the **primary has no IP address** (the secondaries get no configuration, so Knot DNS does not start).
+
+In both cases a secondary shows the state **waiting for the primary** (`waiting_primary`) instead of unreachable, and no
+"nameserver down" notification is sent.
 
 ## Zones
 
@@ -196,8 +264,12 @@ The primary and the [secondaries](#secondary-nameservers-on-nodes) share the tab
   4. sends a NOTIFY for the catalog zone.
 - **`registerDnsPrimary({ zoneSerials, hasZone })`**: serials straight from the PowerDNS API, and whether a zone is on the
   panel's DNS (verified zone) for the glue explanation.
-- **The primary row:** from `DNS_PRIMARY_HOSTNAME`/`DNS_PRIMARY_IPV4`/`DNS_PRIMARY_IPV6` when set (updated at start),
-  otherwise `ensurePrimary()` (ns1.<NS domain>).
+- **The primary row:** `ensurePrimary()` creates it once, with `DNS_PRIMARY_HOSTNAME`/`_IPV4`/`_IPV6` as start values
+  (otherwise `ns1.<NS domain>` and `NODE_PUBLIC_IP`); after that the panel is the source (see
+  [Choosing your nameserver names](#choosing-your-nameserver-names)). `ensurePrimaryRow()` at start only fills a missing
+  IP, or applies `DNS_PRIMARY_OVERRIDE=1`.
+- **Order:** `dns_nameservers.position`; `listNameservers()` returns the NS set in that order. The SOA MNAME is the row with
+  role `primary`, not the first one.
 - **PowerDNS settings** (`deploy/dns/pdns.conf`): zones of kind `Primary`, the catalog `Producer`, every zone a member
   (`catalog` = setting `dns_catalog_zone`, default `catalog.invalid.`); `send-signed-notify=no` (PowerDNS would sign a
   NOTIFY with only the first key of TSIG-ALLOW-AXFR); `allow-axfr-ips=` empty; `zone-metadata-cache-ttl=0` and
@@ -257,7 +329,8 @@ unprivileged process. PowerDNS Authoritative has no RRL and would need dnsdist i
 **Admin, Nodes, node, DNS (secondary nameserver):**
 
 - switch the nameserver on or off, set its NS host name (default `ns<n>.<domain>`, the panel domain without its first
-  label, or the setting `dns_ns_domain`) and its IPv4/IPv6 addresses;
+  label, or the setting `dns_ns_domain`) and its IPv4/IPv6 addresses. This is the same setting as
+  [Admin, Settings, DNS server, Nameservers](#choosing-your-nameserver-names) (with a link there for the order);
 - **Rotate key**: a new TSIG key replaces the old one at once on the primary and on the node (Knot reloads without
   restarting);
 - **Check now**: the panel sends a SOA query for the catalog zone to port 53 of the node, over UDP and over TCP;
