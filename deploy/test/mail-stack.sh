@@ -365,4 +365,43 @@ SMTP_PORT="$P25" SUBMISSION_PORT="$P587" SUBMISSIONS_PORT="$P465" IMAPS_PORT="$P
   CA_FILE="$CERTDIR/$MAIL_HOSTNAME.crt" ALICE_PW="$ALICE_PW" BOB_PW="$BOB_PW" MASTER_PW="$MASTER_PW" \
   CAROL_PW="$CAROL_PW" DKIM_N="$DKIM_N" python3 -I "$REPO/deploy/test/mail-client.py" names || fail "display name checks"
 
+# ------------------------------------------------------------------ DMARC reports
+step "DMARC aggregate reports (dmarc-reports@$MAIL_HOSTNAME -> pipe dmarc -> dmarc-store)"
+out="$(python3 -I - "$P25" "$MAIL_HOSTNAME" <<'PY' 2>&1
+import gzip, smtplib, sys
+from email.message import EmailMessage
+port, host = int(sys.argv[1]), sys.argv[2]
+xml = b"""<?xml version="1.0"?><feedback><report_metadata><org_name>Reporter Test</org_name><report_id>stack-1</report_id>
+<date_range><begin>1764633600</begin><end>1764720000</end></date_range></report_metadata>
+<policy_published><domain>panel.test</domain><p>none</p></policy_published>
+<record><row><source_ip>192.0.2.10</source_ip><count>2</count><policy_evaluated><disposition>none</disposition>
+<dkim>pass</dkim><spf>pass</spf></policy_evaluated></row><identifiers><header_from>panel.test</header_from></identifiers></record></feedback>"""
+m = EmailMessage()
+m["From"], m["To"], m["Subject"] = "noreply-dmarc@reporter.test", "dmarc-reports@" + host, "Report Domain: panel.test Report-ID: stack-1"
+m.set_content("DMARC aggregate report")
+m.add_attachment(gzip.compress(xml), maintype="application", subtype="gzip", filename="reporter.test!panel.test!1764633600!1764720000.xml.gz")
+s = smtplib.SMTP("127.0.0.1", port, local_hostname="reporter.test", timeout=30)
+s.send_message(m)
+try:
+    s.sendmail("noreply-dmarc@reporter.test", ["someone-else@" + host], "Subject: x\r\n\r\nx\r\n")
+    print("OTHER ACCEPTED")
+except smtplib.SMTPRecipientsRefused:
+    print("other refused")
+s.quit()
+print("sent")
+PY
+)" || fail "send DMARC report: $out"
+grep -q '^other refused' <<<"$out" || fail "postfix accepts other addresses at $MAIL_HOSTNAME: $out"
+DMARC_NEW=/var/spool/postfix/dmarc-reports/new
+f=""
+for _ in $(seq 1 30); do
+  f="$(docker exec "$INSTANCE-postfix" find "$DMARC_NEW" -maxdepth 1 -name '*.eml' | head -1)"
+  [ -n "$f" ] && break; sleep 1
+done
+[ -n "$f" ] || fail "no DMARC report file in $DMARC_NEW"
+case "$(basename "$f")" in [0-9]*.[0-9A-Za-z]*.[0-9]*.eml) ;; *) fail "unexpected file name $f" ;; esac
+docker exec "$INSTANCE-postfix" grep -q 'reporter.test!panel.test' "$f" || fail "report file does not contain the attachment"
+[ "$(docker exec "$INSTANCE-postfix" stat -c '%U %a' "$DMARC_NEW")" = "dmarc 700" ] || fail "$DMARC_NEW is not dmarc 0700"
+pass "report stored as $(basename "$f") (owner dmarc, dir 0700); other addresses at $MAIL_HOSTNAME refused"
+
 printf '\nmail stack: all checks passed\n'
