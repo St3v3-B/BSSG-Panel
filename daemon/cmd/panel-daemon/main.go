@@ -12,6 +12,7 @@ import (
 	"time"
 	_ "time/tzdata" // Europe/Amsterdam ook in minimale containers
 
+	"panel/daemon/internal/backup"
 	"panel/daemon/internal/config"
 	"panel/daemon/internal/daemon"
 	"panel/daemon/internal/engine"
@@ -27,6 +28,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		fmt.Println(version)
 		return
+	}
+	// Hulpprogramma's voor backups (ontsleutelen met de herstelsleutel, hersteltest in de testcontainer).
+	if len(os.Args) > 1 && os.Args[1] == "backup-tool" {
+		os.Exit(backup.ToolMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	level := slog.LevelInfo
 	if os.Getenv("DAEMON_DEBUG") == "1" {

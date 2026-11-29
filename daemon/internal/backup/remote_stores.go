@@ -334,6 +334,8 @@ type TestResult struct {
 	// HostKey: de host-sleutel van een SFTP-server (authorized_keys-formaat) en zijn vingerafdruk.
 	HostKey            string `json:"host_key,omitempty"`
 	HostKeyFingerprint string `json:"host_key_fingerprint,omitempty"`
+	// ObjectLock: object lock staat op de bucket aan (alleen gezet als de locatie het vraagt).
+	ObjectLock bool `json:"object_lock,omitempty"`
 }
 
 // TestLocation schrijft een klein object, leest het terug en verwijdert het. Voor SFTP zonder vastgelegde
@@ -363,6 +365,22 @@ func TestLocation(ctx context.Context, c S3) TestResult {
 		return res
 	}
 	defer st.Close()
+	if o, ok := st.(*objectStore); ok && c.ObjectLock != nil {
+		if err := o.checkObjectLock(ctx); err != nil {
+			res.Error = scrub(err.Error(), c, nil)
+			return res
+		}
+		res.ObjectLock = true
+		// Testobject zonder eigen retentie, en daarna die ene versie weg (een gewone delete laat in een
+		// bucket met versiebeheer de versie staan). Een standaardretentie op de bucket kan dat weigeren: dan
+		// blijft het kleine testobject staan tot die verloopt.
+		if err := o.testVersioned(ctx); err != nil {
+			res.Error = scrub(err.Error(), c, nil)
+			return res
+		}
+		res.OK = true
+		return res
+	}
 	key := ".panel-test/" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	body := "panel backup location test"
 	if _, err := st.put(ctx, key, strings.NewReader(body)); err != nil {
@@ -417,6 +435,24 @@ func OpenObject(ctx context.Context, c S3, key string) (io.ReadCloser, int64, er
 		io.Reader
 		io.Closer
 	}{rc, closeBoth{rc, st}}, n, nil
+}
+
+// OpenPlainObject opent een backup en geeft de onversleutelde tar.zst-stroom (zie Plain). De authenticatie van age
+// wordt bij het lezen gecontroleerd: een gewijzigd of afgekapt object geeft een leesfout, nooit stil foute data.
+func OpenPlainObject(ctx context.Context, c S3, key, identity string, wantEncrypted bool) (io.ReadCloser, error) {
+	rc, _, err := OpenObject(ctx, c, key)
+	if err != nil {
+		return nil, err
+	}
+	plain, err := Plain(rc, identity, wantEncrypted)
+	if err != nil {
+		rc.Close()
+		return nil, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{plain, rc}, nil
 }
 
 type closeBoth struct {

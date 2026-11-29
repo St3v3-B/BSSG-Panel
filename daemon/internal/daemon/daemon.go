@@ -55,6 +55,9 @@ type Deps struct {
 	Image server.ImageConfig
 	// Panel, als gezet, vervangt de standaard panel-client.
 	Panel *panel.Client
+	// BackupTool: het (statische) programma voor de testcontainer van een hersteltest; standaard de daemon zelf.
+	// Tests zetten een gebouwde panel-daemon (de testbinary zelf kan dat niet).
+	BackupTool string
 	// WSAuthTimeout: tijd voor het eerste auth-bericht (standaard 10 s).
 	WSAuthTimeout time.Duration
 	// TerminalIdle: webterminal sluiten na zoveel tijd zonder invoer (standaard 15 min; tests korter).
@@ -206,7 +209,7 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 		}()
 	})
 	verifier := auth.NewVerifier(d.panel.JWKS, cfg.NodeDomain)
-	d.backup = &backup.Service{Mgr: d.mgr, Rep: d.panel, Log: deps.Log}
+	d.backup = &backup.Service{Mgr: d.mgr, Rep: d.panel, Log: deps.Log, ToolBinary: deps.BackupTool}
 	upd := deps.Updater
 	if upd == nil {
 		upd = &selfupdate.Updater{PanelURL: cfg.PanelURL}

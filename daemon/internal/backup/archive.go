@@ -230,9 +230,22 @@ func compressTar(w io.Writer, fill func(tw *tar.Writer) error) error {
 // ErrBadArchive: het archief bevat iets onveiligs of is beschadigd.
 var ErrBadArchive = errors.New("invalid backup archive")
 
+// ExtractStats telt wat extract uitpakte (hersteltest).
+type ExtractStats struct {
+	Files    int   `json:"files"`
+	Dirs     int   `json:"dirs"`
+	Symlinks int   `json:"symlinks"`
+	Bytes    int64 `json:"bytes"`
+	Dumps    int   `json:"dumps"`
+}
+
 // extract pakt een tar.zst uit in dst (data) en dumps (de map _databases). Alles wat
 // wordt aangemaakt krijgt eigenaar uid:gid. dst is een os.Root: paden kunnen er niet uit.
-func extract(ctx context.Context, r io.Reader, dst, dumps *os.Root, uid, gid int) error {
+// st (optioneel) telt de entries.
+func extract(ctx context.Context, r io.Reader, dst, dumps *os.Root, uid, gid int, st *ExtractStats) error {
+	if st == nil {
+		st = &ExtractStats{}
+	}
 	zr, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(2))
 	if err != nil {
 		return err
@@ -265,6 +278,8 @@ func extract(ctx context.Context, r io.Reader, dst, dumps *os.Root, uid, gid int
 			if err := writeFile(dumps, base, tr, 0o600, uid, gid); err != nil {
 				return err
 			}
+			st.Dumps++
+			st.Bytes += h.Size
 			continue
 		}
 		mode := fs.FileMode(h.Mode) & 0o777
@@ -279,6 +294,7 @@ func extract(ctx context.Context, r io.Reader, dst, dumps *os.Root, uid, gid int
 			if err := dst.Chmod(name, mode|0o700); err != nil {
 				return err
 			}
+			st.Dirs++
 		case tar.TypeReg:
 			if err := mkParent(dst, name, uid, gid); err != nil {
 				return err
@@ -287,6 +303,8 @@ func extract(ctx context.Context, r io.Reader, dst, dumps *os.Root, uid, gid int
 				return err
 			}
 			_ = dst.Chtimes(name, h.ModTime, h.ModTime)
+			st.Files++
+			st.Bytes += h.Size
 		case tar.TypeSymlink:
 			if err := mkParent(dst, name, uid, gid); err != nil {
 				return err
@@ -297,6 +315,7 @@ func extract(ctx context.Context, r io.Reader, dst, dumps *os.Root, uid, gid int
 			if err := dst.Lchown(name, uid, gid); err != nil {
 				return err
 			}
+			st.Symlinks++
 		}
 	}
 	// Rest van de stroom (padding, zstd-eindframe) lezen, zodat de hash alles ziet.

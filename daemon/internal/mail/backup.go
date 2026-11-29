@@ -49,6 +49,8 @@ type BackupItemRequest struct {
 type BackupRequest struct {
 	S3    backup.S3           `json:"s3"`
 	Items []BackupItemRequest `json:"items"`
+	// Recipients: publieke age-sleutels; leeg = onversleuteld (zie internal/backup/crypt.go).
+	Recipients []string `json:"recipients,omitempty"`
 }
 
 // RestoreRequest is MailRestoreRequest uit openapi.yaml.
@@ -59,7 +61,13 @@ type RestoreRequest struct {
 	SHA256  string    `json:"sha256"`
 	Size    int64     `json:"size"`
 	Folder  *string   `json:"folder"`
+	// Encrypted en Identity: zoals backup.RestoreRequest (sleutel alleen voor de duur van het verzoek).
+	Encrypted bool   `json:"encrypted,omitempty"`
+	Identity  string `json:"identity,omitempty"`
 }
+
+// String houdt de sleutel en credentials uit logs.
+func (RestoreRequest) String() string { return "MailRestoreRequest{…}" }
 
 // mailboxDir: <vmail>/<domein>/<local> (gecontroleerd zoals DeleteMailboxData).
 func (s *Service) mailboxDir(address string) (string, error) {
@@ -77,8 +85,8 @@ func (s *Service) mailboxDir(address string) (string, error) {
 
 // StartBackup start een backup van de mailboxen in req op de achtergrond.
 func (s *Service) StartBackup(id int, req BackupRequest) error {
-	if !req.S3.Valid() || len(req.Items) == 0 || len(req.Items) > MaxBackupItems {
-		return fmt.Errorf("%w: location or items", ErrInvalid)
+	if !req.S3.Valid() || len(req.Items) == 0 || len(req.Items) > MaxBackupItems || !backup.ValidRecipients(req.Recipients) {
+		return fmt.Errorf("%w: location, items or recipients", ErrInvalid)
 	}
 	for _, it := range req.Items {
 		if _, err := s.mailboxDir(it.Address); err != nil {
@@ -103,7 +111,7 @@ func (s *Service) StartBackup(id int, req BackupRequest) error {
 				return ctx.Err()
 			}
 			j.update(func(st *JobStatus) { st.Items[i].Status = "running" })
-			sha, size, err := s.backupMailbox(ctx, req.S3, lower(it.Address), it.Key)
+			sha, size, err := s.backupMailbox(ctx, req.S3, req.Recipients, lower(it.Address), it.Key)
 			j.update(func(st *JobStatus) {
 				if err != nil {
 					failed++
@@ -121,7 +129,7 @@ func (s *Service) StartBackup(id int, req BackupRequest) error {
 }
 
 // backupMailbox streamt één mailbox naar de locatie en geeft SHA-256 en grootte van het object.
-func (s *Service) backupMailbox(ctx context.Context, loc backup.S3, address, key string) (string, int64, error) {
+func (s *Service) backupMailbox(ctx context.Context, loc backup.S3, recipients []string, address, key string) (string, int64, error) {
 	dir, err := s.mailboxDir(address)
 	if err != nil {
 		return "", 0, err
@@ -161,10 +169,18 @@ func (s *Service) backupMailbox(ctx context.Context, loc backup.S3, address, key
 	objR, objW := io.Pipe()
 	encDone := make(chan error, 1)
 	go func() {
-		zw, err := backup.NewZstdWriter(io.MultiWriter(hasher, objW))
+		// tar → zstd → age (met recipients) → SHA-256 + upload.
+		enc, err := backup.EncryptWriter(io.MultiWriter(hasher, objW), recipients)
+		var zw io.WriteCloser
+		if err == nil {
+			zw, err = backup.NewZstdWriter(enc)
+		}
 		if err == nil {
 			_, err = io.Copy(zw, tarR)
 			if cerr := zw.Close(); err == nil {
+				err = cerr
+			}
+			if cerr := enc.Close(); err == nil {
 				err = cerr
 			}
 		}
@@ -250,7 +266,7 @@ var inboxDirs = []string{"cur", "new"}
 
 // StartRestore start een herstel op de achtergrond.
 func (s *Service) StartRestore(id int, req RestoreRequest) error {
-	if !req.S3.Valid() || !backup.ValidKey(req.Key) || !reSHA256.MatchString(req.SHA256) || req.Size < 0 {
+	if !req.S3.Valid() || !backup.ValidKey(req.Key) || !reSHA256.MatchString(req.SHA256) || req.Size < 0 || !backup.ValidIdentity(req.Identity) {
 		return fmt.Errorf("%w: restore request", ErrInvalid)
 	}
 	if _, err := s.mailboxDir(req.Address); err != nil {
@@ -331,7 +347,11 @@ func (s *Service) runRestore(ctx context.Context, id int, req RestoreRequest) er
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	matched, err := s.extractTo(ctx, f, staging, keep)
+	plain, err := backup.Plain(f, req.Identity, req.Encrypted)
+	if err != nil {
+		return err
+	}
+	matched, err := s.extractTo(ctx, plain, staging, keep)
 	if err != nil {
 		return err
 	}

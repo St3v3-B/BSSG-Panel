@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"panel/daemon/internal/engine"
@@ -45,6 +46,8 @@ type BackupRequest struct {
 	Key       string     `json:"key"`
 	Ignore    []string   `json:"ignore"`
 	Databases []Database `json:"databases"`
+	// Recipients: publieke age-sleutels (`age1…`); leeg = onversleuteld (zoals oude panels).
+	Recipients []string `json:"recipients,omitempty"`
 }
 
 // RestoreRequest is RestoreRequest uit openapi.yaml.
@@ -53,7 +56,14 @@ type RestoreRequest struct {
 	Key       string     `json:"key"`
 	SHA256    string     `json:"sha256"`
 	Databases []Database `json:"databases"`
+	// Encrypted: het panel weet dat de backup versleuteld is (een onversleuteld object wordt dan geweigerd).
+	Encrypted bool `json:"encrypted,omitempty"`
+	// Identity: de privésleutel (`AGE-SECRET-KEY-1…`), alleen voor de duur van het verzoek; nooit in logs.
+	Identity string `json:"identity,omitempty"`
 }
+
+// String houdt de sleutel en credentials uit logs.
+func (RestoreRequest) String() string { return "RestoreRequest{…}" }
 
 // Reporter meldt het resultaat aan het panel.
 type Reporter interface {
@@ -78,10 +88,14 @@ type Service struct {
 	RcloneImage string
 	// ResticLocalRepo (alleen tests): hostmap met per server een lokale repository in plaats van S3.
 	ResticLocalRepo string
+	// ToolBinary is het programma dat in de testcontainer van een hersteltest draait (`backup-tool verify-archive`);
+	// standaard de daemon zelf (os.Executable, statisch gebouwd).
+	ToolBinary string
 
-	mu   sync.Mutex
-	jobs map[string]*job
-	wg   sync.WaitGroup
+	verifying atomic.Bool
+	mu        sync.Mutex
+	jobs      map[string]*job
+	wg        sync.WaitGroup
 }
 
 // Wait wacht op lopende taken (tests).
@@ -166,7 +180,7 @@ func (s *Service) StartRestore(sv *server.Server, backupID int, req RestoreReque
 		stop()
 		s.finish(sv, j, err)
 		if err != nil {
-			msg := scrub(err.Error(), req.S3, req.Databases)
+			msg := scrubKey(scrub(err.Error(), req.S3, req.Databases), req.Identity)
 			if j.isCancelled() {
 				s.Log.Info("restore cancelled", "uuid", sv.UUID(), "backup", backupID)
 				sv.DaemonMessage("info", "restore cancelled; the server data was not changed")
@@ -196,6 +210,14 @@ func scrub(msg string, s3 S3, dbs []Database) string {
 	return msg
 }
 
+// scrubKey haalt een privésleutel uit een foutmelding (age noemt hem nooit, maar voor de zekerheid).
+func scrubKey(msg, identity string) string {
+	if len(identity) >= 16 {
+		msg = strings.ReplaceAll(msg, identity, "***")
+	}
+	return msg
+}
+
 func passwords(dbs []Database) []string {
 	var out []string
 	for _, d := range dbs {
@@ -220,6 +242,9 @@ func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req 
 	}
 	if err := ValidateDatabases(req.Databases); err != nil {
 		return "", 0, err
+	}
+	if !ValidRecipients(req.Recipients) {
+		return "", 0, fmt.Errorf("%w: recipients", ErrInvalid)
 	}
 	store, err := newStore(req.S3)
 	if err != nil {
@@ -276,9 +301,16 @@ func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req 
 	pr, pw := io.Pipe()
 	encDone := make(chan error, 1)
 	go func() {
-		err := compressTar(io.MultiWriter(hasher, pw), func(tw *tar.Writer) error {
-			return writeTar(ctx, tw, root, ig, dumpDir, &j.bytes)
-		})
+		// tar → zstd → age (als er recipients zijn) → SHA-256 + upload.
+		enc, err := EncryptWriter(io.MultiWriter(hasher, pw), req.Recipients)
+		if err == nil {
+			err = compressTar(enc, func(tw *tar.Writer) error {
+				return writeTar(ctx, tw, root, ig, dumpDir, &j.bytes)
+			})
+			if cerr := enc.Close(); err == nil {
+				err = cerr // laatste age-stuk
+			}
+		}
 		pw.CloseWithError(err) // nil = EOF
 		encDone <- err
 	}()
@@ -392,7 +424,7 @@ func (s *Service) load(ctx context.Context, sv *server.Server, db Database, dir 
 // ---------- herstel ----------
 
 func (s *Service) runRestore(ctx context.Context, sv *server.Server, j *job, req RestoreRequest) (err error) {
-	if !reSafe2.MatchString(req.Key) || strings.Contains(req.Key, "..") || !reSHA.MatchString(req.SHA256) {
+	if !reSafe2.MatchString(req.Key) || strings.Contains(req.Key, "..") || !reSHA.MatchString(req.SHA256) || !ValidIdentity(req.Identity) {
 		return errors.New("invalid restore request")
 	}
 	if err := ValidateDatabases(req.Databases); err != nil {
@@ -522,7 +554,11 @@ func (s *Service) download(ctx context.Context, j *job, store store, req Restore
 	}
 	defer dumps.Close()
 
-	if err := extract(ctx, tee, dst, dumps, uid, gid); err != nil {
+	plain, err := Plain(tee, req.Identity, req.Encrypted)
+	if err != nil {
+		return err
+	}
+	if err := extract(ctx, plain, dst, dumps, uid, gid, nil); err != nil {
 		return fmt.Errorf("download/extract: %w", err)
 	}
 	if _, err := io.Copy(io.Discard, tee); err != nil {
