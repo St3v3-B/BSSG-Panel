@@ -197,6 +197,19 @@ export function judge(r: Omit<MailDnsRecord, "status" | "actual">, actual: strin
       });
       return { status: ok ? "ok" : "wrong", actual };
     }
+    case "host_spf": {
+      // SPF van de mailserver zelf: één record dat het eigen A-record (of IP) toestaat.
+      const spf = actual.filter((x) => /^v=spf1(\s|$)/i.test(x.trim()));
+      if (spf.length === 0) return { status: "missing", actual: spf };
+      if (spf.length > 1) return { status: "wrong", actual: spf };
+      const terms = norm(spf[0]!).split(" ").map((t) => t.replace(/^\+/, ""));
+      const allows = terms.includes("a") || terms.includes("mx") || (!!c.mailHostname && terms.includes(`a:${c.mailHostname}`)) || (!!c.ipv4 && (terms.includes(`ip4:${c.ipv4}`) || terms.includes(`ip4:${c.ipv4}/32`)));
+      return { status: allows ? "ok" : "wrong", actual: spf };
+    }
+    case "dmarc_auth": {
+      const d = actual.filter((x) => /^v=dmarc1\s*(;|$)/i.test(x.trim()));
+      return { status: d.length ? "ok" : "missing", actual: d };
+    }
     case "dmarc": {
       const d = actual.filter((x) => /^v=dmarc1\s*(;|$)/i.test(x.trim()));
       if (d.length === 0) return { status: "missing", actual: d };

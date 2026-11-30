@@ -188,3 +188,37 @@ export async function setTxtByPrefix(token: string, zoneId: string, name: string
   }
   return stats;
 }
+
+// ---------- algemene records (mailrecords, zie ../mail/dns-auto.ts) ----------
+
+export interface CfDnsRecord {
+  id: string;
+  type: string;
+  name: string;
+  content?: string;
+  priority?: number;
+  proxied?: boolean;
+  data?: { priority?: number; weight?: number; port?: number; target?: string };
+}
+
+/** Alle records op één naam (alle typen). */
+export async function listRecordsByName(token: string, zoneId: string, name: string): Promise<CfDnsRecord[]> {
+  const r = await cf<CfDnsRecord[]>(token, "GET", `/zones/${zoneId}/dns_records?per_page=100&name=${encodeURIComponent(name)}`);
+  return r.result.filter((x) => x.name.toLowerCase() === name.toLowerCase());
+}
+
+/** Nieuw record (body in Cloudflare-vorm: content/priority/data, proxied); geeft het id. */
+export async function createRecord(token: string, zoneId: string, body: Record<string, unknown>): Promise<string> {
+  const r = await cf<{ id: string }>(token, "POST", `/zones/${zoneId}/dns_records`, body);
+  return r.result.id;
+}
+
+/** Record weg; bestaat het al niet meer (Cloudflare 81044 / HTTP 404), dan is dat ook goed. */
+export async function deleteRecord(token: string, zoneId: string, recordId: string): Promise<void> {
+  try {
+    await cf(token, "DELETE", `/zones/${zoneId}/dns_records/${recordId}`);
+  } catch (e) {
+    if (e instanceof CloudflareError && /\b81044\b|HTTP 404/.test(e.message)) return;
+    throw e;
+  }
+}

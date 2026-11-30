@@ -7,6 +7,7 @@ import { contentToValue, DNS_NEGATIVE_TTL, DNS_RECORD_TYPES, DNS_SYSTEM_TYPES, n
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
+import { getEnv } from "../env";
 import { domainVerifyValue } from "../domain-verify";
 import { activationOf } from "../auto-verify";
 import { httpIp, nodeIp } from "../relay";
@@ -107,15 +108,25 @@ export async function desiredRecords(z: ZoneRow): Promise<{ desired: Desired[]; 
     }
   }
 
-  // Mail: maildomeinen in deze zone (van de eigenaar, van een gebruiker met de rol beheren, of van de beheerder).
+  // Mail (zie ../mail/dns-auto.ts): de records van de mailserver zelf als MAIL_HOSTNAME in deze zone ligt, en de maildomeinen in
+  // deze zone (van de eigenaar, van een gebruiker met de rol beheren, of van de beheerder). Niets als het panel geen
+  // mailrecords zet (mail uit met removeDns, of geen MAIL_HOSTNAME); het verificatierecord blijft wel.
+  const { mailDnsActive, hostRecords, domainRecords, pdnsContent } = await import("../mail/dns-auto");
+  const mailOn = await mailDnsActive().catch(() => false);
+  const mailHost = getEnv().MAIL_HOSTNAME?.toLowerCase();
+  if (mailOn && mailHost && under(mailHost, zone)) {
+    try {
+      for (const r of await hostRecords()) if (r.where === "dns") add(r.name, r.type, pdnsContent(r), "mail", r.id === "dmarc_auth" ? `${mailHost}:dmarc_auth:${r.name.split("._report.")[0]}` : `${mailHost}:${r.id}`);
+    } catch (e) {
+      errors.push(`mail ${mailHost}: ${(e as Error).message}`);
+    }
+  }
   const mailOwners = [z.ownerUserId, ...(await zoneManagerIds(z))];
   const mailDomains = await db
     .select()
     .from(schema.mailDomains)
     .where(and(sql`(${schema.mailDomains.domain} = ${zone} or ${schema.mailDomains.domain} like ${`%.${zone}`})`, or(inArray(schema.mailDomains.ownerUserId, mailOwners), isNull(schema.mailDomains.ownerUserId))));
   if (mailDomains.length) {
-    const { recordContext } = await import("../mail/router");
-    const { buildRecords } = await import("../mail/core");
     const { verifyName, verifyValue } = await import("../mail/quota");
     for (const m of mailDomains) {
       try {
@@ -123,21 +134,8 @@ export async function desiredRecords(z: ZoneRow): Promise<{ desired: Desired[]; 
           if (m.verifyToken) add(verifyName(m.domain), "TXT", txtToContent(verifyValue(m.verifyToken)), "mail", m.domain);
           continue;
         }
-        if (!m.active) continue;
-        const c = await recordContext(m);
-        if (!c.mailHostname) continue;
-        for (const r of buildRecords(c)) {
-          if (r.where !== "dns") continue;
-          // A/AAAA van de mailhost alleen als die in deze zone ligt.
-          if ((r.id === "a" || r.id === "aaaa") && !under(r.name, zone)) continue;
-          const content =
-            r.type === "TXT" ? txtToContent(r.value)
-            : r.type === "MX" ? `${r.priority ?? 10} ${r.value}.`
-            : r.type === "SRV" ? `${r.priority ?? 0} ${r.value}.`
-            : r.type === "CNAME" ? `${r.value}.`
-            : r.value;
-          add(r.name, r.type, content, "mail", `${m.domain}:${r.id}`);
-        }
+        if (!mailOn) continue;
+        for (const r of await domainRecords(m)) add(r.name, r.type, pdnsContent(r), "mail", `${m.domain}:${r.id}`);
       } catch (e) {
         errors.push(`mail ${m.domain}: ${(e as Error).message}`);
       }
