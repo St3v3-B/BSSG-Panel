@@ -112,7 +112,7 @@ describe("admin.importer", () => {
     expect(await counts()).toEqual(before);
     const by = (n: string) => plan.servers.find((x) => x.name === n)!;
     expect(by("Survival")).toMatchObject({ owner: "sanne-panel", template: "Testspel", ports: [25565], method: "backup", blocked: null, variables: { JAR_FILE: "paper.jar" }, droppedVariables: ["BUILD_NUMBER"] });
-    expect(by("Survival").warnings.join(" ")).toMatch(/unlimited RAM/);
+    expect(by("Survival").warnings.join(" ")).toMatch(/unlimited RAM in the source: 2048 MB set \(default for game servers\)/);
     expect(by("Creatief").blocked).toMatch(/owner kees is skipped/);
     expect(by("TS3").blocked).toMatch(/owner kees is skipped/);
     expect(plan.createUsers).toEqual([]);
@@ -166,7 +166,7 @@ describe("admin.importer", () => {
     expect(crea.files.get("/" + "lang/".repeat(25) + "nl.yml")).toBe("taal: nl");
     const db = getDb();
     const [survRow] = await db.select().from(schema.servers).where(eq(schema.servers.uuid, st("Survival").newUuid!));
-    expect(survRow).toMatchObject({ ownerId: sanne.id, ramMb: 1024, cpuPct: 150, diskMb: 5000, status: "offline" });
+    expect(survRow).toMatchObject({ ownerId: sanne.id, ramMb: 2048, cpuPct: 150, diskMb: 5000, status: "offline" }); // onbeperkt RAM → gamestandaard
     const [kees] = await db.select().from(schema.users).where(eq(schema.users.discordId, "291500000000000002"));
     expect(kees).toMatchObject({ name: "kees", email: "kees@panel.test", emailVerifiedAt: null });
     const vars = await db.select().from(schema.serverVariables).where(eq(schema.serverVariables.serverId, survRow!.id));

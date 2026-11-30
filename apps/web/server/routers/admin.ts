@@ -26,7 +26,8 @@ import { notify } from "../notify";
 import { buildServerSpec, mapServerPorts, templateExtras, templatePorts, validateVariables } from "../spec";
 import { imagePolicyOf, fetchServerByUuid, fetchServers, limitsOf, sleepOf, autoRestartOf, serverVariables, toDetail, toSummary, liveViews, userPublic, type ServerBundle } from "../servers-data";
 import { adminImageRows, checkAllNodes } from "../image-updates";
-import { getSettings } from "../settings";
+import { getDefaultLimits, getSettings } from "../settings";
+import { withRecommended } from "@panel/api/default-limits";
 import { setUpdatesEnabled, startUpgrade, updatesStatus, updatesSummary } from "../updates";
 import { templateRow } from "../templates";
 import { forgetServer, getNodeLive, isStale } from "../node-cache";
@@ -436,6 +437,8 @@ export const admin = {
       assertTemplatePorts(template, allocs);
       const errors = validateVariables(template.variables, input.variables, { onlyUserEditable: false });
       if (errors.length) throw bad(`INVALID_VARIABLES: ${errors.join("; ")}`);
+      // Zonder limieten: de standaard van het template-type, `recommended` als die hoger is (en op de node past).
+      const limits = input.limits ?? withRecommended(await getDefaultLimits(template.type), templateExtras(template).recommended, { ramMb: node.maxRamMb, diskMb: node.maxDiskMb });
 
       const uuid = randomUUID();
       const serverId = await db.transaction(async (tx) => {
@@ -448,10 +451,10 @@ export const admin = {
             nodeId: node.id,
             templateId: template.id,
             type: template.type,
-            cpuPct: input.limits.cpuPct,
-            ramMb: input.limits.ramMb,
-            swapMb: input.limits.swapMb,
-            diskMb: input.limits.diskMb,
+            cpuPct: limits.cpuPct,
+            ramMb: limits.ramMb,
+            swapMb: limits.swapMb,
+            diskMb: limits.diskMb,
             status: "installing",
           })
           .returning({ id: schema.servers.id });
@@ -465,7 +468,7 @@ export const admin = {
         uuid,
         template,
         variables: input.variables,
-        limits: input.limits,
+        limits,
         allocations: allocs.map((a, i) => ({ ip: a.ip, port: a.port, protocol: a.protocol, isPrimary: i === 0 })),
         startOnInstall: input.startOnInstall,
       });
@@ -483,7 +486,7 @@ export const admin = {
         action: "admin.server.create",
         userId: uid(ctx),
         serverId,
-        metadata: { serverUuid: uuid, serverName: input.name, ownerId: ownerRow.id, template: template.slug, nodeId: node.id, startOnInstall: input.startOnInstall },
+        metadata: { serverUuid: uuid, serverName: input.name, ownerId: ownerRow.id, template: template.slug, nodeId: node.id, limits, startOnInstall: input.startOnInstall },
         ip: ctx.ip,
       });
       const b = await mustServer(uuid);
@@ -840,10 +843,13 @@ export const admin = {
         pairs.push(["logo_url", u]);
       }
       if (input.accentColor !== undefined) pairs.push(["accent_color", input.accentColor.toLowerCase()]);
-      if (input.defaultLimits !== undefined) {
-        const l = input.defaultLimits;
-        if (l.cpuPct < 0 || l.ramMb < 0 || l.swapMb < 0 || l.diskMb < 0) throw bad("INVALID_LIMITS");
-        pairs.push(["default_limits", l]);
+      // `defaultLimits` is de oude naam voor de gamestandaard; `defaultLimitsByType.game` wint als beide meekomen.
+      const game = input.defaultLimitsByType?.game ?? input.defaultLimits;
+      const web = input.defaultLimitsByType?.web;
+      for (const [key, l] of [["default_limits", game], ["default_limits_web", web]] as const) {
+        if (l === undefined) continue;
+        if (l.cpuPct < 0 || l.ramMb < 64 || l.swapMb < -1 || l.diskMb < 0) throw bad("INVALID_LIMITS");
+        pairs.push([key, l]);
       }
       if (input.imageUpdates !== undefined) {
         const iu = input.imageUpdates;

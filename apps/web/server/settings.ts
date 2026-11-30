@@ -1,5 +1,6 @@
 /** Instellingen in de tabel `settings` (panelnaam, logo, kleur, standaardlimieten). */
-import type { ImagePolicy, ImageUpdateSettings, Limits, Settings } from "@panel/api";
+import type { DefaultLimitsByType, ImagePolicy, ImageUpdateSettings, Limits, ServerType, Settings } from "@panel/api";
+import { GAME_DEFAULT_LIMITS, WEB_DEFAULT_LIMITS } from "@panel/api/default-limits";
 import { eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "./db";
 import { DEFAULT_PROMO, setSleepMotdConfig, type SleepMotdConfig } from "./sleep-motd";
@@ -8,7 +9,10 @@ export const SETTING_DEFAULTS = {
   panel_name: "Panel",
   logo_url: "", // leeg = geen logo (JSON-null wordt SQL-NULL)
   accent_color: "#22c55e",
-  default_limits: { cpuPct: 200, ramMb: 2048, swapMb: 0, diskMb: 10_240 } satisfies Limits,
+  /** Gameservers (de sleutel van vóór de splitsing in game/web). */
+  default_limits: GAME_DEFAULT_LIMITS,
+  /** Websites; bestaande installaties krijgen bij de eerste start een kopie van default_limits (ensureSettingDefaults). */
+  default_limits_web: WEB_DEFAULT_LIMITS,
   image_update_default_policy: "notify" as ImagePolicy,
   image_update_window: { start: "04:00", end: "05:00" },
   sleep_motd_promo: DEFAULT_PROMO,
@@ -70,6 +74,10 @@ export async function getImageUpdateSettings(): Promise<ImageUpdateSettings> {
 }
 
 export async function ensureSettingDefaults(): Promise<void> {
+  // Bestaande installatie zonder websitestandaard: die begint gelijk aan de huidige (game)standaard,
+  // zodat er niets verandert. Een nieuwe installatie heeft nog geen default_limits en krijgt de lagere standaard.
+  const [game] = await getDb().select().from(schema.settings).where(eq(schema.settings.key, "default_limits"));
+  if (game) await getDb().insert(schema.settings).values({ key: "default_limits_web", value: game.value }).onConflictDoNothing();
   await getDb()
     .insert(schema.settings)
     .values(Object.entries(SETTING_DEFAULTS).map(([key, value]) => ({ key, value: value as unknown })))
@@ -86,15 +94,37 @@ export async function getSettings(): Promise<Settings> {
   const str = (k: string, d: string) => (typeof m.get(k) === "string" ? (m.get(k) as string) : d);
   const logo = m.get("logo_url");
   const accent = str("accent_color", SETTING_DEFAULTS.accent_color);
-  const limits = m.get("default_limits") as Partial<Limits> | undefined;
+  const byType = limitsByType(m);
   return {
     panelName: str("panel_name", SETTING_DEFAULTS.panel_name),
     logoUrl: typeof logo === "string" && logo ? logo : null,
     accentColor: /^#[0-9a-fA-F]{6}$/.test(accent) ? accent : SETTING_DEFAULTS.accent_color,
-    defaultLimits: { ...SETTING_DEFAULTS.default_limits, ...(limits ?? {}) },
+    defaultLimits: byType.game,
+    defaultLimitsByType: byType,
     imageUpdates: await getImageUpdateSettings(),
     sleepMotd: await getSleepMotdSettings(),
     activityRetentionDays: await getActivityRetentionDays(),
     terminalEnabled: typeof m.get("terminal_enabled") === "boolean" ? (m.get("terminal_enabled") as boolean) : SETTING_DEFAULTS.terminal_enabled,
   };
 }
+
+const limitsOf = (v: unknown, d: Limits): Limits => (v && typeof v === "object" ? { ...d, ...(v as Partial<Limits>) } : d);
+
+/** Standaardlimieten per type; zonder websiterij (nog niet gestart na de update) geldt de gamestandaard. */
+function limitsByType(m: Map<string, unknown>): DefaultLimitsByType {
+  const game = limitsOf(m.get("default_limits"), SETTING_DEFAULTS.default_limits);
+  const web = m.has("default_limits_web") ? limitsOf(m.get("default_limits_web"), SETTING_DEFAULTS.default_limits_web) : m.has("default_limits") ? game : SETTING_DEFAULTS.default_limits_web;
+  return { game, web };
+}
+
+/** Standaardlimieten van beide servertypen (zonder de rest van de instellingen). */
+export async function getDefaultLimitsByType(): Promise<DefaultLimitsByType> {
+  const rows = await getDb()
+    .select()
+    .from(schema.settings)
+    .where(inArray(schema.settings.key, ["default_limits", "default_limits_web"]));
+  return limitsByType(new Map(rows.map((r) => [r.key, r.value])));
+}
+
+/** Standaardlimieten van één servertype (admin.servers.create zonder limieten). */
+export const getDefaultLimits = async (type: ServerType): Promise<Limits> => (await getDefaultLimitsByType())[type];

@@ -247,6 +247,10 @@ export const Limits = z.object({
 });
 export type Limits = z.infer<typeof Limits>;
 
+/** Standaardlimieten per servertype (Beheer › Instellingen); zie `default-limits.ts` voor de rangorde. */
+export const DefaultLimitsByType = z.object({ game: Limits, web: Limits });
+export type DefaultLimitsByType = z.infer<typeof DefaultLimitsByType>;
+
 export const Allocation = z.object({
   id: Id,
   nodeId: Id,
@@ -1605,7 +1609,10 @@ export const SleepMotdSettings = z.object({
 export type SleepMotdSettings = z.infer<typeof SleepMotdSettings>;
 
 export const Settings = Branding.extend({
+  /** Verouderd: alias voor `defaultLimitsByType.game` (lezen en schrijven), voor oudere API-clients. */
   defaultLimits: Limits,
+  /** Standaardlimieten van nieuwe gameservers en websites. */
+  defaultLimitsByType: DefaultLimitsByType,
   imageUpdates: ImageUpdateSettings,
   sleepMotd: SleepMotdSettings,
   /** Activiteitenlog zoveel dagen bewaren; 0 = altijd. Oudere regels ruimt een periodieke taak op. */
@@ -1614,6 +1621,14 @@ export const Settings = Branding.extend({
   terminalEnabled: z.boolean(),
 });
 export type Settings = z.infer<typeof Settings>;
+/**
+ * Invoer van admin.settings.update: alles optioneel; per type mag één set ontbreken. Komen `defaultLimits`
+ * (oud) en `defaultLimitsByType.game` allebei mee, dan wint de nieuwe.
+ */
+export const SettingsUpdate = Settings.partial().extend({
+  defaultLimitsByType: z.object({ game: Limits.optional(), web: Limits.optional() }).optional(),
+});
+export type SettingsUpdate = z.infer<typeof SettingsUpdate>;
 
 /** Admin-overzicht van de image-status per server. */
 export const AdminImageRow = z.object({
