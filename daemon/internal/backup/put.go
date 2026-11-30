@@ -25,6 +25,7 @@ func putStream(ctx context.Context, st store, key string, r io.Reader) (n int64,
 		n   int64
 		err error
 	}
+	grace := abandonGrace
 	done := make(chan result, 1)
 	go func() {
 		n, err := st.put(ctx, key, r)
@@ -51,7 +52,7 @@ func putStream(ctx context.Context, st store, key string, r io.Reader) (n int64,
 		}
 	}
 	go func() {
-		t := time.NewTimer(abandonGrace)
+		t := time.NewTimer(grace)
 		defer t.Stop()
 		select {
 		case <-done:
