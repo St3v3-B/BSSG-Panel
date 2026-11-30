@@ -448,7 +448,7 @@ running; switch them off yourself when you are done.
    e-mail is kept as an unconfirmed address), link to another account, or skip the user (their servers are skipped too).
 4. **Servers.** Choose which servers come along, the default target node and, per server, another node. Allocations: the same
    port as on the source when it is free on the target node, otherwise the first free one. Limits are taken over (unlimited RAM in
-   the source becomes 1024 MB). Variables the template does not know are dropped and listed in the dry run.
+   the source becomes the default memory of the template's type, see [Default limits](#default-limits-per-server-type)). Variables the template does not know are dropped and listed in the dry run.
 5. **Dry run** shows, with the current choices, which accounts would be created and for every server the owner, template, node, ports,
    file method, dropped variables, warnings, or why it would be skipped. It creates and changes nothing (it does read the list of
    backups on the source).
@@ -468,7 +468,7 @@ matches names, sections and keywords; Enter opens the first hit (for example `sm
 
 | Section | Page | What |
 |---|---|---|
-| General | Name, logo and limits (`/admin/settings`) | Panel name, logo URL and accent colour; default limits for new servers; the MOTD of sleeping servers; data retention of the activity log |
+| General | Name, logo and limits (`/admin/settings`) | Panel name, logo URL and accent colour; default limits for new game servers and websites (see below); the MOTD of sleeping servers; data retention of the activity log |
 | Access and sign-in | Discord sign-in (`/admin/settings/login`) | Discord sign-in (OAuth2 app) and bot token; these take precedence over `panel.env` |
 | | Features (`/admin/settings/features`) | Switched-off features disappear from the menus and the server refuses them |
 | | Terminal and SSH (`/admin/settings/terminal`) | The global switch for the web terminal and SSH shell |
@@ -484,6 +484,34 @@ matches names, sections and keywords; Enter opens the first hit (for example `sm
 | Billing | Billing settings (`/admin/settings/billing`) | Optional plans and payments with Stripe or Mollie (off by default). Once on, **Billing** appears in the sidebar |
 
 Backup locations, encryption, restore tests and disaster recovery are not settings but their own item: **Admin, Backups**.
+
+### Default limits per server type
+
+*Name, logo and limits* has two sets of default limits side by side: **Game servers** and **Websites** (CPU, memory, swap and disk,
+with the same rules: memory at least 64 MB, swap -1 = unlimited, CPU and disk 0 = unlimited). The type follows from the template
+(`type: game` or `type: web`). A new install starts with:
+
+| | CPU | Memory | Swap | Disk |
+|---|---|---|---|---|
+| Game servers | 200% (2 cores) | 2048 MB | 0 | 10 GB |
+| Websites | 50% (half a core) | 512 MB | 0 | 5 GB |
+
+Websites get less because a PHP or static site with a CMS runs well within 512 MB, half a core is enough for normal traffic (a peak
+only gets slower, it is not cut off) and 5 GB holds the code, uploads and logs of an ordinary site. After an update from a version with
+one set, both sets start with the old values, so nothing changes until you adjust them.
+
+What a new server gets, in this order:
+
+1. what the admin (or the user in the wizard) fills in;
+2. the template's `recommended` memory or disk, when it is higher than the default and fits (on the node, or in the user's quota);
+3. the default of the template's type.
+
+Where it is used: *Admin, Servers, Create* (the fields follow the chosen template and switch along with another template or type
+until you change them yourself), the *New server* and Minecraft wizards for admins (Minecraft is always a game server), one-click apps
+(websites; an app that needs more disk gets that), and `admin.servers.create` through the API when `limits` is left out. Users without
+admin rights see a modest default in the wizards (they cannot read these settings), always within their quota. Cloning keeps the limits
+of the source; billing plans have their own limits. Through the API, `defaultLimitsByType: { game, web }` is the field to read and write;
+the old `defaultLimits` still works and means the game-server set.
 
 Install-specific settings (domains, keys, ports) live in `/etc/panel/panel.env`, not in the database. Discord values there are a fallback for the
 ones set in the panel. After changing that file: `systemctl restart panel-daemon` and bring the Compose stack up again. Reference:
