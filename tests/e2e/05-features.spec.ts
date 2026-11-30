@@ -66,9 +66,9 @@ test("quota user creates, sees and cannot exceed their own server quota", async 
   await next.click();
   if ((await page.getByTestId("wizard-heading").textContent()) === "Settings") await next.click();
   await expect(page.getByTestId("wizard-heading")).toHaveText("Resources");
-  await page.getByLabel("Memory (MB)").fill("256");
+  await page.getByLabel(/^Memory( \(.*\))?$/).fill("256");
   await page.getByLabel("CPU (%)").fill("100");
-  await page.getByLabel("Disk (MB)").fill("512");
+  await page.getByLabel(/^Disk( \(.*\))?$/).fill("512");
   await next.click();
   await expect(page.getByTestId("ports-auto")).toBeVisible();
   await next.click();

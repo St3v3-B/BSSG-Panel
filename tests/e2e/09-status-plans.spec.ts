@@ -92,9 +92,9 @@ test("admin creates a free game plan", async ({ page, context }) => {
   await form.getByLabel("Name", { exact: true }).fill("QA small");
   await form.getByRole("button", { name: "Add game server" }).click();
   await form.getByRole("checkbox", { name: "IT sleeper (alleen integratietest)" }).check();
-  await form.getByLabel("Memory (MB)").fill("256");
+  await form.getByLabel(/^Memory( \(.*\))?$/).fill("256");
   await form.getByLabel("CPU (%)").fill("50");
-  await form.getByLabel("Disk (MB)").fill("512");
+  await form.getByLabel(/^Disk( \(.*\))?$/).fill("512");
   await form.getByLabel("Ports").fill("1");
   await form.getByLabel("Price per month").fill("0");
   await form.getByRole("button", { name: "Save" }).click();

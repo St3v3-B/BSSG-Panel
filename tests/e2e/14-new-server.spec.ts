@@ -42,9 +42,9 @@ test("new server: choice screen, static website wizard with a domain, then the w
   await expect(page.getByLabel("Server name")).toHaveValue(NAME);
   await next.click();
   await expect(heading).toHaveText("Resources");
-  await page.getByLabel("Memory (MB)").fill("256");
+  await page.getByLabel(/^Memory( \(.*\))?$/).fill("256");
   await page.getByLabel("CPU (%)").fill("100");
-  await page.getByLabel("Disk (MB)").fill("512");
+  await page.getByLabel(/^Disk( \(.*\))?$/).fill("512");
   await next.click();
   await expect(heading).toHaveText("Node and ports");
   await next.click();

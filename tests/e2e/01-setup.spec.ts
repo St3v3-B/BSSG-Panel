@@ -31,8 +31,8 @@ test("admin creates a game server for the user through /admin", async ({ page, c
   await page.getByRole("button", { name: "Game server" }).click();
   await page.getByLabel("Template").selectOption({ label: "IT sleeper (alleen integratietest)" });
   await page.getByLabel(`127.0.0.1:${env("IT_GAME_PORT")}`).check();
-  await page.getByLabel("Memory (MB)").fill("256");
-  await page.getByLabel("Disk (MB)").fill("512");
+  await page.getByLabel(/^Memory( \(.*\))?$/).fill("256");
+  await page.getByLabel(/^Disk( \(.*\))?$/).fill("512");
   await page.getByRole("button", { name: "Create server" }).click();
   await expect(page).toHaveURL(/\/servers\/[0-9a-f-]{36}/, { timeout: 30_000 });
   saveState({ game: page.url().match(/servers\/([0-9a-f-]{36})/)![1] });
@@ -46,8 +46,8 @@ test("admin creates a PHP 8.3 website for the user", async ({ page, context }) =
   await page.getByRole("listbox", { name: "Users" }).getByRole("option", { name: new RegExp(USER.name) }).click();
   await page.getByRole("button", { name: "Website" }).click();
   await page.getByRole("radiogroup", { name: "Choose a web template" }).getByRole("radio", { name: /PHP 8\.3/ }).click();
-  await page.getByLabel("Memory (MB)").fill("512");
-  await page.getByLabel("Disk (MB)").fill("2048");
+  await page.getByLabel(/^Memory( \(.*\))?$/).fill("512");
+  await page.getByLabel(/^Disk( \(.*\))?$/).fill("2048");
   await page.getByRole("button", { name: "Create server" }).click();
   await expect(page).toHaveURL(/\/servers\/[0-9a-f-]{36}/, { timeout: 30_000 });
   saveState({ site: page.url().match(/servers\/([0-9a-f-]{36})/)![1] });
