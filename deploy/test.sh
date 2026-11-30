@@ -49,8 +49,9 @@ docker run --rm "${LABELS[@]}" \
   koalaman/shellcheck:stable -x /deploy/install.sh /deploy/test.sh /deploy/join/join.sh /deploy/uninstall.sh /deploy/test-uninstall.sh \
     /deploy/mail.sh /deploy/dns-primary.sh /deploy/dns.sh /deploy/test/mail-stack.sh /deploy/panel-env-apply.sh /deploy/test-prebuilt.sh \
     /deploy/panel-backup.sh /deploy/panel-restore.sh /deploy/test-panel-dr.sh /deploy/mail/postfix/dns-resolver.sh /deploy/rebrand-migrate.sh \
+    /deploy/upgrade.sh /deploy/lib/progress.sh /deploy/lib/embed-progress.sh /deploy/test-progress.sh \
   || fail "shellcheck deploy/*.sh"
-pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/dns-primary.sh, deploy/test/mail-stack.sh, deploy/panel-env-apply.sh, deploy/test-prebuilt.sh"
+pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/dns-primary.sh, deploy/test/mail-stack.sh, deploy/panel-env-apply.sh, deploy/test-prebuilt.sh, deploy/upgrade.sh, deploy/lib/progress.sh"
 docker run --rm "${LABELS[@]}" -v "$DEPLOY/mail:/mail:ro" koalaman/shellcheck:stable -s sh \
   /mail/tls.sh /mail/postfix/entrypoint.sh /mail/postfix/mail-reload.sh /mail/dovecot/entrypoint.sh /mail/dovecot/mail-reload.sh \
   /mail/rspamd/entrypoint.sh /mail/rspamd/mail-reload.sh || fail "shellcheck deploy/mail (POSIX sh)"
@@ -545,6 +546,12 @@ step "install.sh: prebuilt images/daemon of a release and the fallbacks (deploy/
 bash "$DEPLOY/test-prebuilt.sh" > "$WORK/prebuilt.log" 2>&1 || { cat "$WORK/prebuilt.log"; fail "deploy/test-prebuilt.sh"; }
 grep -qE '^.*route: (build locally|prebuilt release)' "$WORK/install1.log" && pass "install.sh --dry-run prints the chosen route" || fail "no route in the install.sh log"
 pass "deploy/test-prebuilt.sh: $(grep -c '  ok ' "$WORK/prebuilt.log") checks"
+
+# ------------------------------------------------------------------ progress output
+step "progress: steps, status line, apt lock, Ctrl+C, log tail (deploy/test-progress.sh)"
+bash "$DEPLOY/test-progress.sh" > "$WORK/progress.log" 2>&1 || { cat "$WORK/progress.log"; fail "deploy/test-progress.sh"; }
+grep -q '^\[8/8\] Starting the daemon' "$WORK/install1.log" && pass "install.sh --dry-run prints numbered steps" || fail "no steps in the install.sh log"
+pass "deploy/test-progress.sh: $(grep -c '  ok ' "$WORK/progress.log") checks"
 
 # ------------------------------------------------------------------ template
 step "templates/game"

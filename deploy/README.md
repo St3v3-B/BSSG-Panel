@@ -23,7 +23,9 @@ except `caddy/` (web-hosting).
 | `test.sh`, `test/` | tests, do not touch the real installation (`test/mail-stack.sh`: the mail stack end to end) |
 | `test-upgrade.sh`, `test-uninstall.sh` | sandbox tests for `upgrade.sh` and `uninstall.sh` (part of `make check`) |
 | `test-panel-dr.sh`, `test/panel-dr/` | panel backup → machine gone → restore, against an own test stack (part of `make check`) |
-| `test-get.sh` | runs `get.sh` (as `curl … \| sudo bash`) in a bare Debian container with fake `systemctl`/`docker`: clone, update, refusals, upgrade route (part of `make check`) |
+| `test-get.sh` | runs `get.sh` (as `curl … \| sudo bash`) in a bare Debian container with fake `systemctl`/`docker`: clone, update, refusals, upgrade route, step numbering, apt lock (part of `make check`) |
+| `lib/progress.sh` | progress output of `get.sh`, `install.sh`, `upgrade.sh` and `join/join.sh`: numbered steps, a live status line, waiting for apt, the log file (`/var/log/harbor-panel-install.log`), Ctrl+C and the log tail on a failure. `get.sh` and `join.sh` carry a copy: edit `lib/progress.sh`, then run `lib/embed-progress.sh` |
+| `test-progress.sh` | steps per route, no escape codes without a terminal, status line, apt lock (fake `fuser`), Ctrl+C, log tail (from `test.sh`) |
 
 ## Installing
 
