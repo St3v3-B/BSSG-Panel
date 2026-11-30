@@ -43,7 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | 
 
 `get.sh` checks for root, Linux and systemd, installs missing git, curl and openssl, installs Docker through
 `https://get.docker.com` when it is missing (`INSTALL_DOCKER=0` to refuse), clones the repository to `/opt/harbor-panel`
-(`PANEL_DIR` to change it), checks out the latest release (`PANEL_REF=main` for the newest commit instead, or another
+(`PANEL_DIR` to change it; installations from before 0.9.0 keep `/opt/bssg-panel`), checks out the latest release (`PANEL_REF=main` for the newest commit instead, or another
 branch) and starts `deploy/install.sh`. The installer's questions come from
 your terminal, also through the pipe. Options after `bash -s --` are passed to `install.sh`, for example
 `curl -fsSL …/get.sh | sudo bash -s -- --non-interactive`. On a machine where the panel is already installed and without options,
@@ -207,7 +207,7 @@ daemon's systemd unit. The commented reference is
 Use **Admin, Settings, Updates** in the panel, run the one-liner from step 2 again, or on the host:
 
 ```bash
-cd /opt/harbor-panel              # or wherever you cloned it
+cd /opt/harbor-panel              # or wherever you cloned it (/opt/bssg-panel before 0.9.0)
 sudo deploy/upgrade.sh          # fetch origin/main, run install.sh, health check, roll back on failure
 ```
 

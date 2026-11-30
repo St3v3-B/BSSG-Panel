@@ -1,7 +1,7 @@
 {
   "id": "/",
   "name": "Harbor Panel",
-  "short_name": "Panel",
+  "short_name": "Harbor Panel",
   "description": "Game servers and websites, managed from one panel.",
   "start_url": "/",
   "scope": "/",

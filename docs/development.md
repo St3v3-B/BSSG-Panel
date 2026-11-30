@@ -76,7 +76,10 @@ Every release is built and signed by `.github/workflows/release.yml` on `main`, 
 gets a short-lived certificate from Sigstore for the identity
 `https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main` (issuer
 `https://token.actions.githubusercontent.com`), and every signature is recorded in the public transparency log (Rekor). There
-is no long-lived key to steal; a signature can only come from that workflow file on `main`.
+is no long-lived key to steal; a signature can only come from that workflow file on `main`. Releases up to 0.8.x were built
+before the rename (see [Rename to Harbor Panel](#rename-to-harbor-panel)) and carry the identity
+`https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main`; `install.sh` accepts that identity
+only for those releases (`release_signer_identities` in `deploy/rebrand-migrate.sh`).
 
 What a release contains:
 
@@ -106,8 +109,8 @@ unverified artifact is never used. The panel only offers an update when the rele
 **By hand** (cosign 2.4 or newer):
 
 ```bash
-V=0.6.0
-ID=https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main
+V=0.9.0
+ID=https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main   # up to 0.8.x: .../St3v3-B/BSSG-Panel/...
 ISS=https://token.actions.githubusercontent.com
 gh release download "v$V" -R St3v3-B/Harbor-Panel -D "harbor-$V" && cd "harbor-$V"
 
@@ -182,3 +185,53 @@ Most of the code was written by Claude Code agents working in parallel, each in 
 ops, and later feature agents). An orchestrating session wrote the contracts first, reviewed and merged green branches and ran the integration tests after
 each merge. The rules those agents followed are in [`CLAUDE.md`](../CLAUDE.md) (in Dutch), the original design is in [`ontwerp.md`](ontwerp.md) (internal, Dutch)
 and a security review is in [`security-review.md`](security-review.md). Humans review and decide; contributions from humans are just as welcome.
+
+## Rename to Harbor Panel
+
+Up to 0.8.x the project was called BSSG Panel (repository `St3v3-B/BSSG-Panel`, images `ghcr.io/st3v3-b/bssg-panel-<name>`
+and `ghcr.io/st3v3-b/bssg-php`). From 0.9.0 it is Harbor Panel: repository `St3v3-B/Harbor-Panel`, images
+`ghcr.io/st3v3-b/harbor-panel-<name>` and `ghcr.io/st3v3-b/harbor-php`, release identity
+`https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main`. GitHub redirects the old repository
+URLs (git, web, API and `raw.githubusercontent.com`), but nothing relies on that alone:
+
+| What | Old installs (0.8.x) | How it moves over |
+|---|---|---|
+| Release signature | signed by BSSG-Panel | `install.sh` tries the exact identities of `release_signer_identities <version>`: Harbor-Panel always, BSSG-Panel only for releases up to 0.8.x. Never a wildcard on owner, repository, workflow or branch. `release.yml` refuses to run while the repository is still called BSSG-Panel. |
+| Images in `panel.env` | `PANEL_IMAGE_PREFIX=ghcr.io/st3v3-b/bssg-panel-`, `PANEL_IMAGE_TAG=0.8.x` | `install.sh` writes both from the release it installs (`<PANEL_IMAGE_REGISTRY>/harbor-panel-`). `rebrand-migrate.sh` also rewrites exactly the old default prefix (not a custom one, and not while the tag is still a 0.8.x release, whose images only exist under the old name). Until 1.0 `release.yml` also tags every release under the old names (same digest) and `php-images.yml` publishes `bssg-php` next to `harbor-php`. |
+| Git remote of the checkout | `origin https://github.com/St3v3-B/BSSG-Panel.git` | `install.sh`, `upgrade.sh` and `get.sh` set it to the new URL, only when it is exactly the old one (https with or without `.git`, or `git@github.com:`); a fork or mirror stays. |
+| Update check (Admin > Updates) | asks `api.github.com/repos/<owner/name from origin>` | 0.8.0 asks the old name until its first update; GitHub answers with a redirect, which `fetch` follows. After the update the remote, and so the API path, is the new name. |
+| Checkout directory | `/opt/bssg-panel` (get.sh) | stays where it is: `PANEL_REPO_DIR` in `panel.env` points to it, and `get.sh` uses `/opt/bssg-panel` when it exists and `/opt/harbor-panel` does not. New installs use `/opt/harbor-panel`. |
+| Panel name, MOTD text | `Panel` / `BSSG Panel`, "Hosted on BSSG Panel" | once at the first start (`rebrand_harbor` in `settings`): exactly the old default becomes the new one; a name or text the admin chose stays. |
+| Remote nodes | daemon from the panel, Caddy `bssg-panel-caddy:0.8.x` | the daemon updates itself from the panel (`/join/daemon/<arch>`, no GitHub involved); `join.sh` writes the new Caddy image name the next time it runs. The old Caddy image keeps working until then. |
+
+**The first update from 0.8.0 to 0.9.0**, in-app (Admin > Updates) or with `deploy/upgrade.sh`: the panel asks the GitHub API
+under the old name (redirected) whether `v0.9.0` has `SHA256SUMS` and its signature; the daemon starts the *old* `upgrade.sh`
+of the 0.8.0 checkout, which fetches from the old URL (redirected) and moves the checkout to the 0.9.0 release commit. From
+there everything is new code: the new `install.sh` sets the remote to the new URL, verifies the release with the Harbor-Panel
+identity, pulls `harbor-panel-<name>:0.9.0`, compares the digests with `IMAGES` and writes the new prefix and tag to
+`panel.env`. A failed health check rolls back to 0.8.0 with the old `install.sh` (old names, old identity: those releases
+and images stay where they are). `curl …/get.sh | sudo bash` on an installed panel takes the same route (it starts
+`upgrade.sh` in the checkout of `PANEL_REPO_DIR`).
+
+**Order for the maintainer**: merge the rename to `main` first (no `VERSION.md` change, so no release); then rename the
+repository on GitHub (`St3v3-B/BSSG-Panel` to `St3v3-B/Harbor-Panel`); then make the new GHCR packages public once they exist
+(`harbor-php` after the first `php-images.yml` run, `harbor-panel-*` after the first release); then raise `VERSION.md` to
+0.9.0, which releases from the renamed repository and therefore signs with the new identity; then update installations.
+Remove the legacy image step in `release.yml` and `php-images.yml`, `LEGACY_*` in `deploy/rebrand-migrate.sh` and this
+table after 1.0.
+
+### Why "panel" is still used internally
+
+The rename changes what people see and where things come from, not the names an installation is built on. These stay, on
+purpose, because existing installations, backups, remote nodes and customers' DNS depend on them:
+
+- Docker labels (`panel.managed`, `panel.instance`, `panel.role`, `panel.server_uuid`, `panel.test`), container names
+  (`panel-web`, `panel-mariadb`, `panel-pdns`, `panel-<uuid>`, …), networks and volumes;
+- paths (`/etc/panel`, `/var/lib/panel`, `/run/panel`), the systemd unit and binary `panel-daemon`;
+- environment variables (`PANEL_*`, `NODE_*`, `DAEMON_*`, …), the session cookie `panel_session`, `localStorage` keys
+  (`panel.*`, `panel_accent`, `panel_theme`), the database, its tables and settings keys;
+- package names (`@panel/*`, Go module `panel/daemon`): internal only;
+- wire values that older daemons and other systems still send or expect: the TXT record `_bssg-verify.<domain>` with value
+  `bssg-verify=<token>` (customers already have it in their DNS), `server_icon: bssg` in the daemon API, the backup manifest
+  kind `bssg-panel-backup` and the Grafana dashboard uid `bssg-panel` (imported dashboards keep working).
+

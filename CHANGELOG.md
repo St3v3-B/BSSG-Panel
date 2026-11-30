@@ -6,6 +6,24 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+### Changed
+
+- **BSSG Panel is now Harbor Panel**: new name, logo (an anchor in the accent colour), icons, banner and phpMyAdmin theme;
+  repository `St3v3-B/Harbor-Panel`, images `ghcr.io/st3v3-b/harbor-panel-<name>` and `ghcr.io/st3v3-b/harbor-php`. Existing
+  installations update without manual steps: the checkout's git remote, the image names in `panel.env`, the default panel
+  name and MOTD text move over (only when they are still the old defaults), and `install.sh` accepts the old release
+  signature for releases up to 0.8.x. Labels, container names, paths, environment variables and the database keep their
+  names. See [docs/development.md](docs/development.md#rename-to-harbor-panel).
+- **Beta label**: the panel shows "Harbor Panel 0.9.0" with a *Beta* badge (sidebar, setup, dashboard, Updates), from the new
+  file `STAGE`; the release title says "(beta)". `VERSION.md`, tags and updates are unchanged.
+- The User-Agent of outgoing requests is `harbor-panel/<version>[-<stage>]`.
+
+### Upgrade notes
+
+- After the repository is renamed and the first images exist: make the GHCR packages `harbor-panel-*` and `harbor-php`
+  public (Packages, Package settings, Change visibility), as was done for the `bssg-*` packages.
+- New installations clone to `/opt/harbor-panel`; existing ones keep `/opt/bssg-panel`.
+
 ## [0.8.0] - 2026-11-30
 
 ### Added

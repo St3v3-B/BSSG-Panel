@@ -4,6 +4,7 @@
 
 [![CI](https://github.com/St3v3-B/Harbor-Panel/actions/workflows/check.yml/badge.svg)](https://github.com/St3v3-B/Harbor-Panel/actions/workflows/check.yml)
 [![Release](https://img.shields.io/github/v/release/St3v3-B/Harbor-Panel?logo=github&label=release)](https://github.com/St3v3-B/Harbor-Panel/releases/latest)
+[![Status: beta](https://img.shields.io/badge/status-beta-f59e0b)](#faq)
 [![Images on GHCR](https://img.shields.io/badge/images-ghcr.io-2496ed?logo=docker&logoColor=white)](https://github.com/St3v3-B?tab=packages&repo_name=Harbor-Panel)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/St3v3-B/Harbor-Panel?style=flat&logo=github)](https://github.com/St3v3-B/Harbor-Panel/stargazers)
@@ -14,6 +15,11 @@ Docker containers with real isolation, automatic HTTPS, encrypted backups and on
 ```bash
 curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash
 ```
+
+> [!NOTE]
+> Harbor Panel is in **beta**: expect rough edges, and read the
+> [CHANGELOG](CHANGELOG.md) before you update. Harbor Panel was called BSSG Panel up to 0.8.x; existing installations
+> update to the new name without manual steps ([details](docs/development.md#rename-to-harbor-panel)).
 
 <sub>One command on a fresh Linux server: installs Docker if needed, pulls the latest release and hands you a setup code. <a href="#quick-start">Details</a></sub>
 

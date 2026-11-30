@@ -24,7 +24,9 @@ Releases are signed with cosign keyless signing by the release workflow on `main
 image in `ghcr.io/st3v3-b/harbor-panel-*`, with an SBOM per image as a signed attestation. `deploy/install.sh` verifies the signature
 and the digests before it uses a prebuilt daemon or image (`PANEL_VERIFY`, default: stop for the daemon, build the images locally),
 and the panel only offers an update when the release is signed. Every image is scanned with Trivy before a release; a fixable
-CRITICAL vulnerability stops it.
+CRITICAL vulnerability stops it. Releases up to 0.8.x (when the project was called BSSG Panel) carry the identity
+`https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main` and images `ghcr.io/st3v3-b/bssg-panel-*`;
+`install.sh` accepts that identity only for those releases.
 
 Check a release yourself:
 
