@@ -108,6 +108,14 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     { id: 4, domain: "blokgenoot.test", description: "Eigen domein", maxMailboxes: 0, maxQuotaMb: 0, dnsStatus: "ok", dnsCheckedAt: ago(20 * 60_000), active: true, createdAt: ago(14 * D), ownerUserId: 2, verifiedAt: ago(14 * D), verifyToken: "q2x8VtYc1wEo6mRbN0pLz3Ua", verifyTries: 0, dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: ago(14 * D), rotatedAt: null }, okRecords: new Set(["a", "aaaa", "mx", "spf", "dkim", "dmarc"]) },
     { id: 5, domain: "bakkerij.test", description: "Voor de bakkerij", maxMailboxes: 0, maxQuotaMb: 0, dnsStatus: "pending", dnsCheckedAt: null, active: true, createdAt: ago(2 * H), ownerUserId: 2, verifiedAt: null, verifyToken: "Hk4sP0dWq9ZrT2mYc7LxBn5e", verifyTries: 0, dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: ago(2 * H), rotatedAt: null }, okRecords: new Set() },
   ];
+  // Domeinen die gebruiker 2 al heeft (zone blokgenoten.test op eigen DNS, zie mock/dns.ts, en een website).
+  const known: Array<Omit<s.MailDomainSuggestion, "owner"> & { ownerId: number }> = [
+    { domain: "blokgenoten.test", sources: ["zone"], ownerId: 2, verified: true, ownDns: true, zoneId: 1, conflicts: [] },
+    { domain: "webwinkel.test", sources: ["web"], ownerId: 2, verified: false, ownDns: false, zoneId: null, conflicts: [{ kind: "mx", name: "webwinkel.test", found: ["10 mx.elders.test"] }] },
+    { domain: "shop.blokgenoot.test", sources: ["mail"], ownerId: 2, verified: true, ownDns: false, zoneId: null, conflicts: [] },
+  ];
+  const suggestionsFor = (uid: number | null): s.MailDomainSuggestion[] =>
+    known.filter((k) => (uid === null || k.ownerId === uid) && !domains.some((x) => x.domain === k.domain)).map(({ ownerId, ...k }) => ({ ...k, verified: uid === null || k.verified, owner: uid === null ? { id: ownerId, name: d.userName(ownerId) } : null }));
   const quotas = new Map<number, s.MailQuotaLimits & { enabled: boolean }>([[2, { enabled: true, maxDomains: 3, maxMailboxes: 10, maxAliases: 20, maxStorageMb: 10_240 }]]);
   const mb = (id: number, domainId: number, localPart: string, name: string, quotaMb: number, usedPct: number | null, lastLogin: Date | null, active = true, created = 60 * D): MockMailbox => {
     const dom = domains.find((x) => x.id === domainId)!;
@@ -361,7 +369,16 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
           return owner(ctx) === null ? r : { ...r, cloudflare: null };
         },
         activity: ({ input, ctx }) => activityOf(domain(input.id, owner(ctx))),
-      } satisfies Pick<Implementation["mail"]["domains"], "list" | "get" | "delete" | "dnsRecords" | "checkDns" | "activity">,
+        // Eigen DNS: in de mock verdwijnt de botsing en klopt daarna alles.
+        replaceDnsConflicts: ({ input, ctx }) => {
+          const x = domain(input.id, owner(ctx));
+          for (const r of ["a", "aaaa", "mx", "spf", "dkim", "dmarc"]) x.okRecords.add(r);
+          x.dnsStatus = dnsStatusOf(x);
+          x.dnsCheckedAt = new Date();
+          const r = records(x);
+          return owner(ctx) === null ? r : { ...r, cloudflare: null };
+        },
+      } satisfies Pick<Implementation["mail"]["domains"], "list" | "get" | "delete" | "dnsRecords" | "checkDns" | "activity" | "replaceDnsConflicts">,
       domainAdmins: domainAdminProcs(owner),
       mailboxes: {
         list: ({ input, ctx }) => {
@@ -459,6 +476,13 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
       return { enabled: own || managed > 0, ownMail: own, ownedDomains: own ? domains.filter((x) => x.ownerUserId === uid).length : 0, managedDomains: managed };
     },
     domainAdmins: customer.domainAdmins,
+    domainSuggestions: ({ ctx }) => {
+      const uid = ctx.session!.userId;
+      const o = overview(uid);
+      const mailDomains = domains.filter((x) => x.ownerUserId === uid).map((x) => ({ id: x.id, domain: x.domain }));
+      if (!o.enabled || !o.limits) return { canAdd: false, suggestions: [], mailDomains };
+      return { canAdd: o.usage.domains < o.limits.maxDomains, suggestions: suggestionsFor(uid), mailDomains };
+    },
     domains: {
       ...customer.domains,
       create: ({ input, ctx }) => {
@@ -467,7 +491,9 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
         if (/(^|\.)(panel\.test|node1\.test|gmail\.com|outlook\.com|hotmail\.com|yahoo\.com|icloud\.com|proton\.me)$/.test(input.domain)) fail("BAD_REQUEST", "MAIL_DOMAIN_FORBIDDEN");
         room(uid, { domains: 1 });
         if (domains.some((x) => x.domain === input.domain)) fail("CONFLICT", "MAIL_DOMAIN_TAKEN");
-        const x: MockDomain = { id: d.id(), domain: input.domain, description: input.description, maxMailboxes: 0, maxQuotaMb: 0, dnsStatus: "pending", dnsCheckedAt: null, active: true, createdAt: new Date(), ownerUserId: uid, verifiedAt: null, verifyToken: Math.random().toString(36).slice(2, 14) + Math.random().toString(36).slice(2, 14), verifyTries: 0, dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: new Date(), rotatedAt: null }, okRecords: new Set() };
+        // Al bewezen (zie myMail.domainSuggestions): meteen actief; op eigen DNS staan de records er dan al.
+        const k = known.find((y) => y.domain === input.domain && y.ownerId === uid && y.verified);
+        const x: MockDomain = { id: d.id(), domain: input.domain, description: input.description, maxMailboxes: 0, maxQuotaMb: 0, dnsStatus: k?.ownDns ? "ok" : "pending", dnsCheckedAt: k?.ownDns ? new Date() : null, active: true, createdAt: new Date(), ownerUserId: uid, verifiedAt: k ? new Date() : null, verifyToken: Math.random().toString(36).slice(2, 14) + Math.random().toString(36).slice(2, 14), verifyTries: 0, dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: new Date(), rotatedAt: null }, okRecords: new Set(k?.ownDns ? ["a", "aaaa", "mx", "spf", "dkim", "dmarc"] : []) };
         domains.push(x);
         return detail(x, FULL_ACCESS("owner"));
       },
@@ -541,6 +567,11 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
       enabled = false;
       return ok;
     },
+    domainSuggestions: ({ input }) => ({
+      canAdd: true,
+      suggestions: input.userId === null ? suggestionsFor(null) : suggestionsFor(null).filter((x) => x.owner?.id === input.userId),
+      mailDomains: domains.filter((x) => input.userId === null || x.ownerUserId === input.userId).map((x) => ({ id: x.id, domain: x.domain })),
+    }),
     domains: {
       ...admin.domains,
       create: ({ input }) => {
