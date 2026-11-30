@@ -88,6 +88,8 @@ interface MockDomain {
   dkim: s.MailDkim | null;
   /** Welke records in de mock "kloppen". */
   okRecords: Set<string>;
+  /** Mock: de botsende MX in Cloudflare is vervangen. */
+  cfReplaced?: boolean;
 }
 
 interface MockMailbox extends Omit<s.MailMailbox, "usedBytes" | "shared" | "memberCount"> {
@@ -280,7 +282,46 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
       x.verifiedAt || !x.verifyToken
         ? null
         : { name: `_bssg-verify.${x.domain}`, value: `bssg-verify=${x.verifyToken}`, status: x.verifyTries === 0 ? "unchecked" : "missing", actual: [], checkedAt: x.verifyTries === 0 ? null : new Date() };
-    return { domainId: x.id, domain: x.domain, mailHostname: MAIL_HOSTNAME, dnsStatus: x.dnsStatus, checkedAt: x.dnsCheckedAt, records: recs, cloudflare: x.id === 1 ? { providerId: 1, zone: "panel.test" } : null, verification };
+    // Automatisch zetten: domein 1 staat in een Cloudflare-zone (met een botsende MX tot hij vervangen is), domeinen van
+    // klant 2 op de eigen DNS, de rest zelf zetten.
+    const via: "own_dns" | "cloudflare" | "manual" = !dnsAuto ? "manual" : x.id === 1 ? "cloudflare" : x.ownerUserId === 2 ? "own_dns" : "manual";
+    const conflicts: s.MailDnsConflict[] = via === "cloudflare" && !x.cfReplaced ? [{ name: x.domain, type: "MX", wanted: [`10 ${MAIL_HOSTNAME}`], found: ["10 mx.oldhost.example"] }] : [];
+    const dnsRecs = recs.filter((r) => r.where === "dns" && r.id !== "a" && r.id !== "aaaa");
+    const annotated = recs.map((r) => (r.id === "a" || r.id === "aaaa" ? r : { ...r, via: r.where === "hosting" ? ("manual" as const) : via, conflict: conflicts.some((c) => c.name === r.name && c.type === r.type) || undefined }));
+    const auto: s.MailDnsAuto | null = x.verifiedAt
+      ? { via: dnsAuto ? via : "off", zone: via === "cloudflare" ? "panel.test" : via === "own_dns" ? x.domain : null, set: via === "manual" ? 0 : dnsRecs.length - conflicts.length, manual: via === "manual" ? dnsRecs.length : 0, conflicts, canReplace: conflicts.length > 0, syncedAt: via === "manual" ? null : new Date(Date.now() - 3 * 60_000), error: null }
+      : null;
+    return { domainId: x.id, domain: x.domain, mailHostname: MAIL_HOSTNAME, dnsStatus: x.dnsStatus, checkedAt: x.dnsCheckedAt, records: annotated, cloudflare: x.id === 1 ? { providerId: 1, zone: "panel.test" } : null, verification, auto };
+  };
+
+  // ---------- records van de mailserver zelf ----------
+  let dnsAuto = true;
+  let hostChecked: Date | null = null;
+  const hostDns = (): s.MailHostDns => {
+    const ptrOk = report?.checks.find((c) => c.id === "ptr")?.ok ?? false;
+    const st = (ok: boolean): Pick<s.MailDnsRecord, "status" | "actual"> => (hostChecked === null ? { status: "unchecked", actual: [] } : ok ? { status: "ok", actual: [] } : { status: "missing", actual: [] });
+    const via = dnsAuto ? ("own_dns" as const) : ("manual" as const);
+    const ext = domains.filter((x) => x.verifiedAt && x.active && !MAIL_HOSTNAME.endsWith(`.${x.domain}`));
+    const records: s.MailDnsRecord[] = [
+      { id: "a", type: "A", name: MAIL_HOSTNAME, value: IPV4, priority: null, required: true, where: "dns", via, ...st(true), ...(hostChecked ? { actual: [IPV4] } : {}) },
+      { id: "aaaa", type: "AAAA", name: MAIL_HOSTNAME, value: IPV6, priority: null, required: false, where: "dns", via, ...st(true) },
+      { id: "host_spf", type: "TXT", name: MAIL_HOSTNAME, value: "v=spf1 a -all", priority: null, required: false, where: "dns", via, ...st(true) },
+      ...ext.map((x): s.MailDnsRecord => ({ id: "dmarc_auth", type: "TXT", name: `${x.domain}._report._dmarc.${MAIL_HOSTNAME}`, value: "v=DMARC1", priority: null, required: false, where: "dns", via, ...st(x.id !== 3) })),
+      { id: "ptr", type: "PTR", name: IPV4, value: MAIL_HOSTNAME, priority: null, required: false, where: "hosting", via: "manual", status: hostChecked === null ? "unchecked" : ptrOk ? "ok" : "wrong", actual: hostChecked === null ? [] : [ptrOk ? MAIL_HOSTNAME : "static.10.113.0.203.example.net"] },
+    ];
+    const n = records.filter((r) => r.where === "dns").length;
+    return { mailHostname: MAIL_HOSTNAME, active: dnsAuto, records, auto: { via: dnsAuto ? "own_dns" : "off", zone: dnsAuto ? "panel.test" : null, set: dnsAuto ? n : 0, manual: dnsAuto ? 0 : n, conflicts: [], canReplace: false, syncedAt: dnsAuto ? new Date(Date.now() - 60_000) : null, error: null }, checkedAt: hostChecked };
+  };
+  const summary = (): s.MailDnsSummary => {
+    const h = hostDns();
+    const doms = domains.filter((x) => x.verifiedAt).map(records);
+    return {
+      set: (h.auto?.set ?? 0) + doms.reduce((n, r) => n + (r.auto?.set ?? 0), 0),
+      manual: (h.auto?.manual ?? 0) + doms.reduce((n, r) => n + (r.auto?.manual ?? 0), 0),
+      conflicts: doms.reduce((n, r) => n + (r.auto?.conflicts.length ?? 0), 0),
+      domains: doms.length,
+      ptr: { name: IPV4, value: MAIL_HOSTNAME },
+    };
   };
 
   const dnsStatusOf = (x: MockDomain): s.MailDnsStatus => (["mx", "spf", "dkim", "dmarc"].every((r) => x.okRecords.has(r)) ? "ok" : x.okRecords.has("mx") ? "pending" : "error");
@@ -369,16 +410,25 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
           return owner(ctx) === null ? r : { ...r, cloudflare: null };
         },
         activity: ({ input, ctx }) => activityOf(domain(input.id, owner(ctx))),
-        // Eigen DNS: in de mock verdwijnt de botsing en klopt daarna alles.
+        syncDns: ({ input, ctx }) => {
+          const x = domain(input.id, owner(ctx));
+          unverified(x);
+          x.dnsCheckedAt = new Date();
+          const r = records(x);
+          return owner(ctx) === null ? r : { ...r, cloudflare: null };
+        },
+        // Eigen DNS en Cloudflare: in de mock verdwijnt de botsing en klopt daarna alles.
         replaceDnsConflicts: ({ input, ctx }) => {
           const x = domain(input.id, owner(ctx));
+          if (x.id === 1 && owner(ctx) !== null) fail("FORBIDDEN", "DNS_PROVIDER_ADMIN_ONLY");
+          x.cfReplaced = true;
           for (const r of ["a", "aaaa", "mx", "spf", "dkim", "dmarc"]) x.okRecords.add(r);
           x.dnsStatus = dnsStatusOf(x);
           x.dnsCheckedAt = new Date();
           const r = records(x);
           return owner(ctx) === null ? r : { ...r, cloudflare: null };
         },
-      } satisfies Pick<Implementation["mail"]["domains"], "list" | "get" | "delete" | "dnsRecords" | "checkDns" | "activity" | "replaceDnsConflicts">,
+      } satisfies Pick<Implementation["mail"]["domains"], "list" | "get" | "delete" | "dnsRecords" | "checkDns" | "activity" | "replaceDnsConflicts" | "syncDns">,
       domainAdmins: domainAdminProcs(owner),
       mailboxes: {
         list: ({ input, ctx }) => {
@@ -561,11 +611,24 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     enable: () => {
       if (!report || report.checks.some((c) => c.required && !c.ok)) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "MAIL_CHECKS_FAILED" });
       enabled = true;
-      return ok;
+      dnsAuto = true;
+      return { ok: true as const, dns: summary() };
     },
-    disable: () => {
+    disable: ({ input }) => {
       enabled = false;
-      return ok;
+      const removeDns = input?.removeDns ?? true;
+      const before = summary().set;
+      if (removeDns) dnsAuto = false;
+      return { ok: true as const, dnsRemoved: removeDns ? before : 0 };
+    },
+    dns: {
+      get: () => hostDns(),
+      check: async () => {
+        await new Promise((r) => setTimeout(r, 500));
+        hostChecked = new Date();
+        return hostDns();
+      },
+      sync: () => summary(),
     },
     domainSuggestions: ({ input }) => ({
       canAdd: true,

@@ -197,6 +197,9 @@ export const MailDnsRecordId = z.enum([
   // MTA-STS en TLS-RPT (section "mta_sts", nooit verplicht): TXT _mta-sts (id), CNAME mta-sts. → MAIL_HOSTNAME,
   // TXT _smtp._tls (rua=mailto:tls-reports@MAIL_HOSTNAME).
   "mta_sts", "mta_sts_host", "tlsrpt",
+  // Alleen bij de mailserver zelf (mail.dns): SPF van MAIL_HOSTNAME (HELO/bounces) en per extern maildomein de
+  // DMARC-autorisatie `<domein>._report._dmarc.<MAIL_HOSTNAME>` (RFC 7489 §7.1).
+  "host_spf", "dmarc_auth",
 ]);
 export const MailDnsRecordStatus = z.enum(["ok", "missing", "wrong", "unchecked"]);
 
@@ -220,8 +223,63 @@ export const MailDnsRecord = z.object({
    * mailprogramma's de instellingen zelf vinden; tellen nooit mee voor dns_status of de verificatie.
    */
   section: z.enum(["mail", "autoconfig", "mta_sts"]).optional(),
+  /**
+   * Wie het record zet (zie MailDnsAuto): `own_dns` = het panel in een zone op de eigen DNS, `cloudflare` = het panel via
+   * een gekoppelde Cloudflare-zone, `manual` = de gebruiker zelf (of bij PTR de hoster). Ontbreekt = onbekend.
+   */
+  via: z.enum(["own_dns", "cloudflare", "manual"]).optional(),
+  /** Het panel zet dit record niet omdat er een eigen record mee botst (zie MailDnsAuto.conflicts). */
+  conflict: z.boolean().optional(),
 });
 export type MailDnsRecord = z.infer<typeof MailDnsRecord>;
+
+/** Een eigen record dat botst met een mailrecord van het panel (wordt niet overschreven). */
+export const MailDnsConflict = z.object({
+  name: z.string(),
+  type: z.string(),
+  /** Wat het panel wil zetten. */
+  wanted: z.array(z.string()),
+  /** Wat er nu staat (de waarden van de gebruiker). */
+  found: z.array(z.string()),
+});
+export type MailDnsConflict = z.infer<typeof MailDnsConflict>;
+
+/**
+ * Automatisch zetten van de mailrecords (docs/mail.md, "Records worden automatisch gezet"). Per record: eigen DNS als de
+ * zone daar staat, anders een gekoppelde Cloudflare-zone, anders zelf zetten. Botsingen worden gemeld, niet overschreven.
+ */
+export const MailDnsAuto = z.object({
+  /** `mixed` = verschillende records op verschillende plekken; `off` = uit (mailserver uit of geen MAIL_HOSTNAME). */
+  via: z.enum(["own_dns", "cloudflare", "manual", "mixed", "off"]),
+  /** Zone op de eigen DNS of in Cloudflare (de meest gebruikte), null bij `manual`/`off`. */
+  zone: z.string().nullable(),
+  /** Records die het panel gezet heeft (of die al goed stonden). */
+  set: z.number().int(),
+  /** Records die de gebruiker zelf moet zetten (zonder PTR). */
+  manual: z.number().int(),
+  conflicts: z.array(MailDnsConflict),
+  /** Mag de aanroeper de botsingen laten vervangen (`replaceDnsConflicts`)? Cloudflare: alleen een admin. */
+  canReplace: z.boolean(),
+  /** Laatste keer dat het panel de records zette (Cloudflare) of de zone synchroniseerde (eigen DNS). */
+  syncedAt: z.date().nullable(),
+  /** Laatste fout bij het zetten (bv. Cloudflare onbereikbaar), anders null. */
+  error: z.string().nullable(),
+});
+export type MailDnsAuto = z.infer<typeof MailDnsAuto>;
+
+/** Samenvatting na het (opnieuw) zetten: aantallen over de mailserver en alle maildomeinen. */
+export const MailDnsSummary = z.object({
+  /** Records die het panel gezet heeft (eigen DNS of Cloudflare). */
+  set: z.number().int(),
+  /** Records die de beheerder zelf moet zetten (zonder PTR). */
+  manual: z.number().int(),
+  conflicts: z.number().int(),
+  /** Aantal maildomeinen dat meegenomen is. */
+  domains: z.number().int(),
+  /** Reverse DNS: zet de hoster van het IP, nooit het panel (null zonder bekend IPv4). */
+  ptr: z.object({ name: z.string(), value: z.string() }).nullable(),
+});
+export type MailDnsSummary = z.infer<typeof MailDnsSummary>;
 
 /** Eigendomsbewijs: TXT-record `name` met precies `value`. */
 export const MailVerification = z.object({
@@ -244,8 +302,34 @@ export const MailDnsRecords = z.object({
   cloudflare: z.object({ providerId: Id, zone: z.string() }).nullable(),
   /** Alleen bij een ongeverifieerd domein: het verificatierecord (eerste stap). */
   verification: MailVerification.nullable(),
+  /** Wie de records zet en wat er botst (null = nog niet van toepassing, bv. ongeverifieerd). */
+  auto: MailDnsAuto.nullable().optional(),
 });
 export type MailDnsRecords = z.infer<typeof MailDnsRecords>;
+
+/**
+ * De records van de mailserver zelf (mail.dns.*): A/AAAA van MAIL_HOSTNAME, SPF van de host, DMARC-autorisaties voor
+ * externe maildomeinen en de PTR (die zet de hoster; het panel controleert hem alleen).
+ */
+export const MailHostDns = z.object({
+  mailHostname: z.string().nullable(),
+  /** Het panel zet mailrecords (uit na `mail.disable` met `removeDns`). */
+  active: z.boolean(),
+  records: z.array(MailDnsRecord),
+  auto: MailDnsAuto.nullable(),
+  checkedAt: z.date().nullable(),
+});
+export type MailHostDns = z.infer<typeof MailHostDns>;
+
+export const MailEnableResult = z.object({ ok: z.literal(true), dns: MailDnsSummary });
+export type MailEnableResult = z.infer<typeof MailEnableResult>;
+
+export const MailDisableInput = z.object({
+  /** De mailrecords die het panel zette (eigen DNS en Cloudflare) weghalen. Eigen records blijven altijd staan. */
+  removeDns: z.boolean().default(true),
+});
+export const MailDisableResult = z.object({ ok: z.literal(true), dnsRemoved: z.number().int() });
+export type MailDisableResult = z.infer<typeof MailDisableResult>;
 
 // ---------- mailboxen ----------
 

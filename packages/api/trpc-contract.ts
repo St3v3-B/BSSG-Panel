@@ -916,8 +916,24 @@ export const contract = {
      * Mailstack aanzetten. Gebruikt het laatste rapport als dat ≤ 1 uur oud is, anders eerst een nieuwe check;
      * een rode verplichte check → PRECONDITION_FAILED `MAIL_CHECKS_FAILED`. MAIL_HOSTNAME leeg → `MAIL_NOT_CONFIGURED`.
      */
-    enable: mutation("admin", none, s.Ok),
-    disable: mutation("admin", none, s.Ok),
+    enable: mutation("admin", none, s.MailEnableResult),
+    /**
+     * Mailstack uit. `removeDns` (standaard true): de mailrecords die het panel zette (eigen DNS en Cloudflare) gaan weg
+     * en het panel zet er geen meer tot `enable`; eigen records van gebruikers blijven staan. `dnsRemoved` = aantal records.
+     */
+    disable: mutation("admin", s.MailDisableInput.optional(), s.MailDisableResult),
+    /**
+     * Records van de mailserver zelf (A/AAAA van MAIL_HOSTNAME, SPF van de host, DMARC-autorisaties, PTR). Het panel zet
+     * ze automatisch (eigen DNS, anders Cloudflare); PTR zet de hoster. Zie docs/mail.md, "Records worden automatisch gezet".
+     */
+    dns: {
+      /** Met de status van de laatste controle (geen live lookup). */
+      get: query("admin", none, s.MailHostDns),
+      /** Live controleren (1.1.1.1 + 8.8.8.8). */
+      check: mutation("admin", none, s.MailHostDns),
+      /** Records opnieuw zetten: de mailserver en alle maildomeinen (eigen DNS en Cloudflare). Activiteitenlog `admin.mail.dns_sync`. */
+      sync: mutation("admin", none, s.MailDnsSummary),
+    },
     domains: {
       list: query("admin", none, z.array(s.MailDomain)),
       get: query("admin", byId, s.MailDomainDetail),
@@ -943,8 +959,9 @@ export const contract = {
       /** Nieuwe DKIM-sleutel; `selector` weglaten = `dkim` + datum (yyyymmdd). Daarna moet het DKIM-record opnieuw. */
       rotateDkim: mutation("admin", byId.extend({ selector: z.string().regex(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/).optional() }), s.MailDnsRecords),
       /**
-       * MX, SPF, DKIM en DMARC zetten via de Cloudflare-koppeling (alleen als een provider de zone beheert; anders
-       * PRECONDITION_FAILED `MAIL_NO_DNS_PROVIDER` of `MAIL_ZONE_NOT_FOUND`). Controleert daarna opnieuw.
+       * Alle mailrecords zetten via de Cloudflare-koppeling en botsende records vervangen (alleen als een provider de
+       * zone beheert; anders PRECONDITION_FAILED `MAIL_NO_DNS_PROVIDER` of `MAIL_ZONE_NOT_FOUND`). Het panel houdt bij welke
+       * records van hem zijn. Controleert daarna opnieuw. (Zonder botsingen gebeurt dit ook automatisch, zie `syncDns`.)
        */
       applyDns: mutation("admin", byId, s.MailDnsRecords),
       /**
@@ -955,11 +972,17 @@ export const contract = {
       /** Activiteitenlog van het domein (eigenaar, domeinbeheerders en admins), nieuwste eerst; `cursor` = laatste id. */
       activity: query("admin", s.MailDomainActivityInput, s.MailDomainActivityPage),
       /**
-       * Eigen DNS: de eigen waarden die met de mailrecords van dit domein botsen (MX naar een andere provider, eigen
-       * SPF/DMARC; zie de conflicten van de zone) weghalen, zodat het panel zijn records zet. PRECONDITION_FAILED
-       * `MAIL_NOT_ON_OWN_DNS` als het domein niet op een actieve zone van het panel staat. Activiteitenlog `admin.mail.domain.dns_replace`.
+       * De eigen waarden die met de mailrecords van dit domein botsen (MX naar een andere provider, eigen SPF/DMARC, …)
+       * weghalen, zodat het panel zijn records zet: op de eigen DNS (zie de conflicten van de zone) en in een gekoppelde
+       * Cloudflare-zone (alleen een admin; een klant krijgt FORBIDDEN `DNS_PROVIDER_ADMIN_ONLY`). PRECONDITION_FAILED
+       * `MAIL_NOT_ON_OWN_DNS` als het domein op geen van beide staat. Activiteitenlog `admin.mail.domain.dns_replace`.
        */
       replaceDnsConflicts: mutation("admin", byId, s.MailDnsRecords),
+      /**
+       * Records opnieuw zetten (eigen DNS en Cloudflare, zonder botsingen te overschrijven) en daarna live controleren.
+       * Activiteitenlog `admin.mail.domain.dns_sync`.
+       */
+      syncDns: mutation("admin", byId, s.MailDnsRecords),
     },
     /**
      * Domeinen in het panel die nog geen maildomein zijn (zones en apexen van webdomeinen), met eigenaar, eigen DNS en
@@ -1197,6 +1220,8 @@ export const contract = {
        * de zone (eigenaar, beheerder of domeinbeheerder met `dns`). Activiteitenlog `mail.domain.dns_replace`.
        */
       replaceDnsConflicts: mutation("user", byId, s.MailDnsRecords),
+      /** Zoals `mail.domains.syncDns` (recht `dns`). Activiteitenlog `mail.domain.dns_sync`. */
+      syncDns: mutation("user", byId, s.MailDnsRecords),
     },
     /**
      * Domeinen die de gebruiker al heeft en die nog geen maildomein zijn: eigen zones, zones van een ander met de rol

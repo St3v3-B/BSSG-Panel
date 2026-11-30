@@ -1579,7 +1579,43 @@ export const mailDomains = mail.table("domains", {
   autoVerifySince: ts("auto_verify_since"),
   autoVerifyNextAt: ts("auto_verify_next_at"),
   autoVerifyLastAt: ts("auto_verify_last_at"),
+  /**
+   * Laatste keer dat het panel de mailrecords automatisch zette (apps/web/server/mail/dns-auto.ts): waar (eigen DNS,
+   * Cloudflare), botsingen met eigen records, fout. null = nog nooit.
+   */
+  dnsAuto: jsonb("dns_auto").$type<MailDnsAutoState>(),
 }, (t) => [index("mail_domains_owner_idx").on(t.ownerUserId), index("mail_domains_auto_verify_idx").on(t.autoVerifyNextAt)]);
+
+/** Zie mail_domains.dns_auto (en de setting `mail.dns_host_state` voor de mailserver zelf). */
+export interface MailDnsAutoState {
+  syncedAt: string;
+  error: string | null;
+  /** Botsingen in Cloudflare (die op de eigen DNS staan in dns_zones.conflicts). */
+  cloudflareConflicts: Array<{ name: string; type: string; wanted: string[]; found: string[] }>;
+}
+
+/**
+ * Mailrecords die het panel in een Cloudflare-zone zette (of overnam omdat ze al precies goed stonden: `adopted`), zodat
+ * het ze bij het verwijderen van een maildomein of het uitzetten van mail weer weghaalt, en alleen die. `domain` = het
+ * maildomein, null = de mailserver zelf (A/AAAA/SPF van MAIL_HOSTNAME, DMARC-autorisaties).
+ */
+export const mailCloudflareRecords = pgTable("mail_cloudflare_records", {
+  id: pk(),
+  providerId: integer("provider_id").notNull().references(() => dnsProviders.id, { onDelete: "cascade" }),
+  zoneId: text("zone_id").notNull(),
+  zoneName: text("zone_name").notNull(),
+  recordId: text("record_id").notNull(),
+  domain: text("domain"),
+  /** Record-id uit de mailset (mx, spf, dkim, host_spf, dmarc_auth, …). */
+  ref: text("ref").notNull(),
+  type: text("type").notNull(),
+  name: text("name").notNull(),
+  /** Genormaliseerde waarde (MX/SRV met prioriteit vooraan). */
+  content: text("content").notNull(),
+  /** Stond er al precies zo: bij weghalen alleen vergeten, niet verwijderen. */
+  adopted: boolean("adopted").notNull().default(false),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("mail_cloudflare_records_record_uq").on(t.providerId, t.recordId), index("mail_cloudflare_records_domain_idx").on(t.domain)]);
 
 /**
  * Domeinbeheerders: een gebruiker die een maildomein van een ander mag beheren met deze rechten (zie
