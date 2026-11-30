@@ -1120,21 +1120,14 @@ export const serverStats = pgTable("server_stats", {
 export const subscriptionStatus = pgEnum("subscription_status", ["pending", "active", "past_due", "suspended", "canceled"]);
 export const invoiceStatus = pgEnum("invoice_status", ["open", "paid", "overdue", "void"]);
 
-/** Pakketten (plans): vaste limieten waarmee een gebruiker zelf een server maakt. */
+/**
+ * Pakketten (plans): wat een gebruiker krijgt. De servers zitten in onderdelen (`plan_items`); mail, DNS-zones,
+ * prijs, zichtbaarheid en volgorde gelden voor het hele pakket. Een pakket zonder onderdelen (alleen mail/DNS) mag.
+ */
 export const plans = pgTable("plans", {
   id: pk(),
   name: text("name").notNull(),
   description: text("description").notNull().default(""),
-  type: serverType("type").notNull(),
-  /** Toegestane templates (minstens één, van hetzelfde type). */
-  templateIds: jsonb("template_ids").$type<number[]>().notNull(),
-  /** null = automatisch kiezen uit alle nodes; anders alleen deze nodes. */
-  nodeIds: jsonb("node_ids").$type<number[] | null>(),
-  ramMb: integer("ram_mb").notNull(),
-  cpuPct: integer("cpu_pct").notNull(),
-  diskMb: integer("disk_mb").notNull(),
-  maxDatabases: integer("max_databases").notNull().default(0),
-  maxBackups: integer("max_backups").notNull().default(0),
   /** Mailhosting die bij het pakket hoort (opgeteld over de lopende abonnementen; 0 = geen). Zie mail.user_quotas. */
   mailDomains: integer("mail_domains").notNull().default(0),
   mailMailboxes: integer("mail_mailboxes").notNull().default(0),
@@ -1149,8 +1142,6 @@ export const plans = pgTable("plans", {
    */
   mailSendLimitHour: integer("mail_send_limit_hour"),
   mailSendLimitDay: integer("mail_send_limit_day"),
-  /** Aantal poorten (allocations) van een game-server; 0 voor websites. */
-  allocations: integer("allocations").notNull().default(1),
   /** Prijs per maand in centen; 0 = gratis. */
   priceCents: integer("price_cents").notNull().default(0),
   currency: text("currency").notNull().default("EUR"),
@@ -1160,13 +1151,35 @@ export const plans = pgTable("plans", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 }, (t) => [check("plans_price_nonneg", sql`${t.priceCents} >= 0`)]);
 
-/** Abonnement: gebruiker ↔ pakket, met hooguit één server. `free` = zonder facturen (toegekend of gratis pakket). */
+/** Onderdeel van een pakket: `quantity` servers van één type met vaste limieten (migratie 0061: elk oud pakket = één onderdeel). */
+export const planItems = pgTable("plan_items", {
+  id: pk(),
+  planId: integer("plan_id").notNull().references(() => plans.id, { onDelete: "cascade" }),
+  /** Volgorde binnen het pakket. */
+  position: integer("position").notNull().default(0),
+  type: serverType("type").notNull(),
+  /** Optionele naam van het onderdeel ("Lobby", "Webshop"); leeg = het type. */
+  label: text("label").notNull().default(""),
+  /** Toegestane templates (minstens één, van hetzelfde type). */
+  templateIds: jsonb("template_ids").$type<number[]>().notNull(),
+  /** null = automatisch kiezen uit alle nodes; anders alleen deze nodes. */
+  nodeIds: jsonb("node_ids").$type<number[] | null>(),
+  ramMb: integer("ram_mb").notNull(),
+  cpuPct: integer("cpu_pct").notNull(),
+  diskMb: integer("disk_mb").notNull(),
+  maxDatabases: integer("max_databases").notNull().default(0),
+  maxBackups: integer("max_backups").notNull().default(0),
+  /** Aantal poorten (allocations) per game-server; 0 voor websites. */
+  allocations: integer("allocations").notNull().default(1),
+  /** Zoveel servers van dit onderdeel per abonnement. */
+  quantity: integer("quantity").notNull().default(1),
+}, (t) => [index("plan_items_plan_idx").on(t.planId, t.position), check("plan_items_quantity", sql`${t.quantity} between 1 and 20`)]);
+
+/** Abonnement: gebruiker ↔ pakket. De servers staan in `subscription_servers`. `free` = zonder facturen (toegekend of gratis pakket). */
 export const subscriptions = pgTable("subscriptions", {
   id: pk(),
   userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   planId: integer("plan_id").notNull().references(() => plans.id, { onDelete: "restrict" }),
-  /** null zodra de server weg is (verwijderd door eigenaar/admin of na opzeggen). */
-  serverId: integer("server_id").unique().references(() => servers.id, { onDelete: "set null" }),
   status: subscriptionStatus("status").notNull().default("pending"),
   free: boolean("free").notNull().default(false),
   /** Prijs op het moment van afsluiten (centen per maand). */
@@ -1184,6 +1197,30 @@ export const subscriptions = pgTable("subscriptions", {
   grantedBy: integer("granted_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 }, (t) => [index("subscriptions_user_idx").on(t.userId), index("subscriptions_status_idx").on(t.status)]);
+
+/**
+ * Eén server van een abonnement: per onderdeel en per aantal een rij (`slot` = 0..quantity-1).
+ * - geleverd: `server_id` gezet;
+ * - nog niet geleverd (mislukt, bv. geen capaciteit): `provisioned_at` null, `last_error` gezet; opnieuw proberen kan;
+ * - verwijderd: `provisioned_at` gezet maar `server_id` null (eigenaar/admin/facturatie verwijderde de server).
+ * Naam, template en variabelen zijn de keuze bij het bestellen (nodig om het opnieuw te proberen).
+ */
+export const subscriptionServers = pgTable("subscription_servers", {
+  id: pk(),
+  subscriptionId: integer("subscription_id").notNull().references(() => subscriptions.id, { onDelete: "cascade" }),
+  /** null als het onderdeel later uit het pakket verwijderd is. */
+  planItemId: integer("plan_item_id").references(() => planItems.id, { onDelete: "set null" }),
+  slot: integer("slot").notNull().default(0),
+  type: serverType("type").notNull(),
+  serverId: integer("server_id").unique().references(() => servers.id, { onDelete: "set null" }),
+  templateId: integer("template_id").references(() => templates.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  variables: jsonb("variables").$type<Record<string, string>>().notNull().default({}),
+  provisionedAt: ts("provisioned_at"),
+  lastError: text("last_error"),
+  attempts: integer("attempts").notNull().default(0),
+  createdAt: createdAt(),
+}, (t) => [index("subscription_servers_sub_idx").on(t.subscriptionId), index("subscription_servers_item_idx").on(t.planItemId)]);
 
 /** Facturen. Nummer `<prefix><jaar>-<volgnummer>` via `invoice_sequences`. */
 export const invoices = pgTable("invoices", {
