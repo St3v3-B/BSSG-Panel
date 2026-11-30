@@ -69,8 +69,9 @@ docker exec "$C" sh -ec '
   git clone -q --bare /srv/work /srv/origin.git' || { echo "creating the origin repo failed" >&2; exit 1; }
 
 # get <user> [VAR=value ...]: runs get.sh like `curl … | sudo bash -s -- --dry-run --non-interactive`.
+# PANEL_REBRAND_ORG_REACHABLE=0: no network check for the harbor-panel organisation (get.sh, deploy/rebrand-migrate.sh).
 ENVV=(PATH=/mnt/stubs:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin PANEL_GIT_URL=/srv/origin.git
-      PANEL_DOMAIN=panel.test NODE_DOMAIN=node1.test ACME_EMAIL=admin@panel.test)
+      PANEL_DOMAIN=panel.test NODE_DOMAIN=node1.test ACME_EMAIL=admin@panel.test PANEL_REBRAND_ORG_REACHABLE=0)
 get() { # out-file [VAR=value ...] [get.sh arguments ...]
   local out="$1" extra=(); shift
   while [ $# -gt 0 ] && [[ "$1" == *=* && "$1" != -* ]]; do extra+=("$1"); shift; done
@@ -108,6 +109,35 @@ check "exit 0" test "$rc" = 0
 check "log: updating /opt/bssg-panel" grep -q "updating /opt/bssg-panel" "$W/run2b"
 check "no new clone in /opt/harbor-panel" docker exec "$C" test ! -e /opt/harbor-panel
 docker exec "$C" mv /opt/bssg-panel /opt/harbor-panel
+
+echo "== move to the harbor-panel organisation: remote of the checkout and default clone URL"
+ORG_URL=https://github.com/harbor-panel/Harbor-Panel.git USER_URL=https://github.com/St3v3-B/Harbor-Panel.git
+OLD_URL=https://github.com/St3v3-B/BSSG-Panel.git FORK_URL=https://github.com/someone/Harbor-Panel.git
+# No network: every GitHub URL leads to the local origin (as GitHub's redirect would); remote.origin.url stays literal.
+for u in "$ORG_URL" "$USER_URL" "$OLD_URL" "$FORK_URL"; do docker exec "$C" git config --global --add url./srv/origin.git.insteadOf "$u"; done
+origin_of() { docker exec "$C" git -C "${1:-/opt/harbor-panel}" config --get remote.origin.url; }
+move() { # move <origin before> <organisation reachable 1|0> -> origin after a get.sh run
+  docker exec "$C" git -C /opt/harbor-panel remote set-url origin "$1"
+  get "$W/runm" PANEL_REBRAND_ORG_REACHABLE="$2" --dry-run --non-interactive || { cat "$W/runm" >&2; return 1; }
+  origin_of
+}
+check "St3v3-B/Harbor-Panel, organisation answers -> organisation" test "$(move "$USER_URL" 1)" = "$ORG_URL"
+check "BSSG-Panel, organisation answers -> organisation" test "$(move "$OLD_URL" 1)" = "$ORG_URL"
+check "BSSG-Panel, organisation not there yet -> St3v3-B/Harbor-Panel" test "$(move "$OLD_URL" 0)" = "$USER_URL"
+check "St3v3-B/Harbor-Panel, organisation not there yet -> stays" test "$(move "$USER_URL" 0)" = "$USER_URL"
+check "fork remote stays" test "$(move "$FORK_URL" 1)" = "$FORK_URL"
+docker exec "$C" git -C /opt/harbor-panel remote set-url origin /srv/origin.git
+# Fresh clone without PANEL_GIT_URL: the organisation when it answers, St3v3-B/Harbor-Panel before the transfer.
+clone_url() { # clone_url <organisation reachable 1|0> <dir> -> origin of the new clone
+  docker exec "$C" rm -rf "$2"
+  docker exec -i "$C" env -i "${ENVV[@]}" HOME=/root PANEL_GIT_URL= PANEL_DIR="$2" PANEL_REBRAND_ORG_REACHABLE="$1" \
+    bash -s -- --dry-run --non-interactive < "$SRC/get.sh" >"$W/runc" 2>&1 || { cat "$W/runc" >&2; return 1; }
+  origin_of "$2"
+}
+check "fresh clone, organisation answers: from $ORG_URL" test "$(clone_url 1 /srv/c1)" = "$ORG_URL"
+check "fresh clone, organisation not there yet: from $USER_URL" test "$(clone_url 0 /srv/c2)" = "$USER_URL"
+docker exec "$C" rm -rf /srv/c1 /srv/c2
+docker exec "$C" git config --global --unset-all url./srv/origin.git.insteadOf
 
 echo "== refuses without root"
 docker exec "$C" sh -c 'useradd -m u 2>/dev/null || true'
