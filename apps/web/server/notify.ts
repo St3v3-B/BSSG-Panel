@@ -128,6 +128,8 @@ export type NotifyEvent =
   | { kind: "admin_created"; userId: number; name: string; username: string | null; by: string; promoted: boolean }
   /** Een eigen domein is vanzelf geverifieerd (./auto-verify.ts): webdomein, maildomein of zone op de eigen DNS. */
   | { kind: "domain_active"; hostname: string; domainKind: "web" | "mail" | "dns"; refId: number };
+  /** Admin: een pakket kon niet helemaal geleverd worden (abonnement "deels geleverd"; opnieuw proberen onder Beheer › Facturatie). */
+  | { kind: "plan_delivery"; subscriptionId: number; planName: string; userName: string; missing: number; total: number; error: string };
 
 export interface Target {
   /** Voor de titel en de link; null bij node- en accountgebeurtenissen. */
@@ -163,6 +165,8 @@ export function prefKeyOf(e: NotifyEvent): NotificationEvent {
       return "admin_security";
     case "login_method":
       return "login_new_ip";
+    case "plan_delivery":
+      return "error_new";
     default:
       return e.kind;
   }
@@ -176,6 +180,7 @@ export function adminPrefKeyOf(e: NotifyEvent): NotificationEvent | null {
   if (e.kind === "mail_send_limit" || e.kind === "mail_ip_blocked") return "mail_security";
   if (e.kind === "error_new") return "error_new";
   if (e.kind === "admin_created") return "admin_security";
+  if (e.kind === "plan_delivery") return "error_new";
   return null;
 }
 
@@ -226,6 +231,8 @@ export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
   admin_created: 1_000,
   // Per domein (dedupKey); gebeurt één keer per verificatie.
   domain_active: 60_000,
+  // Per abonnement (dedupKey).
+  plan_delivery: 1_000,
 };
 
 // ---------- opmaak (kanaalonafhankelijk) ----------
@@ -536,6 +543,13 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
           : `The domain ${c(host)}${server ? ` of ${b(sname)}` : ""} is verified and now active. The certificate is requested automatically.`;
     link = e.domainKind === "mail" ? `/mail/domains/${e.refId}` : e.domainKind === "dns" ? `/dns/${e.refId}` : server ? `/servers/${server.uuid}/domains` : null;
   }
+  if (e.kind === "plan_delivery") {
+    title = "Plan only partly delivered";
+    level = "warning";
+    describe = (b) => `${e.missing} of ${e.total} servers of plan ${b(clip(e.planName, 100))} for ${b(clip(e.userName, 100))} could not be created. The other servers were kept; retry under Admin › Billing.`;
+    f.push({ name: "Error", value: e.error, code: true, limit: 500 });
+    link = "/admin/billing";
+  }
   if (opts.repeats && opts.repeats > 0) f.push({ name: "Repeats", value: `${opts.repeats} more since the previous message (merged)`, inline: true });
   return { title, level, describe, fields: f, link };
 }
@@ -760,6 +774,8 @@ function dedupKey(e: NotifyEvent, t: Target): string {
                           ? String(e.userId)
                         : e.kind === "domain_active"
                           ? `${e.domainKind}:${e.refId}`
+                        : e.kind === "plan_delivery"
+                          ? String(e.subscriptionId)
                         : (t.server?.uuid ?? "-");
   return `${e.kind}:${id}`;
 }

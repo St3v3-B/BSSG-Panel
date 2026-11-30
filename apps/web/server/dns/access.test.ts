@@ -114,7 +114,7 @@ describe("toegang tot eigen DNS", () => {
 
   it("pakket: de som van max_dns_zones over de lopende abonnementen", async () => {
     const db = getDb();
-    const [p] = await db.insert(schema.plans).values({ name: "DNS", type: "web", templateIds: [await h.templateId("testweb")], ramMb: 256, cpuPct: 50, diskMb: 512, maxDnsZones: 2 }).returning();
+    const [p] = await db.insert(schema.plans).values({ name: "DNS", maxDnsZones: 2 }).returning();
     const [s1] = await db.insert(schema.subscriptions).values({ userId: carol.id, planId: p!.id, status: "active" }).returning();
     expect((await carol.api.dns.status()).access).toMatchObject({ allowed: true, limit: 2, source: "plan" });
     await db.insert(schema.subscriptions).values({ userId: carol.id, planId: p!.id, status: "active" });

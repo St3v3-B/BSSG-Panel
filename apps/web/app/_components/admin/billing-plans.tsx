@@ -1,11 +1,12 @@
 "use client";
 import { hostNodes } from "@/app/_lib/nodes";
-import type { Plan, PlanInput } from "@panel/api";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import type { Plan, PlanInput, PlanItemInput } from "@panel/api";
+import { MAX_PLAN_SERVERS } from "@panel/api/schemas";
+import { ArrowDown, ArrowUp, Gamepad2, Globe, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { AdminError, Field } from "@/app/_components/admin/nodes";
-import { mb, PriceText } from "@/app/_components/billing/common";
+import { mb, partName, planSummary, PriceText } from "@/app/_components/billing/common";
 import { QueryError } from "@/app/_components/query-error";
 import { Alert, AlertDescription } from "@/app/_components/ui/alert";
 import { Badge } from "@/app/_components/ui/badge";
@@ -13,25 +14,28 @@ import { Button } from "@/app/_components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/app/_components/ui/card";
 import { Checkbox } from "@/app/_components/ui/checkbox";
 import { Input } from "@/app/_components/ui/input";
-import { Select } from "@/app/_components/ui/select";
 import { Skeleton } from "@/app/_components/ui/skeleton";
 import { Spinner } from "@/app/_components/ui/spinner";
 import { formatCpuLimit } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 
-type Form = Omit<PlanInput, "priceCents"> & { price: string };
+/** Onderdeel in het formulier; `key` is stabiel voor React en voor unieke ids. */
+type ItemForm = Omit<PlanItemInput, "id"> & { id?: number; key: string };
+type Form = Omit<PlanInput, "priceCents" | "items"> & { price: string; items: ItemForm[] };
+
+let keySeq = 0;
+const nextKey = () => `n${++keySeq}`;
+
+/** Nieuw onderdeel met redelijke standaardwaarden per type. */
+export const newItem = (type: "game" | "web"): ItemForm =>
+  type === "game"
+    ? { key: nextKey(), type, label: "", templateIds: [], nodeIds: null, ramMb: 2048, cpuPct: 100, diskMb: 10_240, maxDatabases: 1, maxBackups: 3, allocations: 1, quantity: 1 }
+    : { key: nextKey(), type, label: "", templateIds: [], nodeIds: null, ramMb: 512, cpuPct: 50, diskMb: 2048, maxDatabases: 1, maxBackups: 2, allocations: 0, quantity: 1 };
 
 const empty = (): Form => ({
   name: "",
   description: "",
-  type: "game",
-  templateIds: [],
-  nodeIds: null,
-  ramMb: 2048,
-  cpuPct: 100,
-  diskMb: 10_240,
-  maxDatabases: 1,
-  maxBackups: 3,
+  items: [],
   mailDomains: 0,
   mailMailboxes: 0,
   mailAliases: 0,
@@ -39,7 +43,6 @@ const empty = (): Form => ({
   maxDnsZones: 0,
   mailSendLimitHour: null,
   mailSendLimitDay: null,
-  allocations: 1,
   price: "0.00",
   currency: "EUR",
   visible: true,
@@ -47,8 +50,8 @@ const empty = (): Form => ({
 });
 
 const fromPlan = (p: Plan): Form => {
-  const { id: _i, templates: _t, activeSubscriptions: _a, priceCents, ...rest } = p;
-  return { ...rest, price: (priceCents / 100).toFixed(2) };
+  const { id: _i, activeSubscriptions: _a, priceCents, items, ...rest } = p;
+  return { ...rest, price: (priceCents / 100).toFixed(2), items: items.map(({ templates: _t, ...i }) => ({ ...i, key: `i${i.id}` })) };
 };
 
 /** "12,50" of "12.50" → 1250; ongeldig → null. */
@@ -58,15 +61,119 @@ export function parsePrice(s: string): number | null {
   return Number(m[1]) * 100 + Number((m[2] ?? "0").padEnd(2, "0"));
 }
 
+type NumKey = "ramMb" | "cpuPct" | "diskMb" | "maxDatabases" | "maxBackups" | "allocations" | "quantity";
+
+/** Eén onderdeel: type (vast), naam, templates, nodes, limieten en aantal. */
+function ItemEditor({
+  item,
+  index,
+  count,
+  templates,
+  nodes,
+  onChange,
+  onRemove,
+  onMove,
+}: {
+  item: ItemForm;
+  index: number;
+  count: number;
+  templates: Array<{ id: number; name: string; type: "game" | "web" }>;
+  nodes: Array<{ id: number; name: string }>;
+  onChange: (patch: Partial<ItemForm>) => void;
+  onRemove: () => void;
+  onMove: (dir: -1 | 1) => void;
+}) {
+  const all = useT();
+  const t = all.billing.admin;
+  const bt = all.bundles;
+  const name = partName(bt, item);
+  const tpls = templates.filter((x) => x.type === item.type);
+  const id = (k: string) => `plan-item-${item.key}-${k}`;
+  const num = (k: NumKey, label: string, min = 0) => (
+    <Field id={id(k)} label={label}>
+      <Input id={id(k)} type="number" min={min} value={Number.isNaN(item[k]) ? "" : item[k]} onChange={(e) => onChange({ [k]: e.target.value === "" ? NaN : Number(e.target.value) })} />
+    </Field>
+  );
+  return (
+    <fieldset className="space-y-4 rounded-lg border border-border p-3 sm:p-4" data-testid="plan-item">
+      <legend className="flex items-center gap-2 px-1 text-sm font-medium">
+        {item.type === "game" ? <Gamepad2 className="size-4" aria-hidden /> : <Globe className="size-4" aria-hidden />}
+        {bt.partTitle(item.type === "game" ? bt.game : bt.web, index + 1)}
+      </legend>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-0 flex-1 basis-48">
+          <Field id={id("label")} label={bt.label}>
+            <Input id={id("label")} value={item.label} maxLength={60} placeholder={bt.labelPlaceholder} onChange={(e) => onChange({ label: e.target.value })} />
+          </Field>
+        </div>
+        <div className="w-28">{num("quantity", bt.quantity, 1)}</div>
+        <div className="flex gap-1">
+          <Button type="button" size="icon" variant="ghost" disabled={index === 0} onClick={() => onMove(-1)} aria-label={bt.moveUp(name)}>
+            <ArrowUp />
+          </Button>
+          <Button type="button" size="icon" variant="ghost" disabled={index === count - 1} onClick={() => onMove(1)} aria-label={bt.moveDown(name)}>
+            <ArrowDown />
+          </Button>
+          <Button type="button" size="icon" variant="ghost" onClick={onRemove} aria-label={bt.remove(name)}>
+            <Trash2 />
+          </Button>
+        </div>
+      </div>
+      <fieldset className="space-y-1.5">
+        <legend className="text-sm font-medium">{t.templates}</legend>
+        <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+          {tpls.map((x) => (
+            <label key={x.id} className="flex items-center gap-2 text-sm">
+              <Checkbox checked={item.templateIds.includes(x.id)} onChange={(e) => onChange({ templateIds: e.target.checked ? [...item.templateIds, x.id] : item.templateIds.filter((y) => y !== x.id) })} /> {x.name}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset className="space-y-1.5">
+        <legend className="text-sm font-medium">{t.nodes}</legend>
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={item.nodeIds === null} onChange={(e) => onChange({ nodeIds: e.target.checked ? null : [] })} /> {t.nodesAuto}
+        </label>
+        {item.nodeIds !== null && (
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+            {nodes.map((n) => (
+              <label key={n.id} className="flex items-center gap-2 text-sm">
+                <Checkbox checked={item.nodeIds!.includes(n.id)} onChange={(e) => onChange({ nodeIds: e.target.checked ? [...item.nodeIds!, n.id] : item.nodeIds!.filter((y) => y !== n.id) })} /> {n.name}
+              </label>
+            ))}
+          </div>
+        )}
+      </fieldset>
+      <div className="grid gap-4 sm:grid-cols-3">
+        {num("ramMb", t.ramMb, 64)}
+        {num("cpuPct", t.cpuPct, 1)}
+        {num("diskMb", t.diskMb, 64)}
+        {num("maxDatabases", t.maxDatabases)}
+        {num("maxBackups", t.maxBackups)}
+        {item.type === "game" && num("allocations", t.allocations, 1)}
+      </div>
+    </fieldset>
+  );
+}
+
 function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; onDone: () => void }) {
   const all = useT();
   const dt = all.ownDns.plan;
   const t = all.billing.admin;
+  const bt = all.bundles;
   const utils = trpc.useUtils();
   const templates = trpc.admin.templates.list.useQuery();
   const nodes = trpc.admin.nodes.list.useQuery(undefined, { select: hostNodes });
   const [f, setF] = useState<Form>(initial);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
+  const setItem = (key: string, patch: Partial<ItemForm>) => setF((x) => ({ ...x, items: x.items.map((i) => (i.key === key ? { ...i, ...patch } : i)) }));
+  const moveItem = (idx: number, dir: -1 | 1) =>
+    setF((x) => {
+      const items = [...x.items];
+      const [it] = items.splice(idx, 1);
+      items.splice(idx + dir, 0, it!);
+      return { ...x, items };
+    });
   const done = async () => {
     await utils.admin.plans.list.invalidate();
     await utils.billing.plans.invalidate();
@@ -75,9 +182,10 @@ function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; o
   const create = trpc.admin.plans.create.useMutation({ onSuccess: done });
   const update = trpc.admin.plans.update.useMutation({ onSuccess: done });
   const price = parsePrice(f.price);
-  const tpls = (templates.data ?? []).filter((x) => x.type === f.type);
-  const valid = !!f.name.trim() && f.templateIds.length > 0 && price !== null;
-  const num = (k: "ramMb" | "cpuPct" | "diskMb" | "maxDatabases" | "maxBackups" | "mailDomains" | "mailMailboxes" | "mailAliases" | "mailStorageMb" | "maxDnsZones" | "allocations" | "sortOrder", label: string) => (
+  const total = f.items.reduce((n, i) => n + (Number.isFinite(i.quantity) ? i.quantity : 0), 0);
+  const itemsValid = f.items.every((i) => i.templateIds.length > 0);
+  const valid = !!f.name.trim() && price !== null && itemsValid && total <= MAX_PLAN_SERVERS;
+  const num = (k: "mailDomains" | "mailMailboxes" | "mailAliases" | "mailStorageMb" | "maxDnsZones" | "sortOrder", label: string) => (
     <Field id={`plan-${k}`} label={label}>
       <Input id={`plan-${k}`} type="number" value={Number.isNaN(f[k]) ? "" : f[k]} onChange={(e) => set(k, e.target.value === "" ? NaN : Number(e.target.value))} />
     </Field>
@@ -94,15 +202,23 @@ function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; o
     <Card data-testid="plan-form">
       <CardHeader>
         <CardTitle className="text-base">{id ? t.editPlan : t.newPlan}</CardTitle>
+        <p className="text-sm font-medium" data-testid="plan-summary" aria-live="polite">
+          {planSummary(bt, f)}
+        </p>
       </CardHeader>
       <CardContent>
         <form
-          className="space-y-4"
+          className="space-y-5"
           onSubmit={(e) => {
             e.preventDefault();
             if (!valid || !limitsValid) return;
-            const { price: _p, ...rest } = f;
-            const body: PlanInput = { ...rest, name: f.name.trim(), priceCents: price!, allocations: f.type === "web" ? 0 : f.allocations };
+            const { price: _p, items, ...rest } = f;
+            const body: PlanInput = {
+              ...rest,
+              name: f.name.trim(),
+              priceCents: price!,
+              items: items.map(({ key: _k, ...i }) => ({ ...i, label: i.label.trim(), allocations: i.type === "web" ? 0 : i.allocations })),
+            };
             if (id) update.mutate({ ...body, id });
             else create.mutate(body);
           }}
@@ -111,76 +227,80 @@ function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; o
             <Field id="plan-name" label={t.name}>
               <Input id="plan-name" value={f.name} maxLength={100} onChange={(e) => set("name", e.target.value)} />
             </Field>
-            <Field id="plan-type" label={t.type}>
-              <Select id="plan-type" value={f.type} onChange={(e) => setF((x) => ({ ...x, type: e.target.value as "game" | "web", templateIds: [], allocations: e.target.value === "web" ? 0 : Math.max(1, x.allocations) }))}>
-                <option value="game">{all.billing.plans.game}</option>
-                <option value="web">{all.billing.plans.web}</option>
-              </Select>
-            </Field>
+            {num("sortOrder", t.sortOrder)}
           </div>
           <Field id="plan-description" label={t.description}>
             <textarea id="plan-description" className="min-h-20 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm" maxLength={2000} value={f.description} onChange={(e) => set("description", e.target.value)} />
           </Field>
-          <fieldset className="space-y-1.5">
-            <legend className="text-sm font-medium">{t.templates}</legend>
-            <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-              {tpls.map((x) => (
-                <label key={x.id} className="flex items-center gap-2 text-sm">
-                  <Checkbox checked={f.templateIds.includes(x.id)} onChange={(e) => set("templateIds", e.target.checked ? [...f.templateIds, x.id] : f.templateIds.filter((y) => y !== x.id))} /> {x.name}
-                </label>
-              ))}
+
+          <section className="space-y-3" aria-labelledby="plan-parts-title" data-testid="plan-items">
+            <div>
+              <h3 id="plan-parts-title" className="text-sm font-semibold">
+                {bt.parts}
+              </h3>
+              <p className="text-xs text-muted-foreground">{bt.partsHelp}</p>
+              {id !== null && <p className="text-xs text-muted-foreground">{bt.inUseHint}</p>}
             </div>
-          </fieldset>
-          <fieldset className="space-y-1.5">
-            <legend className="text-sm font-medium">{t.nodes}</legend>
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={f.nodeIds === null} onChange={(e) => set("nodeIds", e.target.checked ? null : [])} /> {t.nodesAuto}
-            </label>
-            {f.nodeIds !== null && (
-              <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-                {(nodes.data ?? []).map((n) => (
-                  <label key={n.id} className="flex items-center gap-2 text-sm">
-                    <Checkbox checked={f.nodeIds!.includes(n.id)} onChange={(e) => set("nodeIds", e.target.checked ? [...f.nodeIds!, n.id] : f.nodeIds!.filter((y) => y !== n.id))} /> {n.name}
-                  </label>
-                ))}
+            {f.items.length === 0 && <p className="text-sm text-muted-foreground">{bt.noParts}</p>}
+            {f.items.map((i, idx) => (
+              <ItemEditor
+                key={i.key}
+                item={i}
+                index={idx}
+                count={f.items.length}
+                templates={templates.data ?? []}
+                nodes={nodes.data ?? []}
+                onChange={(patch) => setItem(i.key, patch)}
+                onRemove={() => set("items", f.items.filter((x) => x.key !== i.key))}
+                onMove={(dir) => moveItem(idx, dir)}
+              />
+            ))}
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => set("items", [...f.items, newItem("game")])}>
+                <Gamepad2 /> {bt.addGame}
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => set("items", [...f.items, newItem("web")])}>
+                <Globe /> {bt.addWeb}
+              </Button>
+            </div>
+            {!itemsValid && <p className="text-xs text-destructive">{bt.partNeedsTemplate}</p>}
+            {total > MAX_PLAN_SERVERS && <p className="text-xs text-destructive">{bt.tooMany(MAX_PLAN_SERVERS)}</p>}
+          </section>
+
+          <section className="space-y-3" aria-labelledby="plan-wide-title">
+            <h3 id="plan-wide-title" className="text-sm font-semibold">
+              {bt.planWide}
+            </h3>
+            <fieldset className="space-y-2" data-testid="plan-mail">
+              <legend className="text-sm font-medium">{t.mailTitle}</legend>
+              <div className="grid gap-4 sm:grid-cols-4">
+                {num("mailDomains", t.mailDomains)}
+                {num("mailMailboxes", t.mailMailboxes)}
+                {num("mailAliases", t.mailAliases)}
+                {num("mailStorageMb", t.mailStorageMb)}
               </div>
-            )}
-          </fieldset>
-          <div className="grid gap-4 sm:grid-cols-3">
-            {num("ramMb", t.ramMb)}
-            {num("cpuPct", t.cpuPct)}
-            {num("diskMb", t.diskMb)}
-            {num("maxDatabases", t.maxDatabases)}
-            {num("maxBackups", t.maxBackups)}
-            {num("maxDnsZones", dt.maxDnsZones)}
-            {f.type === "game" && num("allocations", t.allocations)}
-          </div>
-          <fieldset className="space-y-2" data-testid="plan-mail">
-            <legend className="text-sm font-medium">{t.mailTitle}</legend>
-            <div className="grid gap-4 sm:grid-cols-4">
-              {num("mailDomains", t.mailDomains)}
-              {num("mailMailboxes", t.mailMailboxes)}
-              {num("mailAliases", t.mailAliases)}
-              {num("mailStorageMb", t.mailStorageMb)}
+              <div className="grid gap-4 sm:grid-cols-4">
+                {limit("mailSendLimitHour", t.mailSendLimitHour)}
+                {limit("mailSendLimitDay", t.mailSendLimitDay)}
+              </div>
+              <p className="text-xs text-muted-foreground">{t.mailSendLimitHelp}</p>
+            </fieldset>
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">{bt.dnsTitle}</legend>
+              <div className="grid gap-4 sm:grid-cols-4">{num("maxDnsZones", dt.maxDnsZones)}</div>
+            </fieldset>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field id="plan-price" label={t.price}>
+                <Input id="plan-price" inputMode="decimal" value={f.price} onChange={(e) => set("price", e.target.value)} aria-invalid={price === null} />
+              </Field>
+              <Field id="plan-currency" label={t.currency}>
+                <Input id="plan-currency" value={f.currency} maxLength={3} onChange={(e) => set("currency", e.target.value.toUpperCase())} />
+              </Field>
             </div>
-            <div className="grid gap-4 sm:grid-cols-4">
-              {limit("mailSendLimitHour", t.mailSendLimitHour)}
-              {limit("mailSendLimitDay", t.mailSendLimitDay)}
-            </div>
-            <p className="text-xs text-muted-foreground">{t.mailSendLimitHelp}</p>
-          </fieldset>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Field id="plan-price" label={t.price}>
-              <Input id="plan-price" inputMode="decimal" value={f.price} onChange={(e) => set("price", e.target.value)} aria-invalid={price === null} />
-            </Field>
-            <Field id="plan-currency" label={t.currency}>
-              <Input id="plan-currency" value={f.currency} maxLength={3} onChange={(e) => set("currency", e.target.value.toUpperCase())} />
-            </Field>
-            {num("sortOrder", t.sortOrder)}
-          </div>
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={f.visible} onChange={(e) => set("visible", e.target.checked)} /> {t.visible}
-          </label>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={f.visible} onChange={(e) => set("visible", e.target.checked)} /> {t.visible}
+            </label>
+          </section>
           {(create.error ?? update.error) && <AdminError error={create.error ?? update.error} />}
           <div className="flex gap-2">
             <Button type="submit" disabled={!valid || !limitsValid || pending}>
@@ -236,12 +356,20 @@ export function PlansAdmin() {
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2 font-medium">
                     {p.name}
-                    <Badge variant="secondary">{p.type === "game" ? all.billing.plans.game : all.billing.plans.web}</Badge>
                     {!p.visible && <Badge variant="outline">{t.hidden}</Badge>}
                   </div>
-                  <div className="text-sm text-muted-foreground">
-                    <PriceText cents={p.priceCents} currency={p.currency} /> · {mb(p.ramMb)} · {formatCpuLimit(p.cpuPct)} · {mb(p.diskMb)} · {p.templates.map((x) => x.name).join(", ")}
+                  <div className="text-sm" data-testid="admin-plan-summary">
+                    {planSummary(all.bundles, p)} · <PriceText cents={p.priceCents} currency={p.currency} />
                   </div>
+                  {p.items.length > 0 && (
+                    <ul className="space-y-0.5 text-xs text-muted-foreground">
+                      {p.items.map((i) => (
+                        <li key={i.id} data-testid="admin-plan-part">
+                          {i.quantity}× {partName(all.bundles, i)} · {mb(i.ramMb)} · {formatCpuLimit(i.cpuPct)} · {mb(i.diskMb)} · {i.templates.map((x) => x.name).join(", ")}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {p.mailDomains > 0 && (p.mailSendLimitHour !== null || p.mailSendLimitDay !== null) && (
                     <div className="text-xs text-muted-foreground" data-testid="plan-send-limits">
                       {t.mailSendLimits(...([p.mailSendLimitHour, p.mailSendLimitDay].map((v) => (v === null ? t.mailSendLimitDefault : v === 0 ? t.mailSendUnlimited : String(v))) as [string, string]))}

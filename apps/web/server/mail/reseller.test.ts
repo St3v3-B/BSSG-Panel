@@ -389,8 +389,7 @@ describe("admin en de quota van de eigenaar", () => {
 
 describe("pakketten", () => {
   it("mail-limieten van lopende abonnementen tellen op; een eigen instelling gaat voor", async () => {
-    const [tpl] = await getDb().select().from(schema.templates).where(eq(schema.templates.type, "web"));
-    const base = { description: "", type: "web" as const, templateIds: [tpl!.id], ramMb: 256, cpuPct: 50, diskMb: 1024, allocations: 0 };
+    const base = { description: "" };
     const [p1] = await getDb().insert(schema.plans).values({ ...base, name: "Web + mail", mailDomains: 1, mailMailboxes: 5, mailAliases: 10, mailStorageMb: 2048 }).returning();
     const [p2] = await getDb().insert(schema.plans).values({ ...base, name: "Extra mail", mailDomains: 2, mailMailboxes: 5, mailAliases: 0, mailStorageMb: 1024 }).returning();
     const [p3] = await getDb().insert(schema.plans).values({ ...base, name: "Opgezegd", mailDomains: 10, mailMailboxes: 10, mailAliases: 10, mailStorageMb: 10_000 }).returning();

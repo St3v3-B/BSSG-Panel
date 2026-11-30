@@ -161,8 +161,7 @@ describe("mail.security (admin)", () => {
 
   it("limiet uit het pakket: mailbox > klant > pakket > standaard; meerdere pakketten = het ruimste; alleen lopende abonnementen", async () => {
     const db = getDb();
-    const [tpl] = await db.select().from(schema.templates).where(eq(schema.templates.type, "web"));
-    const base = { description: "", type: "web" as const, templateIds: [tpl!.id], ramMb: 256, cpuPct: 50, diskMb: 1024, allocations: 0, mailDomains: 1, mailMailboxes: 5, mailAliases: 5, mailStorageMb: 1024 };
+    const base = { description: "", mailDomains: 1, mailMailboxes: 5, mailAliases: 5, mailStorageMb: 1024 };
     const [p1] = await db.insert(schema.plans).values({ ...base, name: "Mail S", mailSendLimitHour: 30, mailSendLimitDay: null }).returning();
     const [p2] = await db.insert(schema.plans).values({ ...base, name: "Mail L", mailSendLimitHour: 60, mailSendLimitDay: 0 }).returning();
     const [s1] = await db.insert(schema.subscriptions).values({ userId: alice.id, planId: p1!.id, status: "active", free: true }).returning();
@@ -187,7 +186,7 @@ describe("mail.security (admin)", () => {
       fake.ratelimits.length = 0;
       const plan = (await admin.api.admin.plans.list()).find((p) => p.id === p1!.id)!;
       expect(plan).toMatchObject({ mailSendLimitHour: 30, mailSendLimitDay: null });
-      const { id: _id, templates: _t, activeSubscriptions: _a, ...input } = plan;
+      const { id: _id, activeSubscriptions: _a, ...input } = plan;
       await admin.api.admin.plans.update({ ...input, id: p1!.id, mailSendLimitDay: 250 });
       expect(fake.ratelimits.at(-1)?.mailboxes).toEqual([{ address: "info@klant.test", hour: 30, day: 250 }]);
       await expect(admin.api.admin.plans.update({ ...input, id: p1!.id, mailSendLimitHour: -1 })).rejects.toMatchObject({ code: "BAD_REQUEST" });

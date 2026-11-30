@@ -65,8 +65,9 @@ describe("DNS-only node", () => {
     expect(mine!.nodes.map((n) => n.id)).toContain(h.localNodeId);
     await expect(player.api.servers.create({ name: "Y", templateId: gameId, nodeId: dnsId, limits: { cpuPct: 100, ramMb: 512, diskMb: 1024 }, ports: 1, variables: {} })).rejects.toMatchObject(dnsOnly);
     // Pakketten: niet als toegestane node; automatische plaatsing slaat hem over.
-    const plan = { name: "P", description: "x", type: "game" as const, templateIds: [gameId], ramMb: 512, cpuPct: 100, diskMb: 1024, maxDatabases: 0, maxBackups: 0, allocations: 1, priceCents: 100, currency: "EUR", visible: true, sortOrder: 0 };
-    await expect(admin.api.admin.plans.create({ ...plan, nodeIds: [dnsId] })).rejects.toMatchObject(dnsOnly);
+    const item = { type: "game" as const, templateIds: [gameId], ramMb: 512, cpuPct: 100, diskMb: 1024, maxDatabases: 0, maxBackups: 0, allocations: 1 };
+    const plan = { name: "P", description: "x", priceCents: 100, currency: "EUR", visible: true, sortOrder: 0 };
+    await expect(admin.api.admin.plans.create({ ...plan, items: [{ ...item, nodeIds: [dnsId] }] })).rejects.toMatchObject(dnsOnly);
     const picked = await getDb()
       .transaction(async (tx) => {
         const c = await pickNode(tx, { type: "game", nodeIds: [dnsId], ramMb: 512, diskMb: 1024, allocations: 1 });

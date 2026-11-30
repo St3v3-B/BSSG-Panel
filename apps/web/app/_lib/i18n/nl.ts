@@ -21,6 +21,7 @@ import { mailSecurityNl } from "./mail-security-nl";
 import { drNl } from "./dr-nl";
 import { onboardingNl } from "./onboarding-nl";
 import { serverWizardNl } from "./server-wizard-nl";
+import { bundlesNl } from "./bundles-nl";
 import { obsNl } from "./obs-nl";
 import { sharingNl } from "./sharing-nl";
 
@@ -3500,6 +3501,7 @@ export const nl: Dict = {
   dr: drNl,
   onb: onboardingNl,
   swz: serverWizardNl,
+  bundles: bundlesNl,
   obs: obsNl,
   loginLinks: loginLinksNl,
   sharing: sharingNl,

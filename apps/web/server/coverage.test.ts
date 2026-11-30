@@ -109,7 +109,7 @@ export const CLONE_ALARMS = ["servers.cloneOptions", "servers.clone", "servers.c
 export const BILLING = [
   "billing.status", "billing.plans", "billing.subscriptions", "billing.invoices", "billing.invoice", "billing.subscribe", "billing.pay", "billing.cancel", "billing.resume",
   "admin.plans.list", "admin.plans.create", "admin.plans.update", "admin.plans.delete",
-  "admin.subscriptions.list", "admin.subscriptions.grant", "admin.subscriptions.cancel",
+  "admin.subscriptions.list", "admin.subscriptions.grant", "admin.subscriptions.cancel", "admin.subscriptions.retry",
   "admin.invoices.list", "admin.invoices.markPaid", "admin.invoices.void",
   "admin.billing.get", "admin.billing.update",
 ];

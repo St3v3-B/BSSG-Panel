@@ -45,10 +45,9 @@ beforeAll(async () => {
   const db = getDb();
   await quota(eigenaar, true);
   await quota(alleen, true);
-  const [tpl] = await db.select().from(schema.templates).where(eq(schema.templates.type, "web"));
   const [plan] = await db
     .insert(schema.plans)
-    .values({ name: "Web + mail", description: "", type: "web", templateIds: [tpl!.id], ramMb: 256, cpuPct: 50, diskMb: 1024, allocations: 0, mailDomains: 1, mailMailboxes: 5, mailAliases: 5, mailStorageMb: 2048 })
+    .values({ name: "Web + mail", description: "", mailDomains: 1, mailMailboxes: 5, mailAliases: 5, mailStorageMb: 2048 })
     .returning();
   const [sub] = await db.insert(schema.subscriptions).values({ userId: pakket.id, planId: plan!.id, status: "active", free: true }).returning();
   subId = sub!.id;

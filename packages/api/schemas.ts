@@ -361,6 +361,8 @@ export const ServerSummary = z.object({
   maintenance: NodeMaintenance.nullable().optional(),
   /** HTTP-domeinen van deze server die nog niet actief zijn (wachten op DNS of verlopen); indicator op "Mijn servers". */
   pendingDomains: z.array(z.string()).optional(),
+  /** Hoort bij een pakket (abonnement); null = niet. */
+  plan: z.object({ subscriptionId: Id, name: z.string() }).nullable().optional(),
 });
 export type ServerSummary = z.infer<typeof ServerSummary>;
 

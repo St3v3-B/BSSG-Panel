@@ -24,6 +24,7 @@ import { mailSecurityEn } from "./mail-security-en";
 import { drEn } from "./dr-en";
 import { onboardingEn } from "./onboarding-en";
 import { serverWizardEn } from "./server-wizard-en";
+import { bundlesEn } from "./bundles-en";
 import { obsEn } from "./obs-en";
 import { sharingEn } from "./sharing-en";
 
@@ -3501,6 +3502,7 @@ export const en = {
   dr: drEn,
   onb: onboardingEn,
   swz: serverWizardEn,
+  bundles: bundlesEn,
   obs: obsEn,
   loginLinks: loginLinksEn,
   sharing: sharingEn,
