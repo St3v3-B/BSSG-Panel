@@ -1,6 +1,7 @@
 "use client";
 import { hostNodes } from "@/app/_lib/nodes";
-import { MAX_PLAN_SERVERS, type Plan, type PlanInput, type PlanItemInput } from "@panel/api";
+import type { Plan, PlanInput, PlanItemInput } from "@panel/api";
+import { MAX_PLAN_SERVERS } from "@panel/api/schemas";
 import { ArrowDown, ArrowUp, Gamepad2, Globe, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
