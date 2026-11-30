@@ -28,6 +28,11 @@
 # gekozen route. Alleen voor tests: PANEL_RELEASE_BASE_URL (in plaats van de GitHub-downloads) en, alleen bij
 # --dry-run, PANEL_TEST_PULL_FAIL=1 (doet alsof de pull mislukt), PANEL_VERIFY_TEST_KEY (cosign-sleutel in plaats van
 # keyless) en PANEL_TEST_IMAGE_DIGESTS (digests van de "gepullde" images).
+#
+# Voortgang (deploy/lib/progress.sh): genummerde stappen (volledig panel 8, --node-only 7, --node-only --dns-only 5; via
+# get.sh lopen de nummers door), een statusregel bij lange stappen (daemon, images, opstarten, health check) en alle ruwe
+# uitvoer in HARBOR_INSTALL_LOG (standaard /var/log/harbor-panel-install.log; --dry-run: <root>/var/log/...). Bij een fout
+# de laatste regels van het log; Ctrl+C ruimt tijdelijke bestanden op en zegt bij welke stap het stopte.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -35,6 +40,8 @@ DEPLOY="$REPO/deploy"
 EXAMPLE="$DEPLOY/panel.env.example"
 UNIT_SRC="$DEPLOY/systemd/panel-daemon.service"
 COMPOSE_FILE="$DEPLOY/docker-compose.yml"
+# shellcheck source=/deploy/lib/progress.sh
+source "$DEPLOY/lib/progress.sh"
 
 DRY_RUN=0
 NON_INTERACTIVE=0
@@ -155,9 +162,9 @@ if [ "$DNS_ONLY" = 1 ]; then
   export DNS_SECONDARY=1
 fi
 
-log()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
-warn() { printf 'warning: %s\n' "$*" >&2; }
-die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+log()  { pg_say "$*"; }
+warn() { printf '%swarning:%s %s\n' "$PG_Y" "$PG_RST" "$*" >&2; }
+die()  { printf '%serror:%s %s\n' "$PG_R" "$PG_RST" "$*" >&2; exit 1; }
 
 if [ "$DRY_RUN" = 1 ]; then
   [ -n "$ROOT" ] || ROOT="$(mktemp -d -t panel-install-XXXXXX)"
@@ -168,6 +175,8 @@ elif [ -n "$ROOT" ]; then
 fi
 
 ENV_FILE="$ROOT/etc/panel/panel.env"
+INSTALL_LOG="${HARBOR_INSTALL_LOG:-$ROOT/var/log/harbor-panel-install.log}"
+PG_ABORT_HINT="Running the installer again is safe: it keeps panel.env and continues where it can."
 UNIT_DST="$ROOT/etc/systemd/system/panel-daemon.service"
 BIN_DST="$ROOT/usr/local/bin/panel-daemon"
 
@@ -438,10 +447,10 @@ own_services() {
   return 0
 }
 
-# Pulls the prebuilt images and checks that they are really there (compose does not fail on every pull error of a
-# service with build:). 0 = all present.
+# Pulls the prebuilt images one by one (a line with ✓ per image; the raw output goes to the log) and checks that they are
+# really there (compose does not fail on every pull error of a service with build:). 0 = all present.
 pull_images() {
-  local svcs=() s
+  local svcs=() s img
   read -ra svcs <<<"$(own_services | tr '\n' ' ')"
   [ "${#svcs[@]}" -gt 0 ] || return 0
   if [ "$DRY_RUN" = 1 ]; then
@@ -449,10 +458,40 @@ pull_images() {
     if [ "${PANEL_TEST_PULL_FAIL:-0}" = 1 ]; then echo "[dry-run] PANEL_TEST_PULL_FAIL=1: pretending the pull failed"; return 1; fi
     return 0
   fi
-  compose pull --quiet "${svcs[@]}" || return 1
   for s in "${svcs[@]}"; do
-    [ "$s" = panel ] && s=web
-    docker image inspect "$IMAGE_PREFIX$s:$RELEASE" >/dev/null 2>&1 || return 1
+    img="$s"; [ "$s" = panel ] && img=web
+    pg_run "harbor-panel-$img:$RELEASE" compose pull --quiet "$s" || return 1
+    docker image inspect "$IMAGE_PREFIX$img:$RELEASE" >/dev/null 2>&1 || { log "$IMAGE_PREFIX$img:$RELEASE is missing after the pull"; return 1; }
+  done
+}
+
+# Build route: the own images one by one, each with its status line (the raw build output goes to the log).
+build_images() {
+  local svcs=() s
+  read -ra svcs <<<"$(own_services | tr '\n' ' ')"
+  [ "${#svcs[@]}" -gt 0 ] || return 0
+  if [ "$DRY_RUN" = 1 ]; then
+    for s in "${svcs[@]}"; do printf '[dry-run] docker compose ... build %s\n' "$s"; done
+    return 0
+  fi
+  log "building the images locally: this takes 5-15 minutes (less when they were built before)"
+  for s in "${svcs[@]}"; do
+    pg_run "building $s" compose build "$s" || die "docker compose build $s failed"
+  done
+}
+
+# Images of the other services (postgres, redis, mariadb, ...): one line each. A failed pull only warns; docker compose up
+# tries again.
+pull_other_images() {
+  local own s others=()
+  own=" $(own_services | tr '\n' ' ') "
+  while IFS= read -r s; do
+    [ -n "$s" ] && [[ "$own" != *" $s "* ]] && others+=("$s")
+  done < <(compose config --services 2>/dev/null || true)
+  [ "${#others[@]}" -gt 0 ] || return 0
+  if [ "$DRY_RUN" = 1 ]; then printf '[dry-run] docker compose pull --quiet %s (the other images)\n' "${others[*]}"; return 0; fi
+  for s in "${others[@]}"; do
+    pg_run "$s" compose pull --quiet "$s" || warn "could not pull the image of $s now; docker compose up tries again"
   done
 }
 
@@ -475,20 +514,19 @@ route_summary() {
   if [ "$ROUTE" = prebuilt ]; then echo "prebuilt ${IMAGE_PREFIX}<name>:$RELEASE"; else echo "built locally (${ROUTE_WHY})"; fi
 }
 
-# Brings the stack up: prebuilt = pull + up --no-build (fallback: build), build = up --build. Prints the command in dry-run.
-compose_up() {
-  local args=(up -d --build)
+# The images for the stack: prebuilt = pull + signature check (fallback: build), build = build here. Then the images of
+# the other services. Prints the commands in dry-run.
+prepare_images() {
   if [ "$ROUTE" = prebuilt ]; then
     local why
     if ! pull_images; then fallback_to_build pull
     else
-      verify_release
+      pg_busy "checking the image signatures" verify_release
       if why="$(verify_images)"; then
         if [ "$VERIFY_IMAGES" = off ]; then warn "image signatures not checked (PANEL_VERIFY=off)"
         elif [ "$DRY_RUN" = 1 ] && [ -z "${PANEL_TEST_IMAGE_DIGESTS:-}" ]; then
           printf '[dry-run] IMAGES of release %s signed and complete; compare the digests of the pulled images with it\n' "$RELEASE"
         else log "images of release $RELEASE match the signed IMAGES (digest)"; fi
-        args=(up -d --no-build)
       elif [ "$VERIFY_IMAGES" = require ]; then
         die "the prebuilt images of release $RELEASE failed verification: $why. They are not started (PANEL_VERIFY=require); PANEL_VERIFY=warn builds them locally instead."
       else
@@ -496,11 +534,20 @@ compose_up() {
       fi
     fi
   fi
+  [ "$ROUTE" = build ] && build_images
+  pull_other_images
+}
+
+# Brings the stack up (after prepare_images): prebuilt = up --no-build, build = up --build (the images were just built,
+# so this only checks the build cache). Prints the command in dry-run.
+compose_start() {
+  local args=(up -d --build)
+  [ "$ROUTE" = prebuilt ] && args=(up -d --no-build)
   if [ "$DRY_RUN" = 1 ]; then
     compose config -q && log "docker compose config: OK"
     printf '[dry-run] PANEL_ENV_FILE=%q docker compose --env-file %q -f %q %s\n' "$ENV_FILE" "$ENV_FILE" "$COMPOSE_FILE" "${args[*]}"
   else
-    compose "${args[@]}"
+    pg_run "starting the containers (docker compose ${args[*]})" compose "${args[@]}" || die "docker compose ${args[*]} failed"
   fi
 }
 
@@ -539,7 +586,6 @@ compose_profiles() { # caddy-profile
 
 # ---------------------------------------------------------------- vereisten
 check_requirements() {
-  log "checking requirements"
   if [ "$DRY_RUN" = 0 ] && [ "$(id -u)" != 0 ]; then die "run as root (sudo)"; fi
   command -v docker >/dev/null || die "docker is missing (https://docs.docker.com/engine/install/)"
   docker compose version >/dev/null 2>&1 || die "docker compose (v2 plugin) is missing"
@@ -693,13 +739,15 @@ ask() {
     err=$(validate "$key" "$current") || die "$key: $err"
     VAL[$key]="$current"; return
   fi
+  # The prompt goes straight to the terminal side (fd 6, deploy/lib/progress.sh): stderr is copied to the log line by
+  # line, so a prompt without a newline would not show up yet.
   while :; do
     if [ -n "$secret" ] && [ -n "$current" ]; then
-      read -r -s -p "$question [keep existing value]: " input; echo
+      read -r -s -p "  $question [keep existing value]: " input 2>&6; echo
     elif [ -n "$secret" ]; then
-      read -r -s -p "$question: " input; echo
+      read -r -s -p "  $question: " input 2>&6; echo
     else
-      read -r -p "$question${current:+ [$current]}: " input
+      read -r -p "  $question${current:+ [$current]}: " input 2>&6
     fi
     input="${input:-$current}"
     if err=$(validate "$key" "$input") && [ -n "$input" ]; then VAL[$key]="$input"; return; fi
@@ -838,6 +886,7 @@ write_env() {
   mkdir -p "$dir"
   chmod 700 "$dir"
   tmp="$(mktemp "$dir/.panel.env.XXXXXX")"
+  pg_cleanup_add rm -f "$tmp"   # Ctrl+C: no stray temporary files in /etc/panel
   chmod 600 "$tmp"
   {
     while IFS= read -r line || [ -n "$line" ]; do
@@ -866,17 +915,27 @@ write_env() {
 }
 
 # ---------------------------------------------------------------- daemon
+# Builds the daemon with Go into $1 (output in the log).
+go_build_daemon() { (cd "$REPO/daemon" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.commit=$PANEL_COMMIT" -o "$1" ./cmd/panel-daemon); }
+docker_build_daemon() {
+  docker run --rm -v "$REPO/daemon":/src:ro -v "$(dirname "$1")":/out -w /src -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+    golang:1.26 go build -trimpath -ldflags "-s -w -X main.commit=$PANEL_COMMIT" -o "/out/$(basename "$1")" ./cmd/panel-daemon
+}
+
 install_daemon() {
   local tmp
   mkdir -p "$(dirname "$BIN_DST")"
   tmp="$(mktemp "$(dirname "$BIN_DST")/.panel-daemon.XXXXXX")"
+  pg_cleanup_add rm -f "$tmp"   # Ctrl+C: no half binary next to the daemon
   local why="" downloaded=0 rc
   if [ -z "$DAEMON_BIN_SRC" ] && [ "$ROUTE" = prebuilt ]; then
     log "downloading daemon of release $RELEASE ($RELEASE_BASE_URL/v$RELEASE, checked against the signed SHA256SUMS)"
-    verify_release
-    if why="$(download_daemon "$tmp")"; then downloaded=1
+    pg_busy "checking the signature of release $RELEASE" verify_release
+    pg_spin_start "downloading panel-daemon $RELEASE"
+    if why="$(download_daemon "$tmp")"; then downloaded=1; pg_spin_stop
     else
       rc=$?
+      pg_spin_stop
       if [ "$rc" = 2 ] && [ "$VERIFY_DAEMON" = require ]; then
         rm -f "$tmp"
         die "the daemon of release $RELEASE failed verification: $why. It is not installed and nothing was (re)started. Check the release by hand (docs/development.md, \"Verifying a release\"); PANEL_VERIFY=warn builds the daemon from this checkout instead, PANEL_PREBUILT=0 builds everything."
@@ -895,11 +954,10 @@ install_daemon() {
     cp "$DAEMON_BIN_SRC" "$tmp"
   elif command -v go >/dev/null; then
     log "building daemon (go build)"
-    (cd "$REPO/daemon" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.commit=$PANEL_COMMIT" -o "$tmp" ./cmd/panel-daemon)
+    pg_run "building panel-daemon (go build, 1-3 minutes)" go_build_daemon "$tmp" || die "go build of the daemon failed"
   elif { [ "$NODE_ONLY" = 1 ] || [ "$ROUTE" = prebuilt ] || [ -n "$DAEMON_TO" ]; } && [ "$DRY_RUN" = 0 ]; then
     log "building daemon in a golang container (go is not installed)"
-    docker run --rm -v "$REPO/daemon":/src:ro -v "$(dirname "$tmp")":/out -w /src -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-      golang:1.26 go build -trimpath -ldflags "-s -w -X main.commit=$PANEL_COMMIT" -o "/out/$(basename "$tmp")" ./cmd/panel-daemon
+    pg_run "building panel-daemon in a golang container (2-5 minutes)" docker_build_daemon "$tmp" || die "building the daemon in a golang container failed"
   else
     rm -f "$tmp"; warn "daemon not built"; return 0
   fi
@@ -922,25 +980,41 @@ install_unit() {
 }
 
 # Wacht tot het panel (container panel-web) healthy is; anders een waarschuwing (de daemon herhaalt zijn hello toch).
+panel_healthy() {
+  local st
+  st="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' panel-web 2>/dev/null || true)"
+  case "$st" in healthy|running) return 0 ;; esac
+  return 1
+}
 wait_panel_healthy() {
   if [ "$DRY_RUN" = 1 ]; then printf '[dry-run] wait until panel-web is healthy\n'; return 0; fi
-  local st
-  for _ in $(seq 1 60); do
-    st="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' panel-web 2>/dev/null || true)"
-    case "$st" in healthy|running) return 0 ;; esac
-    sleep 3
-  done
-  warn "panel-web is not healthy after 3 minutes; restarting the daemon anyway (it repeats its hello every 5 minutes)"
+  local t0; t0="$(pg__now)"
+  if pg_wait "waiting until the panel answers (the first start migrates the database)" 180 panel_healthy; then
+    log "panel-web is healthy after $(pg_dur $(($(pg__now) - t0)))"
+  else
+    warn "panel-web is not healthy after 3 minutes; restarting the daemon anyway (it repeats its hello every 5 minutes). Check: docker logs panel-web"
+  fi
 }
 
 # Volgorde: eerst de compose-stack (panel) up en healthy, daarna de daemon (her)starten. Zo komt de hello van de
 # daemon (met has_mariadb) bij het nieuwe panel aan, en niet bij het oude of nog niet draaiende.
+# Steps 5-8 of the full panel (see main).
 start_all() {
-  if [ "$SKIP_START" = 1 ]; then log "--no-start: nothing started"; return; fi
-  if [ "$ROUTE" = prebuilt ]; then log "starting panel stack with the images of release $RELEASE (docker compose pull + up -d --no-build)"
+  if [ "$SKIP_START" = 1 ]; then
+    log "--no-start: nothing started"
+    local t
+    for t in "Images" "Starting the panel stack" "Waiting for the panel to answer" "Starting the daemon"; do pg_step "$t"; pg_skip "--no-start"; done
+    return
+  fi
+  if [ "$ROUTE" = prebuilt ]; then pg_step "Images of release $RELEASE"; else pg_step "Images (built on this machine)"; fi
+  prepare_images
+  pg_step "Starting the panel stack"
+  if [ "$ROUTE" = prebuilt ]; then log "starting panel stack with the images of release $RELEASE (docker compose up -d --no-build)"
   else log "starting panel stack (docker compose up -d --build)"; fi
-  compose_up
+  compose_start
+  pg_step "Waiting for the panel to answer"
   wait_panel_healthy
+  pg_step "Starting the daemon"
   log "(re)starting daemon"
   run systemctl enable panel-daemon.service
   # Herstart laat game-containers draaien (zie de unit).
@@ -961,9 +1035,10 @@ check_ports() {
 }
 
 summary() {
+  if [ "$DRY_RUN" = 1 ]; then pg_finish "Dry run finished"; else pg_finish "Harbor Panel is installed"; fi
+  [ "$PG_DEPTH" = 0 ] || printf '\nDone.\n'
   cat <<EOF
-
-Done.
+  panel:   https://${VAL[PANEL_DOMAIN]}
   env:     $ENV_FILE
   unit:    $UNIT_DST
   daemon:  $BIN_DST
@@ -996,8 +1071,8 @@ show_setup_code() {
     return 0
   fi
   code="$(docker exec panel-web "${SETUP_CLI[@]}" 2>/dev/null || true)"
-  [ -n "$code" ] || return 0
-  printf '\n\033[1mFinish the installation in your browser:\033[0m\n  %s\n  setup code: \033[1m%s\033[0m\n' "$url" "$code"
+  if [ -z "$code" ]; then printf '\nNext: open %s and sign in.\n' "${url%/setup}"; return 0; fi
+  printf '\n%sFinish the installation in your browser:%s\n  %s\n  setup code: %s%s%s\n' "$PG_B" "$PG_RST" "$url" "$PG_B" "$code" "$PG_RST"
   printf '  (a new code: sudo deploy/install.sh --reset-setup-code)\n'
 }
 
@@ -1014,16 +1089,22 @@ reset_setup_code() {
   printf 'Setup code: %s\nOpen https://%s/setup\n' "$code" "$(sed -n 's/^PANEL_DOMAIN=//p' "$ENV_FILE" | tail -1)"
 }
 
+# Steps of the full panel: 8 (get.sh counts on that number: install_steps there).
 main() {
+  pg_init 8 "$INSTALL_LOG" install.sh
+  pg_step "Checking requirements"
   check_requirements
   read_existing
-  choose_route
+  pg_busy "checking for a prebuilt release" choose_route
   check_go
+  pg_step "Configuration ($ENV_FILE)"
   collect_values
   apply_route
   check_ports
   write_env
+  pg_step "Daemon (panel-daemon)"
   install_daemon
+  pg_step "systemd unit"
   install_unit
   start_all
   summary
@@ -1088,6 +1169,7 @@ write_node_env() {
   dir="$(dirname "$ENV_FILE")"
   mkdir -p "$dir"; chmod 700 "$dir"
   tmp="$(mktemp "$dir/.panel.env.XXXXXX")"; chmod 600 "$tmp"
+  pg_cleanup_add rm -f "$tmp"
   {
     printf '# /etc/panel/panel.env (remote node) - written by deploy/install.sh --node-only.\n'
     for key in "${NODE_KEYS[@]}"; do printf '%s=%s\n' "$key" "${VAL[$key]}"; done
@@ -1106,12 +1188,22 @@ write_node_env() {
   [ "$DRY_RUN" = 1 ] || chown root:root "$ENV_FILE" "$dir"
 }
 
+# Steps 5-7 of a node (see node_main); a DNS-only node has only step 5.
 start_node() {
-  if [ "$SKIP_START" = 1 ]; then log "--no-start: nothing started"; return; fi
+  local dns=0 t; [ "${VAL[NODE_ROLE]}" = dns ] && dns=1
+  if [ "$SKIP_START" = 1 ]; then
+    log "--no-start: nothing started"
+    for t in "Starting the daemon" "Images (Caddy, MariaDB)" "Starting Caddy and MariaDB"; do
+      pg_step "$t"; pg_skip "--no-start"
+      [ "$dns" = 0 ] || break
+    done
+    return
+  fi
+  pg_step "Starting the daemon"
   log "(re)starting daemon"
   run systemctl enable panel-daemon.service
   run systemctl restart panel-daemon.service
-  if [ "${VAL[NODE_ROLE]}" = dns ]; then
+  if [ "$dns" = 1 ]; then
     # Geen Caddy en geen MariaDB; Knot start de daemon zelf (deploy/dns.sh) zodra het panel hem kent.
     log "DNS-only node: no Caddy, no MariaDB; the daemon starts Knot DNS (deploy/dns.sh) once the panel knows the node"
     if [ "$DRY_RUN" = 0 ] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
@@ -1120,9 +1212,12 @@ start_node() {
     fi
     return
   fi
-  if [ "$ROUTE" = prebuilt ]; then log "starting Caddy + MariaDB with the images of release $RELEASE (docker compose pull + up -d --no-build)"
+  if [ "$ROUTE" = prebuilt ]; then pg_step "Images (Caddy of release $RELEASE, MariaDB)"; else pg_step "Images (Caddy built on this machine, MariaDB)"; fi
+  prepare_images
+  pg_step "Starting Caddy and MariaDB"
+  if [ "$ROUTE" = prebuilt ]; then log "starting Caddy + MariaDB with the images of release $RELEASE (docker compose up -d --no-build)"
   else log "starting Caddy + MariaDB (docker compose up -d --build)"; fi
-  compose_up
+  compose_start
   # Firewall: alleen als ufw actief is.
   if [ "$DRY_RUN" = 0 ] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
     local p ports=(80/tcp 443/tcp 443/udp "${VAL[SFTP_PORT]}/tcp")
@@ -1134,9 +1229,9 @@ start_node() {
 }
 
 node_summary() {
+  if [ "$DRY_RUN" = 1 ]; then pg_finish "Dry run finished"; else pg_finish "Node installed"; fi
+  [ "$PG_DEPTH" = 0 ] || printf '\nNode installed.\n'
   cat <<EOT
-
-Node installed.
   env:     $ENV_FILE
   unit:    $UNIT_DST
   daemon:  $BIN_DST
@@ -1161,16 +1256,23 @@ EOT
   return 0
 }
 
+# Steps of a node: 7, a DNS-only node 5 (get.sh counts on these numbers: install_steps there).
 node_main() {
+  if [ "$DNS_ONLY" = 1 ]; then pg_init 5 "$INSTALL_LOG" "install.sh --node-only --dns-only"
+  else pg_init 7 "$INSTALL_LOG" "install.sh --node-only"; fi
+  pg_step "Checking requirements"
   check_requirements
   read_existing
-  choose_route
+  pg_busy "checking for a prebuilt release" choose_route
   check_go
+  pg_step "Configuration ($ENV_FILE)"
   collect_node_values
   apply_route
   check_ports
   write_node_env
+  pg_step "Daemon (panel-daemon)"
   install_daemon
+  pg_step "systemd unit"
   install_unit
   start_node
   node_summary
@@ -1203,6 +1305,7 @@ disable_emergency() {
 # Alleen de daemon-binary (voor deploy/panel-restore.sh op een nieuwe machine): geen panel.env, unit of stack.
 daemon_to() {
   command -v docker >/dev/null || command -v go >/dev/null || [ -n "$DAEMON_BIN_SRC" ] || die "docker or go is needed to get the daemon"
+  pg_init 0 "" "install.sh --daemon-to"
   read_existing
   choose_route
   BIN_DST="$DAEMON_TO"
