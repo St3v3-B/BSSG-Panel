@@ -17,6 +17,7 @@
  * | notification     | id, level, title, link                    | alleen de ontvanger                   | inbox verversen                     |
  * | updates.changed  | –                                         | volledige admins                      | admin.updates.summary verversen     |
  * | node.status      | nodeId, online                            | volledige admins                      | admin-dashboard/nodes verversen     |
+ * | domain.changed   | kind (web/mail/dns), id, uuid (web)       | eigenaar; bij web: toegang tot server | domeinlijsten/zones verversen       |
  */
 import type { BackupProgress, InboxItem, ServerStatus, Stats } from "./schemas";
 
@@ -32,7 +33,9 @@ export type RealtimeEvent =
   | { type: "backup.changed"; uuid: string }
   | { type: "notification"; id: number; level: InboxItem["level"]; title: string; link: string | null }
   | { type: "updates.changed" }
-  | { type: "node.status"; nodeId: number; online: boolean };
+  | { type: "node.status"; nodeId: number; online: boolean }
+  /** Automatische verificatie: een domein werd actief of de controle stopte na 14 dagen (apps/web/server/auto-verify.ts). */
+  | { type: "domain.changed"; kind: "web" | "mail" | "dns"; id: number; uuid: string | null };
 
 export type RealtimeType = RealtimeEvent["type"];
 
