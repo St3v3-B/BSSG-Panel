@@ -523,7 +523,7 @@ export const webmailProcedures: WebmailImplementation = {
       const s = sess(ctx);
       const r = await call((d) => d.messages(s.address, { folder: input.folder, cursor: input.cursor, limit: input.limit, search: input.search || null }));
       const items = (r.items ?? []).map((m) => toSummary(m, input.folder)).sort((a, b) => b.date.getTime() - a.date.getTime());
-      return { items, threads: groupThreads(items), nextCursor: r.next_cursor || null };
+      return { items, threads: groupThreads(items), nextCursor: r.next_cursor != null && r.next_cursor !== "" ? String(r.next_cursor) : null };
     },
     get: async ({ input, ctx }) => {
       const s = sess(ctx);

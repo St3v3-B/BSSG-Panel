@@ -111,7 +111,7 @@ export class WebmailDaemonClient {
     return this.json<void>("DELETE", "/api/webmail/folders", { query: { mailbox, name } });
   }
   messages(mailbox: string, q: { folder: string; cursor?: string | null; limit: number; search?: string | null }) {
-    return this.json<{ items: DaemonWebmailSummary[] | null; next_cursor?: string | null }>("GET", "/api/webmail/messages", { query: { mailbox, ...q }, timeoutMs: 30_000 });
+    return this.json<{ items: DaemonWebmailSummary[] | null; next_cursor?: string | number | null }>("GET", "/api/webmail/messages", { query: { mailbox, ...q }, timeoutMs: 30_000 });
   }
   message(mailbox: string, folder: string, uid: number) {
     return this.json<DaemonWebmailMessage>("GET", "/api/webmail/message", { query: { mailbox, folder, uid }, timeoutMs: 30_000 });

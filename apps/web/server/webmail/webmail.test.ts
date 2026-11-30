@@ -95,7 +95,7 @@ function webmailOverride(r: RecordedRequest): { status: number; body?: unknown; 
       return { status: 204 };
     case "GET /api/webmail/messages": {
       const items = box.msgs.filter((m) => m.folder === q.get("folder") && (!q.get("search") || m.subject.includes(q.get("search")!)));
-      return { status: 200, body: { items: items.map(summary), next_cursor: q.get("cursor") ? null : "c2" } };
+      return { status: 200, body: { items: items.map(summary), next_cursor: q.get("cursor") ? null : 195 } };
     }
     case "GET /api/webmail/message": {
       const m = find(q.get("folder")!, Number(q.get("uid")));
@@ -364,8 +364,8 @@ describe("procedures tegen de nep-daemon", () => {
     expect(page.items[0]!.threadId).toBe(page.items[1]!.threadId);
     expect(page.threads).toHaveLength(1);
     expect(page.threads[0]).toMatchObject({ count: 2, unseen: 1 });
-    expect(page.nextCursor).toBe("c2");
-    expect((await api.messages.list({ folder: "INBOX", cursor: "c2" })).nextCursor).toBeNull();
+    expect(page.nextCursor).toBe("195");
+    expect((await api.messages.list({ folder: "INBOX", cursor: "195" })).nextCursor).toBeNull();
     expect((await api.messages.list({ folder: "INBOX", search: "Re:" })).items).toHaveLength(1);
     const m = await api.messages.get({ folder: "INBOX", uid: 1, markSeen: true });
     expect(m).toMatchObject({ seen: true, auth: { dkim: "fail", spf: "pass", dmarc: "fail" }, unsubscribe: { http: "https://news.example/u", oneClick: true }, externalImagesAllowed: false });
