@@ -36,8 +36,9 @@ HTTP(S) relay or sets records through a DNS provider, the server's owner must pr
 - The token belongs to the **owner of the server**, not to one domain: one record on the main domain covers every host name
   under it, on all of that owner's servers. A record directly on the host name, or on a level in between, works too
   (`_bssg-verify.shop.example.com`). It is the same kind of record as for [mail domains](mail.md), so one record can serve both.
-- Click **Check now** after adding the record (DNS can take a few minutes). If the record is already there when you add the
-  domain, the domain is active right away. The value can be fetched in advance with `domains.verificationValue`.
+- **Verification happens by itself** (see below). **Check now** is still there for whoever does not want to wait. If the record
+  is already there when you add the domain, the domain is active right away. The value can be fetched in advance with
+  `domains.verificationValue`.
 - Not needed: for an admin (with 2FA in that session), who can also mark a pending domain as verified; for a host name equal to
   or under a domain the same owner already verified (web domain or verified mail domain), such as `www.` or `shop.`.
 - Until verified, the domain is stored but does nothing: no Caddy route, no certificate, no relay host, and **Apply records**
@@ -51,6 +52,30 @@ HTTP(S) relay or sets records through a DNS provider, the server's owner must pr
   remove it and have the customer add it again.
 - Not done: an HTTP challenge (`/.well-known/...`) as an alternative, and automatic re-checking of verified domains
   (a domain that changes hands keeps its verification; an admin removes it).
+
+**Verification happens by itself.** A background task (`apps/web/server/auto-verify.ts`, at most once a minute from the
+scheduler) checks every domain that is not verified yet, with exactly the same check as **Check now**. As soon as the DNS is
+right it does what the button does: `verified_at`, the route (and so the certificate), the relay, records through a DNS
+provider or the own DNS, and the activity log (`server.domain.verify` with `auto: true`). The owner gets the notification
+**Domain active** (event `domain_active`; channels under Account › Notifications, by default in the panel and by e-mail).
+
+- Schedule: every minute for the first 15 minutes after adding, then every 5 minutes up to 24 hours, then every hour. After
+  **14 days** it stops (status *expired*); **Check now** starts a new 14-day window.
+- Load: at most 10 checks per owner per round (the rest moves to the next round) and 200 per round in total; the TXT answer
+  for one name (`_bssg-verify.<apex>`) is looked up once per round, through the same public resolvers (1.1.1.1 and 8.8.8.8).
+- The button and the task can run at the same time: a row is claimed first and only written while `verified_at is null`, so
+  a domain is verified (and routed, logged and notified) once.
+- If the record disappears later, nothing changes (as before): a verified domain stays active.
+- Suspended servers are skipped (the button refuses those too).
+
+**Status everywhere.** Until then a domain shows the orange badge **Not active yet, waiting for DNS** with what needs to be in
+the DNS (the TXT record and the A/AAAA or CNAME record to the server), when it was last checked and when the next check is.
+After verification it shows **Active** (green), with **Requesting certificate** in between while Caddy is issuing. The badge
+is on the Domains tab, in the follow-up of the **New server** wizard and after an app installation; **My servers** and
+Admin › Servers show a small "domain not active yet" indicator on a website. The status updates without reloading (realtime
+event `domain.changed`, and the lists poll every 30 s while something is waiting). API: the `activation` field on `Domain`
+(`state` pending/active/expired, `lastCheckAt`, `nextCheckAt`, `lastResult`, `since`, `expiresAt`), and `pendingDomains` on
+`ServerSummary`.
 
 **Cloudflare (optional).** An admin adds an API token under **Admin, Settings, Integrations, DNS providers**. After that the panel can create the records with one click and
 Caddy can issue **wildcard certificates** through the DNS-01 challenge.

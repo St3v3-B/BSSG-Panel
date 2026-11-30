@@ -331,7 +331,15 @@ groeien kan dan niet meer. Ook een admin blijft in een domein met een eigenaar b
 waarde `bssg-verify=<token>` heeft gezet (het panel toont het als eerste stap). Tot dan staat het domein in geen
 enkele view (`mail.v_*`), dus Postfix en Dovecot kennen het niet; er gaat geen DKIM-sleutel naar Rspamd en er kunnen
 geen mailboxen of aliassen in. Ongeverifieerde domeinen verdwijnen na 7 dagen. Een admin kan een domein ook met de
-hand als geverifieerd markeren. Het panel-, node- en maildomein (met subdomeinen), bekende freemail-domeinen en
+hand als geverifieerd markeren.
+
+**Verificatie gaat vanzelf.** Net als bij [websites](websites.md#domains-and-ssl) controleert het panel ongeverifieerde
+maildomeinen zelf (`apps/web/server/auto-verify.ts`, alleen met `MAIL_HOSTNAME`): de eerste 15 minuten elke minuut, daarna
+elke 5 minuten tot 24 uur, daarna elk uur, met dezelfde controle als **Controleer nu**. Klopt het record, dan is het domein
+actief (in de views, DKIM naar de daemon), staat `mail.domain.verify` met `auto: true` in het log en krijgt de eigenaar de
+melding **Domein actief** (`domain_active`). Omdat een ongeverifieerd domein na 7 dagen verdwijnt, stopt de controle dan ook
+(`activation.expiresAt`). In de lijst staat tot dan de oranje badge **Nog niet actief, wacht op DNS**; de lijst ververst
+vanzelf. Verdwijnt het record later, dan blijft het domein actief. Het panel-, node- en maildomein (met subdomeinen), bekende freemail-domeinen en
 domeinen die al bestaan kan een klant niet toevoegen.
 
 Admin > Mail > Domeinen toont de eigenaar per domein, filtert erop en kan hem wijzigen (het domein moet dan met inhoud
