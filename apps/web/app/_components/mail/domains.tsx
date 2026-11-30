@@ -14,6 +14,7 @@ import { Button } from "@/app/_components/ui/button";
 import { Card } from "@/app/_components/ui/card";
 import { EmptyState } from "@/app/_components/ui/empty-state";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Select } from "@/app/_components/ui/select";
 import { Skeleton } from "@/app/_components/ui/skeleton";
@@ -250,7 +251,8 @@ export function Stepper({ step, labels }: { step: Step; labels?: [string, string
 const domainOk = (v: string) => MailDomainName.safeParse(v).success;
 
 export function DomainWizard() {
-  const t = useT().mail;
+  const all = useT();
+  const t = all.mail;
   const w = t.wizard;
   const router = useRouter();
   const utils = trpc.useUtils();
@@ -259,7 +261,7 @@ export function DomainWizard() {
   const [touched, setTouched] = useState(false);
   const [description, setDescription] = useState("");
   const [maxMailboxes, setMaxMailboxes] = useState("0");
-  const [maxQuotaGb, setMaxQuotaGb] = useState("0");
+  const [maxQuotaMb, setMaxQuotaMb] = useState("0");
   const [withMailbox, setWithMailbox] = useState(true);
   const [localPart, setLocalPart] = useState("info");
   const [name, setName] = useState("");
@@ -282,14 +284,14 @@ export function DomainWizard() {
   const int = (s: string) => (/^\d+$/.test(s.trim()) ? Number(s.trim()) : NaN);
   const lpValid = MailLocalPart.safeParse(localPart).success;
   const pmValid = MailAddress.safeParse(postmasterTo).success;
-  const limitsValid = Number.isFinite(int(maxMailboxes)) && Number.isFinite(int(maxQuotaGb)) && (withMailbox ? lpValid && password.length >= 12 && int(quotaMb) >= 1 : pmValid);
+  const limitsValid = Number.isFinite(int(maxMailboxes)) && Number.isFinite(int(maxQuotaMb)) && (withMailbox ? lpValid && password.length >= 12 && int(quotaMb) >= 1 : pmValid);
 
   const submit = () =>
     create.mutate({
       domain: dom,
       description: description.trim() || null,
       maxMailboxes: int(maxMailboxes),
-      maxQuotaMb: int(maxQuotaGb) * 1024,
+      maxQuotaMb: int(maxQuotaMb),
       firstMailbox: withMailbox ? { localPart: localPart.trim().toLowerCase(), name: name.trim(), password, quotaMb: int(quotaMb) } : null,
       postmasterTo: withMailbox ? null : postmasterTo.trim().toLowerCase(),
     });
@@ -390,7 +392,7 @@ export function DomainWizard() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="wiz-max-q">{w.maxQuota}</Label>
-                <Input id="wiz-max-q" inputMode="numeric" value={maxQuotaGb} onChange={(e) => setMaxQuotaGb(e.target.value)} aria-invalid={!Number.isFinite(int(maxQuotaGb)) || undefined} />
+                <SizeInput id="wiz-max-q" label={w.maxQuota} min={0} special={{ 0: all.size.unlimited }} value={maxQuotaMb} onChange={setMaxQuotaMb} aria-invalid={!Number.isFinite(int(maxQuotaMb)) || undefined} />
                 <p className="text-xs text-muted-foreground">{w.zeroUnlimited}</p>
               </div>
             </div>
@@ -424,7 +426,7 @@ export function DomainWizard() {
                   <PasswordField id="wiz-pw" value={password} onChange={setPassword} />
                   <div className="max-w-48 space-y-1.5">
                     <Label htmlFor="wiz-quota">{t.mailboxes.quotaMb}</Label>
-                    <Input id="wiz-quota" inputMode="numeric" value={quotaMb} onChange={(e) => setQuotaMb(e.target.value)} />
+                    <SizeInput id="wiz-quota" label={t.mailboxes.quotaMb} min={1} value={quotaMb} onChange={setQuotaMb} aria-invalid={!(int(quotaMb) >= 1) || undefined} />
                   </div>
                 </div>
               ) : (

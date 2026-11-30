@@ -16,6 +16,7 @@ import { Button } from "@/app/_components/ui/button";
 import { Card } from "@/app/_components/ui/card";
 import { EmptyState } from "@/app/_components/ui/empty-state";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Select } from "@/app/_components/ui/select";
 import { Skeleton } from "@/app/_components/ui/skeleton";
@@ -243,7 +244,7 @@ export function CreateSharedDialog({ domain, open, onOpenChange }: { domain: Mai
       setName("");
     },
   });
-  const ok = MailLocalPart.safeParse(lp).success && Number(quota) >= 1;
+  const ok = MailLocalPart.safeParse(lp).success && Number.isInteger(Number(quota)) && Number(quota) >= 1;
   return (
     <FormDialog open={open} onOpenChange={onOpenChange} title={t.createTitle} description={t.createText} submitLabel={t.add} pending={create.isPending} error={create.error} disabled={!ok} onSubmit={() => create.mutate({ domainId: domain.id, localPart: lp, name, quotaMb: Number(quota) })} testId="shared-dialog">
       <div className="space-y-1.5">
@@ -259,7 +260,7 @@ export function CreateSharedDialog({ domain, open, onOpenChange }: { domain: Mai
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="shared-quota">{tm.quotaMb}</Label>
-        <Input id="shared-quota" inputMode="numeric" value={quota} onChange={(e) => setQuota(e.target.value.replace(/\D/g, ""))} />
+        <SizeInput id="shared-quota" label={tm.quotaMb} min={1} value={quota} onChange={setQuota} className="max-w-56" />
       </div>
     </FormDialog>
   );

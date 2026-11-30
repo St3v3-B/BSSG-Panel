@@ -55,10 +55,11 @@ describe("Steam-games in de UI", () => {
     expect(ports.textContent).toContain("Steam query");
     expect(ports.textContent).toContain("QUERY_PORT");
     expect(ports.textContent).toContain("primary +1");
-    const disk = screen.getByLabelText(/Disk/) as HTMLInputElement;
-    expect(disk.value).not.toBe("4096");
+    const disk = screen.getByLabelText("Disk") as HTMLInputElement;
+    expect(disk.value).not.toBe("4");
     fireEvent.click(screen.getByRole("button", { name: "Use recommended limits" }));
-    expect(disk.value).toBe("4096");
+    expect(disk.value).toBe("4"); // 4096 MB, getoond als 4 GB
+    expect(disk.getAttribute("aria-valuenow")).toBe("4096");
     // Paper beschrijft geen poorten: geen poortenblok
     fireEvent.change(tpl, { target: { value: "1" } });
     await waitFor(() => expect(screen.queryByTestId("template-ports")).toBeNull());

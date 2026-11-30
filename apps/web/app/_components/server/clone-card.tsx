@@ -12,6 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/app
 import { Checkbox } from "@/app/_components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/app/_components/ui/dialog";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Select } from "@/app/_components/ui/select";
 import { Spinner } from "@/app/_components/ui/spinner";
@@ -137,7 +138,7 @@ function CloneFields({ server, o, pending, error, onSubmit }: { server: ServerDe
 
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">{c.limits}</legend>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid gap-2 sm:grid-cols-3">
           {(
             [
               ["clone-cpu", c.cpu, cpu, setCpu],
@@ -149,7 +150,11 @@ function CloneFields({ server, o, pending, error, onSubmit }: { server: ServerDe
               <Label htmlFor={id} className="text-xs text-muted-foreground">
                 {label}
               </Label>
-              <Input id={id} inputMode="numeric" value={v} onChange={(e) => set(e.target.value)} aria-invalid={limitsBad || undefined} />
+              {id === "clone-cpu" ? (
+                <Input id={id} inputMode="numeric" value={v} onChange={(e) => set(e.target.value)} aria-invalid={limitsBad || undefined} />
+              ) : (
+                <SizeInput id={id} label={label} min={64} value={v} onChange={set} aria-invalid={limitsBad || undefined} />
+              )}
             </div>
           ))}
         </div>

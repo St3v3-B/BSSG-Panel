@@ -10,6 +10,7 @@ import { Hostname } from "@panel/api/schemas";
 import type { TemplatePort } from "@panel/api";
 import { minTemplatePorts, recommendedTemplatePorts } from "@panel/api/template-ports";
 import { errorInfo } from "@/app/_lib/errors";
+import { formatMb } from "@/app/_lib/format";
 import type { Dict } from "@/app/_lib/i18n";
 import { range, type Bounds, type Errors } from "./wizard-state";
 
@@ -316,9 +317,10 @@ export function validateSrvStep(step: StepId, s: SrvWizardState, c: SrvStepConte
       break;
     case "resources": {
       if (c.quotaFull) e.quota = x.quotaFull;
-      const r = range(s.ramMb, c.bounds.ram, w);
+      // groottes met eenheid: de invoer kan in GB staan
+      const r = range(s.ramMb, c.bounds.ram, w, formatMb);
       const p = range(s.cpuPct, c.bounds.cpu, w);
-      const d = range(s.diskMb, c.bounds.disk, w);
+      const d = range(s.diskMb, c.bounds.disk, w, formatMb);
       if (r) e.ramMb = r;
       if (p) e.cpuPct = p;
       if (d) e.diskMb = d;

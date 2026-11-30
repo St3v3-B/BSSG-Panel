@@ -11,6 +11,7 @@ import { Badge } from "@/app/_components/ui/badge";
 import { Button } from "@/app/_components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/app/_components/ui/card";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Select } from "@/app/_components/ui/select";
 import { Skeleton } from "@/app/_components/ui/skeleton";
 import { Spinner } from "@/app/_components/ui/spinner";
@@ -51,7 +52,8 @@ export function SettingsAdmin() {
   if (!form) return <Skeleton className="h-64 rounded-xl" />;
   const set = (k: "panelName" | "logoUrl" | "accentColor" | "promo" | "retentionDays") => (e: React.ChangeEvent<HTMLInputElement>) => (save.reset(), setForm({ ...form, [k]: e.target.value }));
   const int = (v: string) => Math.trunc(Number(v));
-  const setLimit = (type: ServerType, k: keyof LimitsForm) => (e: React.ChangeEvent<HTMLInputElement>) => (save.reset(), setForm({ ...form, limits: { ...form.limits, [type]: { ...form.limits[type], [k]: e.target.value } } }));
+  const setLimitValue = (type: ServerType, k: keyof LimitsForm, v: string) => (save.reset(), setForm({ ...form, limits: { ...form.limits, [type]: { ...form.limits[type], [k]: v } } }));
+  const setLimit = (type: ServerType, k: keyof LimitsForm) => (e: React.ChangeEvent<HTMLInputElement>) => setLimitValue(type, k, e.target.value);
   const limits = { game: parseLimits(form.limits.game), web: parseLimits(form.limits.web) };
   const invalid = !form.panelName.trim() || !HEX.test(form.accentColor) || !limitsValid(limits.game) || !limitsValid(limits.web) || form.promo.length > 120 || !/^\d{1,4}$/.test(form.retentionDays.trim()) || int(form.retentionDays) > 3650;
 
@@ -115,7 +117,19 @@ export function SettingsAdmin() {
                 ] as const
               ).map(([k, id, label]) => (
                 <Field key={k} id={`lim-${type}-${id}`} label={label}>
-                  <Input id={`lim-${type}-${id}`} type="number" value={form.limits[type][k]} aria-invalid={touched && !Number.isFinite(limits[type][k]) ? true : undefined} onChange={setLimit(type, k)} />
+                  {k === "cpuPct" ? (
+                    <Input id={`lim-${type}-${id}`} type="number" value={form.limits[type][k]} aria-invalid={touched && !Number.isFinite(limits[type][k]) ? true : undefined} onChange={setLimit(type, k)} />
+                  ) : (
+                    <SizeInput
+                      id={`lim-${type}-${id}`}
+                      label={`${label} (${type === "game" ? s.limitsGame : s.limitsWeb})`}
+                      value={form.limits[type][k]}
+                      min={k === "ramMb" ? 64 : k === "swapMb" ? -1 : 0}
+                      special={k === "swapMb" ? { [-1]: t.size.unlimited, 0: t.size.none } : k === "diskMb" ? { 0: t.size.unlimited } : undefined}
+                      aria-invalid={touched && !Number.isFinite(limits[type][k]) ? true : undefined}
+                      onChange={(v) => setLimitValue(type, k, v)}
+                    />
+                  )}
                 </Field>
               ))}
             </fieldset>

@@ -12,6 +12,7 @@ import { Button } from "@/app/_components/ui/button";
 import { Checkbox } from "@/app/_components/ui/checkbox";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/app/_components/ui/card";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Select } from "@/app/_components/ui/select";
 import { Skeleton } from "@/app/_components/ui/skeleton";
@@ -207,7 +208,11 @@ export function NodesAdmin() {
                     ] as const
                   ).map(([k, label]) => (
                     <Field key={k} id={`node-${k}`} label={label}>
-                      <Input id={`node-${k}`} value={form[k]} inputMode="numeric" onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} />
+                      {k === "maxRamMb" || k === "maxDiskMb" ? (
+                        <SizeInput id={`node-${k}`} label={label} min={0} special={{ 0: t.size.unlimited }} value={form[k]} onChange={(mb) => setForm((f) => ({ ...f, [k]: mb }))} />
+                      ) : (
+                        <Input id={`node-${k}`} value={form[k]} inputMode="numeric" onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} />
+                      )}
                     </Field>
                   ))}
                 </div>

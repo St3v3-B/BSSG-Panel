@@ -195,7 +195,10 @@ describe("admin", () => {
     fireEvent.click(await within(game!).findByLabelText("Paper"));
     fireEvent.click(within(web!).getByLabelText("Static site"));
     fireEvent.change(within(web!).getByLabelText("Quantity"), { target: { value: "2" } });
-    fireEvent.change(within(web!).getByLabelText("Memory (MB)"), { target: { value: "512" } });
+    fireEvent.change(within(web!).getByLabelText("Memory"), { target: { value: "512" } });
+    // schijf staat in GB (2048 MB → 2); 2.5 GB = 2560 MB
+    expect((within(web!).getByLabelText("Disk") as HTMLInputElement).value).toBe("2");
+    fireEvent.change(within(web!).getByLabelText("Disk"), { target: { value: "2.5" } });
     fireEvent.change(within(web!).getByLabelText("Name of the part (optional)"), { target: { value: "Webshop" } });
     fireEvent.change(within(form).getByLabelText("Mail domains"), { target: { value: "2" } });
     expect(within(form).getByTestId("plan-summary").textContent).toBe("1 game server + 2 websites + mail 2 domains");
@@ -208,7 +211,7 @@ describe("admin", () => {
       name: "Alles",
       mailDomains: 2,
       items: [
-        { type: "web", label: "Webshop", quantity: 2, ramMb: 512, templateIds: [2], allocations: 0 },
+        { type: "web", label: "Webshop", quantity: 2, ramMb: 512, diskMb: 2560, templateIds: [2], allocations: 0 },
         { type: "game", quantity: 1, templateIds: [1], allocations: 1 },
       ],
     });

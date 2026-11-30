@@ -11,7 +11,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePat
 beforeAll(() => {
   process.env.NEXT_PUBLIC_PANEL_MOCK = "1";
 });
-afterEach(cleanup);
+afterEach(() => (cleanup(), localStorage.clear()));
 
 const GAME = "8f6c1a2e-1b2c-4d3e-9f40-a1b2c3d4e5f6"; // eigenaar admin (1), online
 const USER_GAME = "3a1d9b7c-5e6f-4a8b-9c0d-112233445566"; // eigenaar gebruiker (2)
@@ -37,9 +37,10 @@ describe("server dupliceren", () => {
     // Geen keuze voor eigenaar/node voor gebruikers.
     expect(within(form).queryByLabelText("Owner")).toBeNull();
     expect((screen.getByLabelText("Name of the copy") as HTMLInputElement).value).toMatch(/\(copy\)$/);
-    fireEvent.change(screen.getByLabelText("Memory (MB)"), { target: { value: "12" } });
+    // geheugen in GB: 0.01 GB = 10 MB is te weinig, 1 GB = 1024 MB
+    fireEvent.change(screen.getByLabelText("Memory"), { target: { value: "0.01" } });
     expect((screen.getByTestId("clone-submit") as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Memory (MB)"), { target: { value: "1024" } });
+    fireEvent.change(screen.getByLabelText("Memory"), { target: { value: "1" } });
     fireEvent.change(screen.getByLabelText("Name of the copy"), { target: { value: "Staging" } });
     fireEvent.click(screen.getByTestId("clone-submit"));
     const progress = await screen.findByTestId("clone-progress");

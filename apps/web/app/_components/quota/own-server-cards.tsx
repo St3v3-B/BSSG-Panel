@@ -6,6 +6,7 @@ import { trpc } from "@/lib/trpc";
 import { Button } from "@/app/_components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/app/_components/ui/card";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Spinner } from "@/app/_components/ui/spinner";
 import { errorText } from "@/app/_lib/errors";
@@ -37,6 +38,13 @@ export function OwnLimitsCard({ server }: { server: ServerDetail }) {
       <p className="text-xs text-muted-foreground">{t.remaining(String(max))}</p>
     </div>
   );
+  // geheugen en schijf in GB of MB; de grens staat in de gekozen eenheid onder het veld
+  const size = (id: string, label: string, v: number, set: (n: number) => void, max: number) => (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <SizeInput id={id} label={label} min={64} max={max} showBounds value={Number.isNaN(v) ? "" : v} onChange={(mb) => (set(mb === "" ? NaN : Number(mb)), save.reset())} />
+    </div>
+  );
   return (
     <Card data-testid="own-limits">
       <CardHeader>
@@ -52,8 +60,8 @@ export function OwnLimitsCard({ server }: { server: ServerDetail }) {
           }}
         >
           <div className="grid gap-4 sm:grid-cols-3">
-            {field("limit-ram", t.ram, ram, setRam, room.ram)}
-            {field("limit-disk", t.disk, disk, setDisk, room.disk)}
+            {size("limit-ram", t.ramInput, ram, setRam, room.ram)}
+            {size("limit-disk", t.diskInput, disk, setDisk, room.disk)}
             {field("limit-cpu", t.cpu, cpu, setCpu, room.cpu)}
           </div>
           {save.error && <p className="text-sm text-destructive">{errorText(save.error)}</p>}

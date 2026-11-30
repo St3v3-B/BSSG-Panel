@@ -174,7 +174,7 @@ describe("instellingen", () => {
     const name = (await screen.findByLabelText("Panel name")) as HTMLInputElement;
     fireEvent.change(name, { target: { value: "Mijn Panel" } });
     fireEvent.change(screen.getByLabelText("Logo URL"), { target: { value: "https://panel.test/logo.png" } });
-    fireEvent.change(within(screen.getByTestId("limits-game")).getByLabelText("Memory (MB)"), { target: { value: "1024" } });
+    fireEvent.change(within(screen.getByTestId("limits-game")).getByLabelText("Memory"), { target: { value: "1" } }); // 1 GB
     fireEvent.change(document.getElementById("set-accent")!, { target: { value: "rood" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(screen.getByRole("alert").textContent).toMatch(/color/);
@@ -193,23 +193,24 @@ describe("instellingen", () => {
     expect(within(game).getByText("Game servers")).toBeTruthy();
     expect(within(web).getByText("Websites")).toBeTruthy();
     const field = (set: HTMLElement, label: string) => within(set).getByLabelText(label) as HTMLInputElement;
-    expect(field(game, "Memory (MB)").value).toBe("4096");
-    expect(field(web, "Memory (MB)").value).toBe("512");
+    // ronde waarden in GB, andere in MB
+    expect(field(game, "Memory").value).toBe("4");
+    expect(field(web, "Memory").value).toBe("512");
     expect(field(web, "CPU (%, 100 = 1 core, 0 = unlimited)").value).toBe("50");
-    expect(field(web, "Disk (MB, 0 = unlimited)").value).toBe("5120");
+    expect(field(web, "Disk (0 = unlimited)").value).toBe("5");
     // te weinig geheugen voor een website: geweigerd, zoals bij gameservers
-    fireEvent.change(field(web, "Memory (MB)"), { target: { value: "32" } });
+    fireEvent.change(field(web, "Memory"), { target: { value: "32" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(screen.getByRole("alert").textContent).toMatch(/64 MB/);
-    fireEvent.change(field(web, "Swap (MB, -1 = unlimited)"), { target: { value: "-2" } });
-    fireEvent.change(field(web, "Memory (MB)"), { target: { value: "768" } });
+    fireEvent.change(field(web, "Swap (-1 = unlimited)"), { target: { value: "-2" } });
+    fireEvent.change(field(web, "Memory"), { target: { value: "768" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(input(bodies, "admin.settings.update")).toHaveLength(0);
-    fireEvent.change(field(web, "Swap (MB, -1 = unlimited)"), { target: { value: "-1" } });
-    fireEvent.change(field(game, "Disk (MB, 0 = unlimited)"), { target: { value: "" } });
+    fireEvent.change(field(web, "Swap (-1 = unlimited)"), { target: { value: "-1" } });
+    fireEvent.change(field(game, "Disk (0 = unlimited)"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(input(bodies, "admin.settings.update")).toHaveLength(0);
-    fireEvent.change(field(game, "Disk (MB, 0 = unlimited)"), { target: { value: "30000" } });
+    fireEvent.change(field(game, "Disk (0 = unlimited)"), { target: { value: "30000" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(await screen.findByText("Settings saved.")).toBeTruthy();
     expect(input(bodies, "admin.settings.update")[0]).toMatchObject({
