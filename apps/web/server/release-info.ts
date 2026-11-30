@@ -59,5 +59,5 @@ export const resetStageCache = () => void (checkoutStage = undefined);
 export function userAgent(): string {
   const v = runningRelease();
   const s = runningStage();
-  return `harbor-panel/${v ?? "dev"}${s ? `-${s}` : ""} (+https://github.com/St3v3-B/Harbor-Panel)`;
+  return `harbor-panel/${v ?? "dev"}${s ? `-${s}` : ""} (+https://github.com/harbor-panel/Harbor-Panel)`;
 }

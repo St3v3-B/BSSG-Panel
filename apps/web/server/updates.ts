@@ -40,6 +40,25 @@ export function githubRepo(origin: string | null | undefined): string | null {
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
+/**
+ * Overstap naar de GitHub-organisatie (docs/development.md, "Move to the harbor-panel organisation"): zolang
+ * `harbor-panel/Harbor-Panel` nog niet bestaat (tussen release 0.9.1 en de overdracht) antwoordt de API daar met 404.
+ * Dan vragen we dezelfde URL bij de vorige plek, `St3v3-B/Harbor-Panel`; na de overdracht stuurt GitHub die door. Zo
+ * geeft de update-checker in die periode gewoon "geen update"/CI onbekend en geen fout. TODO: verwijderen na 1.0.
+ */
+export const GITHUB_REPO_FALLBACK: Record<string, string> = { "harbor-panel/harbor-panel": "St3v3-B/Harbor-Panel" };
+
+const GITHUB_HEADERS = { accept: "application/vnd.github+json", "user-agent": "panel-updates", "x-github-api-version": "2022-11-28" };
+
+/** GET `https://api.github.com/repos/<repo>/<path>`; bij 404 op de repo van de organisatie de vorige plek. */
+export async function githubApi(repo: string, path: string): Promise<Response> {
+  const get = (r: string) => githubTransport.fetch(`https://api.github.com/repos/${r}/${path}`, { headers: GITHUB_HEADERS, signal: AbortSignal.timeout(8_000) });
+  const res = await get(repo);
+  const fallback = GITHUB_REPO_FALLBACK[repo.toLowerCase()];
+  if (res.status !== 404 || !fallback) return res;
+  return get(fallback);
+}
+
 const ciCache = new Map<string, { status: CiStatus; at: number }>();
 const CI_FINAL_TTL = 60 * 60_000;
 const CI_SOFT_TTL = 60_000;
@@ -63,10 +82,7 @@ export async function releaseReady(repo: string | null, version: string): Promis
   if (hit && now - hit.at < (hit.ready ? 60 * 60_000 : 2 * 60_000)) return hit.ready;
   let ready = false;
   try {
-    const res = await githubTransport.fetch(`https://api.github.com/repos/${repo}/releases/tags/v${encodeURIComponent(version)}`, {
-      headers: { accept: "application/vnd.github+json", "user-agent": "panel-updates", "x-github-api-version": "2022-11-28" },
-      signal: AbortSignal.timeout(8_000),
-    });
+    const res = await githubApi(repo, `releases/tags/v${encodeURIComponent(version)}`);
     if (res.ok) {
       const names = new Set((((await res.json()) as { assets?: Array<{ name?: string }> }).assets ?? []).map((a) => a.name));
       ready = RELEASE_ASSETS.every((n) => names.has(n));
@@ -103,10 +119,7 @@ export async function ciFor(repo: string | null, sha: string): Promise<CiStatus>
   if (hit && now - hit.at < (hit.status === "success" || hit.status === "failure" ? CI_FINAL_TTL : CI_SOFT_TTL)) return hit.status;
   let status: CiStatus = "unknown";
   try {
-    const res = await githubTransport.fetch(`https://api.github.com/repos/${repo}/commits/${sha}/check-runs?per_page=100`, {
-      headers: { accept: "application/vnd.github+json", "user-agent": "panel-updates", "x-github-api-version": "2022-11-28" },
-      signal: AbortSignal.timeout(8_000),
-    });
+    const res = await githubApi(repo, `commits/${sha}/check-runs?per_page=100`);
     if (res.ok) status = summarizeRuns(((await res.json()) as { check_runs?: CheckRun[] }).check_runs ?? []);
   } catch {
     /* unknown */

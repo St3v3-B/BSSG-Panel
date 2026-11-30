@@ -3,6 +3,6 @@
     "version": "5.2",
     "description": "Theme of Harbor Panel: purple accent, dark by default with a light variant. Built on the Bootstrap theme.",
     "author": "Harbor Panel",
-    "url": "https://github.com/St3v3-B/Harbor-Panel",
+    "url": "https://github.com/harbor-panel/Harbor-Panel",
     "supports": ["5.1", "5.2"]
 }

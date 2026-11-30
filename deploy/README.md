@@ -44,7 +44,7 @@ prebuilt `panel-daemon`). The script
 2. installs the daemon to `/usr/local/bin/panel-daemon` (on a release checkout downloaded from the GitHub release and
    checked against `SHA256SUMS`, otherwise built; see "Prebuilt images" in `docs/installation.md`),
 3. installs the unit, `systemctl enable` + `restart panel-daemon`,
-4. `docker compose up -d --build` (on a release: `docker compose pull` of the `ghcr.io/st3v3-b/harbor-panel-*` images +
+4. `docker compose up -d --build` (on a release: `docker compose pull` of the `ghcr.io/harbor-panel/harbor-panel-*` images +
    `up -d --no-build`; a failed pull builds locally),
 5. prints the setup code of the installation wizard (only while the wizard is not finished).
 

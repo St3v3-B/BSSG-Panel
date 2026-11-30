@@ -76,9 +76,9 @@ describe("weergave en User-Agent", () => {
   it("User-Agent met versie en label", () => {
     process.env.PANEL_VERSION = "0.9.0";
     process.env.PANEL_STAGE = "beta";
-    expect(userAgent()).toBe("harbor-panel/0.9.0-beta (+https://github.com/St3v3-B/Harbor-Panel)");
+    expect(userAgent()).toBe("harbor-panel/0.9.0-beta (+https://github.com/harbor-panel/Harbor-Panel)");
     process.env.PANEL_STAGE = "";
-    expect(userAgent()).toBe("harbor-panel/0.9.0 (+https://github.com/St3v3-B/Harbor-Panel)");
+    expect(userAgent()).toBe("harbor-panel/0.9.0 (+https://github.com/harbor-panel/Harbor-Panel)");
     delete process.env.PANEL_VERSION;
     expect(userAgent()).toMatch(/^harbor-panel\/dev /);
   });
