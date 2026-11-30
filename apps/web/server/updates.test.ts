@@ -140,7 +140,8 @@ describe("admin.updates", () => {
   });
 
   it("afgeronde upgrade komt één keer in het activiteitenlog", async () => {
-    await admin.api.admin.updates.status({});
+    // Ook gelijktijdig (twee open tabbladen die pollen): één regel.
+    await Promise.all([admin.api.admin.updates.status({}), admin.api.admin.updates.status({}), admin.api.admin.updates.status({})]);
     await admin.api.admin.updates.status({});
     await new Promise((r) => setTimeout(r, 100));
     expect((await admin.api.admin.activity.search({ action: "admin.updates.success" })).items).toHaveLength(1);

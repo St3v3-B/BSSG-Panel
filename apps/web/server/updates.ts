@@ -4,7 +4,7 @@
  */
 import { panelVersionLabel, type AvailableUpdate, type CiStatus, type PanelCommit, type UpdatesStatus, type UpdatesSummary, type UpgradeRun } from "@panel/api";
 import { TRPCError } from "@trpc/server";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { logActivity } from "./activity";
 import { DaemonHttpError, call, daemonFor, toTrpcError } from "./daemon";
 import { getDb, schema } from "./db";
@@ -277,9 +277,13 @@ export async function updatesStatus(refresh: boolean): Promise<UpdatesStatus> {
 async function logFinished(u: UpgradeRun | null): Promise<void> {
   if (!u || u.state === "running" || u.state === "idle" || !u.started) return;
   const id = `${u.started}/${u.state}`;
-  const [row] = await getDb().select().from(schema.settings).where(eq(schema.settings.key, "updates_last_logged"));
-  if (row?.value === id) return;
-  await getDb().insert(schema.settings).values({ key: "updates_last_logged", value: id }).onConflictDoUpdate({ target: schema.settings.key, set: { value: id } });
+  // Atomair: alleen de aanroep die de waarde echt verandert logt (twee gelijktijdige status-polls loggen niet dubbel).
+  const won = await getDb()
+    .insert(schema.settings)
+    .values({ key: "updates_last_logged", value: id })
+    .onConflictDoUpdate({ target: schema.settings.key, set: { value: id }, setWhere: sql`${schema.settings.value} is distinct from ${JSON.stringify(id)}::jsonb` })
+    .returning({ key: schema.settings.key });
+  if (won.length === 0) return;
   await logActivity({ action: `admin.updates.${u.state}`, metadata: { from: u.from, to: u.to, error: u.error } });
   if (u.state === "failed" || u.state === "rolled_back") await reportError({ source: "update", kind: u.state === "failed" ? "panel_upgrade" : "panel_upgrade_rolled_back", message: u.error ?? `${u.state} at step ${u.step || "?"}`, link: "/admin/settings/updates" });
 }
