@@ -53,6 +53,7 @@ services:
         PANEL_COMMIT_MESSAGE: ${PANEL_COMMIT_MESSAGE:-}
         PANEL_COMMIT_NUMBER: ${PANEL_COMMIT_NUMBER:-}
         PANEL_VERSION: ${PANEL_VERSION:-}
+        PANEL_STAGE: ${PANEL_STAGE:-}
     image: ${PANEL_IMAGE_PREFIX:-panel-}web:${PANEL_IMAGE_TAG:-local}
     container_name: panel-web
     restart: unless-stopped

@@ -3,6 +3,7 @@ import { ArrowRight, ArrowUpCircle, CheckCircle2, RefreshCw } from "lucide-react
 import { useEffect, useState } from "react";
 import type { CiStatus, UpdatesStatus } from "@panel/api";
 import { trpc } from "@/lib/trpc";
+import { StageBadge } from "@/app/_components/branding";
 import { QueryError } from "@/app/_components/query-error";
 import { Alert, AlertDescription } from "@/app/_components/ui/alert";
 import { Badge, type BadgeVariant } from "@/app/_components/ui/badge";
@@ -100,9 +101,12 @@ export function UpdatesAdmin() {
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <div>
               <p className="text-xs text-muted-foreground">{t.currentVersion}</p>
-              <p className="font-mono text-2xl font-semibold tabular-nums" data-testid="current-version">
-                {data.currentVersion ?? "–"}
-              </p>
+              <div className="flex items-center gap-2">
+                <p className="font-mono text-2xl font-semibold tabular-nums" data-testid="current-version">
+                  {data.currentVersion ?? "–"}
+                </p>
+                <StageBadge />
+              </div>
             </div>
             {behind !== null && behind > 0 && data.latestVersion && (
               <>

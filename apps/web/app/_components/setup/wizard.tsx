@@ -11,7 +11,7 @@ import QRCode from "qrcode";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { trpc } from "@/lib/trpc";
 import { RecoveryCodesList } from "@/app/_components/account/recovery-codes";
-import { BrandMark } from "@/app/_components/branding";
+import { BrandMark, ProductVersion } from "@/app/_components/branding";
 import { CopyButton } from "@/app/_components/copy-button";
 import { LocaleSwitcher } from "@/app/_components/locale-switcher";
 import { SystemCheck } from "@/app/_components/mail/system-check";
@@ -431,6 +431,7 @@ export function SetupWizard() {
           <BrandMark size="lg" stacked className="justify-center" />
           <h1 className="text-balance text-xl font-semibold tracking-tight sm:text-2xl">{t.title}</h1>
           <p className="mx-auto max-w-lg text-balance text-sm text-muted-foreground">{t.intro}</p>
+          <ProductVersion className="justify-center" />
         </div>
         {s && s.state !== "complete" && <Stepper steps={steps} current={current} />}
         {status.error && !s ? <p className="text-center text-sm text-destructive">{errorText(status.error)}</p> : body}

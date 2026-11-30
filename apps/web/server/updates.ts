@@ -11,6 +11,7 @@ import { getDb, schema } from "./db";
 import { notify } from "./notify";
 import { publish } from "./realtime/bus";
 import { reportError } from "./observability/errors";
+import { runningRelease } from "./release-info";
 
 /** Alleen tests: vervangt de GitHub-aanroepen. */
 export const githubTransport = { fetch: (...a: Parameters<typeof fetch>) => fetch(...a) };
@@ -122,11 +123,7 @@ export function runningVersion(): PanelCommit | null {
   return { sha, date: process.env.PANEL_COMMIT_DATE?.trim() || null, message: process.env.PANEL_COMMIT_MESSAGE?.trim() ?? "" };
 }
 
-/** Versie uit VERSION.md die install.sh in de image bakt (PANEL_VERSION); null = onbekend. */
-export function runningRelease(): string | null {
-  const v = process.env.PANEL_VERSION?.trim();
-  return v && VERSION_RE.test(v) ? v : null;
-}
+export { runningRelease } from "./release-info";
 
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 /** Vergelijkt twee MAJOR.MINOR.PATCH-versies numeriek: -1, 0 of 1. */

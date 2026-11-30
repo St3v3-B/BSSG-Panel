@@ -6,7 +6,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { Me } from "@panel/api";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
-import { BrandMark } from "@/app/_components/branding";
+import { BrandMark, ProductVersion } from "@/app/_components/branding";
 import { Dialog, DialogClose, DialogDescription, DialogTitle, DialogTrigger, SheetContent } from "@/app/_components/ui/dialog";
 import { ThemeToggle } from "@/app/_components/theme";
 import { Button } from "@/app/_components/ui/button";
@@ -332,6 +332,7 @@ function SidebarBody({ me, collapsed, inDrawer = false }: { me: Me; collapsed: b
             <Button variant="outline" className="w-full" onClick={() => logout.mutate()} disabled={logout.isPending}>
               <LogOut /> {t.nav.logout}
             </Button>
+            <ProductVersion className="w-full justify-center" />
           </div>
         ) : (
           <>
@@ -340,6 +341,7 @@ function SidebarBody({ me, collapsed, inDrawer = false }: { me: Me; collapsed: b
               {!collapsed && <LocaleSwitcher />}
             </div>
             <UserMenu me={me} sidebar collapsed={collapsed} />
+            {!collapsed && <ProductVersion className="px-1.5" />}
           </>
         )}
       </div>

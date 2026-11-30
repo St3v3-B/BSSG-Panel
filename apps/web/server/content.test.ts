@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb, schema } from "./db";
+import { USER_AGENT } from "./lib/http";
 import { resetVersionCache } from "./lib/mc-versions";
 import { mockExternal, type Handler } from "./test/external-fake";
 import { OWNER, useHarness, type TestUser } from "./test/harness";
@@ -114,7 +115,7 @@ describe("content.info en zoeken", () => {
     await alice.api.content.search({ uuid: fab, source: "modrinth", query: "" });
     expect(decodeURIComponent(searchUrls.at(-1)!)).toContain("server_side:required");
     expect(decodeURIComponent(searchUrls.at(-1)!)).toContain("[[\"project_type:mod\"]");
-    expect(ext.calls.filter((c) => c.url.includes("modrinth")).every((c) => c.headers["user-agent"] === "bssg-panel/1.0")).toBe(true);
+    expect(ext.calls.filter((c) => c.url.includes("modrinth")).every((c) => c.headers["user-agent"] === USER_AGENT && USER_AGENT.startsWith("harbor-panel/"))).toBe(true);
     await alice.api.content.search({ uuid: fab, source: "modrinth", query: "pack", modpacks: true });
     const mp = decodeURIComponent(searchUrls.at(-1)!);
     expect(mp).toContain("project_type:modpack");

@@ -1,0 +1,3 @@
+# Label naast de versie (Harbor Panel 0.9.0 beta). Eén woord in kleine letters op een eigen regel; leeg of weg = geen label.
+# Alleen weergave (panel, User-Agent, releasetitel): VERSION.md, de tags en de updates kijken er niet naar.
+beta

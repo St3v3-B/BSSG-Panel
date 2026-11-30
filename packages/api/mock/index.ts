@@ -98,6 +98,9 @@ export function mockSession(role: MockRole = (process.env.MOCK_ROLE as MockRole)
 
 const ok = { ok: true as const };
 // ---- domeinverificatie ----
+/** Versie en label zoals een release ze in de image bakt (auth.branding). */
+const MOCK_VERSION = "0.9.0";
+const MOCK_STAGE = "beta";
 const MOCK_VERIFY_VALUE = "bssg-verify=mock-token-0123456789ab";
 /** Automatische verificatie: net toegevoegd, gecontroleerd, volgende controle over een minuut. */
 const mockPending = (now = new Date()): s.DomainActivation => ({ state: "pending", since: now, lastCheckAt: now, nextCheckAt: new Date(now.getTime() + 60_000), lastResult: "missing", expiresAt: new Date(now.getTime() + 14 * 86_400_000) });
@@ -395,7 +398,7 @@ export function createMock(): Implementation {
   const databases: s.Database[] = [database(1, data.servers[2]!.uuid, "wordpress")];
   const nm = createNotifyMock({
     servers: db.servers,
-    branding: () => ({ panelName: db.settings.panelName, logoUrl: db.settings.logoUrl, accentColor: db.settings.accentColor }),
+    branding: () => ({ panelName: db.settings.panelName, logoUrl: db.settings.logoUrl, accentColor: db.settings.accentColor, version: MOCK_VERSION, stage: MOCK_STAGE }),
     uid: (ctx) => ctx.session!.userId,
     nextId: id,
   });
@@ -451,7 +454,7 @@ export function createMock(): Implementation {
     publish,
     auth: {
       me: ({ ctx }) => (ctx.session ? me(ctx.session) : null),
-      branding: () => ({ panelName: db.settings.panelName, logoUrl: db.settings.logoUrl, accentColor: db.settings.accentColor }),
+      branding: () => ({ panelName: db.settings.panelName, logoUrl: db.settings.logoUrl, accentColor: db.settings.accentColor, version: MOCK_VERSION, stage: MOCK_STAGE }),
       discordLoginUrl: () => ({ url: "/?mock-login=1" }),
       verifyTotp: ({ input }) => {
         if (input.code !== "123456") throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_CODE (mock: use 123456)" });

@@ -14,6 +14,7 @@ import { formatBytes, formatDate } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 import { ActiveAlarms } from "@/app/_components/admin/alarms";
 import { OutdatedBadge, UpdateNotices, useUpdatesSummary } from "@/app/_components/admin/version-notices";
+import { ProductVersion } from "@/app/_components/branding";
 import { useFeatures } from "@/app/_components/setup/use-features";
 import { cn } from "@/lib/utils";
 import { useLiveInterval } from "@/app/_lib/realtime/provider";
@@ -88,6 +89,7 @@ export function AdminDashboard() {
 
   return (
     <div className="space-y-6" data-testid="admin-dashboard">
+      <ProductVersion className="-mt-2" />
       <UpdateNotices />
       <section aria-labelledby="dash-tiles" className="space-y-3">
         <h2 id="dash-tiles" className="sr-only">
