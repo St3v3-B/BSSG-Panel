@@ -66,6 +66,21 @@ export function withRelay(r: MailCheckReport, relay: boolean): MailCheckReport {
   return { ...r, checks, ok: checks.every((c) => c.ok || !c.required) };
 }
 
+/**
+ * Blacklists "could not verify" (Spamhaus weigert publieke resolvers) is geen vermelding. Zolang de mailstack uit staat
+ * draait de eigen resolver (panel-unbound) nog niet en kan het niet anders: dan blokkeert het aanzetten niet. Met mail aan
+ * controleert de daemon via panel-unbound en geldt de check weer als verplicht.
+ */
+export function withUnverifiableBlacklists(r: MailCheckReport, mailRunning: boolean): MailCheckReport {
+  if (mailRunning) return r;
+  const checks = r.checks.map((c) =>
+    c.id === "blacklists" && !c.ok && c.detail.startsWith("could not verify")
+      ? { ...c, required: false, hint: "Not a listing: Spamhaus refuses public resolvers. After switching mail on, the panel checks again through its own resolver (panel-unbound)." }
+      : c,
+  );
+  return { ...r, checks, ok: checks.every((c) => c.ok || !c.required) };
+}
+
 /** Verplichte checks die van groen (vorige keer) naar rood (nu) gingen. */
 export function newlyFailed(prev: MailCheckReport | null, next: MailCheckReport): MailCheckReport["checks"] {
   if (!prev) return [];
@@ -80,7 +95,8 @@ export async function runChecks(): Promise<MailCheckReport> {
   const d = await mailDaemon();
   const raw = await call(() => d.mailChecks({ mail_hostname: host, public_ipv4: env.MAIL_PUBLIC_IPV4 ?? null, public_ipv6: env.MAIL_PUBLIC_IPV6 ?? null }));
   // PTR/FCrDNS/HELO via de publieke resolvers, niet via de resolver van de host of /etc/hosts (./check-resolvers.ts).
-  const report = withRelay(await withPublicResolvers(fromDaemon(raw), host), await relayEnabled());
+  const running = await d.mailStatus(4000).then((st) => !!st.enabled).catch(() => false);
+  const report = withUnverifiableBlacklists(withRelay(await withPublicResolvers(fromDaemon(raw), host), await relayEnabled()), running);
   const prev = await lastReport();
   await setSetting(REPORT_KEY, { checkedAt: report.checkedAt.toISOString(), checks: report.checks } satisfies StoredReport);
   const failed = newlyFailed(prev, report);
