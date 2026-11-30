@@ -164,8 +164,15 @@ release_image_lines() { # PANEL_PREBUILT/PANEL_IMAGE_* lines for the env file
   local rel pre reg
   rel="$(sed -n 's/^PANEL_RELEASE=\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)$/\1/p' "$INSTALL_DIR/release.env" 2>/dev/null | head -1 || true)"
   pre="${PANEL_PREBUILT:-$(envget PANEL_PREBUILT)}"
-  reg="${PANEL_IMAGE_REGISTRY:-$(envget PANEL_IMAGE_REGISTRY)}"; reg="${reg:-ghcr.io/st3v3-b}"
-  if ! [[ "$reg" =~ ^[a-z0-9.-]+(:[0-9]{1,5})?(/[a-z0-9._-]+)*$ ]]; then warn "invalid PANEL_IMAGE_REGISTRY $reg: using ghcr.io/st3v3-b"; reg=ghcr.io/st3v3-b; fi
+  reg="${PANEL_IMAGE_REGISTRY:-$(envget PANEL_IMAGE_REGISTRY)}"; reg="${reg:-ghcr.io/harbor-panel}"
+  if ! [[ "$reg" =~ ^[a-z0-9.-]+(:[0-9]{1,5})?(/[a-z0-9._-]+)*$ ]]; then warn "invalid PANEL_IMAGE_REGISTRY $reg: using ghcr.io/harbor-panel"; reg=ghcr.io/harbor-panel; fi
+  # The default registry follows the release (deploy/rebrand-migrate.sh, release_image_registry): up to 0.9.1 the images
+  # exist only under ghcr.io/st3v3-b, later ones only under ghcr.io/harbor-panel. A custom registry (mirror) stays.
+  case "${reg%/}" in
+    ghcr.io/st3v3-b|ghcr.io/harbor-panel)
+      reg=ghcr.io/harbor-panel
+      if [ -n "$rel" ] && [ "$(printf '%s\n0.9.1\n' "$rel" | sort -V | head -1)" = "$rel" ]; then reg=ghcr.io/st3v3-b; fi ;;
+  esac
   [[ "$pre" =~ ^(|0|1|auto)$ ]] || pre=""
   echo "PANEL_PREBUILT=$pre"
   echo "PANEL_IMAGE_REGISTRY=$reg"

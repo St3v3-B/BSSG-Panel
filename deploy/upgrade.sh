@@ -84,9 +84,11 @@ git_() { git -C "$REPO" -c safe.directory="$REPO" "$@"; }
 [ -x "$REPO/deploy/install.sh" ] || die "$REPO/deploy/install.sh is missing"
 git_ remote get-url origin >/dev/null 2>&1 || die "the checkout has no remote 'origin'"
 
-# Rename to Harbor Panel (deploy/rebrand-migrate.sh, idempotent): the remote origin goes to the new repository URL when it is
-# exactly the old one, PANEL_IMAGE_PREFIX to the new image names when it is exactly the old default. --check and --dry-run
-# only print. Before the fetch, so it already fetches from the new URL (GitHub redirects the old one as well).
+# Rename to Harbor Panel and move to the harbor-panel organisation (deploy/rebrand-migrate.sh, idempotent): the remote
+# origin goes to the new repository URL when it is exactly an old one (to the organisation's only once that repository
+# answers, so a fetch never breaks before the transfer), PANEL_IMAGE_PREFIX/REGISTRY to the new image names when they are
+# exactly an old default. --check and --dry-run only print. Before the fetch, so it already fetches from the new URL
+# (GitHub redirects the old ones as well).
 if [ -f "$REPO/deploy/rebrand-migrate.sh" ]; then
   rb_args=(); { [ "$DRY_RUN" = 1 ] || [ "$CHECK" = 1 ]; } && rb_args=(--dry-run)
   bash "$REPO/deploy/rebrand-migrate.sh" "${rb_args[@]}" --repo "$REPO" --env-file "$ENV_FILE" \

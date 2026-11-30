@@ -14,6 +14,8 @@ W="$(mktemp -d -t panel-prebuilt-test-XXXXXX)"
 SRV_PID=""
 cleanup() { [ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; if [ "${KEEP_WORK:-0}" = 1 ]; then echo "work dir kept: $W"; else rm -rf "$W"; fi; }
 trap cleanup EXIT
+# No network check for the harbor-panel organisation (deploy/rebrand-migrate.sh): tests choose it themselves.
+export PANEL_REBRAND_ORG_REACHABLE=0
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@panel.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@panel.test
 FAILS=0
 ok()   { printf '  ok   %s\n' "$*"; }
@@ -78,7 +80,7 @@ IMGS=(web phpmyadmin caddy postfix dovecot rspamd unbound radicale)
 # v0.0.1 has a wrong (but signed) checksum.
 mkdir -p "$W/srv/v$V" "$W/srv/v0.0.1"
 for a in amd64 arm64; do printf '#!/bin/sh\necho release-%s\n' "$a" > "$W/srv/v$V/panel-daemon-linux-$a"; done
-for n in "${IMGS[@]}"; do printf '%s ghcr.io/st3v3-b/harbor-panel-%s@%s\n' "$n" "$n" "$(digest "$n")"; done > "$W/srv/v$V/IMAGES"
+for n in "${IMGS[@]}"; do printf '%s ghcr.io/harbor-panel/harbor-panel-%s@%s\n' "$n" "$n" "$(digest "$n")"; done > "$W/srv/v$V/IMAGES"
 (cd "$W/srv/v$V" && sha256sum panel-daemon-linux-amd64 panel-daemon-linux-arm64 IMAGES > SHA256SUMS)
 sign "$W/srv/v$V"
 cp "$W/srv/v$V/panel-daemon-linux-"* "$W/srv/v$V/IMAGES" "$W/srv/v0.0.1/"
@@ -90,7 +92,7 @@ variant() { mkdir -p "$W/srv/$1"; cp -a "$W/srv/v$V" "$W/srv/$1/v$V"; }
 variant tampered; printf '%064d  extra\n' 1 >> "$W/srv/tampered/v$V/SHA256SUMS"
 variant unsigned; rm -f "$W/srv/unsigned/v$V/SHA256SUMS.sigstore.json"
 variant otherkey; sign "$W/srv/otherkey/v$V" other
-variant images; echo "web ghcr.io/st3v3-b/harbor-panel-web@$(digest evil)" > "$W/srv/images/v$V/IMAGES"
+variant images; echo "web ghcr.io/harbor-panel/harbor-panel-web@$(digest evil)" > "$W/srv/images/v$V/IMAGES"
 # The pinned cosign from the fake server (download path of install.sh), and a corrupt copy.
 if [ "$SIGN" = 1 ]; then
   mkdir -p "$W/srv/cosign/$CV" "$W/srv/cosign-bad/$CV"
@@ -122,16 +124,16 @@ sig() { [ "$SIGN" = 1 ] || { echo "  SKIP $1 (no cosign)"; return 1; }; }
 echo "== release checkout: prebuilt images and daemon"
 inst rel "${PANEL_VARS[@]}"; rc=$?
 check "exit 0" test "$rc" = 0
-check "route prebuilt" has "route: prebuilt release $V (images ghcr.io/st3v3-b/harbor-panel-<name>:$V" "$W/rel.log"
+check "route prebuilt" has "route: prebuilt release $V (images ghcr.io/harbor-panel/harbor-panel-<name>:$V" "$W/rel.log"
 check "daemon downloaded and verified" has "daemon of release $V downloaded, checksum OK" "$W/rel.log"
 check "installed daemon is the release binary" cmp -s "$W/rel/usr/local/bin/panel-daemon" "$W/srv/v$V/panel-daemon-linux-$ARCH"
 check "go not used" test ! -e "$W/go.log"
-check "panel.env: PANEL_IMAGE_PREFIX/TAG" test "$(envv rel PANEL_IMAGE_PREFIX) $(envv rel PANEL_IMAGE_TAG)" = "ghcr.io/st3v3-b/harbor-panel- $V"
+check "panel.env: PANEL_IMAGE_PREFIX/TAG" test "$(envv rel PANEL_IMAGE_PREFIX) $(envv rel PANEL_IMAGE_TAG)" = "ghcr.io/harbor-panel/harbor-panel- $V"
 check "pull of the own images only" grep -q "docker compose ... pull panel phpmyadmin caddy$" "$W/rel.log"
 check "up -d --no-build" grep -q "docker compose .* up -d --no-build$" "$W/rel.log"
 check "no up --build" hasnt "up -d --build" "$W/rel.log"
 check "compose config OK with the release images" has "docker compose config: OK" "$W/rel.log"
-check "summary names the images" has "images:  prebuilt ghcr.io/st3v3-b/harbor-panel-<name>:$V" "$W/rel.log"
+check "summary names the images" has "images:  prebuilt ghcr.io/harbor-panel/harbor-panel-<name>:$V" "$W/rel.log"
 if sig "signature checks of the release"; then
   check "verification defaults: daemon require, images warn" has "signature check (PANEL_VERIFY): daemon require, images warn" "$W/rel.log"
   check "signature of SHA256SUMS verified" has "signature of SHA256SUMS OK (test key)" "$W/rel.log"
@@ -141,9 +143,9 @@ if sig "signature checks of the release"; then
 fi
 imgs="$(PANEL_ENV_FILE="$W/rel/etc/panel/panel.env" docker compose --env-file "$W/rel/etc/panel/panel.env" -f "$REPO/deploy/docker-compose.yml" --profile mail config --images 2>/dev/null | sort | tr '\n' ' ')"
 for n in web phpmyadmin caddy postfix dovecot rspamd unbound; do
-  [[ " $imgs " == *" ghcr.io/st3v3-b/harbor-panel-$n:$V "* ]] || bad "compose image of $n with the release env (got: $imgs)"
+  [[ " $imgs " == *" ghcr.io/harbor-panel/harbor-panel-$n:$V "* ]] || bad "compose image of $n with the release env (got: $imgs)"
 done
-ok "compose resolves all seven images to ghcr.io/st3v3-b/harbor-panel-<name>:$V"
+ok "compose resolves all seven images to ghcr.io/harbor-panel/harbor-panel-<name>:$V"
 cp "$W/rel/etc/panel/panel.env" "$W/rel.env.1"
 inst rel "${PANEL_VARS[@]}"
 check "second run: panel.env unchanged" cmp -s <(grep -v '^# /etc/panel' "$W/rel/etc/panel/panel.env") <(grep -v '^# /etc/panel' "$W/rel.env.1")
@@ -214,14 +216,14 @@ if sig "image digests"; then
   check "matching digests -> reported" has "images of release $V match the signed IMAGES (digest)" "$W/dig.log"
   inst digbad "${PANEL_VARS[@]}" PANEL_TEST_IMAGE_DIGESTS="$W/digests.bad"; rc=$?
   check "other digest, warn (default) -> exit 0, built locally" test "$rc:$(grep -c 'up -d --build$' "$W/digbad.log")" = "0:1"
-  check "other digest -> names the image" has "image ghcr.io/st3v3-b/harbor-panel-caddy:$V has digest $(digest evil), the release signed $(digest caddy)" "$W/digbad.log"
+  check "other digest -> names the image" has "image ghcr.io/harbor-panel/harbor-panel-caddy:$V has digest $(digest evil), the release signed $(digest caddy)" "$W/digbad.log"
   check "other digest -> daemon still from the release" cmp -s "$W/digbad/usr/local/bin/panel-daemon" "$W/srv/v$V/panel-daemon-linux-$ARCH"
   inst digreq "${PANEL_VARS[@]}" PANEL_TEST_IMAGE_DIGESTS="$W/digests.bad" PANEL_VERIFY=require; rc=$?
   check "other digest, require -> exit 1, not started" test "$rc:$(grep -c 'docker-compose.yml up -d' "$W/digreq.log")" = "1:0"
   check "other digest, require -> error" has "error: the prebuilt images of release $V failed verification" "$W/digreq.log"
   grep -v '^postfix ' "$W/digests.good" > "$W/digests.nomail"
   inst digmail "${PANEL_VARS[@]}" PANEL_TEST_IMAGE_DIGESTS="$W/digests.nomail" MAIL_HOSTNAME=mail.panel.test COMPOSE_PROFILES=mail
-  check "mail profile: the mail images are checked too" has "image ghcr.io/st3v3-b/harbor-panel-postfix:$V has digest unknown" "$W/digmail.log"
+  check "mail profile: the mail images are checked too" has "image ghcr.io/harbor-panel/harbor-panel-postfix:$V has digest unknown" "$W/digmail.log"
   inst imgs "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/images"
   check "IMAGES not matching SHA256SUMS -> images built" test "$(grep -c "IMAGES of release v$V does not match SHA256SUMS" "$W/imgs.log"):$(grep -c 'up -d --build$' "$W/imgs.log")" = "1:1"
   check "IMAGES not matching SHA256SUMS -> daemon still fine" has "checksum OK, SHA256SUMS signed" "$W/imgs.log"
@@ -243,7 +245,7 @@ fi
 
 echo "== pull fails -> images built locally"
 inst pull "${PANEL_VARS[@]}" PANEL_TEST_PULL_FAIL=1
-check "warning" has "could not pull the prebuilt images ghcr.io/st3v3-b/harbor-panel-\*:$V" "$W/pull.log"
+check "warning" has "could not pull the prebuilt images ghcr.io/harbor-panel/harbor-panel-\*:$V" "$W/pull.log"
 check "up -d --build" grep -q "docker compose .* up -d --build$" "$W/pull.log"
 check "panel.env back to local images" test -z "$(envv pull PANEL_IMAGE_PREFIX)$(envv pull PANEL_IMAGE_TAG)"
 check "daemon still from the release" has "checksum OK" "$W/pull.log"
@@ -340,7 +342,7 @@ JR="$W/join"; mkdir -p "$JR/etc/panel" "$JR/opt/panel-node"
 printf '# managed by the panel join script (test)\nPANEL_URL=https://panel.test\nCADDY_ADMIN_URL=unix:///run/panel/caddy-admin.sock\nHTTP_MODE=relay\n' > "$JR/etc/panel/panel.env"
 echo "PANEL_RELEASE=$V" > "$JR/opt/panel-node/release.env"
 bash "$REPO/deploy/join/join.sh" --dry-run --root "$JR" --http-mode direct > "$W/join.log" 2>&1
-check "join: pull caddy + up --no-build" test "$(grep -c "pull caddy (ghcr.io/st3v3-b/harbor-panel-caddy:$V)" "$W/join.log"):$(grep -c 'COMPOSE_PROFILES=caddy docker compose .* up -d --no-build$' "$W/join.log")" = "1:1"
+check "join: pull caddy + up --no-build" test "$(grep -c "pull caddy (ghcr.io/harbor-panel/harbor-panel-caddy:$V)" "$W/join.log"):$(grep -c 'COMPOSE_PROFILES=caddy docker compose .* up -d --no-build$' "$W/join.log")" = "1:1"
 check "join: image vars in panel.env" grep -qx "PANEL_IMAGE_TAG=$V" "$JR/etc/panel/panel.env"
 PANEL_PREBUILT=0 bash "$REPO/deploy/join/join.sh" --dry-run --root "$JR" --http-mode direct > "$W/join2.log" 2>&1
 check "join: PANEL_PREBUILT=0 -> up --build" grep -q 'COMPOSE_PROFILES=caddy docker compose .* up -d --build$' "$W/join2.log"
@@ -353,9 +355,43 @@ echo "PANEL_RELEASE=$V" > "$JR/opt/panel-node/release.env"
 sed -i '/^PANEL_IMAGE_/d; /^PANEL_PREBUILT=/d' "$JR/etc/panel/panel.env"
 printf 'PANEL_IMAGE_PREFIX=ghcr.io/st3v3-b/bssg-panel-\nPANEL_IMAGE_TAG=0.8.0\n' >> "$JR/etc/panel/panel.env"
 bash "$REPO/deploy/join/join.sh" --dry-run --root "$JR" --http-mode direct > "$W/join4.log" 2>&1
-check "join: node of 0.8.x -> harbor-panel-caddy:$V" test "$(sed -n 's/^PANEL_IMAGE_PREFIX=//p' "$JR/etc/panel/panel.env")$(sed -n 's/^PANEL_IMAGE_TAG=//p' "$JR/etc/panel/panel.env")" = "ghcr.io/st3v3-b/harbor-panel-$V"
+check "join: node of 0.8.x -> harbor-panel-caddy:$V" test "$(sed -n 's/^PANEL_IMAGE_PREFIX=//p' "$JR/etc/panel/panel.env")$(sed -n 's/^PANEL_IMAGE_TAG=//p' "$JR/etc/panel/panel.env")" = "ghcr.io/harbor-panel/harbor-panel-$V"
+# Move to the harbor-panel organisation: the default registry follows the release (up to 0.9.1 st3v3-b), a mirror stays.
+jreg() { # jreg <release> <registry in panel.env or ""> -> "<registry> <prefix>" after a join run
+  echo "PANEL_RELEASE=$1" > "$JR/opt/panel-node/release.env"
+  sed -i '/^PANEL_IMAGE_/d; /^PANEL_PREBUILT=/d' "$JR/etc/panel/panel.env"
+  [ -z "$2" ] || echo "PANEL_IMAGE_REGISTRY=$2" >> "$JR/etc/panel/panel.env"
+  bash "$REPO/deploy/join/join.sh" --dry-run --root "$JR" --http-mode direct > "$W/join5.log" 2>&1
+  echo "$(sed -n 's/^PANEL_IMAGE_REGISTRY=//p' "$JR/etc/panel/panel.env") $(sed -n 's/^PANEL_IMAGE_PREFIX=//p' "$JR/etc/panel/panel.env")"
+}
+check "join: release 0.9.1, registry st3v3-b -> stays" test "$(jreg 0.9.1 ghcr.io/st3v3-b)" = "ghcr.io/st3v3-b ghcr.io/st3v3-b/harbor-panel-"
+check "join: release 0.9.1, registry harbor-panel -> st3v3-b (images of 0.9.1 only exist there)" test "$(jreg 0.9.1 ghcr.io/harbor-panel)" = "ghcr.io/st3v3-b ghcr.io/st3v3-b/harbor-panel-"
+check "join: release 0.9.1, no registry -> st3v3-b" test "$(jreg 0.9.1 "")" = "ghcr.io/st3v3-b ghcr.io/st3v3-b/harbor-panel-"
+check "join: release 0.9.2, registry st3v3-b -> harbor-panel" test "$(jreg 0.9.2 ghcr.io/st3v3-b)" = "ghcr.io/harbor-panel ghcr.io/harbor-panel/harbor-panel-"
+check "join: release 0.9.2, no registry -> harbor-panel" test "$(jreg 0.9.2 "")" = "ghcr.io/harbor-panel ghcr.io/harbor-panel/harbor-panel-"
+check "join: own registry stays" test "$(jreg 0.9.2 registry.panel.test:5000/acme)" = "registry.panel.test:5000/acme registry.panel.test:5000/acme/harbor-panel-"
 
-echo "== keyless signer identities (fake cosign): Harbor-Panel, and BSSG-Panel only for releases up to 0.8.x"
+echo "== release 0.9.1 (last release from St3v3-B/Harbor-Panel): images from ghcr.io/st3v3-b"
+R91="$W/repo091"; cp -a "$REPO" "$R91"; printf '# Version\n\n0.9.1\n' > "$R91/VERSION.md"
+git -C "$R91" commit -q -am "release 0.9.1" && git -C "$R91" tag v0.9.1
+cp -a "$W/srv/v$V" "$W/srv/v0.9.1"
+for reg in "" ghcr.io/st3v3-b ghcr.io/harbor-panel; do
+  INSTALL="$R91/deploy/install.sh" inst r91 "${PANEL_VARS[@]}" PANEL_VERIFY=off ${reg:+PANEL_IMAGE_REGISTRY=$reg}; rc=$?
+  check "0.9.1, registry '${reg:-default}': prebuilt from ghcr.io/st3v3-b/harbor-panel-" test "$rc" = 0 -a -n "$(grep "route: prebuilt release 0.9.1 (images ghcr.io/st3v3-b/harbor-panel-<name>:0.9.1" "$W/r91.log")"
+  check "0.9.1, registry '${reg:-default}': panel.env names st3v3-b" test "$(envv r91 PANEL_IMAGE_REGISTRY) $(envv r91 PANEL_IMAGE_PREFIX)" = "ghcr.io/st3v3-b ghcr.io/st3v3-b/harbor-panel-"
+done
+INSTALL="$R91/deploy/install.sh" inst r91own "${PANEL_VARS[@]}" PANEL_VERIFY=off PANEL_IMAGE_REGISTRY=registry.panel.test:5000/acme
+check "0.9.1, own registry: stays" test "$(envv r91own PANEL_IMAGE_PREFIX)" = "registry.panel.test:5000/acme/harbor-panel-"
+# Update 0.9.1 -> $V on an installation whose panel.env still has the 0.9.1 values: the organisation's names.
+mkdir -p "$W/up92/etc/panel"; cp "$W/r91/etc/panel/panel.env" "$W/up92/etc/panel/panel.env"
+inst up92 "${PANEL_VARS[@]}" PANEL_VERIFY=off; rc=$?
+check "update from 0.9.1 to $V: registry and prefix -> ghcr.io/harbor-panel" test "$rc" = 0 -a "$(envv up92 PANEL_IMAGE_REGISTRY) $(envv up92 PANEL_IMAGE_PREFIX)" = "ghcr.io/harbor-panel ghcr.io/harbor-panel/harbor-panel-"
+# Rollback from $V to 0.9.1 (with the install.sh of 0.9.1): back to st3v3-b, where those images are.
+mkdir -p "$W/rb91/etc/panel"; cp "$W/up92/etc/panel/panel.env" "$W/rb91/etc/panel/panel.env"
+INSTALL="$R91/deploy/install.sh" inst rb91 "${PANEL_VARS[@]}" PANEL_VERIFY=off; rc=$?
+check "rollback to 0.9.1: registry and prefix -> ghcr.io/st3v3-b" test "$rc" = 0 -a "$(envv rb91 PANEL_IMAGE_REGISTRY) $(envv rb91 PANEL_IMAGE_PREFIX)" = "ghcr.io/st3v3-b ghcr.io/st3v3-b/harbor-panel-"
+
+echo "== keyless signer identities (fake cosign): organisation always, St3v3-B/Harbor-Panel up to 0.9.1, BSSG-Panel up to 0.8.x"
 # Fake cosign: verify-blob succeeds only for the identity in FAKE_SIGNER (with the GitHub issuer) and logs what it was asked.
 cat > "$W/bin/fake-cosign" <<'FAKE'
 #!/usr/bin/env bash
@@ -369,7 +405,8 @@ echo "$id" >> "$FAKE_COSIGN_LOG"
 echo "Error: none of the expected identities matched what was in the certificate"; exit 1
 FAKE
 chmod +x "$W/bin/fake-cosign"
-touch "$W/srv/v$V/SHA256SUMS.sigstore.json"
+touch "$W/srv/v$V/SHA256SUMS.sigstore.json" "$W/srv/v0.9.1/SHA256SUMS.sigstore.json"
+ORG_ID=https://github.com/harbor-panel/Harbor-Panel/.github/workflows/release.yml@refs/heads/main
 NEW_ID=https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main
 OLD_ID=https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main
 KL=(PANEL_DOMAIN=panel.test NODE_DOMAIN=node1.test ACME_EMAIL=it@panel.test PANEL_RELEASE_BASE_URL="$BASE" PANEL_COSIGN="$W/bin/fake-cosign" PANEL_VERIFY=require)
@@ -377,38 +414,61 @@ kl() { # kl <name> <signer> [install.sh path]: keyless dry-run with the fake cos
   rm -f "$W/$1.ids"
   FAKE_SIGNER="$2" FAKE_COSIGN_LOG="$W/$1.ids" INSTALL="${3:-$INSTALL}" inst "$1" "${KL[@]}" FAKE_SIGNER="$2" FAKE_COSIGN_LOG="$W/$1.ids"
 }
+kl klorg "$ORG_ID"; rc=$?
+check "release $V signed by harbor-panel/Harbor-Panel: accepted" test "$rc" = 0 -a -n "$(grep "signature of SHA256SUMS OK (keyless, $ORG_ID)" "$W/klorg.log")"
 kl klnew "$NEW_ID"; rc=$?
-check "release $V signed by Harbor-Panel: accepted" test "$rc" = 0 -a -n "$(grep "signature of SHA256SUMS OK (keyless, $NEW_ID)" "$W/klnew.log")"
+check "release $V signed by St3v3-B/Harbor-Panel: refused (only up to 0.9.1)" test "$rc" != 0 -a -n "$(grep "is not valid" "$W/klnew.log")"
+check "release $V: only the organisation's identity was tried" test "$(cat "$W/klnew.ids")" = "$ORG_ID"
 kl klold "$OLD_ID"; rc=$?
 check "release $V signed by BSSG-Panel: refused (old identity only up to 0.8.x)" test "$rc" != 0 -a -n "$(grep "is not valid" "$W/klold.log")"
-check "release $V: only the Harbor-Panel identity was tried" test "$(cat "$W/klold.ids")" = "$NEW_ID"
-kl klwf "https://github.com/St3v3-B/Harbor-Panel/.github/workflows/php-images.yml@refs/heads/main"; rc=$?
+kl klwf "https://github.com/harbor-panel/Harbor-Panel/.github/workflows/php-images.yml@refs/heads/main"; rc=$?
 check "other workflow of the same repo: refused" test "$rc" != 0
 kl klrepo "https://github.com/someone/Harbor-Panel/.github/workflows/release.yml@refs/heads/main"; rc=$?
 check "same workflow in another repo: refused" test "$rc" != 0
-kl klref "https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/dev"; rc=$?
+kl klorg2 "https://github.com/harbor-panel-evil/Harbor-Panel/.github/workflows/release.yml@refs/heads/main"; rc=$?
+check "same workflow in another organisation: refused" test "$rc" != 0
+kl klorg3 "https://github.com/harbor-panel/Harbor-Panel-fork/.github/workflows/release.yml@refs/heads/main"; rc=$?
+check "other repository of the organisation: refused" test "$rc" != 0
+kl klref "https://github.com/harbor-panel/Harbor-Panel/.github/workflows/release.yml@refs/heads/dev"; rc=$?
 check "other branch: refused" test "$rc" != 0
-# A checkout of release 0.8.5 (from before the rename): the old identity is accepted there, the new one as well.
+# Release 0.9.1 (built in St3v3-B/Harbor-Panel before the transfer): that identity and the organisation's, not BSSG-Panel.
+kl kl91new "$NEW_ID" "$R91/deploy/install.sh"; rc=$?
+check "release 0.9.1 signed by St3v3-B/Harbor-Panel: accepted" test "$rc" = 0 -a -n "$(grep "signature of SHA256SUMS OK (keyless, $NEW_ID)" "$W/kl91new.log")"
+check "release 0.9.1: organisation tried first, then St3v3-B/Harbor-Panel" test "$(tr '\n' ' ' < "$W/kl91new.ids")" = "$ORG_ID $NEW_ID "
+kl kl91org "$ORG_ID" "$R91/deploy/install.sh"; rc=$?
+check "release 0.9.1 signed by the organisation (rebuilt after the transfer): accepted" test "$rc" = 0
+kl kl91old "$OLD_ID" "$R91/deploy/install.sh"; rc=$?
+check "release 0.9.1 signed by BSSG-Panel: refused" test "$rc" != 0
+# A checkout of release 0.8.5 (from before the rename): the old identity is accepted there, the newer ones as well.
 R8="$W/repo08"; cp -a "$REPO" "$R8"; printf '# Version\n\n0.8.5\n' > "$R8/VERSION.md"
 git -C "$R8" commit -q -am "release 0.8.5" && git -C "$R8" tag v0.8.5
 cp -a "$W/srv/v$V" "$W/srv/v0.8.5"
 kl kl08old "$OLD_ID" "$R8/deploy/install.sh"; rc=$?
 check "release 0.8.5 signed by BSSG-Panel: accepted" test "$rc" = 0 -a -n "$(grep "signature of SHA256SUMS OK (keyless, $OLD_ID)" "$W/kl08old.log")"
-check "release 0.8.5: Harbor-Panel tried first, then BSSG-Panel" test "$(tr '\n' ' ' < "$W/kl08old.ids")" = "$NEW_ID $OLD_ID "
+check "release 0.8.5: organisation, St3v3-B/Harbor-Panel, then BSSG-Panel" test "$(tr '\n' ' ' < "$W/kl08old.ids")" = "$ORG_ID $NEW_ID $OLD_ID "
 kl kl08new "$NEW_ID" "$R8/deploy/install.sh"; rc=$?
-check "release 0.8.5 signed by Harbor-Panel: accepted" test "$rc" = 0
+check "release 0.8.5 signed by St3v3-B/Harbor-Panel: accepted" test "$rc" = 0
 
-echo "== install.sh: git remote of a checkout from before the rename (dry-run only prints)"
+echo "== install.sh: git remote of a checkout from before the rename or the transfer (dry-run only prints)"
 prev_origin="$(git -C "$REPO" config --get remote.origin.url || true)"
-git -C "$REPO" remote remove origin 2>/dev/null
-git -C "$REPO" remote add origin https://github.com/St3v3-B/BSSG-Panel.git
-# No network: the old GitHub URL leads to the local origin (as GitHub's redirect would); remote.origin.url stays literal.
-[ -z "$prev_origin" ] || git -C "$REPO" config "url.$prev_origin.insteadOf" https://github.com/St3v3-B/BSSG-Panel.git
-inst remotedry "${PANEL_VARS[@]}"; rc=$?
-check "dry-run: exit 0 and says it would set the new URL" test "$rc" = 0 -a -n "$(grep "would set the git remote origin of $REPO to https://github.com/St3v3-B/Harbor-Panel.git" "$W/remotedry.log")"
-check "dry-run: remote unchanged" test "$(git -C "$REPO" config --get remote.origin.url)" = https://github.com/St3v3-B/BSSG-Panel.git
+remote_dry() { # remote_dry <name> <old url> <organisation reachable 1|0> <expected new url>
+  git -C "$REPO" remote remove origin 2>/dev/null
+  git -C "$REPO" remote add origin "$2"
+  # No network: the old GitHub URL leads to the local origin (as GitHub's redirect would); remote.origin.url stays literal.
+  [ -z "$prev_origin" ] || git -C "$REPO" config "url.$prev_origin.insteadOf" "$2"
+  inst "$1" "${PANEL_VARS[@]}" PANEL_REBRAND_ORG_REACHABLE="$3"; rc=$?
+  check "$2 (organisation reachable: $3): exit 0 and says it would set $4" test "$rc" = 0 -a -n "$(grep "would set the git remote origin of $REPO to $4" "$W/$1.log")"
+  check "$2: dry-run leaves the remote" test "$(git -C "$REPO" config --get remote.origin.url)" = "$2"
+  git -C "$REPO" remote remove origin
+  git -C "$REPO" config --unset-all "url.$prev_origin.insteadOf" 2>/dev/null
+}
+remote_dry remotedry https://github.com/St3v3-B/BSSG-Panel.git 1 https://github.com/harbor-panel/Harbor-Panel.git
+remote_dry remotedry2 https://github.com/St3v3-B/Harbor-Panel.git 1 https://github.com/harbor-panel/Harbor-Panel.git
+remote_dry remotedry3 https://github.com/St3v3-B/BSSG-Panel.git 0 https://github.com/St3v3-B/Harbor-Panel.git
+git -C "$REPO" remote add origin https://github.com/St3v3-B/Harbor-Panel.git
+inst remotedry4 "${PANEL_VARS[@]}" PANEL_REBRAND_ORG_REACHABLE=0
+check "St3v3-B/Harbor-Panel while the organisation does not answer: left alone" hasnt "would set the git remote" "$W/remotedry4.log"
 git -C "$REPO" remote remove origin
-git -C "$REPO" config --unset-all "url.$prev_origin.insteadOf" 2>/dev/null
 [ -z "$prev_origin" ] || git -C "$REPO" remote add origin "$prev_origin"
 
 echo
