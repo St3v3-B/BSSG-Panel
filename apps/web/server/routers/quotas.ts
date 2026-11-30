@@ -13,7 +13,7 @@ import { buildServerSpec, templateExtras, templatePorts, validateVariables } fro
 import { pickFreeAllocations } from "../port-pick";
 import { fetchServerByUuid, imagePolicyOf, requireServer, serverVariables, toDetail, userPublic } from "../servers-data";
 import { deleteServerFully } from "./admin";
-import { assertPlanDatabaseRoom, planForServer } from "../billing/plans";
+import { assertPlanDatabaseRoom, isPlanServer } from "../billing/plans";
 import type { Ctx } from "@panel/api";
 import { assertNotInMaintenance } from "../node-maintenance";
 import { dnsAccessOf, readDnsAccessSettings } from "../dns/quota";
@@ -36,7 +36,7 @@ export const quotaOf = (r: QuotaRow): QuotaInput => ({
 });
 
 /** Servers uit een pakket (abonnement) tellen niet mee voor het quotum: daar gelden de pakketlimieten. */
-const notPlanServer = sql`not exists (select 1 from ${schema.subscriptions} where ${schema.subscriptions.serverId} = ${schema.servers.id})`;
+const notPlanServer = sql`not exists (select 1 from ${schema.subscriptionServers} where ${schema.subscriptionServers.serverId} = ${schema.servers.id})`;
 
 /** Verbruik (som van limieten van alle eigen servers, aantal servers en databases) voor meerdere gebruikers. */
 export async function usageFor(db: Db | Tx, userIds: number[]): Promise<Map<number, QuotaUsage>> {
@@ -199,7 +199,7 @@ export const quotaServers: Pick<Implementation["servers"], "create" | "updateOwn
     const a = await requireServer(ctx, input.uuid, "owner", { mutates: true });
     const b = a.bundle;
     if (b.server.ownerId !== uid(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "OWNER_ONLY" });
-    if (await planForServer(getDb(), b.server.id)) throw new TRPCError({ code: "FORBIDDEN", message: "PLAN_SERVER" });
+    if (await isPlanServer(getDb(), b.server.id)) throw new TRPCError({ code: "FORBIDDEN", message: "PLAN_SERVER" });
     const next = { ...input.limits, swapMb: b.server.swapMb };
     const vars = await serverVariables(b.server.id);
     await getDb().transaction(async (tx) => {

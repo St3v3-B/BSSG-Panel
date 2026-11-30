@@ -3,17 +3,20 @@
  * betalingen verwerken, opschorten/opheffen en de maandelijkse cyclus (`billingTick`).
  *
  * Cyclus (elke scheduler-tik, idempotent en veilig met meerdere panelprocessen):
- * 1. abonnementen zonder server → beëindigd
- * 2. nooit betaald (eerste factuur verlopen) → beëindigd, server verwijderd, factuur vervallen
- * 3. opgezegd en periode voorbij → beëindigd, server opgeschort (`SUBSCRIPTION_ENDED`)
+ * 1. abonnementen waarvan alle geleverde servers weg zijn → beëindigd
+ * 2. nooit betaald (eerste factuur verlopen) → beëindigd, servers verwijderd, factuur vervallen
+ * 3. opgezegd en periode voorbij → beëindigd, servers opgeschort (`SUBSCRIPTION_ENDED`)
  * 4. (facturatie aan) periode voorbij → nieuwe factuur (vervalt aan het begin van de nieuwe periode)
  * 5. (facturatie aan) open factuur over de vervaldatum → achterstallig, abonnement past_due
- * 6. (facturatie aan) past_due ≥ suspendAfterDays → server stoppen + opschorten (`BILLING_OVERDUE`)
- * 7. deleteAfterDays ingesteld: opgeschort ≥ zoveel dagen achterstand, of zoveel dagen na beëindiging → server verwijderen
+ * 6. (facturatie aan) past_due ≥ suspendAfterDays → alle servers stoppen + opschorten (`BILLING_OVERDUE`)
+ * 7. deleteAfterDays ingesteld: opgeschort ≥ zoveel dagen achterstand, of zoveel dagen na beëindiging → servers verwijderen
+ *
+ * Een abonnement heeft nul of meer servers (`subscription_servers`, één per onderdeel en per aantal); alles hierboven
+ * geldt voor al zijn servers.
  */
 import { assertServerTypeEnabled } from "../setup/features";
 import { randomUUID } from "node:crypto";
-import { minTemplatePorts, type Ctx, type Invoice, type InvoiceDetail, type Subscription, type TemplatePort } from "@panel/api";
+import { minTemplatePorts, type Ctx, type Invoice, type InvoiceDetail, type OrderInput, type ServerChoice, type Subscription, type SubscriptionServer, type TemplatePort } from "@panel/api";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -23,10 +26,11 @@ import { getDb, schema, type Db } from "../db";
 import { hostNodesOnly } from "../node-role";
 import { getEnv } from "../env";
 import { buildServerSpec, templatePorts, validateVariables } from "../spec";
+import { notify } from "../notify";
 import { pickFreeAllocations } from "../port-pick";
 import { fetchServerByUuid, userPublic } from "../servers-data";
 import { deleteServerFully } from "../routers/admin";
-import type { PlanRow } from "./plans";
+import { itemsOf, type PlanItemRow, type PlanRow } from "./plans";
 import { ProviderError, providerFor } from "./providers";
 import { billingActive, getBillingConfig, type BillingConfig } from "./settings";
 
@@ -102,41 +106,101 @@ async function issueInvoice(
 // ---------- mapping ----------
 
 const owner = alias(schema.users, "sub_owner");
+type SlotRow = typeof schema.subscriptionServers.$inferSelect;
+
+/** Staat van een serverplek (zie `subscription_servers`). */
+export const slotState = (r: Pick<SlotRow, "serverId" | "provisionedAt">): SubscriptionServer["state"] => (r.serverId ? "delivered" : r.provisionedAt ? "removed" : "failed");
+
+/** Serverplekken per abonnement, in de volgorde van de onderdelen. */
+async function slotsOf(subIds: number[]): Promise<Map<number, SubscriptionServer[]>> {
+  const out = new Map<number, SubscriptionServer[]>(subIds.map((id) => [id, []]));
+  if (!subIds.length) return out;
+  const X = schema.subscriptionServers;
+  const rows = await getDb()
+    .select({ x: X, label: schema.planItems.label, tpl: schema.templates.name, srv: { uuid: schema.servers.uuid, name: schema.servers.name, status: schema.servers.status, suspendedAt: schema.servers.suspendedAt } })
+    .from(X)
+    .leftJoin(schema.planItems, eq(schema.planItems.id, X.planItemId))
+    .leftJoin(schema.templates, eq(schema.templates.id, X.templateId))
+    .leftJoin(schema.servers, eq(schema.servers.id, X.serverId))
+    .where(inArray(X.subscriptionId, subIds))
+    .orderBy(sql`coalesce(${schema.planItems.position}, 1000000)`, asc(X.slot), asc(X.id));
+  for (const r of rows) {
+    const state = slotState(r.x);
+    out.get(r.x.subscriptionId)?.push({
+      id: r.x.id,
+      itemId: r.x.planItemId,
+      type: r.x.type,
+      label: r.label ?? "",
+      name: r.srv?.name ?? r.x.name,
+      templateName: r.tpl,
+      state,
+      server: state === "delivered" && r.srv?.uuid ? { uuid: r.srv.uuid, name: r.srv.name, status: r.srv.status, suspended: !!r.srv.suspendedAt } : null,
+      error: state === "failed" ? (r.x.lastError ?? "PENDING") : null,
+    });
+  }
+  return out;
+}
 
 export async function fetchSubscriptions(where: SQL | undefined, opts: { limit?: number } = {}): Promise<Subscription[]> {
   let q = getDb()
-    .select({ s: schema.subscriptions, u: owner, p: { id: schema.plans.id, name: schema.plans.name, type: schema.plans.type }, srv: { uuid: schema.servers.uuid, name: schema.servers.name } })
+    .select({ s: schema.subscriptions, u: owner, p: { id: schema.plans.id, name: schema.plans.name } })
     .from(schema.subscriptions)
     .innerJoin(owner, eq(owner.id, schema.subscriptions.userId))
     .innerJoin(schema.plans, eq(schema.plans.id, schema.subscriptions.planId))
-    .leftJoin(schema.servers, eq(schema.servers.id, schema.subscriptions.serverId))
     .where(where)
     .orderBy(sql`${schema.subscriptions.id} desc`)
     .$dynamic();
   if (opts.limit) q = q.limit(opts.limit);
   const rows = await q;
-  return rows.map((r) => ({
-    id: r.s.id,
-    user: userPublic(r.u),
-    plan: r.p,
-    server: r.srv?.uuid ? { uuid: r.srv.uuid, name: r.srv.name } : null,
-    status: r.s.status,
-    free: r.s.free,
-    priceCents: r.s.priceCents,
-    currency: r.s.currency,
-    cancelAtPeriodEnd: r.s.cancelAtPeriodEnd,
-    currentPeriodStart: r.s.currentPeriodStart,
-    currentPeriodEnd: r.s.currentPeriodEnd,
-    pastDueSince: r.s.pastDueSince,
-    canceledAt: r.s.canceledAt,
-    createdAt: r.s.createdAt,
-  }));
+  const slots = await slotsOf(rows.map((r) => r.s.id));
+  return rows.map((r) => {
+    const servers = slots.get(r.s.id) ?? [];
+    const first = servers.find((x) => x.server)?.server;
+    return {
+      id: r.s.id,
+      user: userPublic(r.u),
+      plan: r.p,
+      server: first ? { uuid: first.uuid, name: first.name } : null,
+      servers,
+      delivery: r.s.status !== "canceled" && servers.some((x) => x.state === "failed") ? ("partial" as const) : ("complete" as const),
+      status: r.s.status,
+      free: r.s.free,
+      priceCents: r.s.priceCents,
+      currency: r.s.currency,
+      cancelAtPeriodEnd: r.s.cancelAtPeriodEnd,
+      currentPeriodStart: r.s.currentPeriodStart,
+      currentPeriodEnd: r.s.currentPeriodEnd,
+      pastDueSince: r.s.pastDueSince,
+      canceledAt: r.s.canceledAt,
+      createdAt: r.s.createdAt,
+    };
+  });
 }
 
 export async function subscriptionById(id: number): Promise<Subscription> {
   const [s] = await fetchSubscriptions(eq(schema.subscriptions.id, id));
   if (!s) throw new TRPCError({ code: "NOT_FOUND", message: "SUBSCRIPTION_NOT_FOUND" });
   return s;
+}
+
+/** Bestaande servers (ids) van een abonnement. */
+export async function serverIdsOf(db: Db | Tx, subId: number): Promise<number[]> {
+  const rows = await db
+    .select({ id: schema.subscriptionServers.serverId })
+    .from(schema.subscriptionServers)
+    .where(and(eq(schema.subscriptionServers.subscriptionId, subId), isNotNull(schema.subscriptionServers.serverId)))
+    .orderBy(asc(schema.subscriptionServers.id));
+  return rows.map((r) => r.id!);
+}
+
+/** Factuuromschrijving: pakketnaam, met de servernaam erbij als het pakket precies één server heeft. */
+async function invoiceDescription(db: Db | Tx, planName: string, subId: number): Promise<string> {
+  const slots = await db
+    .select({ name: schema.subscriptionServers.name, serverName: schema.servers.name })
+    .from(schema.subscriptionServers)
+    .leftJoin(schema.servers, eq(schema.servers.id, schema.subscriptionServers.serverId))
+    .where(eq(schema.subscriptionServers.subscriptionId, subId));
+  return slots.length === 1 ? `${planName} (${slots[0]!.serverName ?? slots[0]!.name})` : planName;
 }
 
 const invOwner = alias(schema.users, "inv_owner");
@@ -187,12 +251,12 @@ export interface NodeChoice {
 }
 
 /**
- * Kiest de node voor een pakketserver: binnen `plan.nodeIds` (of alle nodes), websites alleen op nodes met
+ * Kiest de node voor een pakketserver (één onderdeel): binnen `nodeIds` (of alle nodes), websites alleen op nodes met
  * domeinen, genoeg vrije RAM en disk (maxRamMb/maxDiskMb 0 = onbeperkt) en genoeg vrije poorten.
  * Voorkeur: de meeste vrije RAM (onbeperkt eerst), dan het laagste id. Vergrendelt de gekozen poorten.
- * Moet binnen de provisioning-lock draaien (zie provisionPlanServer).
+ * Moet binnen de provisioning-lock draaien (zie provisionSlot).
  */
-export async function pickNode(tx: Tx, planIn: Pick<PlanRow, "type" | "nodeIds" | "ramMb" | "diskMb" | "allocations">, ports: readonly TemplatePort[] = []): Promise<NodeChoice> {
+export async function pickNode(tx: Tx, planIn: Pick<PlanItemRow, "type" | "nodeIds" | "ramMb" | "diskMb" | "allocations">, ports: readonly TemplatePort[] = []): Promise<NodeChoice> {
   // Minstens de verplichte poorten van de template; extra poorten liefst op primair + offset.
   const plan = { ...planIn, allocations: planIn.allocations ? Math.max(planIn.allocations, minTemplatePorts(ports)) : 0 };
   const conds: SQL[] = [];
@@ -231,13 +295,70 @@ export async function pickNode(tx: Tx, planIn: Pick<PlanRow, "type" | "nodeIds" 
   throw new TRPCError({ code: "PRECONDITION_FAILED", message: "NO_CAPACITY" });
 }
 
+type TemplateRow = typeof schema.templates.$inferSelect;
+
+/** Eén te leveren server: onderdeel, volgnummer binnen het onderdeel, template, naam en variabelen. */
+export interface SlotChoice {
+  item: PlanItemRow;
+  slot: number;
+  template: TemplateRow;
+  name: string;
+  variables: Record<string, string>;
+}
+
+const choicesInvalid = () => new TRPCError({ code: "BAD_REQUEST", message: "SERVER_CHOICES_INVALID" });
+const templateNotAllowed = () => new TRPCError({ code: "FORBIDDEN", message: "TEMPLATE_NOT_ALLOWED" });
+type Order = Pick<OrderInput, "name" | "templateId" | "variables" | "servers">;
+
+/**
+ * Bestelling → lijst servers (per onderdeel en per aantal één). Controleert templates, variabelen en namen.
+ * De korte vorm (`name`/`templateId`/`variables`) geldt voor de eerste server zonder eigen keuze.
+ */
+export async function resolveOrder(plan: PlanRow, items: PlanItemRow[], o: Order, opts: { admin: boolean }): Promise<SlotChoice[]> {
+  const byItem = new Map<number, ServerChoice[]>();
+  for (const c of o.servers) {
+    if (!items.some((i) => i.id === c.itemId)) throw choicesInvalid();
+    (byItem.get(c.itemId) ?? byItem.set(c.itemId, []).get(c.itemId)!).push(c);
+  }
+  for (const i of items) if ((byItem.get(i.id)?.length ?? 0) > i.quantity) throw choicesInvalid();
+  const total = items.reduce((n, i) => n + i.quantity, 0);
+  const wanted: Array<{ item: PlanItemRow; slot: number; templateId: number; name: string; variables: Record<string, string> }> = [];
+  let legacy = o.name !== undefined || o.templateId !== undefined || Object.keys(o.variables).length > 0;
+  for (const item of items) {
+    for (let n = 0; n < item.quantity; n++) {
+      const c = byItem.get(item.id)?.[n];
+      const l = !c && legacy ? o : null;
+      if (l) legacy = false;
+      wanted.push({
+        item,
+        slot: n,
+        templateId: c?.templateId ?? l?.templateId ?? item.templateIds[0]!,
+        name: (c?.name ?? l?.name ?? (total === 1 ? plan.name : `${plan.name} ${wanted.length + 1}`)).trim().slice(0, 100),
+        variables: c?.variables ?? l?.variables ?? {},
+      });
+    }
+  }
+  const ids = [...new Set(wanted.map((w) => w.templateId))];
+  const tpls = ids.length ? await getDb().select().from(schema.templates).where(inArray(schema.templates.id, ids)) : [];
+  const tplBy = new Map(tpls.map((t) => [t.id, t]));
+  const out: SlotChoice[] = [];
+  for (const w of wanted) {
+    const template = tplBy.get(w.templateId);
+    if (!w.item.templateIds.includes(w.templateId) || !template || template.type !== w.item.type) throw templateNotAllowed();
+    await assertServerTypeEnabled(template.type);
+    const errors = validateVariables(template.variables, w.variables, { onlyUserEditable: !opts.admin });
+    if (errors.length) throw new TRPCError({ code: "BAD_REQUEST", message: `INVALID_VARIABLES: ${errors.join("; ")}` });
+    if (!w.name) throw new TRPCError({ code: "BAD_REQUEST", message: "NAME_EMPTY" });
+    out.push({ item: w.item, slot: w.slot, template, name: w.name, variables: w.variables });
+  }
+  return out;
+}
+
 export interface ProvisionInput {
   userId: number;
   plan: PlanRow;
-  templateId: number;
-  name: string;
-  variables: Record<string, string>;
-  /** true: met facturen (eerste factuur open, server opgeschort tot betaald). */
+  order: Order;
+  /** true: met facturen (eerste factuur open, servers opgeschort tot betaald). */
   paid: boolean;
   /** Door een admin toegekend (mag alle variabelen zetten). */
   grantedBy: number | null;
@@ -246,54 +367,126 @@ export interface ProvisionInput {
 
 export interface ProvisionResult {
   subscriptionId: number;
-  serverUuid: string;
+  serverUuids: string[];
   invoiceId: number | null;
 }
 
-/** Maakt abonnement + server (+ eerste factuur). Atomair; bij een daemonfout wordt alles teruggedraaid. */
-export async function provisionPlanServer(i: ProvisionInput): Promise<ProvisionResult> {
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 500) || "ERROR";
+
+type SlotOutcome = { ok: true; uuid: string; serverId: number } | { ok: false; error: unknown };
+
+/**
+ * Levert één serverplek: node kiezen (binnen de provisioning-lock), server + poorten reserveren, daemon aanmaken.
+ * Mislukt het, dan blijft de plek leeg met `last_error` (opnieuw te proberen). null = al geleverd (door een ander proces).
+ * Opschorting volgt het abonnement: pending → `BILLING_UNPAID`, suspended → `BILLING_OVERDUE`.
+ */
+export async function provisionSlot(slotId: number): Promise<SlotOutcome | null> {
+  const db = getDb();
+  const X = schema.subscriptionServers;
+  const [row] = await db
+    .select({ x: X, sub: schema.subscriptions, item: schema.planItems, tpl: schema.templates })
+    .from(X)
+    .innerJoin(schema.subscriptions, eq(schema.subscriptions.id, X.subscriptionId))
+    .leftJoin(schema.planItems, eq(schema.planItems.id, X.planItemId))
+    .leftJoin(schema.templates, eq(schema.templates.id, X.templateId))
+    .where(eq(X.id, slotId));
+  if (!row || row.x.serverId || row.x.provisionedAt) return null;
+  const fail = async (error: unknown): Promise<SlotOutcome> => {
+    await db.update(X).set({ lastError: errText(error), attempts: sql`${X.attempts} + 1` }).where(and(eq(X.id, slotId), isNull(X.serverId)));
+    return { ok: false, error };
+  };
+  if (row.sub.status === "canceled") return fail(new TRPCError({ code: "CONFLICT", message: "SUBSCRIPTION_ENDED" }));
+  if (!row.item) return fail(new TRPCError({ code: "PRECONDITION_FAILED", message: "PLAN_ITEM_REMOVED" }));
+  if (!row.tpl) return fail(templateNotAllowed());
+  const item = row.item;
+  const template = row.tpl;
+  const variables = row.x.variables ?? {};
+  const reason = row.sub.status === "pending" ? "BILLING_UNPAID" : row.sub.status === "suspended" ? "BILLING_OVERDUE" : null;
+  const now = billingNow();
+  const limits = { cpuPct: item.cpuPct, ramMb: item.ramMb, swapMb: 0, diskMb: item.diskMb };
+  const uuid = randomUUID();
+  let r: { serverId: number; choice: NodeChoice } | null;
+  try {
+    r = await db.transaction(async (tx) => {
+      // Eén provisioning tegelijk: de capaciteitscontrole en de reservering horen bij elkaar.
+      await tx.execute(sql`select pg_advisory_xact_lock(${PROVISION_LOCK})`);
+      const [claim] = await tx.select().from(X).where(eq(X.id, slotId)).for("update");
+      if (!claim || claim.serverId || claim.provisionedAt) return null;
+      const choice = await pickNode(tx, item, templatePorts(template));
+      const [srv] = await tx
+        .insert(schema.servers)
+        .values({
+          uuid,
+          name: row.x.name,
+          ownerId: row.sub.userId,
+          nodeId: choice.node.id,
+          templateId: template.id,
+          type: template.type,
+          ...limits,
+          status: "installing",
+          ...(reason ? { suspendedAt: now, suspendedReason: reason } : {}),
+        })
+        .returning({ id: schema.servers.id });
+      for (const [idx, a] of choice.allocations.entries()) await tx.update(schema.allocations).set({ serverId: srv!.id, isPrimary: idx === 0 }).where(eq(schema.allocations.id, a.id));
+      const vars = Object.entries(variables);
+      if (vars.length) await tx.insert(schema.serverVariables).values(vars.map(([key, value]) => ({ serverId: srv!.id, key, value })));
+      await tx.update(X).set({ serverId: srv!.id, provisionedAt: now, lastError: null, attempts: sql`${X.attempts} + 1` }).where(eq(X.id, slotId));
+      return { serverId: srv!.id, choice };
+    });
+  } catch (e) {
+    return fail(e);
+  }
+  if (!r) return null;
+  const { serverId, choice } = r;
+  const spec = buildServerSpec({
+    uuid,
+    template,
+    variables,
+    limits,
+    allocations: choice.allocations.map((a, idx) => ({ ip: a.ip, port: a.port, protocol: a.protocol, isPrimary: idx === 0 })),
+    startOnInstall: !reason,
+  });
+  try {
+    await call(() => daemonFor(choice.node).createServer(spec));
+  } catch (e) {
+    await db.transaction(async (tx) => {
+      await tx.update(X).set({ serverId: null, provisionedAt: null }).where(eq(X.id, slotId));
+      await tx.update(schema.allocations).set({ serverId: null, isPrimary: false }).where(eq(schema.allocations.serverId, serverId));
+      await tx.delete(schema.servers).where(eq(schema.servers.id, serverId));
+    });
+    return fail(e);
+  }
+  return { ok: true, uuid, serverId };
+}
+
+/** Deels geleverd: activiteitenlog en een melding aan de admins (inbox, admin-webhook). */
+async function reportPartial(subId: number, o: { planName: string; userId: number; failed: number; total: number; error: string }): Promise<void> {
+  await logActivity({ action: "billing.subscription.partial", userId: o.userId, metadata: { subscriptionId: subId, plan: o.planName, failed: o.failed, total: o.total, error: o.error } });
+  const [u] = await getDb().select({ name: schema.users.name, discordId: schema.users.discordId }).from(schema.users).where(eq(schema.users.id, o.userId));
+  await notify(
+    { kind: "plan_delivery", subscriptionId: subId, planName: o.planName, userName: u?.name ?? u?.discordId ?? `#${o.userId}`, missing: o.failed, total: o.total, error: o.error },
+    { server: null, hooks: [], admin: true },
+  );
+}
+
+/**
+ * Maakt abonnement (+ eerste factuur) en alle servers van het pakket. Lukt een deel niet, dan blijft de rest staan
+ * ("deels geleverd", melding aan de admins). Lukt geen enkele server, dan wordt alles teruggedraaid en volgt de fout.
+ */
+export async function provisionPlan(i: ProvisionInput): Promise<ProvisionResult> {
   const db = getDb();
   const { plan } = i;
-  if (!plan.templateIds.includes(i.templateId)) throw new TRPCError({ code: "FORBIDDEN", message: "TEMPLATE_NOT_ALLOWED" });
-  const [template] = await db.select().from(schema.templates).where(eq(schema.templates.id, i.templateId));
-  if (!template || template.type !== plan.type) throw new TRPCError({ code: "FORBIDDEN", message: "TEMPLATE_NOT_ALLOWED" });
-  await assertServerTypeEnabled(template.type);
-  const errors = validateVariables(template.variables, i.variables, { onlyUserEditable: i.grantedBy === null });
-  if (errors.length) throw new TRPCError({ code: "BAD_REQUEST", message: `INVALID_VARIABLES: ${errors.join("; ")}` });
-  const name = i.name.trim();
-  if (!name) throw new TRPCError({ code: "BAD_REQUEST", message: "NAME_EMPTY" });
+  const items = (await itemsOf(db, [plan.id])).get(plan.id) ?? [];
+  const slots = await resolveOrder(plan, items, i.order, { admin: i.grantedBy !== null });
   const cfg = await getBillingConfig();
   const now = billingNow();
-  const limits = { cpuPct: plan.cpuPct, ramMb: plan.ramMb, swapMb: 0, diskMb: plan.diskMb };
-  const uuid = randomUUID();
 
-  const r = await db.transaction(async (tx) => {
-    // Eén provisioning tegelijk: de capaciteitscontrole en de reservering horen bij elkaar.
-    await tx.execute(sql`select pg_advisory_xact_lock(${PROVISION_LOCK})`);
-    const choice = await pickNode(tx, plan, templatePorts(template));
-    const [srv] = await tx
-      .insert(schema.servers)
-      .values({
-        uuid,
-        name,
-        ownerId: i.userId,
-        nodeId: choice.node.id,
-        templateId: template.id,
-        type: template.type,
-        ...limits,
-        status: "installing",
-        ...(i.paid ? { suspendedAt: now, suspendedReason: "BILLING_UNPAID" } : {}),
-      })
-      .returning({ id: schema.servers.id });
-    for (const [idx, a] of choice.allocations.entries()) await tx.update(schema.allocations).set({ serverId: srv!.id, isPrimary: idx === 0 }).where(eq(schema.allocations.id, a.id));
-    const vars = Object.entries(i.variables);
-    if (vars.length) await tx.insert(schema.serverVariables).values(vars.map(([key, value]) => ({ serverId: srv!.id, key, value })));
+  const created = await db.transaction(async (tx) => {
     const [sub] = await tx
       .insert(schema.subscriptions)
       .values({
         userId: i.userId,
         planId: plan.id,
-        serverId: srv!.id,
         status: i.paid ? "pending" : "active",
         free: !i.paid,
         priceCents: i.paid ? plan.priceCents : 0,
@@ -303,42 +496,67 @@ export async function provisionPlanServer(i: ProvisionInput): Promise<ProvisionR
         createdAt: now,
       })
       .returning();
+    const rows = slots.length
+      ? await tx
+          .insert(schema.subscriptionServers)
+          .values(slots.map((c) => ({ subscriptionId: sub!.id, planItemId: c.item.id, slot: c.slot, type: c.item.type, templateId: c.template.id, name: c.name, variables: c.variables, createdAt: now })))
+          .returning({ id: schema.subscriptionServers.id })
+      : [];
     let invoiceId: number | null = null;
     if (i.paid) {
-      const inv = await issueInvoice(tx, cfg, { sub: sub!, description: `${plan.name} (${name})`, periodStart: null, periodEnd: null, dueAt: new Date(now.getTime() + FIRST_INVOICE_DAYS * DAY_MS), now });
-      invoiceId = inv.id;
+      const description = slots.length === 1 ? `${plan.name} (${slots[0]!.name})` : plan.name;
+      invoiceId = (await issueInvoice(tx, cfg, { sub: sub!, description, periodStart: null, periodEnd: null, dueAt: new Date(now.getTime() + FIRST_INVOICE_DAYS * DAY_MS), now })).id;
     }
-    return { serverId: srv!.id, subscriptionId: sub!.id, invoiceId, choice };
+    return { subscriptionId: sub!.id, slotIds: rows.map((r) => r.id), invoiceId };
   });
 
-  const spec = buildServerSpec({
-    uuid,
-    template,
-    variables: i.variables,
-    limits,
-    allocations: r.choice.allocations.map((a, idx) => ({ ip: a.ip, port: a.port, protocol: a.protocol, isPrimary: idx === 0 })),
-    startOnInstall: !i.paid,
-  });
-  try {
-    await call(() => daemonFor(r.choice.node).createServer(spec));
-  } catch (e) {
+  const outcomes: SlotOutcome[] = [];
+  for (const id of created.slotIds) {
+    const o = await provisionSlot(id);
+    if (o) outcomes.push(o);
+  }
+  const ok = outcomes.flatMap((o) => (o.ok ? [o] : []));
+  const failed = outcomes.flatMap((o) => (o.ok ? [] : [o]));
+  if (created.slotIds.length && !ok.length) {
+    // Niets geleverd: niets bestellen.
     await db.transaction(async (tx) => {
-      if (r.invoiceId) await tx.delete(schema.invoices).where(eq(schema.invoices.id, r.invoiceId));
-      await tx.delete(schema.subscriptions).where(eq(schema.subscriptions.id, r.subscriptionId));
-      await tx.update(schema.allocations).set({ serverId: null, isPrimary: false }).where(eq(schema.allocations.serverId, r.serverId));
-      await tx.delete(schema.servers).where(eq(schema.servers.id, r.serverId));
+      if (created.invoiceId) await tx.delete(schema.invoices).where(eq(schema.invoices.id, created.invoiceId));
+      await tx.delete(schema.subscriptions).where(eq(schema.subscriptions.id, created.subscriptionId));
     });
-    throw e;
+    throw failed[0]?.error ?? new TRPCError({ code: "PRECONDITION_FAILED", message: "NO_CAPACITY" });
   }
   await logActivity({
     action: i.grantedBy ? "admin.subscription.grant" : "billing.subscribe",
     userId: i.grantedBy ?? i.userId,
-    serverId: r.serverId,
-    metadata: { subscriptionId: r.subscriptionId, planId: plan.id, plan: plan.name, serverUuid: uuid, serverName: name, nodeId: r.choice.node.id, targetUserId: i.userId, paid: i.paid, ports: r.choice.allocations.map((a) => a.port) },
+    serverId: ok[0]?.serverId ?? null,
+    metadata: { subscriptionId: created.subscriptionId, planId: plan.id, plan: plan.name, serverUuids: ok.map((o) => o.uuid), targetUserId: i.userId, paid: i.paid, failed: failed.length },
     ip: i.ctx.ip,
     ctx: i.ctx,
   });
-  return { subscriptionId: r.subscriptionId, serverUuid: uuid, invoiceId: r.invoiceId };
+  if (failed.length) await reportPartial(created.subscriptionId, { planName: plan.name, userId: i.userId, failed: failed.length, total: created.slotIds.length, error: errText(failed[0]!.error) });
+  return { subscriptionId: created.subscriptionId, serverUuids: ok.map((o) => o.uuid), invoiceId: created.invoiceId };
+}
+
+/** Nog niet geleverde servers van een abonnement opnieuw proberen. CONFLICT `SUBSCRIPTION_ENDED`. */
+export async function retryDelivery(subId: number, o: { byUserId: number; ctx: Ctx }): Promise<{ delivered: number; failed: number }> {
+  const db = getDb();
+  const [sub] = await db.select().from(schema.subscriptions).where(eq(schema.subscriptions.id, subId));
+  if (!sub) throw new TRPCError({ code: "NOT_FOUND", message: "SUBSCRIPTION_NOT_FOUND" });
+  if (sub.status === "canceled") throw new TRPCError({ code: "CONFLICT", message: "SUBSCRIPTION_ENDED" });
+  const X = schema.subscriptionServers;
+  const open = await db.select({ id: X.id }).from(X).where(and(eq(X.subscriptionId, subId), isNull(X.serverId), isNull(X.provisionedAt))).orderBy(asc(X.id));
+  let delivered = 0;
+  let failed = 0;
+  const uuids: string[] = [];
+  for (const s of open) {
+    const r = await provisionSlot(s.id);
+    if (r?.ok) {
+      delivered++;
+      uuids.push(r.uuid);
+    } else if (r) failed++;
+  }
+  await logActivity({ action: "admin.subscription.retry", userId: o.byUserId, metadata: { subscriptionId: subId, delivered, failed, serverUuids: uuids }, ip: o.ctx.ip, ctx: o.ctx });
+  return { delivered, failed };
 }
 
 // ---------- betalen ----------
@@ -375,7 +593,7 @@ const UNPAID = ["open", "overdue"] as const;
 
 /**
  * Factuur betaald (webhook of admin). Idempotent: een tweede keer doet niets en geeft false.
- * Eerste betaling start de periode en de server; daarna heft betalen van alle achterstand de opschorting op.
+ * Eerste betaling start de periode en de servers; daarna heft betalen van alle achterstand de opschorting op.
  */
 export async function markInvoicePaid(invoiceId: number, o: { provider: string | null; paymentId: string | null; byUserId?: number | null; ctx?: Ctx }): Promise<boolean> {
   const db = getDb();
@@ -387,20 +605,20 @@ export async function markInvoicePaid(invoiceId: number, o: { provider: string |
       .where(and(eq(schema.invoices.id, invoiceId), inArray(schema.invoices.status, [...UNPAID])))
       .returning();
     if (!inv) return null;
-    if (!inv.subscriptionId) return { inv, start: false, serverId: null as number | null };
+    if (!inv.subscriptionId) return { inv, start: false, serverIds: [] as number[] };
     const [sub] = await tx.select().from(schema.subscriptions).where(eq(schema.subscriptions.id, inv.subscriptionId)).for("update");
-    if (!sub || sub.status === "canceled") return { inv, start: false, serverId: null };
+    if (!sub || sub.status === "canceled") return { inv, start: false, serverIds: [] };
     if (sub.status === "pending") {
       const end = addMonths(now, 1);
       await tx.update(schema.subscriptions).set({ status: "active", anchorDay: now.getUTCDate(), currentPeriodStart: now, currentPeriodEnd: end, pastDueSince: null }).where(eq(schema.subscriptions.id, sub.id));
       await tx.update(schema.invoices).set({ periodStart: now, periodEnd: end }).where(eq(schema.invoices.id, inv.id));
-      return { inv, start: true, serverId: sub.serverId };
+      return { inv, start: true, serverIds: await serverIdsOf(tx, sub.id) };
     }
     const lifted = await recomputeSubscription(tx, sub);
-    return { inv, start: false, serverId: lifted ? sub.serverId : null };
+    return { inv, start: false, serverIds: lifted ? await serverIdsOf(tx, sub.id) : [] };
   });
   if (!res) return false;
-  if (res.serverId) await liftBillingSuspension(res.serverId, { start: res.start });
+  for (const id of res.serverIds) await liftBillingSuspension(id, { start: res.start });
   await logActivity({ action: "billing.invoice.paid", userId: o.byUserId ?? res.inv.userId, metadata: { invoiceId: res.inv.id, number: res.inv.number, provider: o.provider, paymentId: o.paymentId, byAdmin: !!o.byUserId }, ip: o.ctx?.ip ?? null, ctx: o.ctx });
   return true;
 }
@@ -479,8 +697,26 @@ export async function deletePlanServer(serverId: number, why: string): Promise<v
   );
 }
 
+/** Alle servers van een abonnement verwijderen; een server die niet lukt (node onbereikbaar) wordt opgeschort. Geeft het aantal verwijderde terug. */
+export async function deleteSubscriptionServers(subId: number, why: string, o: { suspendOnFailure: boolean }): Promise<{ deleted: number; failed: number }> {
+  let deleted = 0;
+  let failed = 0;
+  for (const id of await serverIdsOf(getDb(), subId)) {
+    try {
+      await deletePlanServer(id, why);
+      deleted++;
+    } catch (e) {
+      // Node onbereikbaar: opschorten; de cyclus probeert het verwijderen later opnieuw (deleteAfterDays) of de admin doet het.
+      console.error("[billing] delete failed:", (e as Error).message);
+      failed++;
+      if (o.suspendOnFailure) await suspendForBilling(id, "SUBSCRIPTION_ENDED");
+    }
+  }
+  return { deleted, failed };
+}
+
 /**
- * Abonnement meteen beëindigen. `deleteServer`: server weg, anders opgeschort (`SUBSCRIPTION_ENDED`).
+ * Abonnement meteen beëindigen. `deleteServer`: alle servers weg, anders opgeschort (`SUBSCRIPTION_ENDED`).
  * Openstaande facturen van een nooit betaald abonnement vervallen.
  */
 export async function endSubscription(subId: number, o: { deleteServer: boolean; reason: string }): Promise<void> {
@@ -496,17 +732,10 @@ export async function endSubscription(subId: number, o: { deleteServer: boolean;
   if (!sub.free && !sub.currentPeriodEnd) {
     await db.update(schema.invoices).set({ status: "void" }).where(and(eq(schema.invoices.subscriptionId, sub.id), inArray(schema.invoices.status, [...UNPAID])));
   }
-  await logActivity({ action: "billing.subscription.end", userId: sub.userId, serverId: sub.serverId, metadata: { subscriptionId: sub.id, reason: o.reason, deleteServer: o.deleteServer } });
-  if (!sub.serverId) return;
-  if (o.deleteServer) {
-    try {
-      await deletePlanServer(sub.serverId, o.reason);
-    } catch (e) {
-      // Node onbereikbaar: opschorten; de cyclus probeert het verwijderen later opnieuw (deleteAfterDays) of de admin doet het.
-      console.error("[billing] delete failed:", (e as Error).message);
-      await suspendForBilling(sub.serverId, "SUBSCRIPTION_ENDED");
-    }
-  } else await suspendForBilling(sub.serverId, "SUBSCRIPTION_ENDED");
+  const ids = await serverIdsOf(db, sub.id);
+  await logActivity({ action: "billing.subscription.end", userId: sub.userId, serverId: ids[0] ?? null, metadata: { subscriptionId: sub.id, reason: o.reason, deleteServer: o.deleteServer, servers: ids.length } });
+  if (o.deleteServer) await deleteSubscriptionServers(sub.id, o.reason, { suspendOnFailure: true });
+  else for (const id of ids) await suspendForBilling(id, "SUBSCRIPTION_ENDED");
 }
 
 // ---------- de cyclus ----------
@@ -528,8 +757,19 @@ export async function billingTick(now: Date = billingNow()): Promise<TickResult>
   const out: TickResult = { invoiced: 0, overdue: 0, suspended: 0, deleted: 0, ended: 0 };
   const S = schema.subscriptions;
 
-  // 1. Server verdwenen (eigenaar/admin verwijderde hem): abonnement beëindigd, geen nieuwe facturen.
-  const gone = await db.select({ id: S.id }).from(S).where(and(isNull(S.serverId), ne(S.status, "canceled")));
+  // 1. Alle servers verdwenen (eigenaar/admin verwijderde ze): abonnement beëindigd, geen nieuwe facturen.
+  //    Alleen als er ooit iets geleverd is: een pakket met alleen mail/DNS heeft geen servers.
+  const X = schema.subscriptionServers;
+  const gone = await db
+    .select({ id: S.id })
+    .from(S)
+    .where(
+      and(
+        ne(S.status, "canceled"),
+        sql`exists (select 1 from ${X} where ${X.subscriptionId} = ${S.id} and ${X.provisionedAt} is not null)`,
+        sql`not exists (select 1 from ${X} where ${X.subscriptionId} = ${S.id} and ${X.serverId} is not null)`,
+      ),
+    );
   for (const s of gone) await endSubscription(s.id, { deleteServer: false, reason: "server_deleted" });
   out.ended += gone.length;
 
@@ -564,8 +804,8 @@ export async function billingTick(now: Date = billingNow()): Promise<TickResult>
           const [claimed] = await tx.update(S).set({ currentPeriodStart: start, currentPeriodEnd: end }).where(and(eq(S.id, s.id), eq(S.currentPeriodEnd, start))).returning();
           if (!claimed) return null;
           const [plan] = await tx.select({ name: schema.plans.name }).from(schema.plans).where(eq(schema.plans.id, s.planId));
-          const [srv] = claimed.serverId ? await tx.select({ name: schema.servers.name }).from(schema.servers).where(eq(schema.servers.id, claimed.serverId)) : [];
-          await issueInvoice(tx, cfg, { sub: claimed, description: `${plan?.name ?? "Plan"}${srv ? ` (${srv.name})` : ""}`, periodStart: start, periodEnd: end, dueAt: start, now });
+          const description = await invoiceDescription(tx, plan?.name ?? "Plan", claimed.id);
+          await issueInvoice(tx, cfg, { sub: claimed, description, periodStart: start, periodEnd: end, dueAt: start, now });
           return claimed;
         });
         if (!next) break; // een ander proces was eerder
@@ -598,7 +838,7 @@ export async function billingTick(now: Date = billingNow()): Promise<TickResult>
     for (const s of toSuspend) {
       const [claimed] = await db.update(S).set({ status: "suspended", suspendedAt: now }).where(and(eq(S.id, s.id), eq(S.status, "past_due"))).returning();
       if (!claimed) continue;
-      if (claimed.serverId) await suspendForBilling(claimed.serverId, "BILLING_OVERDUE");
+      for (const id of await serverIdsOf(db, claimed.id)) await suspendForBilling(id, "BILLING_OVERDUE");
       out.suspended++;
     }
   }
@@ -609,15 +849,17 @@ export async function billingTick(now: Date = billingNow()): Promise<TickResult>
     const victims = await db
       .select()
       .from(S)
-      .where(and(isNotNull(S.serverId), or(and(eq(S.status, "suspended"), lte(S.pastDueSince, cutoff)), and(eq(S.status, "canceled"), lte(S.canceledAt, cutoff)))));
+      .where(
+        and(
+          sql`exists (select 1 from ${X} where ${X.subscriptionId} = ${S.id} and ${X.serverId} is not null)`,
+          or(and(eq(S.status, "suspended"), lte(S.pastDueSince, cutoff)), and(eq(S.status, "canceled"), lte(S.canceledAt, cutoff))),
+        ),
+      );
     for (const s of victims) {
-      try {
-        await deletePlanServer(s.serverId!, s.status === "suspended" ? "overdue" : "ended");
-        if (s.status === "suspended") await db.update(S).set({ status: "canceled", canceledAt: now }).where(eq(S.id, s.id));
-        out.deleted++;
-      } catch (e) {
-        console.error("[billing] delete failed:", (e as Error).message);
-      }
+      // Lukt een server niet (node onbereikbaar), dan blijft hij opgeschort en probeert de volgende tik het opnieuw.
+      const r = await deleteSubscriptionServers(s.id, s.status === "suspended" ? "overdue" : "ended", { suspendOnFailure: false });
+      out.deleted += r.deleted;
+      if (!r.failed && s.status === "suspended") await db.update(S).set({ status: "canceled", canceledAt: now }).where(eq(S.id, s.id));
     }
   }
   return out;

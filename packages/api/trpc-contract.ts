@@ -815,21 +815,21 @@ export const contract = {
     /** Eigen factuur (volledige admin: elke factuur), printbaar. */
     invoice: query("user", byId, s.InvoiceDetail),
     /**
-     * Pakket kiezen en de server aanmaken (node automatisch: voldoende RAM/disk en vrije poorten, binnen de
-     * nodes van het pakket). Fouten: FORBIDDEN `PLANS_DISABLED` / `SELF_SERVICE_DISABLED` / `TEMPLATE_NOT_ALLOWED`,
-     * NOT_FOUND `PLAN_NOT_FOUND`, PRECONDITION_FAILED `NO_CAPACITY` / `BILLING_PROVIDER_NOT_CONFIGURED`.
-     * Betaald pakket: de server staat opgeschort (`BILLING_UNPAID`) tot de eerste factuur betaald is.
+     * Pakket kiezen en alle servers van het pakket aanmaken (per onderdeel en per aantal één; node automatisch:
+     * voldoende RAM/disk en vrije poorten, binnen de nodes van het onderdeel). Lukt een deel niet (geen capaciteit),
+     * dan blijven de andere staan en is het abonnement "deels geleverd" (`delivery: partial`; de admins krijgen een
+     * melding). Lukt geen enkele server, dan wordt niets aangemaakt en volgt de fout. Fouten: FORBIDDEN `PLANS_DISABLED` /
+     * `SELF_SERVICE_DISABLED` / `TEMPLATE_NOT_ALLOWED`, NOT_FOUND `PLAN_NOT_FOUND`, BAD_REQUEST `SERVER_CHOICES_INVALID`,
+     * PRECONDITION_FAILED `NO_CAPACITY` / `BILLING_PROVIDER_NOT_CONFIGURED`.
+     * Betaald pakket: de servers staan opgeschort (`BILLING_UNPAID`) tot de eerste factuur betaald is.
      */
-    subscribe: mutation(
-      "user",
-      z.object({ planId: s.Id, name: z.string().min(1).max(100), templateId: s.Id, variables: z.record(z.string(), z.string()).default({}) }),
-      s.SubscribeResult,
-    ),
+    subscribe: mutation("user", s.OrderInput, s.SubscribeResult),
     /** Betaalpagina voor een eigen open/achterstallige factuur. CONFLICT `INVOICE_NOT_OPEN`, PRECONDITION_FAILED `BILLING_DISABLED`. */
     pay: mutation("user", z.object({ invoiceId: s.Id }), z.object({ url: z.string() })),
     /**
-     * Opzeggen. Betaald: aan het einde van de periode (server opgeschort met `SUBSCRIPTION_ENDED`);
-     * gratis: meteen. `deleteServer` (alleen gratis/meteen) verwijdert de server direct; `confirmName` moet dan de servernaam zijn.
+     * Opzeggen (geldt voor alle servers van het abonnement). Betaald: aan het einde van de periode (servers opgeschort
+     * met `SUBSCRIPTION_ENDED`); gratis: meteen. `deleteServer` (alleen gratis/meteen) verwijdert de servers direct;
+     * `confirmName` moet dan de servernaam zijn (één server) of de pakketnaam (meerdere servers).
      */
     cancel: mutation("user", byId.extend({ deleteServer: z.boolean().default(false), confirmName: z.string().optional() }), s.Subscription),
     /** Opzegging intrekken (verlengen) zolang de periode nog loopt. */
@@ -1617,14 +1617,15 @@ export const contract = {
 
     subscriptions: {
       list: query("admin", s.PageInput.extend({ userId: s.Id.optional(), status: s.SubscriptionStatus.optional() }), s.page(s.Subscription)),
-      /** Pakket gratis toekennen: maakt de server voor de gebruiker (zelfde node-keuze als subscribe). */
-      grant: mutation(
-        "admin",
-        z.object({ userId: s.Id, planId: s.Id, name: z.string().min(1).max(100), templateId: s.Id, variables: z.record(z.string(), z.string()).default({}) }),
-        s.SubscribeResult,
-      ),
-      /** Meteen beëindigen; `deleteServer` verwijdert ook de server, anders wordt hij opgeschort. */
+      /** Pakket gratis toekennen: maakt alle servers voor de gebruiker (zelfde node-keuze en "deels geleverd" als subscribe). */
+      grant: mutation("admin", s.OrderInput.extend({ userId: s.Id }), s.SubscribeResult),
+      /** Meteen beëindigen; `deleteServer` verwijdert ook alle servers, anders worden ze opgeschort. */
       cancel: mutation("admin", byId.extend({ deleteServer: z.boolean().default(false) }), s.Ok),
+      /**
+       * Deels geleverd: de nog niet geleverde servers opnieuw proberen. Geeft het abonnement terug (nog steeds
+       * `delivery: partial` als het weer niet lukte; de fout staat per server). CONFLICT `SUBSCRIPTION_ENDED`.
+       */
+      retry: mutation("admin", byId, s.Subscription),
     },
 
     invoices: {

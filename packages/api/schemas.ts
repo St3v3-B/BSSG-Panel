@@ -325,6 +325,8 @@ export const ServerSummary = z.object({
   lastSeenAt: z.date().nullable().optional(),
   /** De node van deze server is in onderhoud (banner voor de eigenaar); null = niet. */
   maintenance: NodeMaintenance.nullable().optional(),
+  /** Hoort bij een pakket (abonnement); null = niet. */
+  plan: z.object({ subscriptionId: Id, name: z.string() }).nullable().optional(),
 });
 export type ServerSummary = z.infer<typeof ServerSummary>;
 
