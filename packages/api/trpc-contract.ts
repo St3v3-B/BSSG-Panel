@@ -1351,7 +1351,8 @@ export const contract = {
           ownerId: s.Id,
           nodeId: s.Id,
           templateId: s.Id,
-          limits: s.Limits,
+          /** Weglaten = de standaard van het template-type (settings.defaultLimitsByType), met `recommended` als die hoger is. */
+          limits: s.Limits.optional(),
           /** Verplicht voor game-servers; de eerste is de primaire. Leeg voor web. */
           allocationIds: z.array(s.Id),
           variables: z.record(z.string(), z.string()).default({}),
@@ -1676,7 +1677,7 @@ export const contract = {
 
     settings: {
       get: query("admin", none, s.Settings),
-      update: mutation("admin", s.Settings.partial(), s.Settings),
+      update: mutation("admin", s.SettingsUpdate, s.Settings),
       /** Discord-koppeling (instellingen boven panel.env). Secret en bot-token worden nooit teruggegeven. */
       discord: query("admin", none, s.DiscordSettings),
       setDiscord: mutation("admin", s.DiscordSettingsInput, s.DiscordSettings),

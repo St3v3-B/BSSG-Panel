@@ -12,6 +12,7 @@ import type * as s from "../schemas";
 import type { Implementation, SessionCtx } from "../trpc-builder";
 import { contentProfile } from "../content";
 import { BLUEMAP_PORT } from "../schemas";
+import { defaultLimitsFor } from "../default-limits";
 import * as data from "./data";
 import { mockHistory, mockSparkline } from "./stats";
 import { createNotifyMock } from "./notify";
@@ -162,7 +163,7 @@ export function createMock(): Implementation {
     terminalDisabled: new Set<string>(),
     phpSettings: new Map<string, s.PhpSettings>(),
     admins: ["100000000000000001"],
-    settings: { panelName: "Blokgenoten Panel", logoUrl: null, accentColor: "#22c55e", defaultLimits: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, imageUpdates: { defaultPolicy: "notify", windowStart: "04:00", windowEnd: "05:00" }, sleepMotd: { promo: "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lBSSG Panel", showLogoIcon: true, seedLogoIcon: true }, activityRetentionDays: 90, terminalEnabled: true } as s.Settings,
+    settings: { panelName: "Blokgenoten Panel", logoUrl: null, accentColor: "#22c55e", defaultLimits: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, defaultLimitsByType: { game: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, web: { cpuPct: 50, ramMb: 512, swapMb: 0, diskMb: 5_120 } }, imageUpdates: { defaultPolicy: "notify", windowStart: "04:00", windowEnd: "05:00" }, sleepMotd: { promo: "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lBSSG Panel", showLogoIcon: true, seedLogoIcon: true }, activityRetentionDays: 90, terminalEnabled: true } as s.Settings,
     totpEnabled: new Map<number, boolean>([[1, true]]),
     /** Backup-login per gebruiker (standaard uit). */
     passwordLogins: new Map<number, { username: string; updatedAt: Date; setByAdmin: boolean }>(),
@@ -1144,7 +1145,7 @@ export function createMock(): Implementation {
           allocs.forEach((a, i) => Object.assign(a, { serverUuid: uuid, primary: i === 0, ...(t.ports[i] ? { protocol: t.ports[i].protocol, label: t.ports[i].name } : {}) }));
           const x = {
             uuid, shortId: uuid.slice(0, 8), name: input.name, type: t.type, status: "installing" as const, templateName: t.name, templateSlug: t.slug, nodeName: "node1",
-            primaryAddress: allocs[0] ? `${allocs[0].ip}:${allocs[0].port}` : null, limits: input.limits, isOwner: false, owner, ownerId: owner.id,
+            primaryAddress: allocs[0] ? `${allocs[0].ip}:${allocs[0].port}` : null, limits: input.limits ?? defaultLimitsFor(db.settings.defaultLimitsByType, t.type, t.recommended), isOwner: false, owner, ownerId: owner.id,
             permissions: [], allocations: allocs,
             variables: t.variables.map((v) => ({ ...v, value: input.variables[v.key] ?? v.default })),
             node: { id: 1, name: "node1", fqdn: "node1.test", supportsDomains: true }, sftp: { host: "node1.test", port: 2022, username: `${owner.name ?? owner.discordId}.${uuid.slice(0, 8)}` },
@@ -1404,7 +1405,13 @@ export function createMock(): Implementation {
       smtp: nm.smtp,
       settings: {
         get: () => db.settings,
-        update: ({ input }) => Object.assign(db.settings, input),
+        update: ({ input }) => {
+          // Zoals het panel: `defaultLimits` is de oude naam voor de gamestandaard; de nieuwe wint.
+          const { defaultLimits, defaultLimitsByType, ...rest } = input;
+          const game = defaultLimitsByType?.game ?? defaultLimits ?? db.settings.defaultLimitsByType.game;
+          const web = defaultLimitsByType?.web ?? db.settings.defaultLimitsByType.web;
+          return Object.assign(db.settings, rest, { defaultLimits: game, defaultLimitsByType: { game, web } });
+        },
         ...sm.settings,
         curseforge: () => ({ keySet: db.curseforgeKey }),
         setCurseforge: ({ input }) => ((db.curseforgeKey = input.apiKey !== null), { keySet: db.curseforgeKey }),

@@ -18,6 +18,7 @@ export {
 export { TemplateSpec, parseTemplate, BUILTIN_VARIABLES } from "./template-schema";
 export { PortProtocol, TemplatePort } from "./template-schema";
 export * from "./template-ports";
+export * from "./default-limits";
 export * from "./daemon-types";
 export * from "./network";
 export * from "./content";
