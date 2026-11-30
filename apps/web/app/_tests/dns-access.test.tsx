@@ -54,15 +54,18 @@ describe("pagina /dns", () => {
     renderWithTrpc(<DnsZonesView />, { session: sessionFor("user"), locale: "nl", patch: status({ hasZones: false }) });
     expect((await screen.findByTestId("dns-no-access")).textContent).toContain("Vraag een admin om toegang");
     expect(screen.queryByTestId("dns-new-name")).toBeNull();
+    expect(screen.queryByTestId("dns-add-zone")).toBeNull();
   });
   it("toegang kwijt maar nog zones: melding, zones alleen-lezen, geen formulier (EN)", async () => {
     renderWithTrpc(<DnsZonesView />, { session: sessionFor("user"), locale: "en", patch: noAccess });
     expect((await screen.findByTestId("dns-access-lost")).textContent).toContain("can no longer change them");
     expect((await screen.findByTestId("dns-zone-blokgenoten.test")).textContent).toContain("Read-only");
     expect(screen.queryByTestId("dns-new-name")).toBeNull();
+    expect(screen.queryByTestId("dns-add-zone")).toBeNull();
   });
   it("met toegang: limiet zichtbaar bij het formulier", async () => {
     renderWithTrpc(<DnsZonesView />, { session: sessionFor("user"), locale: "nl" });
+    fireEvent.click(await screen.findByTestId("dns-add-zone"));
     expect((await screen.findByTestId("dns-zone-limit")).textContent).toBe("1 van 3 zones gebruikt");
     expect(screen.getByTestId("dns-new-name")).toBeTruthy();
   });

@@ -1,6 +1,6 @@
 # Version
 
-0.7.3
+0.7.4
 
 This is the version of BSSG Panel. Installed panels only offer an update when this number on `main` is higher than
 their own: pushes in between are not updates. To release, raise the number (`MAJOR.MINOR.PATCH`, digits only) in a

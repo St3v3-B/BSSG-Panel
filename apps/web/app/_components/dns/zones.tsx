@@ -11,7 +11,8 @@ import { PageHeader } from "@/app/_components/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/app/_components/ui/alert";
 import { Badge, type BadgeVariant } from "@/app/_components/ui/badge";
 import { Button } from "@/app/_components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/app/_components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/app/_components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/app/_components/ui/dialog";
 import { EmptyState } from "@/app/_components/ui/empty-state";
 import { Input } from "@/app/_components/ui/input";
 import { Label } from "@/app/_components/ui/label";
@@ -52,9 +53,22 @@ export function DnsZonesView() {
   const noAccess = !!access && !access.allowed && !access.hasZones;
   const enabled = status.data?.enabled === true && !noAccess;
   const zones = trpc.dns.zones.list.useQuery(undefined, { enabled });
+  const [adding, setAdding] = useState(false);
+  const canCreate = enabled && access?.allowed !== false;
   return (
     <>
-      <PageHeader title={t.title} description={t.description} />
+      <PageHeader
+        title={t.title}
+        description={t.description}
+        actions={
+          canCreate ? (
+            <Button onClick={() => setAdding(true)} data-testid="dns-add-zone">
+              <Plus aria-hidden /> {t.create.title}
+            </Button>
+          ) : undefined
+        }
+      />
+      {canCreate && <CreateZoneDialog open={adding} onOpenChange={setAdding} limit={access?.limit ?? null} used={access?.zones ?? 0} />}
       {status.isLoading && <Skeleton className="h-40 rounded-xl" />}
       {noAccess && (
         <EmptyState icon={Lock} title={t.access.noAccessTitle} data-testid="dns-no-access">
@@ -115,7 +129,6 @@ export function DnsZonesView() {
             )}
           </section>
           <div className="min-w-0 space-y-6">
-            {access?.allowed !== false && <CreateZoneCard limit={access?.limit ?? null} used={access?.zones ?? 0} />}
             {(status.data?.nameservers.length ?? 0) > 0 && (
               <Card>
                 <CardHeader>
@@ -133,8 +146,9 @@ export function DnsZonesView() {
   );
 }
 
-function CreateZoneCard({ limit, used }: { limit: number | null; used: number }) {
+function CreateZoneDialog({ open, onOpenChange, limit, used }: { open: boolean; onOpenChange: (o: boolean) => void; limit: number | null; used: number }) {
   const t = useT().ownDns;
+  const c = useT().common;
   const router = useRouter();
   const utils = trpc.useUtils();
   const me = trpc.auth.me.useQuery();
@@ -149,21 +163,17 @@ function CreateZoneCard({ limit, used }: { limit: number | null; used: number })
   const valid = isZoneName(name);
   const ownerId = owner.trim() && /^\d+$/.test(owner.trim()) ? Number(owner.trim()) : null;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Plus className="size-4 text-muted-foreground" aria-hidden /> {t.create.title}
-        </CardTitle>
-        <CardDescription>{t.create.hint}</CardDescription>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent closeLabel={c.close} data-testid="dns-add-zone-dialog">
+        <DialogTitle className="text-lg font-semibold">{t.create.title}</DialogTitle>
+        <DialogDescription className="mt-1 text-sm text-muted-foreground">{t.create.hint}</DialogDescription>
         {limit !== null && (
-          <p className="text-xs text-muted-foreground" data-testid="dns-zone-limit">
+          <p className="mt-2 text-xs text-muted-foreground" data-testid="dns-zone-limit">
             {t.access.usage(used, limit)}
           </p>
         )}
-      </CardHeader>
-      <CardContent>
         <form
-          className="space-y-3"
+          className="mt-4 space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
             if (valid) create.mutate({ name, ownerUserId: ownerId });
@@ -171,7 +181,7 @@ function CreateZoneCard({ limit, used }: { limit: number | null; used: number })
         >
           <div className="space-y-1.5">
             <Label htmlFor="dns-new-name">{t.create.name}</Label>
-            <Input id="dns-new-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t.create.placeholder} autoComplete="off" spellCheck={false} inputMode="url" aria-invalid={(name !== "" && !valid) || undefined} data-testid="dns-new-name" />
+            <Input id="dns-new-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={t.create.placeholder} autoComplete="off" spellCheck={false} inputMode="url" aria-invalid={(name !== "" && !valid) || undefined} data-testid="dns-new-name" />
           </div>
           {me.data?.isAdmin && (
             <div className="space-y-1.5">
@@ -188,7 +198,7 @@ function CreateZoneCard({ limit, used }: { limit: number | null; used: number })
             {create.isPending && <Spinner />} {t.create.submit}
           </Button>
         </form>
-      </CardContent>
-    </Card>
+      </DialogContent>
+    </Dialog>
   );
 }
