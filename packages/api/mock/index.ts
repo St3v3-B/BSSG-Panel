@@ -158,6 +158,7 @@ export function createMock(): Implementation {
     /** Rondleiding per gebruiker en deel. */
     tours: new Map<number, Map<s.TourId, s.TourProgress>>(),
     subusers: [] as Array<{ serverUuid: string; userId: number; permissions: s.Permission[]; createdAt: Date }>,
+    resourceInvites: [] as Array<{ key: string; invite: s.ResourceInvite }>,
     apiKeys: [] as s.ApiKey[],
     terminalDisabled: new Set<string>(),
     phpSettings: new Map<string, s.PhpSettings>(),
@@ -437,7 +438,7 @@ export function createMock(): Implementation {
     isAdmin: (ctx) => !!ctx.session?.isAdmin,
     nextId: id,
   });
-  const dnsMock = createDnsMock({ id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null, isAdmin: (uid) => { const u = db.users.find((x) => x.id === uid); return !!u && (db.admins.includes(u.discordId) || db.adminFlags.has(u.id)); } });
+  const dnsMock = createDnsMock({ id, user: (uid) => db.users.find((u) => u.id === uid) ?? null, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null, isAdmin: (uid) => { const u = db.users.find((x) => x.id === uid); return !!u && (db.admins.includes(u.discordId) || db.adminFlags.has(u.id)); } });
   return {
     dns: dnsMock.dns,
     uptime: obs.uptime,
@@ -1021,6 +1022,42 @@ export function createMock(): Implementation {
         return { user: user(su.userId), permissions: su.permissions, createdAt: su.createdAt };
       },
       remove: ({ input }) => ((db.subusers = db.subusers.filter((x) => !(x.serverUuid === input.uuid && x.userId === input.userId))), ok),
+    },
+    // Uitnodigen per e-mail: een open uitnodiging per adres; token "mocktoken…" werkt op /invite/r/<token>.
+    invites: {
+      info: ({ input }) => {
+        if (!input.token.startsWith("mock")) throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_INVITE" });
+        const x = db.servers[0]!;
+        return { kind: "server", resourceName: x.name, serverType: x.type, invitedBy: "sanne", email: "nieuw@example.test", permissions: ["console.read", "files.read"], dnsRole: null, expiresAt: new Date(Date.now() + 6 * 86_400_000) };
+      },
+      accept: () => ({ ok: true as const, kind: "server" as const, href: `/servers/${db.servers[0]!.uuid}` }),
+      acceptNew: ({ input }) => {
+        if (input.username === "bezet") throw new TRPCError({ code: "CONFLICT", message: "USERNAME_TAKEN" });
+        return { ok: true as const, kind: "server" as const, href: `/servers/${db.servers[0]!.uuid}` };
+      },
+      list: ({ input }) => {
+        const key = input.resource.kind === "server" ? `s:${input.resource.uuid}` : `z:${input.resource.zoneId}`;
+        return db.resourceInvites.filter((x) => x.key === key).map((x) => x.invite);
+      },
+      create: ({ input }) => {
+        const key = input.resource.kind === "server" ? `s:${input.resource.uuid}` : `z:${input.resource.zoneId}`;
+        if (db.resourceInvites.some((x) => x.key === key && x.invite.email === input.email)) throw new TRPCError({ code: "CONFLICT", message: "ALREADY_INVITED" });
+        const now = new Date();
+        const invite: s.ResourceInvite = { id: id(), email: input.email, permissions: input.resource.kind === "server" ? input.permissions : [], dnsRole: input.resource.kind === "dns_zone" ? (input.dnsRole ?? "read") : null, invitedBy: "sanne", expiresAt: new Date(now.getTime() + 7 * 86_400_000), sentAt: now, expired: false, createdAt: now };
+        db.resourceInvites.push({ key, invite });
+        return { ok: true as const, email: input.email, expiresAt: invite.expiresAt };
+      },
+      resend: ({ input }) => {
+        const r = db.resourceInvites.find((x) => x.invite.id === input.id) ?? notFound("invite");
+        r.invite = { ...r.invite, sentAt: new Date(), expiresAt: new Date(Date.now() + 7 * 86_400_000), expired: false };
+        return { ok: true as const, email: r.invite.email, expiresAt: r.invite.expiresAt };
+      },
+      update: ({ input }) => {
+        const r = db.resourceInvites.find((x) => x.invite.id === input.id) ?? notFound("invite");
+        r.invite = { ...r.invite, permissions: input.permissions ?? r.invite.permissions, dnsRole: input.dnsRole ?? r.invite.dnsRole };
+        return r.invite;
+      },
+      revoke: ({ input }) => ((db.resourceInvites = db.resourceInvites.filter((x) => x.invite.id !== input.id)), ok),
     },
     billing: billing.user,
     admin: {

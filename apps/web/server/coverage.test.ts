@@ -210,10 +210,16 @@ export const OWN_DNS = [
   "admin.dnsServer.setAccess", "admin.users.getDnsAccess", "admin.users.setDnsZones",
 ];
 
+/** Delen: uitnodigen per e-mail (servers en zones, sharing.ts) en leden van een zone (dns/members.ts). */
+export const SHARING = [
+  "invites.info", "invites.accept", "invites.acceptNew", "invites.list", "invites.create", "invites.resend", "invites.update", "invites.revoke",
+  "dns.members.list", "dns.members.add", "dns.members.update", "dns.members.remove", "dns.members.leave",
+];
+
 describe("dekking fase 1 + 2 + 3", () => {
   it("elke fase-1-procedure is geïmplementeerd en bestaat in het contract", () => {
     const contract = new Set(procedurePaths().map((p) => p.path));
-    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...ONBOARDING, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY, ...OBSERVABILITY, ...OWN_DNS];
+    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...ONBOARDING, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY, ...OBSERVABILITY, ...OWN_DNS, ...SHARING];
     for (const p of all) expect(contract.has(p), p).toBe(true);
     expect(implementedPaths().sort()).toEqual(all.sort());
   });

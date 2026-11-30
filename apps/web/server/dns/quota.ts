@@ -103,8 +103,8 @@ export async function ownerMayEdit(ownerId: number): Promise<boolean> {
 }
 
 /**
- * Heeft deze gebruiker een rol op minstens één zone (eigenaar, subuser met domain.manage op een server van de
- * eigenaar met een domein in de zone, of domeinbeheerder met `dns`)? Zelfde regels als access.ts/zoneRole, in een paar
+ * Heeft deze gebruiker een rol op minstens één zone (eigenaar, lid via Delen, subuser met domain.manage op een server
+ * van de eigenaar met een domein in de zone, of domeinbeheerder met `dns`)? Zelfde regels als access.ts/zoneRole, in een paar
  * queries; voor het menu-item.
  */
 export async function hasAnyZoneRole(userId: number, viaKey: boolean): Promise<boolean> {
@@ -112,6 +112,9 @@ export async function hasAnyZoneRole(userId: number, viaKey: boolean): Promise<b
   const [own] = await db.select({ id: schema.dnsZones.id }).from(schema.dnsZones).where(eq(schema.dnsZones.ownerUserId, userId)).limit(1);
   if (own) return true;
   if (viaKey) return false;
+  // Lid van een gedeelde zone (Delen, dns/members.ts): geen eigen DNS-toegang nodig.
+  const [member] = await db.select({ id: schema.dnsZoneMembers.zoneId }).from(schema.dnsZoneMembers).where(eq(schema.dnsZoneMembers.userId, userId)).limit(1);
+  if (member) return true;
   const sub = await db
     .select({ owner: schema.servers.ownerId, h: schema.domains.hostname })
     .from(schema.subusers)

@@ -18,7 +18,7 @@ export const dnsEn = {
   },
   list: { name: "Zone", status: "Status", owner: "Owner", check: "Last check", conflicts: (n: number) => `${n} conflict${n === 1 ? "" : "s"}` },
   status: { pending_verification: "Not verified", active: "Active", error: "Sync error" },
-  role: { admin: "Admin", owner: "Owner", manager: "Manager", mail: "Mail records only" },
+  role: { admin: "Admin", owner: "Owner", manager: "Manager", mail: "Mail records only", viewer: "Read only" },
   checkStatus: { ok: "All good", warning: "Needs attention", error: "Problem" },
   back: "All zones",
   tabs: { records: "Records", setup: "Nameservers & DNSSEC", transfer: "Import & export", activity: "Activity" },

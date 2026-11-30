@@ -106,7 +106,7 @@ describe("zones", () => {
     expect(v.status).toBe("active");
     expect(v.serial).toBeGreaterThan(0);
     expect(v.nameservers.map((n) => n.hostname)).toEqual(["ns1.panel.test"]);
-    expect(v.permissions).toEqual({ records: true, mailRecords: true, manage: true, delete: true });
+    expect(v.permissions).toEqual({ records: true, mailRecords: true, manage: true, delete: true, share: true, export: true });
   });
 
   it("panelrecords: NS, CAA, verificatie-TXT; SOA met negative TTL 60; beheerd en niet bewerkbaar", async () => {
@@ -208,7 +208,7 @@ describe("zones", () => {
   it("rechten: subuser met domain.manage = manager (records ja, zone beheren nee); maildomeinbeheerder alleen mailrecords; vreemde: NOT_FOUND", async () => {
     const s = await sub.api.dns.zones.get({ id: zoneId });
     expect(s.role).toBe("manager");
-    expect(s.permissions).toEqual({ records: true, mailRecords: true, manage: false, delete: false });
+    expect(s.permissions).toEqual({ records: true, mailRecords: true, manage: false, delete: false, share: false, export: true });
     await sub.api.dns.records.set({ zoneId, name: "sub-test", type: "TXT", ttl: 60, values: ["hallo"], previous: null });
     await expect(sub.api.dns.zones.delete({ id: zoneId })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(sub.api.dns.zones.update({ id: zoneId, dnssec: false })).rejects.toMatchObject({ code: "FORBIDDEN" });

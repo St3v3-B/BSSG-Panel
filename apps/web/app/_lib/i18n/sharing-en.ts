@@ -1,0 +1,92 @@
+/** English texts for sharing: inviting by e-mail (Server › Users, DNS zone › Share), the invitation page and zone members. Must match `sharing-nl.ts`. */
+import type { DnsZoneMemberRole } from "@panel/api";
+
+const fmt = (d: Date) => d.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+
+export const sharingEn = {
+  /** Server › Users: one field for a Discord ID, a username or an e-mail address. */
+  who: "Discord ID, username or e-mail address",
+  whoPlaceholder: "e.g. name@example.com",
+  addText: "Enter an e-mail address to send an invitation, or the Discord ID or username of someone who already has an account. An invitation works for an existing account as well as for someone who still has to create one.",
+  invite: "Send invitation",
+  sent: (email: string, expires: Date) => `Invitation sent to ${email}. The link works once and expires on ${fmt(expires)}.`,
+  pending: {
+    title: "Invited, waiting for an account",
+    text: "These people received an invitation by e-mail. They get access as soon as they accept it, with the rights below.",
+    meta: (by: string | null, sent: Date, expires: Date) => `${by ? `invited by ${by} · ` : ""}sent ${fmt(sent)} · valid until ${fmt(expires)}`,
+    expired: "expired",
+    edit: "Change rights",
+    resend: "Send again",
+    resent: "Sent again: the previous link no longer works.",
+    revoke: (email: string) => `Revoke invitation for ${email}`,
+    confirmRevoke: "Really revoke",
+    role: "Role after accepting",
+  },
+  /** Roles on a shared DNS zone. */
+  roles: {
+    manage: { label: "Manage", text: "Edit records, import and run checks." },
+    read: { label: "Read only", text: "View the zone and export the zone file." },
+    mail: { label: "Mail records only", text: "Edit MX, SPF, DKIM, DMARC and the other mail records." },
+  } satisfies Record<DnsZoneMemberRole, { label: string; text: string }>,
+  zone: {
+    tab: "Share",
+    addTitle: "Share this zone",
+    addText: "Give someone access with a role. They don't need DNS access of their own. With an e-mail address you send an invitation, also to someone without an account.",
+    roleLabel: "Role",
+    add: "Share",
+    membersTitle: "People with access",
+    membersText: "Members can't delete the zone, turn off DNSSEC or share it further. If you lose access to your own DNS, the zone is read-only for them as well.",
+    none: "This zone is not shared with anyone.",
+    addedBy: (by: string | null, date: Date) => `${by ? `added by ${by} · ` : ""}${fmt(date)}`,
+    changeRole: (name: string) => `Role of ${name}`,
+    remove: (name: string) => `Stop sharing with ${name}`,
+    confirmRemove: "Really stop",
+    sharedWithYou: (owner: string | null) => (owner ? `Shared with you by ${owner}` : "Shared with you"),
+    sharedBadge: "shared",
+    leave: "Stop with this zone",
+    leaveText: "You lose access to this zone. The owner can share it with you again.",
+    leaveConfirm: (zone: string) => `Stop with ${zone}? You lose access right away.`,
+  },
+  /** The page /invite/r/<token>. */
+  accept: {
+    docTitle: "Invitation",
+    title: "You have been invited",
+    intro: (by: string | null, what: string) => `${by ?? "Someone"} invited you to ${what}.`,
+    server: (name: string, type: "game" | "web" | null) => `the ${type === "web" ? "website" : "game server"} ${name}`,
+    zone: (name: string) => `the DNS zone ${name}`,
+    rights: "Your rights",
+    noRights: "View only",
+    role: "Your role",
+    sentTo: (email: string) => `Sent to ${email}`,
+    expires: (d: Date) => `Valid until ${fmt(d)}. The link works once.`,
+    signedInAs: (name: string) => `Signed in as ${name}.`,
+    acceptAs: "Accept invitation",
+    haveAccount: "Already have an account?",
+    signIn: "Sign in to accept",
+    newAccount: "New here? Create an account",
+    newAccountText: "Choose a username and password. Your account only gets access to what you were invited to.",
+    username: "Username",
+    usernameHint: "3-32 characters: a-z, 0-9, dot, underscore and hyphen.",
+    password: "Password",
+    passwordHint: (n: number) => `At least ${n} characters.`,
+    passwordRepeat: "Repeat password",
+    mismatch: "The passwords don't match.",
+    create: "Create account and accept",
+    invalidTitle: "This invitation can't be used",
+    invalidText: "The link is unknown, already used, revoked or expired. Ask the person who invited you to send it again.",
+    toLogin: "Go to sign in",
+  },
+  errors: {
+    ALREADY_INVITED: "This address already has an open invitation. Send it again or change it in the list.",
+    PERMISSION_ESCALATION: "You can't give rights that you don't have yourself.",
+    DNS_ROLE_REQUIRED: "Choose a role.",
+    ALREADY_MEMBER: "This user already has access to the zone.",
+    MEMBER_NOT_FOUND: "This person no longer has access.",
+    NOT_A_MEMBER: "You are not a member of this zone.",
+    INVITE_NOT_FOUND: "This invitation no longer exists.",
+    USE_EMAIL_INVITE: "Use an e-mail address to send an invitation.",
+    DNS_READ_ONLY_ROLE: "You can only view this zone.",
+  },
+};
+
+export type SharingDict = typeof sharingEn;

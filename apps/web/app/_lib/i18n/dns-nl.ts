@@ -20,7 +20,7 @@ export const dnsNl: typeof dnsEn = {
   },
   list: { name: "Zone", status: "Status", owner: "Eigenaar", check: "Laatste controle", conflicts: (n: number) => `${n} conflict${n === 1 ? "" : "en"}` },
   status: { pending_verification: "Niet geverifieerd", active: "Actief", error: "Synchronisatiefout" },
-  role: { admin: "Admin", owner: "Eigenaar", manager: "Beheerder", mail: "Alleen mailrecords" },
+  role: { admin: "Admin", owner: "Eigenaar", manager: "Beheerder", mail: "Alleen mailrecords", viewer: "Alleen lezen" },
   checkStatus: { ok: "Alles goed", warning: "Aandacht nodig", error: "Probleem" },
   back: "Alle zones",
   tabs: { records: "Records", setup: "Nameservers en DNSSEC", transfer: "Importeren en exporteren", activity: "Activiteit" },

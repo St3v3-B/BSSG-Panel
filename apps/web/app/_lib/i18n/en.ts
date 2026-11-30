@@ -23,6 +23,7 @@ import { drEn } from "./dr-en";
 import { onboardingEn } from "./onboarding-en";
 import { serverWizardEn } from "./server-wizard-en";
 import { obsEn } from "./obs-en";
+import { sharingEn } from "./sharing-en";
 
 export const en = {
   common: {
@@ -1215,6 +1216,7 @@ export const en = {
     unknown: "Unknown error.",
     messages: {
       ...mcExtrasEn.errors,
+      ...sharingEn.errors,
       ...drEn.errors,
       DEPLOY_RUNNING: "A deploy is already running for this website.",
       DEPLOY_NOT_RUNNING: "This deploy is no longer running.",
@@ -1364,9 +1366,9 @@ export const en = {
       DATABASE_EXISTS: "A database with this name already exists.",
       NO_DATABASE_HOST: "No database host has been set up yet. Ask an administrator.",
       ALREADY_SUBUSER: "This user already has access.",
-      IS_OWNER: "This user is the owner of the server.",
+      IS_OWNER: "This user is the owner; they already have all rights.",
       USER_NOT_FOUND: "User not found.",
-      USER_AMBIGUOUS: "Several users have this name; use the Discord ID.",
+      USER_AMBIGUOUS: "Several users have this name; use the username or the Discord ID.",
       USER_EXISTS: "This user already exists.",
       TOTP_ALREADY_ENABLED: "2FA is already on.",
       TOTP_NOT_ENABLED: "2FA isn't on.",
@@ -3493,6 +3495,7 @@ export const en = {
   swz: serverWizardEn,
   obs: obsEn,
   loginLinks: loginLinksEn,
+  sharing: sharingEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

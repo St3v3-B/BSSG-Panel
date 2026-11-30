@@ -46,6 +46,7 @@ export function NameserverList({ nameservers, testId }: { nameservers: DnsNamese
 
 export function DnsZonesView() {
   const t = useT().ownDns;
+  const tShared = useT().sharing.zone;
   useDocumentTitle(t.docTitle);
   const status = trpc.dns.status.useQuery();
   const access = status.data?.access ?? null;
@@ -116,6 +117,7 @@ export function DnsZonesView() {
                       <Badge variant={zoneStatusVariant(z.status)}>{t.status[z.status]}</Badge>
                       {z.lastCheckStatus && <Badge variant={checkVariant(z.lastCheckStatus)}>{t.checkStatus[z.lastCheckStatus]}</Badge>}
                       {z.readOnly && <Badge variant="secondary">{t.access.readOnlyBadge}</Badge>}
+                      {z.shared && <Badge variant="info">{tShared.sharedBadge}</Badge>}
                       {z.conflicts > 0 && (
                         <Badge variant="warning">
                           <TriangleAlert aria-hidden /> {t.list.conflicts(z.conflicts)}

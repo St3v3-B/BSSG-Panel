@@ -1,9 +1,10 @@
 "use client";
-import { Trash2, UserPlus } from "lucide-react";
+import { Mail, Trash2, UserPlus } from "lucide-react";
 import { useState } from "react";
 import type { Permission, Subuser } from "@panel/api";
 import { trpc } from "@/lib/trpc";
 import { permissionLabel, PermissionPicker } from "@/app/_components/permission-picker";
+import { looksLikeEmail, PendingInvites } from "@/app/_components/sharing/pending-invites";
 import { QueryError } from "@/app/_components/query-error";
 import { Badge } from "@/app/_components/ui/badge";
 import { Button } from "@/app/_components/ui/button";
@@ -25,6 +26,7 @@ export function SubuserManager({ uuid }: { uuid: string }) {
   return (
     <div className="max-w-4xl space-y-6">
       <InviteCard uuid={uuid} />
+      <PendingInvites resource={{ kind: "server", uuid }} />
       <Card>
         <CardHeader>
           <CardTitle className="text-base">{t.subusers.listTitle}</CardTitle>
@@ -49,37 +51,63 @@ export function SubuserManager({ uuid }: { uuid: string }) {
 function InviteCard({ uuid }: { uuid: string }) {
   const utils = trpc.useUtils();
   const t = useT();
+  const s = t.sharing;
   const [who, setWho] = useState("");
   const [perms, setPerms] = useState<Permission[]>(DEFAULT_PERMS);
+  const [sent, setSent] = useState<{ email: string; expiresAt: Date } | null>(null);
+  const reset = () => (setWho(""), setPerms(DEFAULT_PERMS));
   const invite = trpc.subusers.invite.useMutation({
     onSuccess: () => {
-      setWho("");
-      setPerms(DEFAULT_PERMS);
+      reset();
       void utils.subusers.list.invalidate({ uuid });
     },
   });
+  // Per e-mail: altijd een uitnodiging, hetzelfde antwoord of er al een account is of niet.
+  const byEmail = trpc.invites.create.useMutation({
+    onSuccess: (r) => {
+      reset();
+      setSent({ email: r.email, expiresAt: r.expiresAt });
+      void utils.invites.list.invalidate({ resource: { kind: "server", uuid } });
+    },
+  });
+  const email = looksLikeEmail(who);
+  const pending = invite.isPending || byEmail.isPending;
+  const error = email ? byEmail.error : invite.error;
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-base">{t.subusers.addTitle}</CardTitle>
-        <CardDescription>{t.subusers.addText}</CardDescription>
+        <CardDescription>{s.addText}</CardDescription>
       </CardHeader>
       <CardContent>
         <form
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (who.trim()) invite.mutate({ uuid, who: who.trim(), permissions: perms });
+            const w = who.trim();
+            if (!w) return;
+            setSent(null);
+            if (email) byEmail.mutate({ resource: { kind: "server", uuid }, email: w, permissions: perms });
+            else invite.mutate({ uuid, who: w, permissions: perms });
           }}
         >
           <div className="max-w-md space-y-1.5">
-            <Label htmlFor="subuser-who">{t.subusers.who}</Label>
-            <Input id="subuser-who" value={who} onChange={(e) => setWho(e.target.value)} placeholder={t.subusers.whoPlaceholder} />
+            <Label htmlFor="subuser-who">{s.who}</Label>
+            <Input id="subuser-who" value={who} onChange={(e) => setWho(e.target.value)} placeholder={s.whoPlaceholder} autoComplete="off" inputMode={email ? "email" : "text"} spellCheck={false} />
           </div>
           <PermissionPicker idPrefix="invite" value={perms} onChange={setPerms} />
-          {invite.error && <p className="text-sm text-destructive">{errorText(invite.error)}</p>}
-          <Button type="submit" disabled={!who.trim() || invite.isPending}>
-            {invite.isPending ? <Spinner /> : <UserPlus />} {t.subusers.add}
+          {error && (
+            <p className="text-sm text-destructive" role="alert">
+              {errorText(error)}
+            </p>
+          )}
+          {sent && (
+            <p className="text-sm text-success" role="status" data-testid="invite-sent">
+              {s.sent(sent.email, sent.expiresAt)}
+            </p>
+          )}
+          <Button type="submit" disabled={!who.trim() || pending}>
+            {pending ? <Spinner /> : email ? <Mail /> : <UserPlus />} {email ? s.invite : t.subusers.add}
           </Button>
         </form>
       </CardContent>

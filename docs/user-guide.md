@@ -321,7 +321,12 @@ panel sends them directly to the push service of your browser (Google, Mozilla, 
 
 ## Subusers and permissions
 
-As the owner of a server you invite people by Discord ID on the **Users** tab and pick what they may do.
+As the owner of a server (game server or website) you add people on the **Users** tab and pick what they may do. Enter
+one of:
+
+- an **e-mail address**: the panel sends an invitation (see below);
+- a **username** or a **Discord ID** of someone with an account: they get access right away (an unknown Discord ID gets an
+  account that becomes active on their first Discord login).
 
 | Permission | Allows |
 |---|---|
@@ -339,6 +344,35 @@ As the owner of a server you invite people by Discord ID on the **Users** tab an
 | `terminal` | Web terminal and SSH shell (implies `files.read` and `files.write`) |
 
 Only the owner manages subusers and can delete the server.
+
+### Inviting by e-mail
+
+Type an e-mail address, choose the permissions and press **Send invitation**. The address is normalised (spaces removed,
+lower case). The recipient gets an e-mail with a link (`/invite/r/…`) that works **once** and is valid for **7 days**; the
+date is in the e-mail.
+
+- **They already have an account**: they sign in and press **Accept invitation**.
+- **They don't have an account yet**: on the same page they choose a username and password (they can link Discord
+  later). The new account only gets access to this server: no quota to create servers and no own DNS. The address counts
+  as confirmed (the link came by e-mail).
+
+The panel always answers the same, whether the address already has an account or not, so an invitation never reveals
+who has an account. The invitation is listed under **Invited, waiting for an account** until it is accepted. There you
+can **change the rights**, **send it again** (a new link; the old one stops working, and an expired invitation becomes
+valid again) or **revoke** it. When it is accepted, the person moves to the list of users and the server's activity log
+shows `server.subuser.invite_accepted`.
+
+Limits against abuse: invitations (new and sent again) per inviter (20 per hour), per server (10 per hour) and per e-mail
+address (5 per day); invalid links per IP. Only the owner (or an admin) can invite, never with an API key, and never with
+more rights than they have themselves. If the server changes owner before the invitation is accepted, the link no longer
+works. E-mail must be set up by an admin (Admin › Settings › E-mail); otherwise you get *E-mail is not set up*.
+
+### Sharing a DNS zone
+
+See [Sharing a zone](dns.md#sharing-a-zone): on the zone page the owner opens the **Share** tab, enters a username or an
+e-mail address and picks a role (**Manage**, **Read only** or **Mail records only**). Members see the zone in their **DNS**
+list (with their role, marked *shared*), even without DNS access of their own, and can leave it with **Stop with this
+zone**.
 
 ## Duplicating a server
 
