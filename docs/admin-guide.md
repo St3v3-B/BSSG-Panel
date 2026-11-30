@@ -481,7 +481,7 @@ matches names, sections and keywords; Enter opens the first hit (for example `sm
 | | DNS server (`/admin/settings/dns-server`) | The panel's own nameservers (PowerDNS, compose profile `dns`, port 53): on/off, status, **Who may create zones** (only admins, users with permission, or everyone with a default limit), and **Nameservers**: host names (e.g. `ns1.example.com`, `ns2.example.com`), IP addresses, on/off of secondaries and their order, with an "NS domain" helper and what to set at the registrar (nameservers and glue). The panel is the source of truth; `DNS_PRIMARY_*` in panel.env is only the start value unless `DNS_PRIMARY_OVERRIDE=1`. See [dns.md, Choosing your nameserver names](dns.md#choosing-your-nameserver-names) |
 | | Database hosts (`/admin/settings/database-hosts`) | The local MariaDB is registered at startup (`local`, host `panel-mariadb`); add and test more hosts |
 | Mail server | Mail server (`/admin/settings/mail-host`) | The mail host name and public IPs (written to `panel.env` through the daemon, the panel restarts briefly) |
-| Billing | Billing settings (`/admin/settings/billing`) | Optional plans and payments with Stripe or Mollie (off by default). Once on, **Billing** appears in the sidebar |
+| Billing | Billing settings (`/admin/settings/billing`) | Optional plans and payments with Stripe or Mollie (off by default). Once on, **Billing** appears in the sidebar. Plans can bundle several servers with mail and DNS: see [billing.md](billing.md) |
 
 Backup locations, encryption, restore tests and disaster recovery are not settings but their own item: **Admin, Backups**.
 
