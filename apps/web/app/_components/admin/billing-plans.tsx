@@ -14,6 +14,7 @@ import { Button } from "@/app/_components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/app/_components/ui/card";
 import { Checkbox } from "@/app/_components/ui/checkbox";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Skeleton } from "@/app/_components/ui/skeleton";
 import { Spinner } from "@/app/_components/ui/spinner";
 import { formatCpuLimit } from "@/app/_lib/format";
@@ -91,7 +92,11 @@ function ItemEditor({
   const id = (k: string) => `plan-item-${item.key}-${k}`;
   const num = (k: NumKey, label: string, min = 0) => (
     <Field id={id(k)} label={label}>
-      <Input id={id(k)} type="number" min={min} value={Number.isNaN(item[k]) ? "" : item[k]} onChange={(e) => onChange({ [k]: e.target.value === "" ? NaN : Number(e.target.value) })} />
+      {k === "ramMb" || k === "diskMb" ? (
+        <SizeInput id={id(k)} label={label} min={min} value={Number.isNaN(item[k]) ? "" : item[k]} onChange={(mb) => onChange({ [k]: mb === "" ? NaN : Number(mb) })} />
+      ) : (
+        <Input id={id(k)} type="number" min={min} value={Number.isNaN(item[k]) ? "" : item[k]} onChange={(e) => onChange({ [k]: e.target.value === "" ? NaN : Number(e.target.value) })} />
+      )}
     </Field>
   );
   return (
@@ -187,7 +192,11 @@ function PlanForm({ initial, id, onDone }: { initial: Form; id: number | null; o
   const valid = !!f.name.trim() && price !== null && itemsValid && total <= MAX_PLAN_SERVERS;
   const num = (k: "mailDomains" | "mailMailboxes" | "mailAliases" | "mailStorageMb" | "maxDnsZones" | "sortOrder", label: string) => (
     <Field id={`plan-${k}`} label={label}>
-      <Input id={`plan-${k}`} type="number" value={Number.isNaN(f[k]) ? "" : f[k]} onChange={(e) => set(k, e.target.value === "" ? NaN : Number(e.target.value))} />
+      {k === "mailStorageMb" ? (
+        <SizeInput id={`plan-${k}`} label={label} min={0} special={{ 0: all.size.none }} value={Number.isNaN(f[k]) ? "" : f[k]} onChange={(mb) => set(k, mb === "" ? NaN : Number(mb))} />
+      ) : (
+        <Input id={`plan-${k}`} type="number" value={Number.isNaN(f[k]) ? "" : f[k]} onChange={(e) => set(k, e.target.value === "" ? NaN : Number(e.target.value))} />
+      )}
     </Field>
   );
   // Verzendlimiet: leeg = standaard (null), 0 = geen limiet.
