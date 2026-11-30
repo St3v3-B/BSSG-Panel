@@ -34,8 +34,8 @@ interface Deps {
 const MOCK_VAPID = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
 
 const MOCK_MAILBOXES = [
-  { id: 1, address: "info@blokgenoten.test", domainId: 1, ownerId: 1 },
-  { id: 2, address: "sanne@blokgenoten.test", domainId: 1, ownerId: 1 },
+  { id: 1, address: "info@harbor-panel.test", domainId: 1, ownerId: 1 },
+  { id: 2, address: "sanne@harbor-panel.test", domainId: 1, ownerId: 1 },
   { id: 3, address: "hallo@speler.test", domainId: 2, ownerId: 2 },
 ];
 

@@ -146,7 +146,7 @@ describe("FileEditor", () => {
       },
     });
     const editor = (await screen.findByLabelText("editor")) as HTMLTextAreaElement;
-    expect(editor.value).toContain("motd=Blokgenoten SMP");
+    expect(editor.value).toContain("motd=Harbor SMP");
     const save = screen.getByTestId("file-save") as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     fireEvent.change(editor, { target: { value: "motd=Nieuw\n" } });

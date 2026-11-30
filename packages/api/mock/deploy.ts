@@ -16,8 +16,8 @@ const PUBLIC_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockMockMockMockMockMoc
 const SHA = "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39";
 
 const LOG = [
-  "Fetching https://github.com/blokgenoten/site.git (branch main)",
-  "From https://github.com/blokgenoten/site",
+  "Fetching https://github.com/harbor-panel/site.git (branch main)",
+  "From https://github.com/harbor-panel/site",
   " * [new branch]      main       -> refs/panel/deploy",
   "Fetched.",
   "Commit 3f2a9c1d by Ada Lovelace: Nieuwe header en footer",
@@ -63,7 +63,7 @@ export function createDeployMock(d: Deps): I {
     configs.set(web.uuid, {
       ...base(web.uuid),
       configured: true,
-      repoUrl: "https://github.com/blokgenoten/site.git",
+      repoUrl: "https://github.com/harbor-panel/site.git",
       buildCommand: "npm ci && npm run build",
       buildImage: "node:22-alpine",
       sourceDir: "/dist",

@@ -108,9 +108,9 @@ export function createMailMock(d: { id: () => number; userName: (id: number) => 
     { id: 4, domain: "blokgenoot.test", description: "Eigen domein", maxMailboxes: 0, maxQuotaMb: 0, dnsStatus: "ok", dnsCheckedAt: ago(20 * 60_000), active: true, createdAt: ago(14 * D), ownerUserId: 2, verifiedAt: ago(14 * D), verifyToken: "q2x8VtYc1wEo6mRbN0pLz3Ua", verifyTries: 0, dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: ago(14 * D), rotatedAt: null }, okRecords: new Set(["a", "aaaa", "mx", "spf", "dkim", "dmarc"]) },
     { id: 5, domain: "bakkerij.test", description: "Voor de bakkerij", maxMailboxes: 0, maxQuotaMb: 0, dnsStatus: "pending", dnsCheckedAt: null, active: true, createdAt: ago(2 * H), ownerUserId: 2, verifiedAt: null, verifyToken: "Hk4sP0dWq9ZrT2mYc7LxBn5e", verifyTries: 0, dkim: { selector: "dkim", publicKey: PUBKEY, createdAt: ago(2 * H), rotatedAt: null }, okRecords: new Set() },
   ];
-  // Domeinen die gebruiker 2 al heeft (zone blokgenoten.test op eigen DNS, zie mock/dns.ts, en een website).
+  // Domeinen die gebruiker 2 al heeft (zone harbor-panel.test op eigen DNS, zie mock/dns.ts, en een website).
   const known: Array<Omit<s.MailDomainSuggestion, "owner"> & { ownerId: number }> = [
-    { domain: "blokgenoten.test", sources: ["zone"], ownerId: 2, verified: true, ownDns: true, zoneId: 1, conflicts: [] },
+    { domain: "harbor-panel.test", sources: ["zone"], ownerId: 2, verified: true, ownDns: true, zoneId: 1, conflicts: [] },
     { domain: "webwinkel.test", sources: ["web"], ownerId: 2, verified: false, ownDns: false, zoneId: null, conflicts: [{ kind: "mx", name: "webwinkel.test", found: ["10 mx.elders.test"] }] },
     { domain: "shop.blokgenoot.test", sources: ["mail"], ownerId: 2, verified: true, ownDns: false, zoneId: null, conflicts: [] },
   ];

@@ -15,7 +15,7 @@ const inputs = (bodies: Array<{ path: string; input: unknown }>, p: string) => b
 describe("eigen DNS: zones", () => {
   it("lijst, nameservers en een zone toevoegen (NL)", async () => {
     const { bodies } = renderWithTrpc(<DnsZonesView />, { session: sessionFor("user"), locale: "nl" });
-    expect(await screen.findByTestId("dns-zone-blokgenoten.test")).toBeTruthy();
+    expect(await screen.findByTestId("dns-zone-harbor-panel.test")).toBeTruthy();
     expect(screen.getByTestId("dns-nameservers").textContent).toContain("ns1.panel.test");
     // "Zone toevoegen" is een eigen knop bovenaan; het formulier staat in een dialoog.
     expect(screen.queryByLabelText("Domein")).toBeNull();

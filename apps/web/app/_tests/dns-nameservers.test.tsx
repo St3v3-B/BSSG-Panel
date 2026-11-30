@@ -47,32 +47,32 @@ describe("Beheer › DNS-server › Nameservers", () => {
     fireEvent.change(screen.getByLabelText("NS-domein"), { target: { value: "geen domein" } });
     expect((screen.getByTestId("dns-ns-apply-domain") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Vul een domein in zoals voorbeeld.nl.")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("NS-domein"), { target: { value: "blokgenoten.test" } });
+    fireEvent.change(screen.getByLabelText("NS-domein"), { target: { value: "harbor-panel.test" } });
     fireEvent.click(screen.getByTestId("dns-ns-apply-domain"));
-    expect([1, 2, 3].map((n) => host(n).value)).toEqual(["ns1.blokgenoten.test", "ns2.blokgenoten.test", "ns3.blokgenoten.test"]);
+    expect([1, 2, 3].map((n) => host(n).value)).toEqual(["ns1.harbor-panel.test", "ns2.harbor-panel.test", "ns3.harbor-panel.test"]);
     expect(screen.getByTestId("dns-ns-row-1").textContent).toContain("secundair");
-    // blokgenoten.test staat op de eigen DNS: het panel zet de A/AAAA, glue bij de registrar.
-    expect(screen.getByTestId("dns-ns-hint-1").textContent).toContain("In de zone blokgenoten.test op deze DNS");
+    // harbor-panel.test staat op de eigen DNS: het panel zet de A/AAAA, glue bij de registrar.
+    expect(screen.getByTestId("dns-ns-hint-1").textContent).toContain("In de zone harbor-panel.test op deze DNS");
     expect(screen.getByText("Niet opgeslagen wijzigingen")).toBeTruthy();
     fireEvent.click(screen.getByTestId("dns-ns-save"));
     await waitFor(() =>
       expect(inputs(bodies, "admin.dnsServer.saveNameservers")).toEqual([
         {
           nameservers: [
-            { id: 2, hostname: "ns1.blokgenoten.test", ipv4: "198.51.100.20", ipv6: null, enabled: true },
-            { id: 1, hostname: "ns2.blokgenoten.test", ipv4: "192.0.2.10", ipv6: "2001:db8::10", enabled: true },
-            { id: 3, hostname: "ns3.blokgenoten.test", ipv4: "203.0.113.30", ipv6: null, enabled: false },
+            { id: 2, hostname: "ns1.harbor-panel.test", ipv4: "198.51.100.20", ipv6: null, enabled: true },
+            { id: 1, hostname: "ns2.harbor-panel.test", ipv4: "192.0.2.10", ipv6: "2001:db8::10", enabled: true },
+            { id: 3, hostname: "ns3.harbor-panel.test", ipv4: "203.0.113.30", ipv6: null, enabled: false },
           ],
-          nsDomain: "blokgenoten.test",
+          nsDomain: "harbor-panel.test",
         },
       ]),
     );
     expect((await screen.findByTestId("dns-ns-saved")).textContent).toMatch(/Opgeslagen/);
     // Wat bij de registrar moet: de NS-set in de nieuwe volgorde en de glue.
-    expect(screen.getByTestId("dns-ns-registrar-ns").textContent).toBe("ns1.blokgenoten.testns2.blokgenoten.test");
+    expect(screen.getByTestId("dns-ns-registrar-ns").textContent).toBe("ns1.harbor-panel.testns2.harbor-panel.test");
     const glue = screen.getByTestId("dns-ns-registrar-glue").textContent!;
-    expect(glue).toContain("ns1.blokgenoten.test A 198.51.100.20");
-    expect(glue).toContain("ns2.blokgenoten.test AAAA 2001:db8::10");
+    expect(glue).toContain("ns1.harbor-panel.test A 198.51.100.20");
+    expect(glue).toContain("ns2.harbor-panel.test AAAA 2001:db8::10");
     expect(glue).toMatch(/Waarom glue\?/);
   });
 
@@ -86,10 +86,10 @@ describe("Beheer › DNS-server › Nameservers", () => {
     expect(save().disabled).toBe(true);
     fireEvent.change(host(2), { target: { value: "ns1.panel.test" } });
     expect(screen.getByTestId("dns-ns-hint-2").textContent).toContain("used twice");
-    fireEvent.change(host(2), { target: { value: "blokgenoten.test" } });
+    fireEvent.change(host(2), { target: { value: "harbor-panel.test" } });
     expect(screen.getByTestId("dns-ns-hint-2").textContent).toContain("apex of a zone");
     expect(save().disabled).toBe(true);
-    fireEvent.change(host(2), { target: { value: "ns2.blokgenoten.test" } });
+    fireEvent.change(host(2), { target: { value: "ns2.harbor-panel.test" } });
     expect(save().disabled).toBe(false);
     fireEvent.change(screen.getByTestId("dns-ns-v4-1"), { target: { value: "" } });
     fireEvent.change(screen.getByLabelText("IPv6 (optional)", { selector: "#dns-ns-v6-1" }), { target: { value: "" } });
@@ -111,9 +111,9 @@ describe("Beheer › DNS-server › Nameservers", () => {
     expect((screen.getByTestId("dns-ns-v4-1") as HTMLInputElement).readOnly).toBe(true);
     expect(host(2).readOnly).toBe(false);
     expect(screen.getByTestId("dns-ns-hint-1").textContent).toContain("Set by panel.env");
-    fireEvent.change(screen.getByLabelText("NS domain"), { target: { value: "blokgenoten.test" } });
+    fireEvent.change(screen.getByLabelText("NS domain"), { target: { value: "harbor-panel.test" } });
     fireEvent.click(screen.getByTestId("dns-ns-apply-domain"));
-    expect([1, 2].map((n) => host(n).value)).toEqual(["ns1.panel.test", "ns2.blokgenoten.test"]);
+    expect([1, 2].map((n) => host(n).value)).toEqual(["ns1.panel.test", "ns2.harbor-panel.test"]);
   });
 
   it("waarschuwing: primaire zonder IP (en uitgeschakelde DNS)", async () => {

@@ -44,7 +44,7 @@ describe("DeployManager", () => {
   it("shows the connected repository, webhook and history; a failed deploy shows its log and error", async () => {
     renderWithTrpc(<DeployManager uuid={SITE} />, { session: sessionFor("admin") });
     const summary = await screen.findByTestId("deploy-summary");
-    expect(within(summary).getByText(/github\.com\/blokgenoten\/site\.git · main/)).toBeTruthy();
+    expect(within(summary).getByText(/github\.com\/harbor-panel\/site\.git · main/)).toBeTruthy();
     expect(within(summary).getByText("Deployt naar /public")).toBeTruthy();
     expect((await screen.findByTestId("webhook-url")).textContent).toMatch(/\/api\/deploy\/webhook\//);
     expect(screen.getByTestId("webhook-secret").textContent).toBe("mock-webhook-secret-0123456789");
@@ -62,7 +62,7 @@ describe("DeployManager", () => {
     const { bodies } = renderWithTrpc(<DeployManager uuid={SITE} />, { session: sessionFor("admin") });
     fireEvent.click(await screen.findByTestId("deploy-now"));
     const live = await screen.findByTestId("deploy-live");
-    await waitFor(() => expect(within(live).getByTestId("deploy-log").textContent).toContain("Fetching https://github.com/blokgenoten/site.git"));
+    await waitFor(() => expect(within(live).getByTestId("deploy-log").textContent).toContain("Fetching https://github.com/harbor-panel/site.git"));
     expect(within(live).getByText("Code ophalen")).toBeTruthy();
     expect(bodies.some((b) => b.path === "deploy.start")).toBe(true);
     await waitFor(() => expect((screen.getByTestId("deploy-now") as HTMLButtonElement).disabled).toBe(true));
@@ -88,13 +88,13 @@ describe("DeployManager", () => {
       },
     });
     await screen.findByTestId("deploy-form");
-    fireEvent.change(screen.getByLabelText("Repository-URL"), { target: { value: "git@github.com:blokgenoten/site.git" } });
+    fireEvent.change(screen.getByLabelText("Repository-URL"), { target: { value: "git@github.com:harbor-panel/site.git" } });
     await waitFor(() => expect((screen.getByLabelText("Privé (SSH-deploy key)") as HTMLInputElement).checked).toBe(true));
     expect((screen.getByLabelText("Openbare repository") as HTMLInputElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Gedeelde paden (blijven bij elke deploy bewaard)"), { target: { value: "/.env\n\n /wp-content/uploads " } });
     fireEvent.click(screen.getByRole("button", { name: "Opslaan" }));
     await waitFor(() => expect(bodies.find((b) => b.path === "deploy.configure")).toBeTruthy());
-    expect(bodies.find((b) => b.path === "deploy.configure")!.input).toMatchObject({ uuid: SITE, repoUrl: "git@github.com:blokgenoten/site.git", authType: "ssh", branch: "main", targetDir: "/public", sharedPaths: ["/.env", "/wp-content/uploads"], buildCommand: null });
+    expect(bodies.find((b) => b.path === "deploy.configure")!.input).toMatchObject({ uuid: SITE, repoUrl: "git@github.com:harbor-panel/site.git", authType: "ssh", branch: "main", targetDir: "/public", sharedPaths: ["/.env", "/wp-content/uploads"], buildCommand: null });
     expect((await screen.findByTestId("deploy-public-key")).textContent).toMatch(/^ssh-ed25519 /);
     expect(within(screen.getByTestId("deploy-hostkey")).getByText("github.com wordt gecontroleerd met de gepubliceerde hostsleutels.")).toBeTruthy();
   });

@@ -50,7 +50,7 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
   };
   const z1: MockZone = {
     id: 1,
-    name: "blokgenoten.test",
+    name: "harbor-panel.test",
     ownerUserId: 2,
     dnssec: true,
     defaultTtl: 60,
@@ -58,21 +58,21 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
     createdAt: new Date(Date.now() - 7 * 86_400_000),
     check: null,
     rr: [
-      { fqdn: "blokgenoten.test.", type: "NS", ttl: 3600, values: NS.map((n) => ({ content: `${n.hostname}.`, managed: { source: "ns" as const, ref: null } })) },
-      { fqdn: "blokgenoten.test.", type: "A", ttl: 60, values: [{ content: "192.0.2.10", managed: { source: "site", ref: "blokgenoten.test" } }] },
-      { fqdn: "www.blokgenoten.test.", type: "CNAME", ttl: 300, values: [{ content: "blokgenoten.test.", managed: null }] },
-      { fqdn: "_minecraft._tcp.play.blokgenoten.test.", type: "SRV", ttl: 60, values: [{ content: "0 5 25565 play.blokgenoten.test.", managed: { source: "game", ref: "play.blokgenoten.test" } }] },
-      { fqdn: "play.blokgenoten.test.", type: "A", ttl: 60, values: [{ content: "192.0.2.10", managed: { source: "game", ref: "play.blokgenoten.test" } }] },
-      { fqdn: "blokgenoten.test.", type: "CAA", ttl: 3600, values: [{ content: '0 issue "letsencrypt.org"', managed: { source: "caa", ref: null } }] },
+      { fqdn: "harbor-panel.test.", type: "NS", ttl: 3600, values: NS.map((n) => ({ content: `${n.hostname}.`, managed: { source: "ns" as const, ref: null } })) },
+      { fqdn: "harbor-panel.test.", type: "A", ttl: 60, values: [{ content: "192.0.2.10", managed: { source: "site", ref: "harbor-panel.test" } }] },
+      { fqdn: "www.harbor-panel.test.", type: "CNAME", ttl: 300, values: [{ content: "harbor-panel.test.", managed: null }] },
+      { fqdn: "_minecraft._tcp.play.harbor-panel.test.", type: "SRV", ttl: 60, values: [{ content: "0 5 25565 play.harbor-panel.test.", managed: { source: "game", ref: "play.harbor-panel.test" } }] },
+      { fqdn: "play.harbor-panel.test.", type: "A", ttl: 60, values: [{ content: "192.0.2.10", managed: { source: "game", ref: "play.harbor-panel.test" } }] },
+      { fqdn: "harbor-panel.test.", type: "CAA", ttl: 3600, values: [{ content: '0 issue "letsencrypt.org"', managed: { source: "caa", ref: null } }] },
       {
-        fqdn: "blokgenoten.test.",
+        fqdn: "harbor-panel.test.",
         type: "TXT",
         ttl: 60,
         values: [
           { content: '"google-site-verification=abc123"', managed: null },
         ],
       },
-      { fqdn: "_bssg-verify.blokgenoten.test.", type: "TXT", ttl: 60, values: [{ content: '"bssg-verify=mocktoken"', managed: { source: "verify", ref: null } }] },
+      { fqdn: "_bssg-verify.harbor-panel.test.", type: "TXT", ttl: 60, values: [{ content: '"bssg-verify=mocktoken"', managed: { source: "verify", ref: null } }] },
     ],
   };
   // Een zone van een ander die met gebruiker 2 gedeeld is (alleen lezen), voor de lijst en het tabblad Delen.

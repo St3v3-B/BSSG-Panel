@@ -66,6 +66,12 @@ async function settle(page) {
   await page.waitForTimeout(1200);
   // Hide the Next.js dev indicator.
   await page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
+  // The sign-in question (link Discord / create a password) is not part of the product shots: don't ask again.
+  const prompt = page.getByTestId("login-prompt");
+  if (await prompt.isVisible().catch(() => false)) {
+    await page.getByTestId("login-prompt-never").click().catch(() => {});
+    await page.waitForTimeout(400);
+  }
   // The first-run tour would cover the page: skip it (it is stored, so it stays away).
   for (let i = 0; i < 2; i++) {
     const tour = page.getByTestId("tour");

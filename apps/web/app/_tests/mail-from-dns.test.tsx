@@ -35,7 +35,7 @@ describe("Maildomein toevoegen: Jouw domeinen (klant)", () => {
     );
     const box = await screen.findByTestId("mail-suggestions");
     expect(within(box).getByText("Jouw domeinen")).toBeTruthy();
-    expect(within(await card("blokgenoten.test")).getByText("Eigen DNS: records gaan vanzelf")).toBeTruthy();
+    expect(within(await card("harbor-panel.test")).getByText("Eigen DNS: records gaan vanzelf")).toBeTruthy();
     expect(within(await card("shop.blokgenoot.test")).getByText("Al geverifieerd")).toBeTruthy();
     const web = await card("webwinkel.test");
     expect(within(web).getByText("Records zelf zetten")).toBeTruthy();
@@ -50,9 +50,9 @@ describe("Maildomein toevoegen: Jouw domeinen (klant)", () => {
       </MailScopeProvider>,
       user,
     );
-    fireEvent.click(await card("blokgenoten.test"));
-    await waitFor(() => expect(inputs(bodies, "myMail.domains.create")).toEqual([{ domain: "blokgenoten.test", description: null }]));
-    expect((await screen.findByTestId("mail-ready")).textContent).toContain("Mail voor blokgenoten.test is klaar");
+    fireEvent.click(await card("harbor-panel.test"));
+    await waitFor(() => expect(inputs(bodies, "myMail.domains.create")).toEqual([{ domain: "harbor-panel.test", description: null }]));
+    expect((await screen.findByTestId("mail-ready")).textContent).toContain("Mail voor harbor-panel.test is klaar");
     expect(screen.queryByTestId("verification-card")).toBeNull();
     expect(screen.queryByText(/_bssg-verify/)).toBeNull();
   });
@@ -96,18 +96,18 @@ describe("Maildomein toevoegen: Jouw domeinen (klant)", () => {
       { ...user, locale: "en" },
     );
     expect(await screen.findByText("Your domains")).toBeTruthy();
-    expect(within(await card("blokgenoten.test")).getByText("Own DNS: records are set for you")).toBeTruthy();
+    expect(within(await card("harbor-panel.test")).getByText("Own DNS: records are set for you")).toBeTruthy();
   });
 });
 
 describe("admin", () => {
   it("kaarten met eigenaar; een klik vult het domein in en gaat naar de volgende stap", async () => {
     renderWithTrpc(<DomainWizard />, { session: sessionFor("admin"), locale: "nl" });
-    const c = await card("blokgenoten.test");
+    const c = await card("harbor-panel.test");
     expect(c.textContent).toMatch(/Eigenaar: /);
     fireEvent.click(c);
     expect(await screen.findByTestId("wizard-create")).toBeTruthy();
-    expect(screen.getByText("blokgenoten.test")).toBeTruthy();
+    expect(screen.getByText("harbor-panel.test")).toBeTruthy();
   });
 });
 
@@ -115,12 +115,12 @@ describe("DNS-zonepagina", () => {
   it("knop Mail aanzetten: maakt het maildomein en gaat ernaartoe", async () => {
     const { bodies } = renderWithTrpc(<DnsZoneView id={1} />, user);
     fireEvent.click(await screen.findByTestId("zone-mail-enable"));
-    await waitFor(() => expect(inputs(bodies, "myMail.domains.create")).toEqual([{ domain: "blokgenoten.test", description: null }]));
+    await waitFor(() => expect(inputs(bodies, "myMail.domains.create")).toEqual([{ domain: "harbor-panel.test", description: null }]));
     await waitFor(() => expect(push).toHaveBeenCalledWith(expect.stringMatching(/^\/mail\/domains\/\d+$/)));
   });
 
   it("mail al actief: link naar het maildomein", async () => {
-    renderWithTrpc(<DnsZoneView id={1} />, { ...user, patch: (m) => void ((m.myMail as { domainSuggestions: unknown }).domainSuggestions = () => ({ canAdd: true, suggestions: [], mailDomains: [{ id: 42, domain: "blokgenoten.test" }] })) });
+    renderWithTrpc(<DnsZoneView id={1} />, { ...user, patch: (m) => void ((m.myMail as { domainSuggestions: unknown }).domainSuggestions = () => ({ canAdd: true, suggestions: [], mailDomains: [{ id: 42, domain: "harbor-panel.test" }] })) });
     const a = await screen.findByTestId("zone-mail-active");
     expect(a.getAttribute("href")).toBe("/mail/domains/42");
     expect(screen.queryByTestId("zone-mail-enable")).toBeNull();

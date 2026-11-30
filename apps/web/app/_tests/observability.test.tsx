@@ -123,7 +123,7 @@ describe("Uptime (server)", () => {
     const r = renderWithTrpc(<UptimePanel uuid={SITE} />, { session: sessionFor("admin"), locale: "en" });
     const check = await screen.findByTestId("uptime-check");
     expect(check.textContent).toContain("automatic");
-    expect(check.textContent).toContain("blokgenoten.test");
+    expect(check.textContent).toContain("harbor-panel.test");
     fireEvent.click(within(check).getByRole("button", { name: "Switch off" }));
     await waitFor(() => expect(inputs(r.bodies, "uptime.delete")).toHaveLength(1));
     expect(await within(await screen.findByTestId("uptime-check")).findByText("Paused")).toBeTruthy();

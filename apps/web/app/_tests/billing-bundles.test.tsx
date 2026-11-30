@@ -99,7 +99,7 @@ describe("Mijn abonnementen", () => {
     const rows = within(sub).getAllByTestId("subscription-server");
     expect(rows).toHaveLength(3);
     expect(within(rows[0]!).getByRole("link", { name: "SMP" }).getAttribute("href")).toBe(`/servers/${GAME}`);
-    expect(within(rows[1]!).getByRole("link", { name: "blokgenoten.test" }).getAttribute("href")).toBe(`/servers/${SITE}`);
+    expect(within(rows[1]!).getByRole("link", { name: "harbor-panel.test" }).getAttribute("href")).toBe(`/servers/${SITE}`);
     expect(within(rows[2]!).queryByRole("link")).toBeNull();
     expect(within(rows[2]!).getByTestId("slot-state").textContent).toBe("Not delivered");
     // De gebruiker ziet de technische fout niet.
@@ -129,7 +129,7 @@ describe("admin", () => {
     expect(within(partial).getByTestId("delivery-partial")).toBeTruthy();
     expect(within(partial).getAllByTestId("subscription-server")).toHaveLength(3);
     expect(partial.textContent).toMatch(/no node with enough room/);
-    expect(within(partial).getByRole("link", { name: "blokgenoten.test" }).getAttribute("href")).toBe(`/admin/servers/${SITE}`);
+    expect(within(partial).getByRole("link", { name: "harbor-panel.test" }).getAttribute("href")).toBe(`/admin/servers/${SITE}`);
     fireEvent.click(within(partial).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(inputs(bodies, "admin.subscriptions.retry")).toEqual([{ id: 2 }]));
     await waitFor(() => expect(within(screen.getAllByTestId("admin-subscription-row").find((r) => r.textContent?.includes("Combi"))!).queryByTestId("delivery-partial")).toBeNull());

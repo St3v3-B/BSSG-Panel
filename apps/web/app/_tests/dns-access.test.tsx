@@ -20,7 +20,7 @@ const NS = [{ hostname: "ns1.panel.test", ipv4: "192.0.2.10", ipv6: null, role: 
 const status = (a: Partial<DnsUserAccess> & { hasZones: boolean }) => (m: Implementation) => {
   (m.dns as Mutable<typeof m.dns>).status = () => ({ enabled: true, nameservers: NS, access: { allowed: false, limit: 0, zones: 0, source: "none", ...a } });
 };
-/** Gebruiker 2 (MOCK_ROLE=user) zonder toegang: zijn zone blokgenoten.test wordt alleen-lezen. */
+/** Gebruiker 2 (MOCK_ROLE=user) zonder toegang: zijn zone harbor-panel.test wordt alleen-lezen. */
 const noAccess = (m: Implementation) => void m.admin.users.setDnsZones({ input: { id: 2, maxZones: 0 } } as never);
 
 function NavProbe() {
@@ -59,7 +59,7 @@ describe("pagina /dns", () => {
   it("toegang kwijt maar nog zones: melding, zones alleen-lezen, geen formulier (EN)", async () => {
     renderWithTrpc(<DnsZonesView />, { session: sessionFor("user"), locale: "en", patch: noAccess });
     expect((await screen.findByTestId("dns-access-lost")).textContent).toContain("can no longer change them");
-    expect((await screen.findByTestId("dns-zone-blokgenoten.test")).textContent).toContain("Read-only");
+    expect((await screen.findByTestId("dns-zone-harbor-panel.test")).textContent).toContain("Read-only");
     expect(screen.queryByTestId("dns-new-name")).toBeNull();
     expect(screen.queryByTestId("dns-add-zone")).toBeNull();
   });

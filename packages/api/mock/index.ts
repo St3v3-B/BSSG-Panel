@@ -169,7 +169,7 @@ export function createMock(): Implementation {
     terminalDisabled: new Set<string>(),
     phpSettings: new Map<string, s.PhpSettings>(),
     admins: ["100000000000000001"],
-    settings: { panelName: "Blokgenoten Panel", logoUrl: null, accentColor: "#22c55e", defaultLimits: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, defaultLimitsByType: { game: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, web: { cpuPct: 50, ramMb: 512, swapMb: 0, diskMb: 5_120 } }, imageUpdates: { defaultPolicy: "notify", windowStart: "04:00", windowEnd: "05:00" }, sleepMotd: { promo: "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lHarbor Panel", showLogoIcon: true, seedLogoIcon: true }, activityRetentionDays: 90, terminalEnabled: true } as s.Settings,
+    settings: { panelName: "Harbor Panel", logoUrl: null, accentColor: "#22c55e", defaultLimits: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, defaultLimitsByType: { game: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, web: { cpuPct: 50, ramMb: 512, swapMb: 0, diskMb: 5_120 } }, imageUpdates: { defaultPolicy: "notify", windowStart: "04:00", windowEnd: "05:00" }, sleepMotd: { promo: "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lHarbor Panel", showLogoIcon: true, seedLogoIcon: true }, activityRetentionDays: 90, terminalEnabled: true } as s.Settings,
     totpEnabled: new Map<number, boolean>([[1, true]]),
     /** Backup-login per gebruiker (standaard uit). */
     passwordLogins: new Map<number, { username: string; updatedAt: Date; setByAdmin: boolean }>(),
@@ -367,7 +367,7 @@ export function createMock(): Implementation {
     domainId,
     records: [
       { type: "A", name: "@", expected: "203.0.113.10", actual: [], status: "missing" },
-      { type: "CNAME", name: "www", expected: "blokgenoten.test", actual: [], status: "missing" },
+      { type: "CNAME", name: "www", expected: "harbor-panel.test", actual: [], status: "missing" },
     ],
     nameservers: ["ns1.transip.nl", "ns2.transip.eu"],
     provider: "transip",
@@ -479,7 +479,7 @@ export function createMock(): Implementation {
         const admin = input.token.includes("admin");
         return { username: admin ? "nieuwe.admin" : "nieuwe.gebruiker", displayName: admin ? "Nieuwe admin" : "Nieuwe gebruiker", isAdmin: admin, totp: admin ? ("setup" as const) : ("none" as const), expiresAt: new Date(Date.now() + 48 * 3_600_000) };
       },
-      inviteTotpSetup: () => ({ secret: "JBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Blokgenoten%20Panel:nieuwe.admin?secret=JBSWY3DPEHPK3PXP&issuer=Blokgenoten%20Panel" }),
+      inviteTotpSetup: () => ({ secret: "JBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Harbor%20Panel:nieuwe.admin?secret=JBSWY3DPEHPK3PXP&issuer=Harbor%20Panel" }),
       acceptInvite: ({ input }) => {
         if (!input.token.startsWith("mock-invite-")) throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_INVITE" });
         const admin = input.token.includes("admin");
@@ -490,7 +490,7 @@ export function createMock(): Implementation {
     },
     account: {
       get: ({ ctx }) => me(ctx.session!),
-      totpSetup: () => ({ secret: "JBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Blokgenoten%20Panel:sanne?secret=JBSWY3DPEHPK3PXP&issuer=Blokgenoten%20Panel" }),
+      totpSetup: () => ({ secret: "JBSWY3DPEHPK3PXP", otpauthUrl: "otpauth://totp/Harbor%20Panel:sanne?secret=JBSWY3DPEHPK3PXP&issuer=Harbor%20Panel" }),
       totpEnable: ({ input, ctx }) => {
         if (input.code !== "123456") throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_CODE (mock: use 123456)" });
         db.totpEnabled.set(uid(ctx), true);
@@ -1076,7 +1076,7 @@ export function createMock(): Implementation {
       importer: hostops.importer,
       dashboard: () => ({
         nodes: db.nodes.map(nodeHealth),
-        alerts: [{ kind: "install_failed", message: "Installation of blokgenoten.test is still running", at: new Date(), serverUuid: data.servers[2]!.uuid, nodeId: 1 }],
+        alerts: [{ kind: "install_failed", message: "Installation of harbor-panel.test is still running", at: new Date(), serverUuid: data.servers[2]!.uuid, nodeId: 1 }],
         serverCount: db.servers.length,
         userCount: db.users.length,
       }),
@@ -1473,10 +1473,10 @@ export function createMock(): Implementation {
       panelBackups: createDisasterRecoveryMock({ targets: () => [{ id: 1, name: "Unraid" }, { id: 2, name: "NAS (SMB)" }] }),
       dnsServer: dnsMock.dnsServer,
       dnsProviders: {
-        list: () => [{ id: 1, type: "cloudflare" as const, name: "Cloudflare", zones: [{ id: "z1", name: "blokgenoten.test" }] }],
+        list: () => [{ id: 1, type: "cloudflare" as const, name: "Cloudflare", zones: [{ id: "z1", name: "harbor-panel.test" }] }],
         create: ({ input }) => ({ id: id(), type: input.type, name: input.name, zones: [] }),
         delete: () => ok,
-        refreshZones: ({ input }) => ({ id: input.id, type: "cloudflare" as const, name: "Cloudflare", zones: [{ id: "z1", name: "blokgenoten.test" }] }),
+        refreshZones: ({ input }) => ({ id: input.id, type: "cloudflare" as const, name: "Cloudflare", zones: [{ id: "z1", name: "harbor-panel.test" }] }),
       },
       activity: {
         search: ({ input }) =>

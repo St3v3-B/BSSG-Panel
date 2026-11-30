@@ -198,13 +198,13 @@ export const servers: (Omit<s.ServerDetail, "terminal"> & { ownerId: number })[]
   {
     uuid: "c0ffee00-1234-4abc-8def-0123456789ab",
     shortId: "c0ffee00",
-    name: "blokgenoten.test",
+    name: "harbor-panel.test",
     type: "web",
     status: "installing",
     templateName: "Static site",
     templateSlug: "static",
     nodeName: "node1",
-    primaryAddress: "blokgenoten.test",
+    primaryAddress: "harbor-panel.test",
     limits: { cpuPct: 100, ramMb: 256, swapMb: 0, diskMb: 2000 },
     isOwner: true,
     owner: users[0]!,
@@ -225,8 +225,8 @@ export const servers: (Omit<s.ServerDetail, "terminal"> & { ownerId: number })[]
 ];
 
 export const domains: s.Domain[] = [
-  { id: 1, serverUuid: "c0ffee00-1234-4abc-8def-0123456789ab", hostname: "blokgenoten.test", protocol: "http", targetPort: null, redirectTo: null, wildcard: false, dnsProviderId: null, sslStatus: "pending", dnsStatus: "missing", lastCheckedAt: d("2026-11-25T10:00:00Z"), readOnly: false },
-  { id: 2, serverUuid: "c0ffee00-1234-4abc-8def-0123456789ab", hostname: "www.blokgenoten.test", protocol: "http", targetPort: null, redirectTo: "blokgenoten.test", wildcard: false, dnsProviderId: null, sslStatus: "pending", dnsStatus: "missing", lastCheckedAt: null, readOnly: false },
+  { id: 1, serverUuid: "c0ffee00-1234-4abc-8def-0123456789ab", hostname: "harbor-panel.test", protocol: "http", targetPort: null, redirectTo: null, wildcard: false, dnsProviderId: null, sslStatus: "pending", dnsStatus: "missing", lastCheckedAt: d("2026-11-25T10:00:00Z"), readOnly: false },
+  { id: 2, serverUuid: "c0ffee00-1234-4abc-8def-0123456789ab", hostname: "www.harbor-panel.test", protocol: "http", targetPort: null, redirectTo: "harbor-panel.test", wildcard: false, dnsProviderId: null, sslStatus: "pending", dnsStatus: "missing", lastCheckedAt: null, readOnly: false },
 ];
 
 export const files: s.FileEntry[] = [
@@ -237,7 +237,7 @@ export const files: s.FileEntry[] = [
 ];
 
 export const fileContents: Record<string, string> = {
-  "/server.properties": "motd=Blokgenoten SMP\nserver-port=25565\nmax-players=20\nonline-mode=true\n",
+  "/server.properties": "motd=Harbor SMP\nserver-port=25565\nmax-players=20\nonline-mode=true\n",
 };
 
 export const backups: s.Backup[] = [

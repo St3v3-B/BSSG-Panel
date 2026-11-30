@@ -49,7 +49,7 @@ export function createBillingMock(deps: BillingMockDeps): { user: Implementation
     suspendAfterDays: 7,
     deleteAfterDays: null,
     invoicePrefix: "INV-",
-    issuer: { name: "Blokgenoten", address: "Voorbeeldstraat 1\n1234 AB Utrecht", email: "billing@panel.test", vatId: "", footer: "Bedankt!" },
+    issuer: { name: "Harbor Panel", address: "Voorbeeldstraat 1\n1234 AB Utrecht", email: "billing@panel.test", vatId: "", footer: "Bedankt!" },
     stripe: { secretKey: { set: true, hint: "…4242" }, webhookSecret: { set: true, hint: "…whsec" } },
     mollie: { apiKey: { set: false, hint: null } },
     webhookUrls: { stripe: "https://panel.test/api/billing/stripe", mollie: "https://panel.test/api/billing/mollie" },
@@ -86,7 +86,7 @@ export function createBillingMock(deps: BillingMockDeps): { user: Implementation
       id: 2, userId: 1, planId: 5,
       slots: [
         { id: 2, itemId: 105, type: "game", name: "Survival", templateId: 1, serverUuid: "8f6c1a2e-1b2c-4d3e-9f40-a1b2c3d4e5f6", removed: false, error: null },
-        { id: 3, itemId: 106, type: "web", name: "blokgenoten.test", templateId: 2, serverUuid: "c0ffee00-1234-4abc-8def-0123456789ab", removed: false, error: null },
+        { id: 3, itemId: 106, type: "web", name: "harbor-panel.test", templateId: 2, serverUuid: "c0ffee00-1234-4abc-8def-0123456789ab", removed: false, error: null },
         { id: 4, itemId: 106, type: "web", name: "Webshop", templateId: 2, serverUuid: null, removed: false, error: "NO_CAPACITY" },
       ],
       status: "active", free: true, priceCents: 0, currency: "EUR", cancelAtPeriodEnd: false, currentPeriodStart: d("2026-11-20T10:00:00Z"), currentPeriodEnd: null, pastDueSince: null, canceledAt: null, createdAt: d("2026-11-20T10:00:00Z"),

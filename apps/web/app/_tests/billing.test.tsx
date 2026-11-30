@@ -110,7 +110,7 @@ describe("facturatie (gebruiker)", () => {
     renderWithTrpc(<InvoiceView id={2} />, user);
     const inv = await screen.findByTestId("invoice");
     expect(within(inv).getByRole("heading", { name: "Invoice INV-2026-0002" })).toBeTruthy();
-    expect(inv.textContent).toContain("Blokgenoten");
+    expect(inv.textContent).toContain("Harbor Panel");
     expect(inv.textContent).toContain("Voorbeeldstraat 1");
     expect(within(inv).getByTestId("invoice-total").textContent).toMatch(/5[.,]00/);
     const print = vi.spyOn(window, "print").mockImplementation(() => {});
