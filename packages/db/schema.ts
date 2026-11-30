@@ -533,6 +533,50 @@ export const dnsZones = pgTable("dns_zones", {
 }, (t) => [index("dns_zones_owner_idx").on(t.ownerUserId)]);
 
 /**
+ * Delen van een zone (tabblad Delen): een gebruiker krijgt een rol op een zone van een ander. `role`: manage (records,
+ * import, controle), read (bekijken, exporteren) of mail (alleen mailrecords). Leden hebben zelf geen DNS-toegang nodig.
+ */
+export const dnsZoneMembers = pgTable("dns_zone_members", {
+  zoneId: integer("zone_id").notNull().references(() => dnsZones.id, { onDelete: "cascade" }),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  role: text("role").notNull(),
+  addedBy: integer("added_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [
+  primaryKey({ columns: [t.zoneId, t.userId] }),
+  index("dns_zone_members_user_idx").on(t.userId),
+  check("dns_zone_members_role", sql`${t.role} in ('manage', 'read', 'mail')`),
+]);
+
+/**
+ * Uitnodigingen per e-mail voor een server (subuser, `permissions`) of een DNS-zone (lid, `dns_role`). Eenmalig en
+ * tijdsgebonden; alleen de SHA-256 van het token. `email` genormaliseerd (trim, kleine letters). Hooguit één open
+ * uitnodiging per resource en adres. Verdwijnt met de server of zone.
+ */
+export const resourceInvites = pgTable("resource_invites", {
+  id: pk(),
+  kind: text("kind").notNull(),
+  serverId: integer("server_id").references(() => servers.id, { onDelete: "cascade" }),
+  dnsZoneId: integer("dns_zone_id").references(() => dnsZones.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  permissions: text("permissions").array().notNull().default(sql`'{}'::text[]`),
+  dnsRole: text("dns_role"),
+  tokenHash: text("token_hash").notNull().unique(),
+  invitedBy: integer("invited_by").references(() => users.id, { onDelete: "set null" }),
+  expiresAt: ts("expires_at").notNull(),
+  sentAt: ts("sent_at").notNull().defaultNow(),
+  acceptedAt: ts("accepted_at"),
+  acceptedBy: integer("accepted_by").references(() => users.id, { onDelete: "set null" }),
+  revokedAt: ts("revoked_at"),
+  createdAt: createdAt(),
+}, (t) => [
+  check("resource_invites_kind", sql`(${t.kind} = 'server' and ${t.serverId} is not null and ${t.dnsZoneId} is null) or (${t.kind} = 'dns_zone' and ${t.dnsZoneId} is not null and ${t.serverId} is null and ${t.dnsRole} in ('manage', 'read', 'mail'))`),
+  uniqueIndex("resource_invites_open_server").on(t.serverId, t.email).where(sql`${t.acceptedAt} is null and ${t.revokedAt} is null and ${t.serverId} is not null`),
+  uniqueIndex("resource_invites_open_zone").on(t.dnsZoneId, t.email).where(sql`${t.acceptedAt} is null and ${t.revokedAt} is null and ${t.dnsZoneId} is not null`),
+  index("resource_invites_email_idx").on(t.email),
+]);
+
+/**
  * Records die het panel zelf in een zone zet en bijhoudt (sites, gameservers, mail, verificatie, CAA, NS). Per waarde,
  * zodat eigen waarden van de gebruiker in dezelfde RRset (bv. een extra TXT op de apex) blijven staan.
  * `adopted`: de gebruiker had precies deze waarde al; bij weghalen door het panel blijft hij dan staan.
