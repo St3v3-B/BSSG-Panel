@@ -5,7 +5,7 @@ import type { ServerDetail } from "@panel/api";
 import { CreateServerForm, variableError } from "@/app/_components/create-server-form";
 import { renderWithTrpc, sessionFor } from "./utils";
 
-afterEach(cleanup);
+afterEach(() => (cleanup(), localStorage.clear()));
 
 const submit = () => fireEvent.click(screen.getByRole("button", { name: /Server aanmaken/ }));
 
@@ -37,8 +37,13 @@ describe("CreateServerForm", () => {
     fireEvent.click(screen.getByRole("button", { name: "Maak primair" }));
 
     // limieten komen uit de instellingen
-    expect((screen.getByLabelText("Geheugen (MB)") as HTMLInputElement).value).toBe("4096");
-    fireEvent.change(screen.getByLabelText("Geheugen (MB)"), { target: { value: "2048" } });
+    // 4096 MB staat in GB; 1,5 GB wordt 1536 MB in de API
+    expect((screen.getByLabelText("Geheugen") as HTMLInputElement).value).toBe("4");
+    expect(screen.getByRole("group", { name: "Eenheid voor Geheugen" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Geheugen"), { target: { value: "1,5" } });
+    // swap -1 blijft -1 (onbeperkt), ook in GB
+    const swap = screen.getByLabelText("Swap") as HTMLInputElement;
+    fireEvent.change(swap, { target: { value: "-1" } });
 
     submit();
     expect((await screen.findByTestId("form-invalid")).textContent).toMatch(/variabelen/);
@@ -49,7 +54,8 @@ describe("CreateServerForm", () => {
     const s = onCreated.mock.calls[0]![0];
     expect(s.name).toBe("Survival");
     expect(s.owner.discordId).toBe("123456789012345678");
-    expect(s.limits.ramMb).toBe(2048);
+    expect(s.limits.ramMb).toBe(1536);
+    expect(s.limits.swapMb).toBe(-1);
     // de eerste allocation is de primaire: 25568 (id 4) vóór 25567 (id 3)
     const input = bodies.find((b) => b.path === "admin.servers.create")!.input as { allocationIds: number[]; startOnInstall: boolean };
     expect(input.allocationIds).toEqual([4, 3]);
@@ -80,22 +86,25 @@ describe("CreateServerForm", () => {
     await screen.findByTestId("create-server-form");
     const val = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
     // gameserver: de gamestandaard uit de instellingen
-    await waitFor(() => expect(val("Geheugen (MB)")).toBe("4096"));
-    expect(val("Schijf (MB)")).toBe("20000");
+    // (ronde waarden in GB, andere in MB)
+    await waitFor(() => expect(val("Geheugen")).toBe("4"));
+    expect(val("Schijf")).toBe("20000");
     // website: de websitestandaard
     fireEvent.click(screen.getByRole("button", { name: "Website" }));
-    await waitFor(() => expect(val("Geheugen (MB)")).toBe("512"));
+    await waitFor(() => expect(val("Geheugen")).toBe("512"));
     expect(val("CPU (%)")).toBe("50");
-    expect(val("Schijf (MB)")).toBe("5120");
+    expect(val("Schijf")).toBe("5");
     // terug naar game: weer de gamestandaard
     fireEvent.click(screen.getByRole("button", { name: "Game-server" }));
-    await waitFor(() => expect(val("Geheugen (MB)")).toBe("4096"));
-    // zelf aangepast: blijft staan bij een ander type
-    fireEvent.change(screen.getByLabelText("Geheugen (MB)"), { target: { value: "3000" } });
+    await waitFor(() => expect(val("Geheugen")).toBe("4"));
+    // zelf aangepast in MB: blijft staan bij een ander type
+    fireEvent.click(within(screen.getByRole("group", { name: "Eenheid voor Geheugen" })).getByRole("button", { name: /^MB/ }));
+    expect(val("Geheugen")).toBe("4096");
+    fireEvent.change(screen.getByLabelText("Geheugen"), { target: { value: "3000" } });
     fireEvent.click(screen.getByRole("button", { name: "Website" }));
     await screen.findByTestId("web-templates");
-    expect(val("Geheugen (MB)")).toBe("3000");
-    expect(val("Schijf (MB)")).toBe("20000");
+    expect(val("Geheugen")).toBe("3000");
+    expect(val("Schijf")).toBe("20000");
     expect(bodies.filter((x) => x.path === "admin.servers.create")).toEqual([]);
   });
 

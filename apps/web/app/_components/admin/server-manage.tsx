@@ -13,6 +13,7 @@ import { Button } from "@/app/_components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/app/_components/ui/card";
 import { Checkbox } from "@/app/_components/ui/checkbox";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Select } from "@/app/_components/ui/select";
 import { Label } from "@/app/_components/ui/label";
 import { formatDate } from "@/app/_lib/format";
@@ -63,14 +64,26 @@ export function LimitsCard({ server }: { server: ServerDetail }) {
           <div className="grid gap-4 sm:grid-cols-4">
             {LIMIT_KEYS.map((k) => (
               <Field key={k} id={`lim-${k}`} label={labels[k]} hint={errs[k] ? <span className="text-destructive">{errs[k]}</span> : undefined}>
-                <Input
-                  id={`lim-${k}`}
-                  type="number"
-                  inputMode="numeric"
-                  value={vals[k]}
-                  aria-invalid={!!errs[k] || undefined}
-                  onChange={(e) => (setVals((c) => ({ ...c, [k]: e.target.value })), save.reset())}
-                />
+                {k === "cpuPct" ? (
+                  <Input
+                    id={`lim-${k}`}
+                    type="number"
+                    inputMode="numeric"
+                    value={vals[k]}
+                    aria-invalid={!!errs[k] || undefined}
+                    onChange={(e) => (setVals((c) => ({ ...c, [k]: e.target.value })), save.reset())}
+                  />
+                ) : (
+                  <SizeInput
+                    id={`lim-${k}`}
+                    label={labels[k]}
+                    value={vals[k]}
+                    min={k === "ramMb" ? 64 : k === "swapMb" ? -1 : 0}
+                    special={k === "swapMb" ? { [-1]: t.size.unlimited, 0: t.size.none } : k === "diskMb" ? { 0: t.size.unlimited } : undefined}
+                    aria-invalid={!!errs[k] || undefined}
+                    onChange={(mb) => (setVals((c) => ({ ...c, [k]: mb })), save.reset())}
+                  />
+                )}
               </Field>
             ))}
           </div>

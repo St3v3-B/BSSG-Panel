@@ -30,11 +30,13 @@ describe("admin: server beheren", () => {
 
   it("limieten: controle en opslaan", async () => {
     const { bodies } = renderWithTrpc(<LimitsCard server={await loadServer()} />, admin);
-    const ram = screen.getByLabelText("Memory (MB)");
-    fireEvent.change(ram, { target: { value: "10" } });
+    // geheugen staat in GB (4096 MB → 4); 0.01 GB = 10 MB is te weinig
+    const ram = screen.getByLabelText("Memory") as HTMLInputElement;
+    expect(ram.value).toBe("4");
+    fireEvent.change(ram, { target: { value: "0.01" } });
     expect(screen.getByText("Too low")).toBeTruthy();
     expect((screen.getByRole("button", { name: /Save limits/ }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(ram, { target: { value: "6144" } });
+    fireEvent.change(ram, { target: { value: "6" } });
     fireEvent.click(screen.getByRole("button", { name: /Save limits/ }));
     expect(await screen.findByText("Limits saved.")).toBeTruthy();
     expect(inputs(bodies, "admin.servers.updateLimits")[0]).toEqual({ uuid: GAME, limits: { cpuPct: 200, ramMb: 6144, swapMb: 0, diskMb: 20000 } });

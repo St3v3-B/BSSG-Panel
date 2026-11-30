@@ -15,6 +15,7 @@ import { Checkbox } from "@/app/_components/ui/checkbox";
 import { Input } from "@/app/_components/ui/input";
 import { Label } from "@/app/_components/ui/label";
 import { Select } from "@/app/_components/ui/select";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Skeleton } from "@/app/_components/ui/skeleton";
 import { Spinner } from "@/app/_components/ui/spinner";
 import { displayName, UserAvatar } from "@/app/_components/user-avatar";
@@ -450,14 +451,26 @@ export function CreateServerForm({ onCreated, initialKind = "game" }: { onCreate
               ] as const
             ).map(([k, label]) => (
               <Field key={k} id={`limit-${k}`} label={label} error={show(limitErrors[k] ?? null)}>
-                <Input
-                  id={`limit-${k}`}
-                  type="number"
-                  inputMode="numeric"
-                  value={limits[k]}
-                  onChange={(e) => (setLimitsTouched(true), setLimits((cur) => (cur ? { ...cur, [k]: e.target.value } : cur)))}
-                  aria-invalid={!!show(limitErrors[k] ?? null) || undefined}
-                />
+                {k === "cpuPct" ? (
+                  <Input
+                    id={`limit-${k}`}
+                    type="number"
+                    inputMode="numeric"
+                    value={limits[k]}
+                    onChange={(e) => (setLimitsTouched(true), setLimits((cur) => (cur ? { ...cur, [k]: e.target.value } : cur)))}
+                    aria-invalid={!!show(limitErrors[k] ?? null) || undefined}
+                  />
+                ) : (
+                  <SizeInput
+                    id={`limit-${k}`}
+                    label={label}
+                    value={limits[k]}
+                    min={k === "ramMb" ? 64 : k === "swapMb" ? -1 : 0}
+                    special={k === "swapMb" ? { [-1]: i18n.size.unlimited, 0: i18n.size.none } : k === "diskMb" ? { 0: i18n.size.unlimited } : undefined}
+                    onChange={(mb) => (setLimitsTouched(true), setLimits((cur) => (cur ? { ...cur, [k]: mb } : cur)))}
+                    aria-invalid={!!show(limitErrors[k] ?? null) || undefined}
+                  />
+                )}
               </Field>
             ))}
           </div>
