@@ -177,6 +177,11 @@ export function createMock(): Implementation {
     mustChange: new Set<number>(),
     /** users.is_admin (admins zonder Discord-ID). */
     adminFlags: new Set<number>(),
+    /** Gebruikers die Discord ontkoppeld (true) of in de mock gekoppeld (false) hebben. */
+    discordLink: new Map<number, boolean>(),
+    /** Vraag na het inloggen: "Niet meer vragen" en "Later" (deze sessie). */
+    promptDismissed: new Set<number>(),
+    promptSnoozed: new Set<number>(),
     nextId: 1000,
   };
   const hookStatus = (url: string | null | undefined): s.WebhookStatus => (url ? { set: true, hint: `…${url.slice(-4)}` } : { set: false, hint: null });
@@ -287,6 +292,32 @@ export function createMock(): Implementation {
     if ([...db.passwordLogins].some(([k, v]) => k !== userId && v.username === username)) throw new TRPCError({ code: "CONFLICT", message: "USERNAME_TAKEN" });
     db.passwordLogins.set(userId, { username, updatedAt: new Date(), setByAdmin });
     return pwStatus(userId);
+  };
+  // ---- inlogmethoden ----
+  const discordLinked = (userId: number) => {
+    const v = db.discordLink.get(userId);
+    return v === undefined ? !user(userId).discordId.startsWith("000") : !v;
+  };
+  const loginMethods = (userId: number): s.LoginMethods => {
+    const linked = discordLinked(userId);
+    const password = db.passwordLogins.has(userId);
+    const passkeys = db.passkeys.get(userId)?.length ?? 0;
+    const discordId = user(userId).discordId;
+    const unlinkBlockedBy: s.LoginMethods["discord"]["unlinkBlockedBy"] = !linked
+      ? null
+      : discordId === "100000000000000001"
+        ? "OWNER_DISCORD"
+        : !password && passkeys === 0
+          ? "LAST_LOGIN_METHOD"
+          : null;
+    const prompt: s.LoginMethods["prompt"] =
+      db.promptDismissed.has(userId) || db.promptSnoozed.has(userId) || (linked && password) ? null : !linked ? "link_discord" : "create_password";
+    return {
+      discord: { available: true, linked, discordId: linked ? discordId : null, unlinkBlockedBy },
+      password: { enabled: password, username: db.passwordLogins.get(userId)?.username ?? null },
+      passkeys,
+      prompt,
+    };
   };
   // ---- passkeys ----
   const pkOptions = (): s.PasskeyOptions => ({ challenge: `mock-${id()}`, rpId: "panel.test", timeout: 300_000, userVerification: "required", allowCredentials: [] });
@@ -489,6 +520,22 @@ export function createMock(): Implementation {
         return setPw(uid(ctx), input.username, false);
       },
       disablePasswordLogin: ({ ctx }) => (db.passwordLogins.delete(uid(ctx)), pwStatus(uid(ctx))),
+      loginMethods: ({ ctx }) => loginMethods(uid(ctx)),
+      discordLinkUrl: ({ input, ctx }) => {
+        if (discordLinked(uid(ctx))) throw new TRPCError({ code: "CONFLICT", message: "DISCORD_LINK_EXISTS" });
+        if ((db.totpEnabled.get(uid(ctx)) ?? false) && input.code !== "123456") throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_CODE (mock: use 123456)" });
+        // Geen echte OAuth in de mock: meteen gekoppeld, terug naar het account.
+        db.discordLink.set(uid(ctx), false);
+        return { url: "/account?discordLink=linked" };
+      },
+      unlinkDiscord: ({ ctx }) => {
+        const m = loginMethods(uid(ctx));
+        if (!m.discord.linked) throw new TRPCError({ code: "BAD_REQUEST", message: "NOT_LINKED" });
+        if (m.discord.unlinkBlockedBy) throw new TRPCError({ code: "FORBIDDEN", message: m.discord.unlinkBlockedBy });
+        db.discordLink.set(uid(ctx), true);
+        return loginMethods(uid(ctx));
+      },
+      dismissLoginPrompt: ({ input, ctx }) => ((input.forever ? db.promptDismissed : db.promptSnoozed).add(uid(ctx)), ok),
       passkeys: {
         list: ({ ctx }) => pkList(uid(ctx)),
         registerOptions: () => pkOptions(),

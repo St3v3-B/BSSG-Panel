@@ -94,9 +94,14 @@ export const users = pgTable("users", {
    * Zie apps/web/server/dns/quota.ts en docs/dns.md.
    */
   maxDnsZones: integer("max_dns_zones"),
+  /**
+   * "Niet meer vragen" bij de vraag na het inloggen om de andere inlogmethode te koppelen (Discord of gebruikersnaam +
+   * wachtwoord). null = wel vragen. Zie apps/web/server/login-methods.ts.
+   */
+  loginPromptDismissedAt: ts("login_prompt_dismissed_at"),
 }, (t) => [
-  // Elke gewone gebruiker heeft een loginmethode: Discord, of (wizard-admin) een eigen gebruikersnaam.
-  check("users_discord_or_emergency", sql`${t.discordId} is not null or ${t.isEmergency} or ${t.loginUsername} is not null`),
+  // Geen check meer op "Discord of gebruikersnaam" (migratie 0061): een account met alleen passkeys mag ook. Dat er altijd
+  // een inlogmethode overblijft, bewaakt de code bij ontkoppelen/uitzetten/verwijderen (server/login-methods.ts).
   uniqueIndex("users_one_emergency").on(t.isEmergency).where(sql`${t.isEmergency}`),
   check("users_login_username_not_emergency", sql`${t.loginUsername} is null or not ${t.isEmergency}`),
 ]);
@@ -140,7 +145,24 @@ export const sessions = pgTable("sessions", {
   lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
   /** Absolute levensduur */
   expiresAt: ts("expires_at").notNull(),
+  /** "Later" bij de vraag om een inlogmethode te koppelen: in deze sessie niet meer vragen (bij een volgende login wel). */
+  loginPromptSnoozedAt: ts("login_prompt_snoozed_at"),
 }, (t) => [index("sessions_user_idx").on(t.userId)]);
+
+/**
+ * Eenmalige OAuth-states voor iets anders dan inloggen (nu alleen `link`: Discord koppelen aan het ingelogde account).
+ * Alleen de SHA-256 van de state; gebonden aan de sessie die hem aanvroeg, kort geldig, `used_at` gevuld = verbruikt.
+ */
+export const oauthStates = pgTable("oauth_states", {
+  id: pk(),
+  tokenHash: text("token_hash").notNull().unique(),
+  purpose: text("purpose", { enum: ["link"] }).notNull(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  sessionId: uuid("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
+  expiresAt: ts("expires_at").notNull(),
+  usedAt: ts("used_at"),
+  createdAt: createdAt(),
+}, (t) => [index("oauth_states_user_idx").on(t.userId), check("oauth_states_purpose", sql`${t.purpose} in ('link')`)]);
 
 /** Herstelcodes voor 2FA: alleen SHA-256 van de code; usedAt gevuld = verbruikt. */
 export const recoveryCodes = pgTable("recovery_codes", {

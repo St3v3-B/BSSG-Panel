@@ -102,6 +102,8 @@ export type NotifyEvent =
   /** Admin: een nameserver (secundaire op een node) is onbereikbaar, loopt langer dan N minuten achter, of is weer in orde. */
   | { kind: "dns_nameserver"; state: "down" | "lagging" | "ok"; hostname: string; nodeName: string | null; zones: string[]; minutes: number | null; error: string | null }
   | { kind: "login_new_ip"; ip: string; userAgent: string | null }
+  /** Eigen inlogmethode gewijzigd (Discord gekoppeld of ontkoppeld); persoonlijk, voorkeur als login_new_ip. */
+  | { kind: "login_method"; change: "discord_linked" | "discord_unlinked"; discordId: string }
   | { kind: "image_update"; reinstallRequired: boolean }
   | { kind: "usage_alarm"; metric: "cpu" | "ram" | "disk"; state: "triggered" | "resolved"; valuePct: number; thresholdPct: number; durationMinutes: number }
   | { kind: "server_cloned"; result: "succeeded" | "failed"; sourceName: string; targetName: string; error: string | null }
@@ -157,6 +159,8 @@ export function prefKeyOf(e: NotifyEvent): NotificationEvent {
       return "backup_failed";
     case "admin_created":
       return "admin_security";
+    case "login_method":
+      return "login_new_ip";
     default:
       return e.kind;
   }
@@ -174,7 +178,7 @@ export function adminPrefKeyOf(e: NotifyEvent): NotificationEvent | null {
 }
 
 /** Persoonlijk: nooit naar server- of admin-webhooks. */
-const isPersonal = (e: NotifyEvent) => e.kind === "login_new_ip" || e.kind === "mail_access";
+const isPersonal = (e: NotifyEvent) => e.kind === "login_new_ip" || e.kind === "login_method" || e.kind === "mail_access";
 /**
  * Te veel ruis voor gedeelde kanalen (alleen wie het zelf aanzet). `error_new` gaat alleen naar admins persoonlijk
  * (inbox, eigen webhook, e-mail, push): de fout zelf (crash, mislukte backup, …) ging al naar de gedeelde webhooks.
@@ -196,6 +200,7 @@ export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
   // Per nameserver en toestand (dedupKey); de drempel (onbereikbaar, N minuten achter) zit al in ./dns-secondary.
   dns_nameserver: 30 * 60_000,
   login_new_ip: 10 * 60_000,
+  login_method: 0,
   image_update: 24 * 3_600_000,
   // Hysterese en cooldown zitten al in ./alarms; hier alleen dubbele aanroepen samenvoegen.
   usage_alarm: 60_000,
@@ -495,6 +500,17 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
     f.push({ name: "Occurrences", value: String(e.count), inline: true });
     link = `/admin/errors?id=${e.groupId}`;
   }
+  if (e.kind === "login_method") {
+    const linked = e.change === "discord_linked";
+    title = linked ? "Discord linked to your account" : "Discord unlinked from your account";
+    level = linked ? "warning" : "info";
+    describe = (b, c) =>
+      linked
+        ? `The Discord account ${c(clip(e.discordId, 30))} was linked to your panel account. You can now sign in with it.`
+        : `The Discord account ${c(clip(e.discordId, 30))} was unlinked. You can no longer sign in with it.`;
+    f.push({ name: "Was this not you?", value: "Sign out all other sessions and check your sign-in methods under Account." });
+    link = "/account";
+  }
   if (e.kind === "admin_created") {
     title = e.promoted ? "User made admin" : "New admin account created";
     level = "warning";
@@ -708,6 +724,8 @@ function dedupKey(e: NotifyEvent, t: Target): string {
         ? e.hostname
         : e.kind === "login_new_ip"
           ? `${e.ip}:${(t.users ?? []).join(",")}`
+        : e.kind === "login_method"
+          ? `${e.change}:${(t.users ?? []).join(",")}`
           : e.kind === "usage_alarm"
             ? `${t.server?.uuid ?? "-"}:${e.metric}:${e.state}`
             : e.kind === "server_cloned"

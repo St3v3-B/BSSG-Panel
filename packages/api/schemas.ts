@@ -150,6 +150,35 @@ export const PasswordLoginStatus = z.object({
 });
 export type PasswordLoginStatus = z.infer<typeof PasswordLoginStatus>;
 
+// ---------- inlogmethoden koppelen ----------
+
+/** Vraag na het inloggen: Discord koppelen, of een gebruikersnaam + wachtwoord aanmaken als reserve. */
+export const LoginPrompt = z.enum(["link_discord", "create_password"]);
+export type LoginPrompt = z.infer<typeof LoginPrompt>;
+/**
+ * Waarom Discord ontkoppelen niet kan: `LAST_LOGIN_METHOD` (geen wachtwoord en geen passkey), `OWNER_DISCORD` (het
+ * Discord-ID van de eigenaar), `DISCORD_GRANTS_ADMIN` (admin-schap hangt aan dit Discord-ID via admin_discord_ids).
+ */
+export const DiscordUnlinkBlock = z.enum(["LAST_LOGIN_METHOD", "OWNER_DISCORD", "DISCORD_GRANTS_ADMIN"]);
+export type DiscordUnlinkBlock = z.infer<typeof DiscordUnlinkBlock>;
+/** Overzicht van de eigen inlogmethoden (Account › Inloggen). */
+export const LoginMethods = z.object({
+  discord: z.object({
+    /** Discord-login is ingesteld op dit panel (anders kan er niet gekoppeld of mee ingelogd worden). */
+    available: z.boolean(),
+    linked: z.boolean(),
+    /** Het echte gekoppelde Discord-ID (nooit een plaatshouder); null = niet gekoppeld. */
+    discordId: DiscordId.nullable(),
+    /** null = ontkoppelen kan. */
+    unlinkBlockedBy: DiscordUnlinkBlock.nullable(),
+  }),
+  password: z.object({ enabled: z.boolean(), username: z.string().nullable() }),
+  passkeys: z.number().int(),
+  /** Wat de vraag na het inloggen nu voorstelt; null = niets (beide al aan, "niet meer vragen", "later" in deze sessie, …). */
+  prompt: LoginPrompt.nullable(),
+});
+export type LoginMethods = z.infer<typeof LoginMethods>;
+
 // ---------- passkeys (WebAuthn) ----------
 
 export const PasskeyName = z.string().trim().min(1).max(64);

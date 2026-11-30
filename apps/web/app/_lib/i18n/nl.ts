@@ -11,6 +11,7 @@ import { mailQuarantineNl } from "./mail-quarantine-nl";
 import { mailFeaturesNl } from "./mail-features-nl";
 import { mailAdminsNl } from "./mail-admins-nl";
 import { accountsNl } from "./accounts-nl";
+import { loginLinksNl } from "./login-links-nl";
 import { realtimeNl } from "./realtime-nl";
 import { apiHubNl } from "./api-hub-nl";
 import { backupSecurityNl } from "./backup-security-nl";
@@ -1106,7 +1107,7 @@ export const nl: Dict = {
       savedTitle: "Backup-login staat aan",
       savedText: (name) => `Je kunt nu inloggen als ${name} met je wachtwoord.`,
       disableSure: "Backup-login uitzetten?",
-      disableSureText: "Je gebruikersnaam en wachtwoord worden gewist. Daarna kun je alleen nog met Discord inloggen.",
+      disableSureText: "Je gebruikersnaam en wachtwoord worden gewist. Daarna log je in met Discord of een passkey.",
       disabledTitle: "Backup-login staat uit",
     },
     passkeys: {
@@ -3490,5 +3491,6 @@ export const nl: Dict = {
   onb: onboardingNl,
   swz: serverWizardNl,
   obs: obsNl,
+  loginLinks: loginLinksNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };
