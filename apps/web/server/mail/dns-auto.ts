@@ -303,6 +303,23 @@ export async function removeCloudflare(owner?: string | null): Promise<number> {
   return n;
 }
 
+/** Voor het verwijderen van een Cloudflare-koppeling: de mailrecords van het panel in zijn zones weg. */
+export async function removeCloudflareForProvider(providerId: number): Promise<number> {
+  const db = getDb();
+  const [p] = await db.select().from(schema.dnsProviders).where(eq(schema.dnsProviders.id, providerId));
+  if (!p) return 0;
+  const rows = await db.select().from(schema.mailCloudflareRecords).where(eq(schema.mailCloudflareRecords.providerId, providerId));
+  let n = 0;
+  for (const r of rows) {
+    if (!r.adopted) {
+      await deleteRecord(decrypt(p.apiTokenEnc), r.zoneId, r.recordId);
+      n++;
+    }
+    await db.delete(schema.mailCloudflareRecords).where(eq(schema.mailCloudflareRecords.id, r.id));
+  }
+  return n;
+}
+
 // ---------- synchroniseren ----------
 
 interface SyncResult {

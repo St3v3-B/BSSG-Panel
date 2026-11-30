@@ -148,6 +148,9 @@ export const MAIL = [
   "myMail.mailboxSecurity.get", "myMail.mailboxSecurity.update", "myMail.mailboxSecurity.resetTotp", "myMail.mailboxSecurity.createAppPassword", "myMail.mailboxSecurity.revokeAppPassword",
 ];
 
+/** Mailrecords automatisch zetten (mail/dns-auto.ts): de mailserver zelf en "records opnieuw zetten" per domein. */
+export const MAIL_DNS_AUTO = ["mail.dns.get", "mail.dns.check", "mail.dns.sync", "mail.domains.syncDns", "myMail.domains.syncDns"];
+
 /** DMARC-rapporten (mail.dmarc, myMail.dmarc). */
 export const DMARC = [
   "mail.dmarc.overview", "mail.dmarc.reports", "mail.dmarc.report", "mail.dmarc.authorizations", "mail.dmarc.fetchNow",
@@ -221,7 +224,7 @@ export const MAIL_FROM_DNS = ["myMail.domainSuggestions", "mail.domainSuggestion
 describe("dekking fase 1 + 2 + 3", () => {
   it("elke fase-1-procedure is geïmplementeerd en bestaat in het contract", () => {
     const contract = new Set(procedurePaths().map((p) => p.path));
-    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...ONBOARDING, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY, ...OBSERVABILITY, ...OWN_DNS, ...SHARING, ...MAIL_FROM_DNS];
+    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...ONBOARDING, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY, ...OBSERVABILITY, ...OWN_DNS, ...SHARING, ...MAIL_FROM_DNS, ...MAIL_DNS_AUTO];
     for (const p of all) expect(contract.has(p), p).toBe(true);
     expect(implementedPaths().sort()).toEqual(all.sort());
   });

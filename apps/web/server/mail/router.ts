@@ -28,7 +28,7 @@ import { assertDomainAllowed, assertOwnerRoom, countsAsAlias, judgeVerification,
 import { accessMap, ADMIN, ADMIN_ACCESS, assertNeed, customerScope, logMail, mailDomainAccess, visibleDomains, type Need, type Scope } from "./access";
 import { domainActivity, domainAdminsAdmin, domainAdminsCustomer, myMailAccess } from "./domain-admins";
 import { adminSuggestions, mailCoveredFor, replaceDnsConflicts, userSuggestions } from "./suggestions";
-import { autoStatus, removeAllMailDns, setMailDnsActive, syncAllMailDns, syncDomainDns, syncDomainDnsByName } from "./dns-auto";
+import { autoStatus, mailDnsActive, removeAllMailDns, setMailDnsActive, syncAllMailDns, syncDomainDns, syncDomainDnsByName } from "./dns-auto";
 import { hostDnsView, checkHostDns } from "./host-dns";
 
 type DomainRow = typeof schema.mailDomains.$inferSelect;
@@ -241,7 +241,8 @@ export async function dnsView(d: DomainRow, scope: Scope = ADMIN, live?: MailDns
   let auto: MailDnsRecords["auto"] = null;
   let annotated = records;
   if (d.verifiedAt && d.active && c.mailHostname) {
-    const st = await autoStatus(records, d.domain, d.dnsAuto ?? null, scope.userId === null);
+    // A/AAAA van de mailhost horen bij de mailserver (mail.dns), niet bij de status van dit domein.
+    const st = await autoStatus(records.filter((r) => r.id !== "a" && r.id !== "aaaa"), d.domain, d.dnsAuto ?? null, scope.userId === null);
     auto = st.auto;
     annotated = records.map((r) => (r.id === "a" || r.id === "aaaa" ? r : st.annotate(r)));
   }
@@ -1106,6 +1107,8 @@ export const mail: Omit<Implementation["mail"], "dmarc" | "tlsrpt" | "imports" |
         err("PRECONDITION_FAILED", any.length ? "MAIL_ZONE_NOT_FOUND" : "MAIL_NO_DNS_PROVIDER");
       }
       const { provider, zone } = cf!;
+      // Mail uitgezet met "records weghalen": dan zet het panel niets (eerst mail.enable).
+      if (!(await mailDnsActive())) err("PRECONDITION_FAILED", "MAIL_DNS_OFF");
       // Zoals de automatische koppeling (./dns-auto.ts), maar botsende records worden vervangen.
       const r = await syncDomainDns(d, { replace: true });
       const [fresh] = await getDb().select({ a: schema.mailDomains.dnsAuto }).from(schema.mailDomains).where(eq(schema.mailDomains.id, d.id));
