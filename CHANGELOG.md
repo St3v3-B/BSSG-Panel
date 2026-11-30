@@ -6,6 +6,8 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-11-30
+
 ### Changed
 
 - **New home: the GitHub organisation `harbor-panel`.** The repository is now
@@ -315,7 +317,8 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.7.4...v0.8.0
