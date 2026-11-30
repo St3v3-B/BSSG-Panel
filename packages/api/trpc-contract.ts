@@ -638,6 +638,21 @@ export const contract = {
       /** De eigen waarden van een RRset weghalen (beheerde blijven). */
       delete: mutation("user", s.DnsRecordDeleteInput, s.DnsZoneDetail),
     },
+    /**
+     * Delen (tabblad Delen, zie dns-schemas.ts). `list`/`add`/`update`/`remove`: alleen eigenaar of admin (FORBIDDEN
+     * `OWNER_ONLY`; geen rol → NOT_FOUND `DNS_ZONE_NOT_FOUND`); `add` op een alleen-lezen zone → FORBIDDEN `DNS_NOT_ALLOWED`.
+     * `add.who`: gebruikersnaam (login of weergavenaam) of Discord-ID van een bestaand account (NOT_FOUND `USER_NOT_FOUND`,
+     * CONFLICT `USER_AMBIGUOUS`); een e-mailadres gaat via `invites.create`. BAD_REQUEST `IS_OWNER`, CONFLICT
+     * `ALREADY_MEMBER`. `leave`: een lid verwijdert zichzelf (NOT_FOUND `NOT_A_MEMBER`). Niet met een API-sleutel
+     * (FORBIDDEN `NOT_WITH_API_KEY`) behalve `list`.
+     */
+    members: {
+      list: query("user", byId, z.array(s.DnsZoneMember)),
+      add: mutation("user", byId.extend({ who: z.string().trim().min(1).max(100), role: s.DnsZoneMemberRole }), s.DnsZoneMember),
+      update: mutation("user", byId.extend({ userId: s.Id, role: s.DnsZoneMemberRole }), s.DnsZoneMember),
+      remove: mutation("user", byId.extend({ userId: s.Id }), s.Ok),
+      leave: mutation("user", byId, s.Ok),
+    },
   },
 
   databases: {
@@ -794,9 +809,39 @@ export const contract = {
     updatePhp: mutation("user", server.extend({ settings: s.PhpSettings }), s.Ok),
   },
 
+  /**
+   * Uitnodigen per e-mail voor een server (subuser) of een DNS-zone (lid); zie ResourceInvite in schemas.ts.
+   * Beheren (`list`/`create`/`resend`/`update`/`revoke`): wie de gebruikers van die server of zone beheert (eigenaar of
+   * volledige admin; geen API-sleutel: FORBIDDEN `NOT_WITH_API_KEY`). `create` geeft altijd hetzelfde antwoord, of het adres
+   * al een account heeft of niet. Fouten: FORBIDDEN `OWNER_ONLY` / `PERMISSION_ESCALATION` (meer rechten dan je zelf hebt),
+   * BAD_REQUEST `DNS_ROLE_REQUIRED`, CONFLICT `ALREADY_INVITED` (open uitnodiging
+   * voor dat adres: wijzig of verstuur hem opnieuw), PRECONDITION_FAILED `SMTP_NOT_CONFIGURED`, BAD_REQUEST `EMAIL_FAILED`,
+   * TOO_MANY_REQUESTS `RATE_LIMITED` (per uitnodiger, per server/zone, per adres).
+   * Accepteren: `info` en `acceptNew` openbaar (elk ongeldig token → BAD_REQUEST `INVALID_INVITE`, TOO_MANY_REQUESTS per
+   * IP); `accept` met het huidige account (ook als het adres niet het bevestigde adres van dat account is: de link is het
+   * bewijs). Heeft het account al toegang, dan verandert er niets (de uitnodiging is wel verbruikt). BAD_REQUEST `IS_OWNER`
+   * (de eigenaar zelf). `acceptNew` maakt een account (gebruikersnaam + wachtwoord, bevestigd e-mailadres, geen quotum, geen eigen
+   * DNS) en zet het sessiecookie; CONFLICT `USERNAME_TAKEN`. Activiteitenlog: `server.subuser.invite_email`,
+   * `server.subuser.invite_accepted` (serverlog), `dns.member.invite_email`, `dns.member.invite_accepted` (zonelog),
+   * `<…>.invite_resend|invite_update|invite_revoke`.
+   */
+  invites: {
+    info: query("public", z.object({ token: s.InviteToken }), s.ResourceInviteInfo),
+    accept: mutation("user", z.object({ token: s.InviteToken }), s.ResourceInviteAccepted),
+    acceptNew: mutation("public", z.object({ token: s.InviteToken, username: s.LoginUsername, password: s.LoginPassword }), s.ResourceInviteAccepted),
+    list: query("user", z.object({ resource: s.InviteResource }), z.array(s.ResourceInvite)),
+    create: mutation("user", s.ResourceInviteCreate, s.ResourceInviteSent),
+    resend: mutation("user", byId, s.ResourceInviteSent),
+    update: mutation("user", byId.extend({ permissions: z.array(s.Permission).optional(), dnsRole: s.DnsZoneMemberRole.optional() }), s.ResourceInvite),
+    revoke: mutation("user", byId, s.Ok),
+  },
+
   subusers: {
     list: query("user", server, z.array(s.Subuser)),
-    /** Op Discord-ID of op naam van een bekende gebruiker. Onbekend ID → leeg account. Alleen eigenaar. */
+    /**
+     * Op Discord-ID, gebruikersnaam (login) of naam van een bekende gebruiker. Onbekend ID → leeg account. Alleen eigenaar.
+     * Uitnodigen met alleen een e-mailadres: `invites.create` met `resource: { kind: "server" }`.
+     */
     invite: mutation("user", server.extend({ who: z.string().min(1), permissions: z.array(s.Permission) }), s.Subuser),
     update: mutation("user", server.extend({ userId: s.Id, permissions: z.array(s.Permission) }), s.Subuser),
     remove: mutation("user", server.extend({ userId: s.Id }), s.Ok),

@@ -2506,3 +2506,90 @@ export const InviteInfo = z.object({
   expiresAt: z.date(),
 });
 export type InviteInfo = z.infer<typeof InviteInfo>;
+
+// ---------- delen: uitnodigen per e-mail (servers en DNS-zones) ----------
+
+/**
+ * Uitnodigen met alleen een e-mailadres (Server › Gebruikers, DNS-zone › Delen). Er ontstaat altijd eerst een open
+ * uitnodiging (tabel `resource_invites`, alleen de SHA-256 van het token), ook als er al een account met dat adres
+ * bestaat: zo verraden het antwoord en de lijst niet of een adres een account heeft. Een bestaand account met dat
+ * bevestigde adres krijgt dezelfde mail en accepteert met één klik (ingelogd). Zonder account maakt de ontvanger er
+ * met de link `/invite/r/<token>` een aan (gebruikersnaam + wachtwoord; zonder quotum en zonder eigen DNS, alleen deze
+ * toegang). De link werkt één keer en verloopt na RESOURCE_INVITE_TTL_HOURS.
+ */
+export const RESOURCE_INVITE_TTL_HOURS = 168;
+/** Uitnodigingen (nieuw en opnieuw versturen) per uitnodiger per uur. */
+export const RESOURCE_INVITE_PER_INVITER_HOUR = 20;
+/** Uitnodigingen per server/zone per uur. */
+export const RESOURCE_INVITE_PER_RESOURCE_HOUR = 10;
+/** Mails naar hetzelfde adres per dag (alle uitnodigers samen). */
+export const RESOURCE_INVITE_PER_EMAIL_DAY = 5;
+
+/** Rol van een lid op een gedeelde DNS-zone: beheren (records, import, controle), alleen lezen, of alleen mailrecords. */
+export const DnsZoneMemberRole = z.enum(["manage", "read", "mail"]);
+export type DnsZoneMemberRole = z.infer<typeof DnsZoneMemberRole>;
+
+export const InviteResource = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("server"), uuid: Uuid }),
+  z.object({ kind: z.literal("dns_zone"), zoneId: Id }),
+]);
+export type InviteResource = z.infer<typeof InviteResource>;
+
+/** Open uitnodiging zoals de uitnodiger hem ziet (nooit de link zelf). */
+export const ResourceInvite = z.object({
+  id: Id,
+  email: z.string(),
+  /** Server: de rechten na acceptatie (leeg bij een zone). */
+  permissions: z.array(Permission),
+  /** Zone: de rol na acceptatie (null bij een server). */
+  dnsRole: DnsZoneMemberRole.nullable(),
+  invitedBy: z.string().nullable(),
+  expiresAt: z.date(),
+  /** Laatste keer verstuurd. */
+  sentAt: z.date(),
+  expired: z.boolean(),
+  createdAt: z.date(),
+});
+export type ResourceInvite = z.infer<typeof ResourceInvite>;
+
+export const ResourceInviteCreate = z.object({
+  resource: InviteResource,
+  email: EmailAddress,
+  /** Server: de rechten (nooit meer dan de uitnodiger zelf heeft). */
+  permissions: z.array(Permission).default([]),
+  /** Zone: verplicht. */
+  dnsRole: DnsZoneMemberRole.nullable().default(null),
+});
+export type ResourceInviteCreate = z.infer<typeof ResourceInviteCreate>;
+
+/** Hetzelfde antwoord of het adres al een account heeft of niet. */
+export const ResourceInviteSent = z.object({ ok: z.literal(true), email: z.string(), expiresAt: z.date() });
+export type ResourceInviteSent = z.infer<typeof ResourceInviteSent>;
+
+/** Wat de pagina /invite/r/<token> toont. */
+export const ResourceInviteInfo = z.object({
+  kind: z.enum(["server", "dns_zone"]),
+  /** Servernaam of zonenaam. */
+  resourceName: z.string(),
+  /** Alleen bij een server: gameserver of website. */
+  serverType: z.enum(["game", "web"]).nullable(),
+  invitedBy: z.string().nullable(),
+  email: z.string(),
+  permissions: z.array(Permission),
+  dnsRole: DnsZoneMemberRole.nullable(),
+  expiresAt: z.date(),
+});
+export type ResourceInviteInfo = z.infer<typeof ResourceInviteInfo>;
+
+/** Na acceptatie: waar de gebruiker heen gaat. */
+export const ResourceInviteAccepted = z.object({ ok: z.literal(true), kind: z.enum(["server", "dns_zone"]), href: z.string() });
+export type ResourceInviteAccepted = z.infer<typeof ResourceInviteAccepted>;
+
+/** Lid van een gedeelde zone. */
+export const DnsZoneMember = z.object({
+  user: UserPublic,
+  role: DnsZoneMemberRole,
+  addedBy: z.string().nullable(),
+  createdAt: z.date(),
+});
+export type DnsZoneMember = z.infer<typeof DnsZoneMember>;
