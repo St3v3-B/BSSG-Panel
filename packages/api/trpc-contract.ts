@@ -172,6 +172,23 @@ export const contract = {
     setPasswordLogin: mutation("user", z.object({ username: s.LoginUsername, password: s.LoginPassword, code: z.string().regex(/^\d{6}$/).optional() }), s.PasswordLoginStatus),
     /** Uitzetten: naam en wachtwoord worden gewist. */
     disablePasswordLogin: mutation("user", none, s.PasswordLoginStatus),
+    /** Inlogmethoden (Discord, wachtwoord, passkeys) en de vraag na het inloggen om de andere methode te koppelen. */
+    loginMethods: query("user", none, s.LoginMethods),
+    /**
+     * Start "Discord koppelen": geeft de Discord-autorisatie-URL met een eenmalige state (`purpose=link`, 10 minuten,
+     * gebonden aan deze sessie; ook als cookie). De callback /api/auth/discord/callback koppelt het Discord-ID dan aan
+     * deze gebruiker in plaats van in te loggen, en stuurt door naar `/account?discordLink=<uitslag>`.
+     * Met TOTP aan is `code` verplicht (BAD_REQUEST `INVALID_CODE`). PRECONDITION_FAILED `DISCORD_NOT_CONFIGURED`,
+     * CONFLICT `DISCORD_LINK_EXISTS` (al gekoppeld), FORBIDDEN `EMERGENCY_ACCOUNT`. Geen API-sleutels.
+     */
+    discordLinkUrl: mutation("user", z.object({ code: z.string().regex(/^\d{6}$/).optional() }), z.object({ url: z.string() })),
+    /**
+     * Discord ontkoppelen; alleen als er een wachtwoord of passkey overblijft. FORBIDDEN `LAST_LOGIN_METHOD`,
+     * `OWNER_DISCORD`, `DISCORD_GRANTS_ADMIN`; BAD_REQUEST `NOT_LINKED`. Geen API-sleutels.
+     */
+    unlinkDiscord: mutation("user", none, s.LoginMethods),
+    /** De vraag na het inloggen wegklikken: `forever: false` = "Later" (deze sessie), `true` = "Niet meer vragen" (alle apparaten). */
+    dismissLoginPrompt: mutation("user", z.object({ forever: z.boolean() }), s.Ok),
     /** Eigen passkeys (WebAuthn). Geen API-sleutels; niet voor het noodaccount (FORBIDDEN `EMERGENCY_ACCOUNT`). */
     passkeys: {
       list: query("user", none, z.array(s.Passkey)),
