@@ -1,4 +1,5 @@
 "use client";
+import { ActivationBadge, type Activatable } from "@/app/_components/domains/activation";
 import {  Archive, ArrowLeft, AtSign, Download, History, ListTree, ShieldCheck as ShieldUser, Lock, BarChart3, ChartColumn, CheckCircle2, Fingerprint, Globe, KeyRound, MonitorSmartphone, RotateCw, ShieldAlert, SlidersHorizontal, Trash2, UserRound, Users  } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -243,7 +244,7 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
           <div className="min-w-0">
             <h1 className="truncate text-2xl font-bold tracking-tight sm:text-3xl">{d.domain}</h1>
             <div className="mt-1 flex flex-wrap items-center gap-2">
-              {d.verifiedAt ? <DnsStatusBadge status={d.dnsStatus} /> : <UnverifiedBadge />}
+              {d.verifiedAt ? <DnsStatusBadge status={d.dnsStatus} /> : <UnverifiedBadge item={d} />}
               {!d.active && <Badge variant="secondary">{t.domains.inactive}</Badge>}
               {isAdmin && d.owner && (
                 <Badge variant="outline" data-testid="domain-owner">
@@ -316,13 +317,9 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
   );
 }
 
-export function UnverifiedBadge() {
-  const t = useT().mail.verify;
-  return (
-    <Badge variant="warning" data-testid="domain-unverified">
-      <ShieldAlert /> {t.badge}
-    </Badge>
-  );
+/** Ongeverifieerd: "Nog niet actief, wacht op DNS" (of: automatische controle gestopt), zie ../domains/activation. */
+export function UnverifiedBadge({ item }: { item: Activatable }) {
+  return <ActivationBadge item={{ ...item, verifiedAt: null }} />;
 }
 
 export function MailDomainDetailView({ id }: { id: number }) {

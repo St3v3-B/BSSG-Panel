@@ -44,7 +44,7 @@ describe("pagina Mail (klant)", () => {
     expect(cards.map((c) => c.querySelector("h3")?.textContent)).toEqual(["blokgenoot.test", "bakkerij.test"]);
     // Een klant ziet geen eigenaarbadge, wel "niet geverifieerd".
     expect(screen.queryByTestId("domain-card-owner")).toBeNull();
-    expect(within(cards[1]!).getByTestId("domain-unverified")).toBeTruthy();
+    expect(within(cards[1]!).getByTestId("activation-badge").textContent).toContain("Nog niet actief, wacht op DNS");
     expect(cards[0]!.getAttribute("href")).toBe("/mail/domains/4");
     // Verbindingsgegevens
     const imap = await screen.findByTestId("mail-conn-imap");

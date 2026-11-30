@@ -8,6 +8,7 @@ import { dnsSecondaryEn } from "./dns-secondary-en";
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
+import { activationEn } from "./activation-en";
 import { dnsEn } from "./dns-en";
 import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
@@ -3478,6 +3479,7 @@ export const en = {
   rt: realtimeEn,
   bsec: backupSecurityEn,
   domainVerify: domainVerifyEn,
+  activation: activationEn,
   ownDns: dnsEn,
   mcx: mcExtrasEn,
   dmarc: dmarcEn,

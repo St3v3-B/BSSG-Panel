@@ -124,7 +124,7 @@ describe("Domeinen", () => {
     expect(within(cards[2]!).getByText("Inactief")).toBeTruthy();
     // klantdomeinen: eigenaar en verificatie zichtbaar
     expect(within(cards[3]!).getByTestId("domain-card-owner").textContent).toContain("blokgenoot");
-    expect(within(cards[4]!).getByTestId("domain-unverified").textContent).toContain("Niet geverifieerd");
+    expect(within(cards[4]!).getByTestId("activation-badge").textContent).toContain("Nog niet actief, wacht op DNS");
   });
 
   it("wizard: domein → limieten → DNS-records met kopiëren en opnieuw controleren", async () => {

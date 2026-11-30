@@ -5,6 +5,7 @@ import { dnsSecondaryNl } from "./dns-secondary-nl";
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
+import { activationNl } from "./activation-nl";
 import { dnsNl } from "./dns-nl";
 import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
@@ -3477,6 +3478,7 @@ export const nl: Dict = {
   rt: realtimeNl,
   bsec: backupSecurityNl,
   domainVerify: domainVerifyNl,
+  activation: activationNl,
   ownDns: dnsNl,
   mcx: mcExtrasNl,
   dmarc: dmarcNl,

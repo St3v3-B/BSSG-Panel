@@ -1,6 +1,6 @@
 "use client";
 import type { CSSProperties } from "react";
-import { Gamepad2, Globe, Moon, Play, Wrench } from "lucide-react";
+import { Clock, Gamepad2, Globe, Moon, Play, Wrench } from "lucide-react";
 import Link from "next/link";
 import type { ServerSummary, StatsSparkline } from "@panel/api";
 import { trpc } from "@/lib/trpc";
@@ -93,6 +93,12 @@ export function ServerCard({ server, sparkline, showOwner = false, lazyStats = f
           {server.maintenance && (
             <Badge variant="warning" data-testid="maintenance-badge">
               <Wrench /> {t.hostops.maint.badge}
+            </Badge>
+          )}
+          {/* Domein(en) wachten nog op hun verificatie (DNS): klein oranje signaal, uitleg in de tooltip. */}
+          {(server.pendingDomains?.length ?? 0) > 0 && (
+            <Badge variant="warning" title={server.pendingDomains!.join(", ")} data-testid="pending-domains-badge">
+              <Clock /> {t.activation.pendingDomains(server.pendingDomains!.length)}
             </Badge>
           )}
         </div>

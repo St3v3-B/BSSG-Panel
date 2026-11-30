@@ -1,5 +1,6 @@
 "use client";
 /** Eén zone op eigen DNS (pagina /dns/[id]): records, nameservers en DNSSEC, importeren/exporteren, activiteit. */
+import { ActivationBadge, ActivationInfo } from "@/app/_components/domains/activation";
 import { ArrowLeft, Download, FileUp, History, KeyRound, ListTree, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -29,7 +30,8 @@ type Tab = "records" | "setup" | "transfer" | "activity";
 
 export function DnsZoneView({ id }: { id: number }) {
   const t = useT().ownDns;
-  const q = trpc.dns.zones.get.useQuery({ id });
+  // Wacht de zone op DNS, dan af en toe verversen: de taak op de server verifieert hem vanzelf.
+  const q = trpc.dns.zones.get.useQuery({ id }, { refetchInterval: (query) => (query.state.data?.status === "pending_verification" ? 30_000 : false) });
   const utils = trpc.useUtils();
   const [tab, setTab] = useState<Tab>("records");
   useDocumentTitle(q.data ? `${q.data.name} · ${t.docTitle}` : t.docTitle);
@@ -58,9 +60,13 @@ export function DnsZoneView({ id }: { id: number }) {
         title={<span className="break-all">{z.name}</span>}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            <Badge variant={zoneStatusVariant(z.status)} data-testid="dns-zone-status">
-              {t.status[z.status]}
-            </Badge>
+            {z.status === "pending_verification" ? (
+              <ActivationBadge item={{ ...z, verifiedAt: null }} />
+            ) : (
+              <Badge variant={zoneStatusVariant(z.status)} data-testid="dns-zone-status">
+                {t.status[z.status]}
+              </Badge>
+            )}
             {z.role !== "owner" && <Badge variant="secondary">{t.role[z.role]}</Badge>}
             {z.dnssec && z.status === "active" && (
               <Badge variant="info">
@@ -115,6 +121,7 @@ function BackLink() {
 function VerifyCard({ z, onDone }: { z: DnsZoneDetail; onDone: (z: DnsZoneDetail) => void }) {
   const t = useT().ownDns;
   const dv = useT().domainVerify;
+  const ta = useT().activation;
   const me = trpc.auth.me.useQuery();
   const verify = trpc.dns.zones.verify.useMutation({ onSuccess: onDone });
   const v = z.verification!;
@@ -138,6 +145,10 @@ function VerifyCard({ z, onDone }: { z: DnsZoneDetail; onDone: (z: DnsZoneDetail
         <p className="text-sm" role="status">
           <Badge variant={v.status === "ok" ? "success" : v.status === "wrong" ? "destructive" : "warning"}>{dv.status[v.status]}</Badge>{" "}
           {v.checkedAt && <span className="text-xs text-muted-foreground">{dv.checked(v.checkedAt.toLocaleString())}</span>}
+        </p>
+        <ActivationInfo item={{ ...z, verifiedAt: null }} className="text-muted-foreground" />
+        <p className="text-xs text-muted-foreground" data-testid="dns-verify-old-provider">
+          {ta.zoneOldProvider}
         </p>
         {verify.error && <p className="text-sm text-destructive">{errorText(verify.error)}</p>}
         <div className="flex flex-wrap gap-2">

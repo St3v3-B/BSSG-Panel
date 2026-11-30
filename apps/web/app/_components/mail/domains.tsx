@@ -1,4 +1,5 @@
 "use client";
+import { activationPoll } from "@/app/_components/domains/activation";
 import { ArrowLeft, ArrowRight, AtSign, Building2, Check, Globe, Inbox, Pause, Plus, Search, ShieldCheck, UserRound, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -81,7 +82,7 @@ function DomainCard({ d }: { d: MailDomain }) {
           </div>
         </div>
         <div className="relative mt-3 flex flex-wrap gap-1.5">
-          {d.verifiedAt ? <DnsStatusBadge status={d.dnsStatus} /> : <UnverifiedBadge />}
+          {d.verifiedAt ? <DnsStatusBadge status={d.dnsStatus} /> : <UnverifiedBadge item={d} />}
           {!d.active && <Badge variant="secondary">{t.domains.inactive}</Badge>}
           {isAdmin && d.owner && (
             <Badge variant="outline" data-testid="domain-card-owner">
@@ -127,7 +128,8 @@ export function MailDomainList() {
   const t = useT().mail.domains;
   const to = useT().mail.owner;
   const { api, isAdmin, newHref } = useMailScope();
-  const q = api.domains.list.useQuery();
+  // Zolang er een domein op DNS wacht: af en toe verversen (de taak op de server verifieert het vanzelf).
+  const q = api.domains.list.useQuery(undefined, { refetchInterval: (query) => activationPoll(query.state.data) });
   const [search, setSearch] = useState("");
   const [owner, setOwner] = useState<OwnerFilter>("all");
   // ?owner=<id> (link vanaf Admin > Gebruikers): meteen op die eigenaar filteren.

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DomainManager } from "@/app/_components/domains/domain-manager";
 import { renderWithTrpc, sessionFor } from "./utils";
@@ -21,7 +21,9 @@ describe("domeinverificatie op de domeinpagina", () => {
     expect(panel.textContent).toContain("Bewijs dat dit domein van jou is");
     expect(panel.textContent).toContain("_bssg-verify.klant.test");
     expect(screen.getByTestId("verify-value").textContent).toContain("bssg-verify=mock-token-0123456789ab");
-    expect(screen.getByTestId("domain-unverified").textContent).toBe("Niet geverifieerd");
+    const card = screen.getAllByTestId("domain-card").find((c) => c.querySelector("a")?.textContent?.includes("klant.test"))!;
+    expect(within(card).getByTestId("activation-badge").textContent).toContain("Nog niet actief, wacht op DNS");
+    expect(within(card).getByTestId("activation-info").textContent).toContain("We controleren automatisch");
     // Een gewone gebruiker ziet geen admin-knop.
     expect(screen.queryByRole("button", { name: /Markeer als geverifieerd/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Controleer nu/ }));
