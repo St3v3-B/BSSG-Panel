@@ -152,7 +152,7 @@ function KeyDialog({ k, onClose }: { k: RecoveryKey | null; onClose: () => void 
   useEffect(() => setStored(false), [k]);
   const download = () => {
     if (!k) return;
-    const body = `# BSSG Panel recovery key (fingerprint ${k.fingerprint}, made ${k.createdAt.toISOString()})\n# Restore: deploy/panel-restore.sh --key-file <this file>\n${k.key}\n`;
+    const body = `# Harbor Panel recovery key (fingerprint ${k.fingerprint}, made ${k.createdAt.toISOString()})\n# Restore: deploy/panel-restore.sh --key-file <this file>\n${k.key}\n`;
     const url = URL.createObjectURL(new Blob([body], { type: "text/plain" }));
     const a = document.createElement("a");
     a.href = url;

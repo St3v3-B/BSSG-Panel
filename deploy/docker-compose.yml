@@ -25,7 +25,7 @@ x-mail-labels: &mail-labels
 
 # Images: without PANEL_IMAGE_PREFIX/PANEL_IMAGE_TAG (a development checkout, PANEL_PREBUILT=0, or a failed pull) compose
 # builds them locally as panel-<name>:local from the build: sections. On a release checkout install.sh sets both in
-# panel.env (e.g. ghcr.io/st3v3-b/bssg-panel- and 0.3.0), pulls the images CI built for that release
+# panel.env (e.g. ghcr.io/st3v3-b/harbor-panel- and 0.3.0), pulls the images CI built for that release
 # (.github/workflows/release.yml) and starts with --no-build; build: stays as the fallback. See docs/installation.md.
 
 # Own DNS (compose profile "dns", off by default; docs/dns.md): same labels, panel.role=dns. The daemon only starts and
@@ -53,6 +53,7 @@ services:
         PANEL_COMMIT_MESSAGE: ${PANEL_COMMIT_MESSAGE:-}
         PANEL_COMMIT_NUMBER: ${PANEL_COMMIT_NUMBER:-}
         PANEL_VERSION: ${PANEL_VERSION:-}
+        PANEL_STAGE: ${PANEL_STAGE:-}
     image: ${PANEL_IMAGE_PREFIX:-panel-}web:${PANEL_IMAGE_TAG:-local}
     container_name: panel-web
     restart: unless-stopped
@@ -167,7 +168,7 @@ services:
     logging: *logging
 
   # phpMyAdmin onder https://$PANEL_DOMAIN/phpmyadmin/ (Caddy -> hier), met single sign-on vanuit het panel:
-  # - de image (deploy/phpmyadmin/) bevat onze config, signon.php en het thema bssg;
+  # - de image (deploy/phpmyadmin/) bevat onze config, signon.php en het thema harbor;
   # - zit op `backend` (bereikt panel:3000 voor /api/pma/exchange, de lokale MariaDB en de tunnels van het panel
   #   naar de MariaDB van remote nodes) en op `pma` (alleen Caddy
   #   en deze container), dus Caddy hoeft niet op backend (Postgres/Redis);

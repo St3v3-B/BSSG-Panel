@@ -4612,7 +4612,7 @@ components:
           enum: [none, bssg]
           default: none
           description: |
-            `bssg`: na een geslaagde (her)installatie schrijft de daemon het BSSG-logo (64x64) als
+            `bssg`: na een geslaagde (her)installatie schrijft de daemon het Harbor-logo (64x64) als
             `server-icon.png` in de servermap, alleen als dat bestand er nog niet is, en vóór de start
             van `start_on_install`.
         sleep:
@@ -4643,7 +4643,7 @@ components:
               default: server_or_logo
               description: |
                 Icoon in de serverlijst: het eigen `server-icon.png` (64x64 PNG, max 64 kB) uit de servermap,
-                anders het BSSG-logo (`server_or_logo`) of geen icoon (`server_only`).
+                anders het Harbor-logo (`server_or_logo`) of geen icoon (`server_only`).
         auto_restart:
           type: [object, "null"]
           description: |

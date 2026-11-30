@@ -21,7 +21,7 @@
 #
 # Kant-en-klaar (release) of zelf bouwen: staat de checkout precies op een release (tag v<versie uit VERSION.md>
 # wijst naar HEAD, geen lokale wijzigingen aan getrackte bestanden) en is PANEL_PREBUILT niet 0, dan haalt het script
-# de images <PANEL_IMAGE_REGISTRY>/bssg-panel-<naam>:<versie> (docker compose pull, daarna up --no-build) en de
+# de images <PANEL_IMAGE_REGISTRY>/harbor-panel-<naam>:<versie> (docker compose pull, daarna up --no-build) en de
 # daemon-binary van de GitHub-release (gecontroleerd met SHA256SUMS, waarvan de cosign-handtekening van de
 # release-workflow wordt geverifieerd; de images tegen de ondertekende digests in IMAGES, zie PANEL_VERIFY). Mislukt een
 # download of pull, dan valt alleen dat onderdeel terug op zelf bouwen (met een waarschuwing). Anders: alles lokaal bouwen zoals voorheen. --dry-run toont de
@@ -187,16 +187,26 @@ export_version() {
   PANEL_COMMIT_NUMBER="$(git -C "$REPO" -c safe.directory="$REPO" rev-list --count HEAD 2>/dev/null || true)"
   # Versie: de eerste regel van VERSION.md met alleen MAJOR.MINOR.PATCH (Admin > Settings > Updates).
   PANEL_VERSION="$(sed -n 's/^[[:space:]]*v\{0,1\}\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)[[:space:]]*$/\1/p' "$REPO/VERSION.md" 2>/dev/null | head -1 || true)"
-  export PANEL_COMMIT PANEL_COMMIT_DATE PANEL_COMMIT_MESSAGE PANEL_COMMIT_NUMBER PANEL_VERSION
+  # Label naast de versie (bv. "beta"): de eerste regel van STAGE die geen commentaar is; leeg = geen label.
+  PANEL_STAGE="$(sed -n 's/^[[:space:]]*\([a-z][a-z0-9.-]\{0,15\}\)[[:space:]]*$/\1/p' "$REPO/STAGE" 2>/dev/null | head -1 || true)"
+  export PANEL_COMMIT PANEL_COMMIT_DATE PANEL_COMMIT_MESSAGE PANEL_COMMIT_NUMBER PANEL_VERSION PANEL_STAGE
 }
 export_version
 
+# Rename to Harbor Panel (deploy/rebrand-migrate.sh): signer identities of releases, and the git remote of this checkout
+# goes to the new repository URL when it is exactly the old one (dry-run: only printed). Also reached on the first update
+# from 0.8.x, where the old upgrade.sh moves the checkout and then runs this (new) install.sh.
+# shellcheck source=/deploy/rebrand-migrate.sh
+source "$DEPLOY/rebrand-migrate.sh"
+if [ "$DRY_RUN" = 1 ]; then rebrand_migrate_remote "$REPO" 1 || true
+else rebrand_migrate_remote "$REPO" 0 || warn "could not update the git remote of $REPO to github.com/$HARBOR_GITHUB_REPO (GitHub redirects the old URL)"; fi
+
 # ---------------------------------------------------------------- prebuilt release or local build
-RELEASE_BASE_URL="${PANEL_RELEASE_BASE_URL:-https://github.com/St3v3-B/BSSG-Panel/releases/download}"
+RELEASE_BASE_URL="${PANEL_RELEASE_BASE_URL:-https://github.com/St3v3-B/Harbor-Panel/releases/download}"
 ROUTE=build      # build | prebuilt
 ROUTE_WHY=""     # why build (for the log)
 RELEASE=""       # version of the prebuilt release
-IMAGE_PREFIX=""  # <registry>/bssg-panel-
+IMAGE_PREFIX=""  # <registry>/harbor-panel-
 git_() { git -C "$REPO" -c safe.directory="$REPO" "$@"; }
 
 # 0 when HEAD is exactly release v$PANEL_VERSION (tag v<version> points to HEAD, no local changes); otherwise prints why.
@@ -226,7 +236,7 @@ choose_route() {
   choose_verify
   ROUTE=build
   if [ "$pre" = 0 ]; then ROUTE_WHY="PANEL_PREBUILT=0"
-  elif ROUTE_WHY="$(release_check)"; then ROUTE=prebuilt RELEASE="$PANEL_VERSION" IMAGE_PREFIX="${reg%/}/bssg-panel-"
+  elif ROUTE_WHY="$(release_check)"; then ROUTE=prebuilt RELEASE="$PANEL_VERSION" IMAGE_PREFIX="${reg%/}/harbor-panel-"
   fi
   if [ "$ROUTE" = prebuilt ]; then
     log "route: prebuilt release $RELEASE (images ${IMAGE_PREFIX}<name>:$RELEASE, daemon from $RELEASE_BASE_URL/v$RELEASE)"
@@ -255,8 +265,8 @@ COSIGN_VERSION=v3.1.4
 COSIGN_SHA256_AMD64=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
 COSIGN_SHA256_ARM64=ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2
 COSIGN_BASE_URL="${PANEL_COSIGN_BASE_URL:-https://github.com/sigstore/cosign/releases/download}"
-SIGNER_IDENTITY="https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main"
-SIGNER_ISSUER="https://token.actions.githubusercontent.com"
+# Who may sign a release: release_signer_identities in rebrand-migrate.sh (exact identities of release.yml on main).
+SIGNER_ISSUER="$RELEASE_SIGNER_ISSUER"
 VERIFY_DAEMON=require
 VERIFY_IMAGES=warn
 COSIGN=""        # path of the cosign binary once found
@@ -321,18 +331,27 @@ verify_release() {
   elif ! get_cosign; then
     REL_STATE=failed REL_WHY="cannot check the signature: $COSIGN_WHY"
   else
-    if [ -n "${PANEL_VERIFY_TEST_KEY:-}" ]; then args=(--key "$PANEL_VERIFY_TEST_KEY" --insecure-ignore-tlog=true)
-    else args=(--certificate-identity "$SIGNER_IDENTITY" --certificate-oidc-issuer "$SIGNER_ISSUER"); fi
-    if "$COSIGN" verify-blob "${args[@]}" --bundle "$d/SHA256SUMS.sigstore.json" "$d/SHA256SUMS" >"$d/cosign.log" 2>&1; then
+    # Keyless: each allowed identity in turn (exact, see release_signer_identities: Harbor-Panel, plus BSSG-Panel for
+    # releases up to 0.8.x); the first that verifies wins.
+    local ids=() id signer=""
+    if [ -n "${PANEL_VERIFY_TEST_KEY:-}" ]; then ids=(test-key)
+    else mapfile -t ids < <(release_signer_identities "$RELEASE"); fi
+    : > "$d/cosign.log"
+    for id in "${ids[@]}"; do
+      if [ "$id" = test-key ]; then args=(--key "$PANEL_VERIFY_TEST_KEY" --insecure-ignore-tlog=true)
+      else args=(--certificate-identity "$id" --certificate-oidc-issuer "$SIGNER_ISSUER"); fi
+      if "$COSIGN" verify-blob "${args[@]}" --bundle "$d/SHA256SUMS.sigstore.json" "$d/SHA256SUMS" >>"$d/cosign.log" 2>&1; then signer="$id"; break; fi
+    done
+    if [ -n "$signer" ]; then
       REL_STATE=ok
-      if [ -n "${PANEL_VERIFY_TEST_KEY:-}" ]; then log "signature of SHA256SUMS OK (test key)"
-      else log "signature of SHA256SUMS OK (keyless, $SIGNER_IDENTITY)"; fi
+      if [ "$signer" = test-key ]; then log "signature of SHA256SUMS OK (test key)"
+      else log "signature of SHA256SUMS OK (keyless, $signer)"; fi
     else
       REL_STATE=failed REL_WHY="the signature of SHA256SUMS of release v$RELEASE is not valid ($(grep -v '^WARNING' "$d/cosign.log" | tail -1))"
     fi
   fi
   REL_SUMS="$(cat "$d/SHA256SUMS")"
-  # IMAGES: "<name> <registry>/bssg-panel-<name>@sha256:<digest>" per line, itself listed in SHA256SUMS.
+  # IMAGES: "<name> <registry>/harbor-panel-<name>@sha256:<digest>" per line, itself listed in SHA256SUMS.
   want="$(awk '$2 == "IMAGES" || $2 == "*IMAGES" {print $1; exit}' <<<"$REL_SUMS")"
   if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then REL_IMAGES_WHY="SHA256SUMS of release v$RELEASE lists no IMAGES"
   elif ! curl -fsSL -m 30 -o "$d/IMAGES" "$url/IMAGES" 2>/dev/null; then REL_IMAGES_WHY="could not download $url/IMAGES"
@@ -366,7 +385,8 @@ download_daemon() {
 # Digest (sha256:...) under which image $1:$2 was pulled (RepoDigests); empty when unknown. Only for tests and only with
 # --dry-run: PANEL_TEST_IMAGE_DIGESTS (a file with "<name> sha256:<digest>" lines) stands in for the pulled images.
 local_digest() {
-  local repo="$1" tag="$2" name="${1##*bssg-panel-}"
+  local repo="$1" tag="$2" name="${1##*/}"
+  name="${name#harbor-panel-}"; name="${name#bssg-panel-}" # bssg-panel-*: images of releases up to 0.8.x
   if [ "$DRY_RUN" = 1 ]; then
     [ -n "${PANEL_TEST_IMAGE_DIGESTS:-}" ] && awk -v n="$name" '$1 == n {print $2; exit}' "$PANEL_TEST_IMAGE_DIGESTS"
     return 0
@@ -563,6 +583,9 @@ read_existing() {
     [ -n "${OLD[$key]+x}" ] || OLD_ORDER+=("$key")
     OLD[$key]="$val"
   done < "$ENV_FILE"
+  # Rename to Harbor Panel: the old default image prefix becomes the new one (a custom prefix stays). install.sh writes
+  # the prefix from the chosen route anyway (apply_route); this keeps every other reader of OLD consistent.
+  if [ -n "${OLD[PANEL_IMAGE_PREFIX]:-}" ]; then OLD[PANEL_IMAGE_PREFIX]="$(migrated_image_prefix "${OLD[PANEL_IMAGE_PREFIX]}" "${OLD[PANEL_IMAGE_TAG]:-}")"; fi
 }
 
 # Standaard uit panel.env.example.

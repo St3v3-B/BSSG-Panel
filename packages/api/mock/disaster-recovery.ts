@@ -36,7 +36,7 @@ export function createDisasterRecoveryMock(o: { targets: () => Array<{ id: numbe
       sizeBytes: done ? 98_765_432 : null, sha256: done ? SHA : null, md5: done ? "9e107d9d372bb6826bd81d3542a419d6" : null, keyFingerprint: FP, progressBytes: null,
       databases: done ? ["s1_shop", "s2_wiki"] : [], volumes: done ? ["caddy-data", "vmail", "mail-dkim", "rspamd-data"] : [], files: done ? FILES : [],
       error: status === "failed" ? "upload: sftp: connection refused" : null, createdAt: created, completedAt: done || status === "failed" ? new Date(created.getTime() + 180_000) : null,
-      restoreCommand: done ? `curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo DR_PASSWORD='<password>' DR_SFTP_HOST_KEY='ssh-ed25519 AAAA…' bash -s -- --restore 'sftp://backup@nas.panel.test/panel/${keyName}' --sha256 ${SHA} --md5 9e107d9d372bb6826bd81d3542a419d6` : null,
+      restoreCommand: done ? `curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo DR_PASSWORD='<password>' DR_SFTP_HOST_KEY='ssh-ed25519 AAAA…' bash -s -- --restore 'sftp://backup@nas.panel.test/panel/${keyName}' --sha256 ${SHA} --md5 9e107d9d372bb6826bd81d3542a419d6` : null,
     };
   };
   let rows: s.PanelBackup[] = [mk(3, 0.2, "completed"), mk(2, 1.2, "failed"), mk(1, 2.2, "completed", "manual")];

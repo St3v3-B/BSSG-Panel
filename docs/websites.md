@@ -86,7 +86,7 @@ every nameserver, DNSSEC), and wildcard certificates work without Cloudflare (DN
 
 ## PHP image
 
-The PHP templates run on `ghcr.io/st3v3-b/bssg-php:<version>` (8.2, 8.3, 8.4; amd64 and arm64), built from
+The PHP templates run on `ghcr.io/st3v3-b/harbor-php:<version>` (8.2, 8.3, 8.4; amd64 and arm64), built from
 `deploy/images/php/Dockerfile`: the official PHP build with nginx from `serversideup/php:<version>-fpm-nginx-alpine`, plus mysqli, gd
 (freetype, jpeg, webp), intl (full ICU data) and exif prebuilt in `/usr/local/lib/php/panel-ext/`. The extensions are not enabled by
 the image itself: the template's startup loads them for each start, minus what is switched off under PHP settings. Installing a PHP
@@ -105,7 +105,7 @@ CPU core).
 - **Fallback.** If the extensions are missing from the image (an older or custom image such as plain `serversideup/php`), the install
   script still compiles them into `.php/` as before, and the startup uses those.
 - **Testing locally.** `bash deploy/images/php/ensure-local.sh 8.3 [8.2 8.4]` makes sure the image exists locally: pulls it from GHCR,
-  or builds it under the same name when that fails (`BSSG_PHP_BUILD=1` always builds). The integration tests and the Docker tests of
+  or builds it under the same name when that fails (`HARBOR_PHP_BUILD=1` always builds). The integration tests and the Docker tests of
   the web templates call it.
 
 ## PHP settings

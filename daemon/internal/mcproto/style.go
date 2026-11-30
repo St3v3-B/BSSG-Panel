@@ -19,18 +19,18 @@ import (
 
 const (
 	// DefaultPromo is de standaard tweede regel.
-	DefaultPromo = "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lBSSG Panel"
+	DefaultPromo = "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lHarbor Panel"
 	// DefaultMax is het aantal plaatsen als server.properties er geen noemt.
 	DefaultMax = 20
 	// MaxIconBytes is de grootste server-icon.png die we gebruiken.
 	MaxIconBytes = 64 * 1024
-	accent       = "#a99bff" // kleur van het BSSG-logo
+	accent       = "#a99bff" // kleur van het Harbor-logo
 )
 
 //go:embed server-icon.png
 var logoPNG []byte
 
-// LogoPNG geeft het ingebouwde BSSG-logo (64x64 PNG).
+// LogoPNG geeft het ingebouwde Harbor-logo (64x64 PNG).
 func LogoPNG() []byte { return append([]byte(nil), logoPNG...) }
 
 // StyleOpts zijn de ingrediënten van een opgemaakt antwoord.
@@ -38,7 +38,7 @@ type StyleOpts struct {
 	Name  string // servernaam (eerste regel)
 	Promo string // `&`-codes; leeg = DefaultPromo
 	Dir   string // servermap (server-icon.png, server.properties); leeg = niets lezen
-	// LogoFallback: toon het BSSG-logo als de server geen eigen icoon heeft.
+	// LogoFallback: toon het Harbor-logo als de server geen eigen icoon heeft.
 	LogoFallback bool
 }
 

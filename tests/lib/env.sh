@@ -80,7 +80,7 @@ export PANEL_INSECURE_TEST_LOGIN=1
 export PANEL_TEST_LOGIN_IP_MAX=600
 
 echo "== PHP-image"
-# De PHP-templates draaien op ghcr.io/st3v3-b/bssg-php:<versie>; staat die (nog) niet op GHCR,
+# De PHP-templates draaien op ghcr.io/st3v3-b/harbor-php:<versie>; staat die (nog) niet op GHCR,
 # dan wordt hij lokaal gebouwd onder dezelfde naam (de daemon haalt alleen op wat ontbreekt).
 bash "$root/deploy/images/php/ensure-local.sh" 8.3
 

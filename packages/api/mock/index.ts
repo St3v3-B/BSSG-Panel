@@ -98,6 +98,9 @@ export function mockSession(role: MockRole = (process.env.MOCK_ROLE as MockRole)
 
 const ok = { ok: true as const };
 // ---- domeinverificatie ----
+/** Versie en label zoals een release ze in de image bakt (auth.branding). */
+const MOCK_VERSION = "0.9.0";
+const MOCK_STAGE = "beta";
 const MOCK_VERIFY_VALUE = "bssg-verify=mock-token-0123456789ab";
 /** Automatische verificatie: net toegevoegd, gecontroleerd, volgende controle over een minuut. */
 const mockPending = (now = new Date()): s.DomainActivation => ({ state: "pending", since: now, lastCheckAt: now, nextCheckAt: new Date(now.getTime() + 60_000), lastResult: "missing", expiresAt: new Date(now.getTime() + 14 * 86_400_000) });
@@ -166,7 +169,7 @@ export function createMock(): Implementation {
     terminalDisabled: new Set<string>(),
     phpSettings: new Map<string, s.PhpSettings>(),
     admins: ["100000000000000001"],
-    settings: { panelName: "Blokgenoten Panel", logoUrl: null, accentColor: "#22c55e", defaultLimits: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, defaultLimitsByType: { game: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, web: { cpuPct: 50, ramMb: 512, swapMb: 0, diskMb: 5_120 } }, imageUpdates: { defaultPolicy: "notify", windowStart: "04:00", windowEnd: "05:00" }, sleepMotd: { promo: "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lBSSG Panel", showLogoIcon: true, seedLogoIcon: true }, activityRetentionDays: 90, terminalEnabled: true } as s.Settings,
+    settings: { panelName: "Blokgenoten Panel", logoUrl: null, accentColor: "#22c55e", defaultLimits: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, defaultLimitsByType: { game: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, web: { cpuPct: 50, ramMb: 512, swapMb: 0, diskMb: 5_120 } }, imageUpdates: { defaultPolicy: "notify", windowStart: "04:00", windowEnd: "05:00" }, sleepMotd: { promo: "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lHarbor Panel", showLogoIcon: true, seedLogoIcon: true }, activityRetentionDays: 90, terminalEnabled: true } as s.Settings,
     totpEnabled: new Map<number, boolean>([[1, true]]),
     /** Backup-login per gebruiker (standaard uit). */
     passwordLogins: new Map<number, { username: string; updatedAt: Date; setByAdmin: boolean }>(),
@@ -395,7 +398,7 @@ export function createMock(): Implementation {
   const databases: s.Database[] = [database(1, data.servers[2]!.uuid, "wordpress")];
   const nm = createNotifyMock({
     servers: db.servers,
-    branding: () => ({ panelName: db.settings.panelName, logoUrl: db.settings.logoUrl, accentColor: db.settings.accentColor }),
+    branding: () => ({ panelName: db.settings.panelName, logoUrl: db.settings.logoUrl, accentColor: db.settings.accentColor, version: MOCK_VERSION, stage: MOCK_STAGE }),
     uid: (ctx) => ctx.session!.userId,
     nextId: id,
   });
@@ -451,7 +454,7 @@ export function createMock(): Implementation {
     publish,
     auth: {
       me: ({ ctx }) => (ctx.session ? me(ctx.session) : null),
-      branding: () => ({ panelName: db.settings.panelName, logoUrl: db.settings.logoUrl, accentColor: db.settings.accentColor }),
+      branding: () => ({ panelName: db.settings.panelName, logoUrl: db.settings.logoUrl, accentColor: db.settings.accentColor, version: MOCK_VERSION, stage: MOCK_STAGE }),
       discordLoginUrl: () => ({ url: "/?mock-login=1" }),
       verifyTotp: ({ input }) => {
         if (input.code !== "123456") throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_CODE (mock: use 123456)" });
@@ -1100,7 +1103,7 @@ export function createMock(): Implementation {
           logTail: "",
           canUpgrade: true,
           error: null,
-          githubRepo: "St3v3-B/BSSG-Panel",
+          githubRepo: "St3v3-B/Harbor-Panel",
           currentVersion: "0.1.504",
           latestVersion: "0.1.506",
           behind: 2,

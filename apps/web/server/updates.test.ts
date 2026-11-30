@@ -8,7 +8,7 @@ const h = useHarness();
 let admin: TestUser, player: TestUser;
 
 const sha = (c: string) => c.repeat(40);
-const ORIGIN = "git@github.com:St3v3-B/BSSG-Panel.git";
+const ORIGIN = "git@github.com:St3v3-B/Harbor-Panel.git";
 let upgradeRunning = false;
 let started: unknown[] = [];
 let ghCalls: string[] = [];
@@ -82,12 +82,12 @@ describe("admin.updates", () => {
     process.env.PANEL_COMMIT_DATE = "2026-11-26T10:00:00+01:00";
     process.env.PANEL_COMMIT_MESSAGE = "current";
     const s = await admin.api.admin.updates.status({});
-    expect(s).toMatchObject({ enabled: true, canUpgrade: true, daemonVersion: "9.9", githubRepo: "St3v3-B/BSSG-Panel", error: null, logTail: "line1\nline2" });
+    expect(s).toMatchObject({ enabled: true, canUpgrade: true, daemonVersion: "9.9", githubRepo: "St3v3-B/Harbor-Panel", error: null, logTail: "line1\nline2" });
     expect(s.current).toEqual({ sha: sha("c"), date: "2026-11-26T10:00:00+01:00", message: "current" });
     expect(s.available.map((a) => [a.message, a.ci])).toEqual([["second", "pending"], ["first", "success"]]);
     expect(s.upgrade).toMatchObject({ state: "success", to: sha("b") });
     expect(ghCalls).toHaveLength(2);
-    expect(ghCalls[0]).toContain("/repos/St3v3-B/BSSG-Panel/commits/");
+    expect(ghCalls[0]).toContain("/repos/St3v3-B/Harbor-Panel/commits/");
     await admin.api.admin.updates.status({ refresh: false });
     expect(ghCalls.length).toBe(2); // second call served from the cache
   });
@@ -201,9 +201,9 @@ describe("helpers", () => {
   });
 
   it("githubRepo: uit https/ssh-remote, env wint", () => {
-    expect(githubRepo("https://github.com/St3v3-B/BSSG-Panel.git")).toBe("St3v3-B/BSSG-Panel");
-    expect(githubRepo("git@github-bssg-panel:St3v3-B/BSSG-Panel.git")).toBe("St3v3-B/BSSG-Panel");
-    expect(githubRepo(ORIGIN)).toBe("St3v3-B/BSSG-Panel");
+    expect(githubRepo("https://github.com/St3v3-B/Harbor-Panel.git")).toBe("St3v3-B/Harbor-Panel");
+    expect(githubRepo("git@github-harbor-panel:St3v3-B/Harbor-Panel.git")).toBe("St3v3-B/Harbor-Panel");
+    expect(githubRepo(ORIGIN)).toBe("St3v3-B/Harbor-Panel");
     expect(githubRepo("https://gitlab.com/a/b")).toBeNull();
     process.env.PANEL_GITHUB_REPO = "foo/bar";
     expect(githubRepo(ORIGIN)).toBe("foo/bar");

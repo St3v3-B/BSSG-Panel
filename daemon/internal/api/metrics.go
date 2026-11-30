@@ -263,7 +263,7 @@ func (a *API) runProbe(ctx context.Context, req ProbeRequest) ProbeResult {
 		if err != nil {
 			return fail(start, err)
 		}
-		hr.Header.Set("User-Agent", "BSSG-Panel-Uptime/1.0")
+		hr.Header.Set("User-Agent", "Harbor-Panel-Uptime/1.0")
 		resp, err := cl.Do(hr)
 		if err != nil {
 			return fail(start, err)

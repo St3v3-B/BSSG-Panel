@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# BSSG Panel installeren met één commando:
+# Harbor Panel installeren met één commando:
 #
-#   curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash
 #
 # Opties na `bash -s --` gaan door naar deploy/install.sh, bv. een remote node:
 #   curl -fsSL .../get.sh | sudo bash -s -- --node-only --panel-url https://panel.example.com \
@@ -22,12 +22,17 @@
 # upgrade.sh installeert). Op een release haalt install.sh kant-en-klare images en de daemon-binary in plaats van alles
 # te bouwen (zie docs/installation.md). PANEL_REF=main = de nieuwste commit van main (wordt lokaal gebouwd).
 #
-# Omgeving: PANEL_DIR (standaard /opt/bssg-panel), PANEL_GIT_URL (standaard de GitHub-repo), PANEL_REF (branch; leeg =
-# nieuwste release op main), INSTALL_DOCKER (1/0, standaard 1).
+# Omgeving: PANEL_DIR (standaard /opt/harbor-panel; een bestaande checkout van vóór de naamswijziging in /opt/bssg-panel
+# wordt gewoon verder gebruikt), PANEL_GIT_URL (standaard de GitHub-repo), PANEL_REF (branch; leeg = nieuwste release op
+# main), INSTALL_DOCKER (1/0, standaard 1).
 set -euo pipefail
 
-PANEL_DIR="${PANEL_DIR:-/opt/bssg-panel}"
-PANEL_GIT_URL="${PANEL_GIT_URL:-https://github.com/St3v3-B/BSSG-Panel.git}"
+LEGACY_PANEL_DIR=/opt/bssg-panel # standaard t/m 0.8.x (BSSG Panel)
+if [ -z "${PANEL_DIR:-}" ]; then
+  PANEL_DIR=/opt/harbor-panel
+  if [ ! -e "$PANEL_DIR" ] && [ -d "$LEGACY_PANEL_DIR/.git" ]; then PANEL_DIR="$LEGACY_PANEL_DIR"; fi
+fi
+PANEL_GIT_URL="${PANEL_GIT_URL:-https://github.com/St3v3-B/Harbor-Panel.git}"
 RELEASE_ONLY=0; [ -n "${PANEL_REF:-}" ] || RELEASE_ONLY=1
 PANEL_REF="${PANEL_REF:-main}"
 INSTALL_DOCKER="${INSTALL_DOCKER:-1}"
@@ -37,8 +42,8 @@ if [ -t 1 ]; then B=$'\033[1m' R=$'\033[31m' N=$'\033[0m'; else B="" R="" N=""; 
 log() { printf '%s==>%s %s\n' "$B" "$N" "$*"; }
 die() { printf '%serror:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
 
-[ "$(uname -s)" = Linux ] || die "BSSG Panel runs on Linux (Debian/Ubuntu recommended)"
-[ "$(id -u)" = 0 ] || die "run as root: curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash"
+[ "$(uname -s)" = Linux ] || die "Harbor Panel runs on Linux (Debian/Ubuntu recommended)"
+[ "$(id -u)" = 0 ] || die "run as root: curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash"
 command -v systemctl >/dev/null || die "systemd is required"
 
 pkg_install() {
@@ -70,8 +75,8 @@ docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is miss
 if [ -f "$ENV_FILE" ] && [ $# -eq 0 ]; then
   repo="$(sed -n 's/^PANEL_REPO_DIR=//p' "$ENV_FILE" | tail -1)"
   [ -n "$repo" ] && [ -d "$repo/.git" ] || repo="$PANEL_DIR"
-  [ -x "$repo/deploy/upgrade.sh" ] || die "BSSG Panel is installed ($ENV_FILE) but its checkout was not found; set PANEL_DIR"
-  log "BSSG Panel is already installed: upgrading $repo"
+  [ -x "$repo/deploy/upgrade.sh" ] || die "Harbor Panel is installed ($ENV_FILE) but its checkout was not found; set PANEL_DIR"
+  log "Harbor Panel is already installed: upgrading $repo"
   exec "$repo/deploy/upgrade.sh"
 fi
 
@@ -93,6 +98,12 @@ if [ -d "$PANEL_DIR/.git" ]; then
   if ! git -C "$PANEL_DIR" diff --quiet || ! git -C "$PANEL_DIR" diff --cached --quiet; then
     die "$PANEL_DIR has local changes; commit or remove them first"
   fi
+  # Naamswijziging (BSSG Panel -> Harbor Panel): een origin die precies de oude repo-URL is gaat naar de nieuwe. GitHub
+  # stuurt de oude ook door; elke andere remote (fork, mirror) blijft staan. Zie deploy/rebrand-migrate.sh.
+  if [ "$(git -C "$PANEL_DIR" config --get remote.origin.url 2>/dev/null || true)" = "https://github.com/St3v3-B/BSSG-Panel.git" ]; then
+    log "repository renamed: origin -> https://github.com/St3v3-B/Harbor-Panel.git"
+    git -C "$PANEL_DIR" remote set-url origin https://github.com/St3v3-B/Harbor-Panel.git
+  fi
   git -C "$PANEL_DIR" fetch -q origin "$PANEL_REF"
   git -C "$PANEL_DIR" checkout -q "$PANEL_REF" 2>/dev/null || git -C "$PANEL_DIR" checkout -q -b "$PANEL_REF" FETCH_HEAD
   git -C "$PANEL_DIR" merge -q --ff-only FETCH_HEAD || die "$PANEL_DIR cannot be fast-forwarded to $PANEL_REF"
@@ -101,7 +112,7 @@ if [ -d "$PANEL_DIR/.git" ]; then
 elif [ -e "$PANEL_DIR" ] && [ -n "$(ls -A "$PANEL_DIR" 2>/dev/null)" ]; then
   die "$PANEL_DIR exists and is not a git checkout; choose another PANEL_DIR"
 else
-  log "downloading BSSG Panel to $PANEL_DIR"
+  log "downloading Harbor Panel to $PANEL_DIR"
   git clone -q --branch "$PANEL_REF" "$PANEL_GIT_URL" "$PANEL_DIR"
   release_checkout
 fi

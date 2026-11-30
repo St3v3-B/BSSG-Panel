@@ -3815,7 +3815,7 @@ export interface components {
             /** @default false */
             start_on_install: boolean;
             /**
-             * @description `bssg`: na een geslaagde (her)installatie schrijft de daemon het BSSG-logo (64x64) als
+             * @description `bssg`: na een geslaagde (her)installatie schrijft de daemon het Harbor-logo (64x64) als
              *     `server-icon.png` in de servermap, alleen als dat bestand er nog niet is, en vóór de start
              *     van `start_on_install`.
              * @default none
@@ -3846,7 +3846,7 @@ export interface components {
                 promo?: string;
                 /**
                  * @description Icoon in de serverlijst: het eigen `server-icon.png` (64x64 PNG, max 64 kB) uit de servermap,
-                 *     anders het BSSG-logo (`server_or_logo`) of geen icoon (`server_only`).
+                 *     anders het Harbor-logo (`server_or_logo`) of geen icoon (`server_only`).
                  * @default server_or_logo
                  * @enum {string}
                  */

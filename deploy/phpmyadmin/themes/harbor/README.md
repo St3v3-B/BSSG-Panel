@@ -1,7 +1,7 @@
-# bssg: phpMyAdmin-thema van het panel
+# harbor: phpMyAdmin-thema van het panel
 
 Bovenop het ingebouwde Bootstrap-thema van phpMyAdmin 5.2. `deploy/phpmyadmin/Dockerfile` kopieert dat thema
-naar `themes/bssg` en plakt `css/overrides.css` achter `theme.css` en `theme.rtl.css`; `img/` en `theme.json`
+naar `themes/harbor` en plakt `css/overrides.css` achter `theme.css` en `theme.rtl.css`; `img/` en `theme.json`
 komen eroverheen. Zo hoeft er geen 400 kB gecompileerde css in de repo en volgt het thema de pinning van de image.
 
 - Kleuren: de tokens uit `apps/web/app/globals.css` (paars accent, donker standaard).

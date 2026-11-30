@@ -1,7 +1,7 @@
 # Nieuwe versie in VERSION.md op main → tag v<versie> + GitHub-release. Panels bieden die commit als update aan.
 # Daarna, voor precies die commit:
 #   - daemon-binaries panel-daemon-linux-{amd64,arm64} (statisch, -X main.commit=<sha> zoals install.sh);
-#   - de zelfgebouwde images (panel, phpMyAdmin, Caddy, mail) naar ghcr.io/<owner>/bssg-panel-<naam>:<versie> en
+#   - de zelfgebouwde images (panel, phpMyAdmin, Caddy, mail) naar ghcr.io/<owner>/harbor-panel-<naam>:<versie> en
 #     :latest, multi-arch (linux/amd64 + linux/arm64, elk op een eigen runner, daarna één manifest-lijst).
 # Veilige releases (docs/development.md, "Verifying a release"; SECURITY.md):
 #   - per image en architectuur een SBOM (syft, SPDX-JSON) als cosign-attestation én als release-asset;
@@ -48,6 +48,9 @@ jobs:
       - name: Only from main
         run: |
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::run the release workflow from main (signatures are only accepted from release.yml@refs/heads/main)"; exit 1; }
+          # install.sh accepts the old repository (BSSG-Panel) only for releases up to 0.8.x: a newer release must be signed
+          # by Harbor-Panel, so rename the repository on GitHub first (deploy/rebrand-migrate.sh, docs/development.md).
+          [ "${GITHUB_REPOSITORY#*/}" != BSSG-Panel ] || { echo "::error::rename the repository to Harbor-Panel before releasing (install.sh only accepts BSSG-Panel signatures up to 0.8.x)"; exit 1; }
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -74,7 +77,10 @@ jobs:
           prev="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
           # Zelfde commit als de panels installeren: de laatste commit op main zelf (eerste ouder) die VERSION.md wijzigde.
           target="$(git log -1 --first-parent --format=%H "$GITHUB_SHA" -- VERSION.md)"
-          gh release create "v$V" --target "${target:-$GITHUB_SHA}" --title "BSSG Panel $V" --generate-notes ${prev:+--notes-start-tag "$prev"}
+          # Label from STAGE (e.g. "beta") in the title only; the tag stays v<version> and the release is a normal release, not
+          # a pre-release (the panel looks up releases/tags/v<version>; /releases/latest would skip a pre-release).
+          stage="$(sed -n 's/^[[:space:]]*\([a-z][a-z0-9.-]\{0,15\}\)[[:space:]]*$/\1/p' STAGE 2>/dev/null | head -1 || true)"
+          gh release create "v$V" --target "${target:-$GITHUB_SHA}" --title "Harbor Panel v$V${stage:+ ($stage)}" --generate-notes ${prev:+--notes-start-tag "$prev"}
       - name: Release commit
         id: t
         env:
@@ -168,7 +174,7 @@ jobs:
           ROLE: ${{ matrix.image.role }}
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          echo "image=ghcr.io/$owner/bssg-panel-$NAME" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$owner/harbor-panel-$NAME" >> "$GITHUB_OUTPUT"
           # Same values as install.sh (export_version) passes to a local build, for the release commit.
           {
             echo "args<<BUILD_ARGS_EOF"
@@ -179,6 +185,7 @@ jobs:
               echo "PANEL_COMMIT_NUMBER=$(git rev-list --count HEAD)"
               echo "PANEL_VERSION=$V"
               echo "PANEL_RELEASE=$V"
+              echo "PANEL_STAGE=$(sed -n 's/^[[:space:]]*\([a-z][a-z0-9.-]\{0,15\}\)[[:space:]]*$/\1/p' STAGE 2>/dev/null | head -1 || true)"
             fi
             echo "BUILD_ARGS_EOF"
             echo "labels<<LABELS_EOF"
@@ -316,7 +323,7 @@ jobs:
           LATEST: ${{ needs.release.outputs.latest }}
           NAME: ${{ matrix.name }}
         run: |
-          img="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/bssg-panel-$NAME"
+          img="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/harbor-panel-$NAME"
           tags=(-t "$img:$V"); [ "$LATEST" = 1 ] && tags+=(-t "$img:latest")
           refs=(); for d in digests/*; do refs+=("$img@sha256:$(basename "$d")"); done
           [ "${#refs[@]}" = 2 ] || { echo "expected 2 digests (amd64, arm64), got ${#refs[@]}"; exit 1; }
@@ -333,6 +340,22 @@ jobs:
         env:
           REF: ${{ steps.m.outputs.ref }}
         run: cosign sign --yes --recursive "$REF"
+      # TODO: verwijderen na 1.0. Overgang BSSG Panel -> Harbor Panel: dezelfde manifest-lijst (zelfde digest) ook onder de
+      # oude naam ghcr.io/<owner>/bssg-panel-<naam>, voor installaties die die prefix nog gebruiken. IMAGES noemt alleen de
+      # nieuwe namen; install.sh vergelijkt de digest, dus beide namen kloppen ermee. Weghalen = deze stap schrappen.
+      - name: Legacy image names (bssg-panel-*, same digest)
+        env:
+          V: ${{ needs.release.outputs.version }}
+          LATEST: ${{ needs.release.outputs.latest }}
+          NAME: ${{ matrix.name }}
+          REF: ${{ steps.m.outputs.ref }}
+        run: |
+          legacy="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/bssg-panel-$NAME"
+          tags=(-t "$legacy:$V"); [ "$LATEST" = 1 ] && tags+=(-t "$legacy:latest")
+          docker buildx imagetools create "${tags[@]}" "$REF"
+          got="$(docker buildx imagetools inspect "$legacy:$V" --format '{{json .Manifest}}' | jq -r .digest)"
+          [ "$got" = "${REF##*@}" ] || { echo "legacy $legacy:$V has digest $got, expected ${REF##*@}"; exit 1; }
+          cosign sign --yes --recursive "$legacy@$got"
       - uses: actions/upload-artifact@v7
         with:
           name: release-image-${{ matrix.name }}
@@ -359,7 +382,7 @@ jobs:
       - name: IMAGES, SHA256SUMS and signatures
         working-directory: dist
         run: |
-          # IMAGES: "<name> ghcr.io/<owner>/bssg-panel-<name>@sha256:<digest>" per image (install.sh compares the digests).
+          # IMAGES: "<name> ghcr.io/<owner>/harbor-panel-<name>@sha256:<digest>" per image (install.sh compares the digests).
           for n in web phpmyadmin caddy postfix dovecot rspamd unbound radicale; do
             [ -f "$n" ] || { echo "no digest for image $n"; exit 1; }
             cat "$n"; rm "$n"

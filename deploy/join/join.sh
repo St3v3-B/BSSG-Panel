@@ -158,7 +158,7 @@ ALL_PROFILES=(caddy caddy-relay caddy-npm)
 
 # Prebuilt Caddy image (only the "caddy" profile builds one): when the panel's node files come from a release (release.env
 # in files.tar.gz, only in images built by the release workflow) and PANEL_PREBUILT is not 0, compose uses
-# <PANEL_IMAGE_REGISTRY>/bssg-panel-caddy:<version>. A failed pull builds it here as before (panel-caddy:local).
+# <PANEL_IMAGE_REGISTRY>/harbor-panel-caddy:<version>. A failed pull builds it here as before (panel-caddy:local).
 envget() { [ -f "$ENV_FILE" ] && sed -n "s/^$1=//p" "$ENV_FILE" | tail -1; return 0; }
 release_image_lines() { # PANEL_PREBUILT/PANEL_IMAGE_* lines for the env file
   local rel pre reg
@@ -169,7 +169,7 @@ release_image_lines() { # PANEL_PREBUILT/PANEL_IMAGE_* lines for the env file
   [[ "$pre" =~ ^(|0|1|auto)$ ]] || pre=""
   echo "PANEL_PREBUILT=$pre"
   echo "PANEL_IMAGE_REGISTRY=$reg"
-  if [ -n "$rel" ] && [ "$pre" != 0 ]; then echo "PANEL_IMAGE_PREFIX=${reg%/}/bssg-panel-"; echo "PANEL_IMAGE_TAG=$rel"; fi
+  if [ -n "$rel" ] && [ "$pre" != 0 ]; then echo "PANEL_IMAGE_PREFIX=${reg%/}/harbor-panel-"; echo "PANEL_IMAGE_TAG=$rel"; fi
 }
 node_compose() { PANEL_ENV_FILE="$ENV_FILE" COMPOSE_PROFILES="$1" docker compose --env-file "$ENV_FILE" -f "$INSTALL_DIR/docker-compose.node.yml" "${@:2}"; }
 node_up() { # node_up <profile>: pull + up --no-build when panel.env names a prebuilt Caddy, else (or when that fails) up --build

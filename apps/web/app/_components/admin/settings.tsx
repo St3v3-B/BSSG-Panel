@@ -187,7 +187,7 @@ export function SettingsAdmin() {
 
 /** Voorbeeld van de serverlijst-regel van een slapende server, met Minecraft-kleuren. */
 export function MotdPreview({ promo, title, sleeping }: { promo: string; title: string; sleeping: string }) {
-  const spans = parseMcCodes(promo.trim() || "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lBSSG Panel");
+  const spans = parseMcCodes(promo.trim() || "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lHarbor Panel");
   return (
     <div className="space-y-1.5" data-testid="motd-preview">
       <div className="text-sm font-medium">{title}</div>

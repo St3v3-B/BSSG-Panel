@@ -46,7 +46,7 @@ docker run --rm "${LABELS[@]}" \
   -v "$DEPLOY:/deploy:ro" -v "$WORK/sc:/templates:ro" \
   koalaman/shellcheck:stable -x /deploy/install.sh /deploy/test.sh /deploy/join/join.sh /deploy/uninstall.sh /deploy/test-uninstall.sh \
     /deploy/mail.sh /deploy/dns-primary.sh /deploy/dns.sh /deploy/test/mail-stack.sh /deploy/panel-env-apply.sh /deploy/test-prebuilt.sh \
-    /deploy/panel-backup.sh /deploy/panel-restore.sh /deploy/test-panel-dr.sh /deploy/mail/postfix/dns-resolver.sh \
+    /deploy/panel-backup.sh /deploy/panel-restore.sh /deploy/test-panel-dr.sh /deploy/mail/postfix/dns-resolver.sh /deploy/rebrand-migrate.sh \
   || fail "shellcheck deploy/*.sh"
 pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/dns-primary.sh, deploy/test/mail-stack.sh, deploy/panel-env-apply.sh, deploy/test-prebuilt.sh"
 docker run --rm "${LABELS[@]}" -v "$DEPLOY/mail:/mail:ro" koalaman/shellcheck:stable -s sh \
@@ -58,6 +58,74 @@ for f in "$WORK"/sc/*.sh; do sc_files+=("/templates/$(basename "$f")"); done
 docker run --rm "${LABELS[@]}" -v "$WORK/sc:/templates:ro" koalaman/shellcheck:stable -s sh "${sc_files[@]}" \
   || fail "shellcheck install scripts of templates"
 pass "install-scripts in templates/game (POSIX sh)"
+
+# ------------------------------------------------------------------ rebrand (BSSG Panel -> Harbor Panel)
+step "rebrand-migrate.sh: signer identities, image prefix, git remote"
+(
+  set +e
+  # shellcheck source=/deploy/rebrand-migrate.sh
+  source "$DEPLOY/rebrand-migrate.sh"
+  NEW_ID=https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main
+  OLD_ID=https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main
+  ids() { release_signer_identities "$1" | tr '\n' ' '; }
+  [ "$(ids 0.9.0)" = "$NEW_ID " ] && pass "0.9.0: only Harbor-Panel" || fail "identities 0.9.0: $(ids 0.9.0)"
+  [ "$(ids 1.2.3)" = "$NEW_ID " ] && pass "1.2.3: only Harbor-Panel" || fail "identities 1.2.3: $(ids 1.2.3)"
+  [ "$(ids 0.8.0)" = "$NEW_ID $OLD_ID " ] && pass "0.8.0: Harbor-Panel and BSSG-Panel" || fail "identities 0.8.0: $(ids 0.8.0)"
+  [ "$(ids 0.8.12)" = "$NEW_ID $OLD_ID " ] && pass "0.8.12: Harbor-Panel and BSSG-Panel" || fail "identities 0.8.12: $(ids 0.8.12)"
+  [ "$(ids 0.7.4)" = "$NEW_ID $OLD_ID " ] && pass "0.7.4: Harbor-Panel and BSSG-Panel" || fail "identities 0.7.4: $(ids 0.7.4)"
+  [ "$(ids "")" = "$NEW_ID " ] && [ "$(ids garbage)" = "$NEW_ID " ] && pass "no/invalid version: only Harbor-Panel" || fail "identities without version"
+  for v in 0.8.0 0.9.0; do
+    # No wildcards: every line is exactly release.yml on refs/heads/main of one of the two repositories.
+    release_signer_identities "$v" | grep -vxF -e "$NEW_ID" -e "$OLD_ID" | grep -q . && fail "unexpected identity for $v"
+    release_signer_identities "$v" | grep -q -e '\*' -e 'php-images' -e 'refs/heads/dev' -e 'someone/' && fail "identity pattern for $v"
+  done
+  pass "only the exact release.yml@refs/heads/main identities (no other repo, workflow or branch)"
+
+  [ "$(migrated_image_prefix ghcr.io/st3v3-b/bssg-panel-)" = ghcr.io/st3v3-b/harbor-panel- ] && pass "old default prefix -> new" || fail "old prefix"
+  [ "$(migrated_image_prefix ghcr.io/st3v3-b/bssg-panel- 0.9.0)" = ghcr.io/st3v3-b/harbor-panel- ] && pass "old default prefix, tag 0.9.0 -> new" || fail "old prefix 0.9.0"
+  [ "$(migrated_image_prefix ghcr.io/st3v3-b/bssg-panel- 0.8.0)" = ghcr.io/st3v3-b/bssg-panel- ] && pass "old default prefix, tag 0.8.0 -> stays (images only under the old name)" || fail "old prefix 0.8.0"
+  for p in registry.panel.test:5000/acme/bssg-panel- ghcr.io/st3v3-b/harbor-panel- ghcr.io/other/bssg-panel- ""; do
+    [ "$(migrated_image_prefix "$p")" = "$p" ] || fail "custom prefix '$p' changed"
+  done
+  pass "custom, new and empty prefixes stay"
+
+  E="$WORK/rebrand"; mkdir -p "$E"
+  mkenv() { printf 'PANEL_DOMAIN=panel.test\nPANEL_IMAGE_REGISTRY=ghcr.io/st3v3-b\nPANEL_IMAGE_PREFIX=%s\nPANEL_IMAGE_TAG=%s\nNODE_TOKEN=x\n' "$2" "$3" > "$E/$1"; chmod 600 "$E/$1"; }
+  envp() { sed -n 's/^PANEL_IMAGE_PREFIX=//p' "$E/$1"; }
+  mkenv old.env ghcr.io/st3v3-b/bssg-panel- 0.9.0
+  bash "$DEPLOY/rebrand-migrate.sh" --dry-run --env-file "$E/old.env" --repo "$E/none" > "$E/dry.out"
+  [ "$(envp old.env)" = ghcr.io/st3v3-b/bssg-panel- ] && grep -q "would set PANEL_IMAGE_PREFIX=ghcr.io/st3v3-b/harbor-panel-" "$E/dry.out" \
+    && pass "dry-run: prints, panel.env unchanged" || fail "dry-run changed panel.env"
+  bash "$DEPLOY/rebrand-migrate.sh" --env-file "$E/old.env" --repo "$E/none" > /dev/null
+  [ "$(envp old.env)" = ghcr.io/st3v3-b/harbor-panel- ] && pass "old panel.env: prefix -> ghcr.io/st3v3-b/harbor-panel-" || fail "prefix not migrated: $(envp old.env)"
+  [ "$(stat -c %a "$E/old.env")" = 600 ] && grep -qx NODE_TOKEN=x "$E/old.env" && [ "$(wc -l < "$E/old.env")" = 5 ] \
+    && pass "panel.env: mode 600 and other lines kept" || fail "panel.env damaged"
+  [ -z "$(bash "$DEPLOY/rebrand-migrate.sh" --env-file "$E/old.env" --repo "$E/none")" ] && pass "second run: nothing to do (idempotent)" || fail "not idempotent"
+  mkenv own.env registry.panel.test:5000/acme/bssg-panel- 0.9.0
+  bash "$DEPLOY/rebrand-migrate.sh" --env-file "$E/own.env" --repo "$E/none" > /dev/null
+  [ "$(envp own.env)" = registry.panel.test:5000/acme/bssg-panel- ] && pass "custom prefix stays" || fail "custom prefix changed"
+  mkenv o8.env ghcr.io/st3v3-b/bssg-panel- 0.8.0
+  bash "$DEPLOY/rebrand-migrate.sh" --env-file "$E/o8.env" --repo "$E/none" > /dev/null
+  [ "$(envp o8.env)" = ghcr.io/st3v3-b/bssg-panel- ] && pass "prefix with tag 0.8.0 stays until install.sh picks a release" || fail "0.8.0 prefix changed"
+
+  remote() { git -C "$E/r" config --get remote.origin.url; }
+  try_remote() { # try_remote <url> <expected after>
+    rm -rf "$E/r"; git init -q "$E/r"; git -C "$E/r" remote add origin "$1"
+    bash "$DEPLOY/rebrand-migrate.sh" --dry-run --env-file "$E/none.env" --repo "$E/r" > /dev/null
+    [ "$(remote)" = "$1" ] || fail "dry-run changed the remote $1"
+    bash "$DEPLOY/rebrand-migrate.sh" --env-file "$E/none.env" --repo "$E/r" > /dev/null
+    [ "$(remote)" = "$2" ] || fail "remote $1 -> $(remote), expected $2"
+  }
+  try_remote https://github.com/St3v3-B/BSSG-Panel.git https://github.com/St3v3-B/Harbor-Panel.git
+  try_remote https://github.com/St3v3-B/BSSG-Panel https://github.com/St3v3-B/Harbor-Panel
+  try_remote git@github.com:St3v3-B/BSSG-Panel.git git@github.com:St3v3-B/Harbor-Panel.git
+  pass "exactly the old URL (https with/without .git, ssh) -> new URL; dry-run leaves it"
+  for u in https://github.com/someone/BSSG-Panel.git https://github.com/St3v3-B/BSSG-Panel.git/ https://github.com/st3v3-b/bssg-panel.git \
+           https://gitlab.example/St3v3-B/BSSG-Panel.git https://github.com/St3v3-B/Harbor-Panel.git /srv/origin.git; do
+    try_remote "$u" "$u"
+  done
+  pass "any other remote (fork, mirror, other spelling, local path) stays"
+) || fail "rebrand-migrate.sh"
 
 # ------------------------------------------------------------------ compose
 step "docker compose config"

@@ -109,7 +109,7 @@ function once(u: URL, ip: string, signal: AbortSignal): Promise<IncomingMessage>
           if ((opts as { all?: boolean })?.all) (cb as unknown as (e: null, a: Array<{ address: string; family: number }>) => void)(null, [{ address: target.host, family: fam }]);
           else cb(null, target.host, fam);
         }) as LookupFunction,
-        headers: { host: u.host, "user-agent": "Mozilla/5.0 (compatible; BSSG-Webmail-ImageProxy/1.0)", accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8" },
+        headers: { host: u.host, "user-agent": "Mozilla/5.0 (compatible; Harbor-Webmail-ImageProxy/1.0)", accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8" },
         signal,
         timeout: IMAGE_TIMEOUT_MS,
       },

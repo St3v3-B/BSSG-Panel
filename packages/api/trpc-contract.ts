@@ -48,7 +48,7 @@ export const contract = {
   auth: {
     /** null als er geen sessie is. */
     me: query("public", none, s.Me.nullable()),
-    branding: query("public", none, s.Branding),
+    branding: query("public", none, s.PanelBranding),
     /** URL naar Discord OAuth2; de callback is de route handler /api/auth/discord/callback. */
     discordLoginUrl: query("public", z.object({ redirectTo: z.string().startsWith("/").optional() }), z.object({ url: z.string() })),
     /** `code` is een TOTP-code (6 cijfers) of een herstelcode (xxxxx-xxxxx); een herstelcode wordt verbruikt. Roteert het sessietoken. */

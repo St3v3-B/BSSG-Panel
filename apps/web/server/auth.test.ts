@@ -177,7 +177,7 @@ describe("auth.* en context", () => {
   it("me is null zonder sessie; branding werkt altijd", async () => {
     const anon = await h.anon();
     expect(await anon.auth.me()).toBeNull();
-    expect(await anon.auth.branding()).toEqual({ panelName: "Panel", logoUrl: null, accentColor: "#22c55e" });
+    expect(await anon.auth.branding()).toMatchObject({ panelName: "Harbor Panel", logoUrl: null, accentColor: "#22c55e" });
     await expect(anon.servers.list()).rejects.toThrow(/UNAUTHORIZED/);
   });
 
@@ -241,7 +241,7 @@ describe("account.*", () => {
     expect((await u.api.account.get()).user.name).toBe("acc");
     const other = await h.user({ discordId: "600000000000000001", name: "acc" }); // tweede sessie
     const setup = await u.api.account.totpSetup();
-    expect(setup.otpauthUrl).toMatch(/^otpauth:\/\/totp\/Panel%3Aacc\?secret=/);
+    expect(setup.otpauthUrl).toMatch(/^otpauth:\/\/totp\/Harbor%20Panel%3Aacc\?secret=/);
     const [row] = await getDb().select().from(schema.users).where(eq(schema.users.id, u.id));
     expect(row!.totpSecretEnc).toMatch(/^v1:/);
     expect(row!.totpSecretEnc).not.toContain(setup.secret);

@@ -2,7 +2,10 @@
  * Beveiligde uitgaande HTTP voor Modrinth/Hangar/PaperMC/Fabric: alleen https, vaste host-allowlist
  * (ook na redirects), time-out en groottelimiet. Gedownloade inhoud wordt nooit uitgevoerd.
  */
-export const USER_AGENT = "bssg-panel/1.0";
+import { userAgent } from "../release-info";
+
+/** `harbor-panel/<versie>[-<label>] (+repo)`, zie release-info.ts. */
+export const USER_AGENT = userAgent();
 
 export class ExternalError extends Error {
   constructor(

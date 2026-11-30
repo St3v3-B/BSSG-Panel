@@ -148,7 +148,7 @@ function http(kind: "http" | "https", hostname: string, ip: string, port: number
           if ((opts as { all?: boolean })?.all) (cb as unknown as (e: null, a: Array<{ address: string; family: number }>) => void)(null, [{ address: ip, family: fam }]);
           else cb(null, ip, fam);
         }) as LookupFunction,
-        headers: { host: port === (kind === "https" ? 443 : 80) ? hostname : `${hostname}:${port}`, "user-agent": "BSSG-Panel-Uptime/1.0", accept: "*/*" },
+        headers: { host: port === (kind === "https" ? 443 : 80) ? hostname : `${hostname}:${port}`, "user-agent": "Harbor-Panel-Uptime/1.0", accept: "*/*" },
         timeout: timeoutMs,
         agent: false,
       },

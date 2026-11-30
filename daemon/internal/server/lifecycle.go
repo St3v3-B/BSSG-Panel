@@ -680,7 +680,7 @@ func (s *Server) destroy() error {
 	return nil
 }
 
-// seedIcon zet het BSSG-logo als server-icon.png in de servermap, alleen als er nog geen is.
+// seedIcon zet het Harbor-logo als server-icon.png in de servermap, alleen als er nog geen is.
 // Na chownTree van de install, dus het bestand krijgt zelf de juiste eigenaar.
 func (s *Server) seedIcon() {
 	dir := s.m.volume(s.uuid)

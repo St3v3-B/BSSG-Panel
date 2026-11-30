@@ -1,7 +1,7 @@
 # PHP-image voor de webtemplates (templates/web/php-*.yaml): serversideup/php met de extensies
 # mysqli, gd, intl en exif al gebouwd, zodat de installatie van een site niets hoeft te compileren.
 #
-#   docker build --build-arg PHP_VERSION=8.3 -t ghcr.io/st3v3-b/bssg-php:8.3 deploy/images/php
+#   docker build --build-arg PHP_VERSION=8.3 -t ghcr.io/st3v3-b/harbor-php:8.3 deploy/images/php
 #
 # De extensies staan in /usr/local/lib/php/panel-ext/ en worden NIET via conf.d geladen: de
 # startup van de template zet ze per site aan (en laat weg wat in php/.disabled-extensions staat).
@@ -44,6 +44,6 @@ RUN set -eux; \
       | grep -qx '1,5 ok'
 USER www-data
 
-LABEL org.opencontainers.image.source="https://github.com/St3v3-B/BSSG-Panel" \
+LABEL org.opencontainers.image.source="https://github.com/St3v3-B/Harbor-Panel" \
       org.opencontainers.image.description="serversideup/php fpm-nginx-alpine with mysqli, gd, intl and exif prebuilt for the panel's PHP site templates" \
       org.opencontainers.image.licenses="MIT"

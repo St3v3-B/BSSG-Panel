@@ -74,19 +74,22 @@ a commit SHA.
 
 Every release is built and signed by `.github/workflows/release.yml` on `main`, with cosign **keyless** signing: GitHub Actions
 gets a short-lived certificate from Sigstore for the identity
-`https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main` (issuer
+`https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main` (issuer
 `https://token.actions.githubusercontent.com`), and every signature is recorded in the public transparency log (Rekor). There
-is no long-lived key to steal; a signature can only come from that workflow file on `main`.
+is no long-lived key to steal; a signature can only come from that workflow file on `main`. Releases up to 0.8.x were built
+before the rename (see [Rename to Harbor Panel](#rename-to-harbor-panel)) and carry the identity
+`https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main`; `install.sh` accepts that identity
+only for those releases (`release_signer_identities` in `deploy/rebrand-migrate.sh`).
 
 What a release contains:
 
 | Asset / object | Signed how |
 |---|---|
 | `panel-daemon-linux-amd64`, `panel-daemon-linux-arm64` | `cosign sign-blob`, bundle `<file>.sigstore.json` |
-| `IMAGES` | one line per image: `<name> ghcr.io/st3v3-b/bssg-panel-<name>@sha256:<digest>` (the multi-arch manifest list) |
+| `IMAGES` | one line per image: `<name> ghcr.io/st3v3-b/harbor-panel-<name>@sha256:<digest>` (the multi-arch manifest list) |
 | `sbom-<image>-<arch>.spdx.json`, `sbom-panel-daemon.spdx.json` | SPDX-JSON from syft |
 | `SHA256SUMS` | checksums of all of the above; `cosign sign-blob`, bundle `SHA256SUMS.sigstore.json` |
-| `ghcr.io/st3v3-b/bssg-panel-<name>:<version>` | `cosign sign --recursive` on the digest (manifest list and each platform); the SBOM of each platform as a signed `spdxjson` attestation |
+| `ghcr.io/st3v3-b/harbor-panel-<name>:<version>` | `cosign sign --recursive` on the digest (manifest list and each platform); the SBOM of each platform as a signed `spdxjson` attestation |
 
 Before publishing, every image is scanned with Trivy: the report goes to GitHub code scanning (Security tab) and a CRITICAL
 vulnerability with an available fix stops the release (exceptions in `.trivyignore`). `SHA256SUMS` and its signature are
@@ -106,10 +109,10 @@ unverified artifact is never used. The panel only offers an update when the rele
 **By hand** (cosign 2.4 or newer):
 
 ```bash
-V=0.6.0
-ID=https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main
+V=0.9.0
+ID=https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main   # up to 0.8.x: .../St3v3-B/BSSG-Panel/...
 ISS=https://token.actions.githubusercontent.com
-gh release download "v$V" -R St3v3-B/BSSG-Panel -D "bssg-$V" && cd "bssg-$V"
+gh release download "v$V" -R St3v3-B/Harbor-Panel -D "harbor-$V" && cd "harbor-$V"
 
 # 1. SHA256SUMS comes from the release workflow, and the files match it
 cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "$ID" --certificate-oidc-issuer "$ISS" SHA256SUMS
@@ -120,18 +123,18 @@ cosign verify-blob --bundle panel-daemon-linux-amd64.sigstore.json --certificate
   --certificate-oidc-issuer "$ISS" panel-daemon-linux-amd64
 
 # 3. an image: signature, and the digest is the one in the signed IMAGES
-cosign verify --certificate-identity "$ID" --certificate-oidc-issuer "$ISS" "ghcr.io/st3v3-b/bssg-panel-web:$V"
-docker buildx imagetools inspect "ghcr.io/st3v3-b/bssg-panel-web:$V" --format '{{json .Manifest}}' | jq -r .digest
+cosign verify --certificate-identity "$ID" --certificate-oidc-issuer "$ISS" "ghcr.io/st3v3-b/harbor-panel-web:$V"
+docker buildx imagetools inspect "ghcr.io/st3v3-b/harbor-panel-web:$V" --format '{{json .Manifest}}' | jq -r .digest
 grep '^web ' IMAGES
 
 # 4. the SBOM attestation of one platform
-d=$(docker buildx imagetools inspect "ghcr.io/st3v3-b/bssg-panel-web:$V" --raw | jq -r '.manifests[] | select(.platform.architecture=="amd64") | .digest')
+d=$(docker buildx imagetools inspect "ghcr.io/st3v3-b/harbor-panel-web:$V" --raw | jq -r '.manifests[] | select(.platform.architecture=="amd64") | .digest')
 cosign verify-attestation --type spdxjson --certificate-identity "$ID" --certificate-oidc-issuer "$ISS" \
-  "ghcr.io/st3v3-b/bssg-panel-web@$d" | jq -r .payload | base64 -d | jq '.predicate.packages | length'
+  "ghcr.io/st3v3-b/harbor-panel-web@$d" | jq -r .payload | base64 -d | jq '.predicate.packages | length'
 ```
 
-The PHP images of the web templates (`ghcr.io/st3v3-b/bssg-php:<version>`) are signed the same way by `php-images.yml`:
-use `--certificate-identity https://github.com/St3v3-B/BSSG-Panel/.github/workflows/php-images.yml@refs/heads/main`.
+The PHP images of the web templates (`ghcr.io/st3v3-b/harbor-php:<version>`) are signed the same way by `php-images.yml`:
+use `--certificate-identity https://github.com/St3v3-B/Harbor-Panel/.github/workflows/php-images.yml@refs/heads/main`.
 
 `deploy/test-prebuilt.sh` (part of `make check`) tests the checks with a test key instead of keyless signing: a good
 release, a tampered `SHA256SUMS`, a missing signature, a different key, a signed checksum mismatch, wrong image digests and
@@ -182,3 +185,53 @@ Most of the code was written by Claude Code agents working in parallel, each in 
 ops, and later feature agents). An orchestrating session wrote the contracts first, reviewed and merged green branches and ran the integration tests after
 each merge. The rules those agents followed are in [`CLAUDE.md`](../CLAUDE.md) (in Dutch), the original design is in [`ontwerp.md`](ontwerp.md) (internal, Dutch)
 and a security review is in [`security-review.md`](security-review.md). Humans review and decide; contributions from humans are just as welcome.
+
+## Rename to Harbor Panel
+
+Up to 0.8.x the project was called BSSG Panel (repository `St3v3-B/BSSG-Panel`, images `ghcr.io/st3v3-b/bssg-panel-<name>`
+and `ghcr.io/st3v3-b/bssg-php`). From 0.9.0 it is Harbor Panel: repository `St3v3-B/Harbor-Panel`, images
+`ghcr.io/st3v3-b/harbor-panel-<name>` and `ghcr.io/st3v3-b/harbor-php`, release identity
+`https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main`. GitHub redirects the old repository
+URLs (git, web, API and `raw.githubusercontent.com`), but nothing relies on that alone:
+
+| What | Old installs (0.8.x) | How it moves over |
+|---|---|---|
+| Release signature | signed by BSSG-Panel | `install.sh` tries the exact identities of `release_signer_identities <version>`: Harbor-Panel always, BSSG-Panel only for releases up to 0.8.x. Never a wildcard on owner, repository, workflow or branch. `release.yml` refuses to run while the repository is still called BSSG-Panel. |
+| Images in `panel.env` | `PANEL_IMAGE_PREFIX=ghcr.io/st3v3-b/bssg-panel-`, `PANEL_IMAGE_TAG=0.8.x` | `install.sh` writes both from the release it installs (`<PANEL_IMAGE_REGISTRY>/harbor-panel-`). `rebrand-migrate.sh` also rewrites exactly the old default prefix (not a custom one, and not while the tag is still a 0.8.x release, whose images only exist under the old name). Until 1.0 `release.yml` also tags every release under the old names (same digest) and `php-images.yml` publishes `bssg-php` next to `harbor-php`. |
+| Git remote of the checkout | `origin https://github.com/St3v3-B/BSSG-Panel.git` | `install.sh`, `upgrade.sh` and `get.sh` set it to the new URL, only when it is exactly the old one (https with or without `.git`, or `git@github.com:`); a fork or mirror stays. |
+| Update check (Admin > Updates) | asks `api.github.com/repos/<owner/name from origin>` | 0.8.0 asks the old name until its first update; GitHub answers with a redirect, which `fetch` follows. After the update the remote, and so the API path, is the new name. |
+| Checkout directory | `/opt/bssg-panel` (get.sh) | stays where it is: `PANEL_REPO_DIR` in `panel.env` points to it, and `get.sh` uses `/opt/bssg-panel` when it exists and `/opt/harbor-panel` does not. New installs use `/opt/harbor-panel`. |
+| Panel name, MOTD text | `Panel` / `BSSG Panel`, "Hosted on BSSG Panel" | once at the first start (`rebrand_harbor` in `settings`): exactly the old default becomes the new one; a name or text the admin chose stays. |
+| Remote nodes | daemon from the panel, Caddy `bssg-panel-caddy:0.8.x` | the daemon updates itself from the panel (`/join/daemon/<arch>`, no GitHub involved); `join.sh` writes the new Caddy image name the next time it runs. The old Caddy image keeps working until then. |
+
+**The first update from 0.8.0 to 0.9.0**, in-app (Admin > Updates) or with `deploy/upgrade.sh`: the panel asks the GitHub API
+under the old name (redirected) whether `v0.9.0` has `SHA256SUMS` and its signature; the daemon starts the *old* `upgrade.sh`
+of the 0.8.0 checkout, which fetches from the old URL (redirected) and moves the checkout to the 0.9.0 release commit. From
+there everything is new code: the new `install.sh` sets the remote to the new URL, verifies the release with the Harbor-Panel
+identity, pulls `harbor-panel-<name>:0.9.0`, compares the digests with `IMAGES` and writes the new prefix and tag to
+`panel.env`. A failed health check rolls back to 0.8.0 with the old `install.sh` (old names, old identity: those releases
+and images stay where they are). `curl …/get.sh | sudo bash` on an installed panel takes the same route (it starts
+`upgrade.sh` in the checkout of `PANEL_REPO_DIR`).
+
+**Order for the maintainer**: merge the rename to `main` first (no `VERSION.md` change, so no release); then rename the
+repository on GitHub (`St3v3-B/BSSG-Panel` to `St3v3-B/Harbor-Panel`); then make the new GHCR packages public once they exist
+(`harbor-php` after the first `php-images.yml` run, `harbor-panel-*` after the first release); then raise `VERSION.md` to
+0.9.0, which releases from the renamed repository and therefore signs with the new identity; then update installations.
+Remove the legacy image step in `release.yml` and `php-images.yml`, `LEGACY_*` in `deploy/rebrand-migrate.sh` and this
+table after 1.0.
+
+### Why "panel" is still used internally
+
+The rename changes what people see and where things come from, not the names an installation is built on. These stay, on
+purpose, because existing installations, backups, remote nodes and customers' DNS depend on them:
+
+- Docker labels (`panel.managed`, `panel.instance`, `panel.role`, `panel.server_uuid`, `panel.test`), container names
+  (`panel-web`, `panel-mariadb`, `panel-pdns`, `panel-<uuid>`, …), networks and volumes;
+- paths (`/etc/panel`, `/var/lib/panel`, `/run/panel`), the systemd unit and binary `panel-daemon`;
+- environment variables (`PANEL_*`, `NODE_*`, `DAEMON_*`, …), the session cookie `panel_session`, `localStorage` keys
+  (`panel.*`, `panel_accent`, `panel_theme`), the database, its tables and settings keys;
+- package names (`@panel/*`, Go module `panel/daemon`): internal only;
+- wire values that older daemons and other systems still send or expect: the TXT record `_bssg-verify.<domain>` with value
+  `bssg-verify=<token>` (customers already have it in their DNS), `server_icon: bssg` in the daemon API, the backup manifest
+  kind `bssg-panel-backup` and the Grafana dashboard uid `bssg-panel` (imported dashboards keep working).
+

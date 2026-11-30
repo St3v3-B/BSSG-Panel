@@ -77,7 +77,7 @@ sudo deploy/panel-backup.sh --postfix-spool         # include the Postfix queue
 ```
 
 Copy the file (and its `.sha256` and `.md5`) off the machine afterwards. A cron job works too:
-`30 3 * * * root /opt/bssg-panel/deploy/panel-backup.sh --keep 7 && rclone copy /var/backups/panel offsite:panel`.
+`30 3 * * * root /opt/harbor-panel/deploy/panel-backup.sh --keep 7 && rclone copy /var/backups/panel offsite:panel`.
 
 The backup is made live: PostgreSQL with `pg_dump` and MariaDB with `mariadb-dump --single-transaction` inside their containers, volumes
 through a short-lived container with read-only mounts and no network. Mail keeps flowing. Everything is first collected in
@@ -94,7 +94,7 @@ you copied from the panel.
 2. **Restore with one command** (as root). From a backup location, with the restore command from the panel, for example:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh \
+   curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh \
      | sudo DR_PASSWORD='…' DR_SFTP_HOST_KEY='ssh-ed25519 AAAA…' bash -s -- \
        --restore 'sftp://backup@nas.example.com:2222//srv/dr/panel-backups/panel-backup-20261129-033000-42.tar.zst.age' \
        --sha256 3f1c… --md5 9e10…
@@ -103,7 +103,7 @@ you copied from the panel.
    Or from a file you copied to the machine:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash -s -- --restore /root/panel-backup-….tar.zst.age
+   curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash -s -- --restore /root/panel-backup-….tar.zst.age
    ```
 
    `get.sh` installs Docker and the checkout, then asks for the recovery key (it is not shown while you type), downloads the backup,

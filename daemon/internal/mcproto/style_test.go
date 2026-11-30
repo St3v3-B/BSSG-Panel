@@ -63,7 +63,7 @@ func TestStyledStatus(t *testing.T) {
 	st := NewStyle(StyleOpts{Name: "Survival", Dir: dir, LogoFallback: true})
 	m := statusOf(t, &Responder{MOTD: "plain", Style: st})
 	d := m["description"].(map[string]any)
-	if got := text(d); got != "☾ Survival is sleeping\n"+"⚡ Join to wake it up • Hosted on BSSG Panel" {
+	if got := text(d); got != "☾ Survival is sleeping\n"+"⚡ Join to wake it up • Hosted on Harbor Panel" {
 		t.Fatalf("description: %q", got)
 	}
 	ex := d["extra"].([]any)

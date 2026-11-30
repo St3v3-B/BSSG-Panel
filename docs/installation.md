@@ -1,6 +1,6 @@
 # Installation
 
-This guide installs BSSG Panel on one dedicated Linux machine. That machine runs the panel,
+This guide installs Harbor Panel on one dedicated Linux machine. That machine runs the panel,
 its databases, Caddy and the node daemon. You can add more machines later, see
 [multi-node.md](multi-node.md).
 
@@ -38,12 +38,12 @@ application, invite it with the `applications.commands` scope and keep the bot t
 One command on the server:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash
 ```
 
 `get.sh` checks for root, Linux and systemd, installs missing git, curl and openssl, installs Docker through
-`https://get.docker.com` when it is missing (`INSTALL_DOCKER=0` to refuse), clones the repository to `/opt/bssg-panel`
-(`PANEL_DIR` to change it), checks out the latest release (`PANEL_REF=main` for the newest commit instead, or another
+`https://get.docker.com` when it is missing (`INSTALL_DOCKER=0` to refuse), clones the repository to `/opt/harbor-panel`
+(`PANEL_DIR` to change it; installations from before 0.9.0 keep `/opt/bssg-panel`), checks out the latest release (`PANEL_REF=main` for the newest commit instead, or another
 branch) and starts `deploy/install.sh`. The installer's questions come from
 your terminal, also through the pipe. Options after `bash -s --` are passed to `install.sh`, for example
 `curl -fsSL …/get.sh | sudo bash -s -- --non-interactive`. On a machine where the panel is already installed and without options,
@@ -52,8 +52,8 @@ it runs `deploy/upgrade.sh` in the existing checkout instead.
 The manual way gives the same result:
 
 ```bash
-git clone https://github.com/St3v3-B/BSSG-Panel.git
-cd BSSG-Panel
+git clone https://github.com/St3v3-B/Harbor-Panel.git
+cd Harbor-Panel
 sudo deploy/install.sh
 ```
 
@@ -95,7 +95,7 @@ environment. A variable set in the environment wins over the value in an existin
 Building everything on the machine takes 3 to 10 minutes. For every release (a new number in `VERSION.md`, tag `v<version>`)
 GitHub Actions publishes ready-made images and daemon binaries:
 
-- `ghcr.io/st3v3-b/bssg-panel-<name>:<version>` (and `:latest`) for `web`, `phpmyadmin`, `caddy`, `postfix`, `dovecot`,
+- `ghcr.io/st3v3-b/harbor-panel-<name>:<version>` (and `:latest`) for `web`, `phpmyadmin`, `caddy`, `postfix`, `dovecot`,
   `rspamd`, `unbound` and `radicale` (calendars/contacts, profile `mail-dav`), for `linux/amd64` and `linux/arm64`;
 - `panel-daemon-linux-amd64`, `panel-daemon-linux-arm64`, `IMAGES` (the digest of every image), SBOMs and `SHA256SUMS` as
   assets of the GitHub release, all signed with cosign by the release workflow (see
@@ -121,11 +121,11 @@ Right after a release the images take a few minutes to build; an update in that 
 | Variable | Meaning |
 |---|---|
 | `PANEL_PREBUILT` | Empty (default) or `auto`/`1`: use prebuilt images and daemon on a release checkout. `0`: always build locally |
-| `PANEL_IMAGE_REGISTRY` | Registry and namespace of the images, default `ghcr.io/st3v3-b` (images `<registry>/bssg-panel-<name>:<version>`) |
+| `PANEL_IMAGE_REGISTRY` | Registry and namespace of the images, default `ghcr.io/st3v3-b` (images `<registry>/harbor-panel-<name>:<version>`) |
 | `PANEL_IMAGE_PREFIX`, `PANEL_IMAGE_TAG` | Written by `install.sh`, do not edit: empty means locally built `panel-<name>:local` |
 | `PANEL_VERIFY` | Signature checks: `require` (a failed check stops `install.sh`; an upgrade rolls back), `warn` (a failed check builds that part locally, with a warning) or `off` (no signature check; the daemon is still checked against `SHA256SUMS`). Empty (default): `require` for the daemon, `warn` for the images |
 
-`PANEL_RELEASE_BASE_URL` (environment only, for tests) replaces `https://github.com/St3v3-B/BSSG-Panel/releases/download`.
+`PANEL_RELEASE_BASE_URL` (environment only, for tests) replaces `https://github.com/St3v3-B/Harbor-Panel/releases/download`.
 To check signatures `install.sh` downloads one pinned cosign version (checksum in `install.sh`, cached in `/var/lib/panel/tools`)
 unless `PANEL_COSIGN` points to a cosign binary (for example on a machine without access to GitHub); `PANEL_COSIGN_BASE_URL`
 replaces the download location (the pinned checksum still applies). Verification also needs the Sigstore trust root
@@ -207,7 +207,7 @@ daemon's systemd unit. The commented reference is
 Use **Admin, Settings, Updates** in the panel, run the one-liner from step 2 again, or on the host:
 
 ```bash
-cd /opt/bssg-panel              # or wherever you cloned it
+cd /opt/harbor-panel              # or wherever you cloned it (/opt/bssg-panel before 0.9.0)
 sudo deploy/upgrade.sh          # fetch origin/main, run install.sh, health check, roll back on failure
 ```
 
@@ -220,7 +220,7 @@ Set up panel backups right after the installation: **Admin, Backups, Disaster re
 machine, then turn on the schedule to a backup location. If the machine breaks, one command on a new machine brings the panel back:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash -s -- --restore <path-or-URL-of-the-panel-backup>
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash -s -- --restore <path-or-URL-of-the-panel-backup>
 ```
 
 A panel backup holds the database, `panel.env`, daemon state, customer databases, certificates and mail, but not the files of game
@@ -244,7 +244,7 @@ redirect URI in the Discord portal.
 ## Day-to-day management
 
 ```bash
-cd BSSG-Panel
+cd Harbor-Panel
 docker compose --env-file /etc/panel/panel.env -f deploy/docker-compose.yml ps
 docker compose --env-file /etc/panel/panel.env -f deploy/docker-compose.yml logs -f
 systemctl status panel-daemon

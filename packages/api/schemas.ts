@@ -106,6 +106,18 @@ export const Branding = z.object({
 });
 export type Branding = z.infer<typeof Branding>;
 
+/** Productnaam (de software; de panelnaam van de installatie staat in Branding.panelName). */
+export const PRODUCT_NAME = "Harbor Panel";
+/**
+ * Branding plus de versie die draait en het label erbij (auth.branding). version: MAJOR.MINOR.PATCH uit VERSION.md
+ * (null = onbekend, bv. een ontwikkelcheckout); stage: label uit STAGE in de repo, bv. "beta" (null = geen label).
+ */
+export const PanelBranding = Branding.extend({ version: z.string().nullable(), stage: z.string().nullable() });
+export type PanelBranding = z.infer<typeof PanelBranding>;
+/** "Harbor Panel 0.9.0 beta" (zonder versie: "Harbor Panel beta"; zonder label: "Harbor Panel 0.9.0"). */
+export const productVersionLabel = (version: string | null | undefined, stage: string | null | undefined): string =>
+  [PRODUCT_NAME, version, stage].filter((x): x is string => !!x).join(" ");
+
 export const AdminUser = UserPublic.extend({
   blocked: z.boolean(),
   isAdmin: z.boolean(),

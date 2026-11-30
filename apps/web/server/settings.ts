@@ -6,7 +6,7 @@ import { getDb, schema } from "./db";
 import { DEFAULT_PROMO, setSleepMotdConfig, type SleepMotdConfig } from "./sleep-motd";
 
 export const SETTING_DEFAULTS = {
-  panel_name: "Panel",
+  panel_name: "Harbor Panel",
   logo_url: "", // leeg = geen logo (JSON-null wordt SQL-NULL)
   accent_color: "#22c55e",
   /** Gameservers (de sleutel van vóór de splitsing in game/web). */
@@ -73,7 +73,29 @@ export async function getImageUpdateSettings(): Promise<ImageUpdateSettings> {
   };
 }
 
+/**
+ * Naamswijziging BSSG Panel -> Harbor Panel (0.9.0): standaardwaarden van vóór de wijziging krijgen de nieuwe standaard,
+ * maar alleen als ze nog precies de oude standaard zijn; een door de admin gekozen naam of tekst blijft. Eén keer per
+ * installatie (sleutel `rebrand_harbor`), zodat een admin later ook bewust "Panel" kan kiezen.
+ */
+export const LEGACY_PANEL_NAMES = ["Panel", "BSSG Panel"] as const;
+export const LEGACY_DEFAULT_PROMO = "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lBSSG Panel";
+async function migrateRebrand(): Promise<void> {
+  const db = getDb();
+  const done = await db.insert(schema.settings).values({ key: "rebrand_harbor", value: true }).onConflictDoNothing().returning({ key: schema.settings.key });
+  if (done.length === 0) return; // al eerder gedaan
+  const [name] = await db.select().from(schema.settings).where(eq(schema.settings.key, "panel_name"));
+  if (typeof name?.value === "string" && (LEGACY_PANEL_NAMES as readonly string[]).includes(name.value)) {
+    await db.update(schema.settings).set({ value: SETTING_DEFAULTS.panel_name }).where(eq(schema.settings.key, "panel_name"));
+  }
+  const [promo] = await db.select().from(schema.settings).where(eq(schema.settings.key, "sleep_motd_promo"));
+  if (promo?.value === LEGACY_DEFAULT_PROMO) {
+    await db.update(schema.settings).set({ value: SETTING_DEFAULTS.sleep_motd_promo }).where(eq(schema.settings.key, "sleep_motd_promo"));
+  }
+}
+
 export async function ensureSettingDefaults(): Promise<void> {
+  await migrateRebrand();
   // Bestaande installatie zonder websitestandaard: die begint gelijk aan de huidige (game)standaard,
   // zodat er niets verandert. Een nieuwe installatie heeft nog geen default_limits en krijgt de lagere standaard.
   const [game] = await getDb().select().from(schema.settings).where(eq(schema.settings.key, "default_limits"));

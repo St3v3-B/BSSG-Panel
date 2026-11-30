@@ -57,7 +57,7 @@ describe("admin.nodes / dashboard / settings", () => {
   });
 
   it("settings.get geeft de standaardwaarden", async () => {
-    expect(await admin.api.admin.settings.get()).toMatchObject({ panelName: "Panel", accentColor: "#22c55e", defaultLimits: { ramMb: 2048 } });
+    expect(await admin.api.admin.settings.get()).toMatchObject({ panelName: "Harbor Panel", accentColor: "#22c55e", defaultLimits: { ramMb: 2048 } });
   });
 });
 

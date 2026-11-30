@@ -34,7 +34,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: The version in Admin, System settings, Updates (or `cat /opt/bssg-panel/VERSION.md`), plus `git rev-parse --short HEAD` if you run an unreleased commit.
+      description: The version in Admin, System settings, Updates (or `cat /opt/harbor-panel/VERSION.md`), plus `git rev-parse --short HEAD` if you run an unreleased commit.
       placeholder: 0.5.0
   - type: textarea
     id: env

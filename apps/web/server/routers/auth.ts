@@ -15,6 +15,7 @@ import { userPublic } from "../servers-data";
 import { apiKeyOf } from "../apikey";
 import { clearSessionCookie, deleteSession, deleteUserSessions, rotateSession } from "../session";
 import { getSettings } from "../settings";
+import { runningRelease, runningStage } from "../release-info";
 import type { Ctx, SessionCtx } from "@panel/api";
 
 const ok = { ok: true as const };
@@ -104,7 +105,7 @@ export const auth: Pick<Implementation["auth"], "me" | "branding" | "discordLogi
 
   branding: async () => {
     const s = await getSettings();
-    return { panelName: s.panelName, logoUrl: s.logoUrl, accentColor: s.accentColor };
+    return { panelName: s.panelName, logoUrl: s.logoUrl, accentColor: s.accentColor, version: runningRelease(), stage: runningStage() };
   },
 
   discordLoginUrl: ({ input }) => ({ url: loginUrl(input.redirectTo) }),
