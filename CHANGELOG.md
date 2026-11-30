@@ -6,6 +6,19 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-11-30
+
+First release from the GitHub organisation [`harbor-panel`](https://github.com/harbor-panel/Harbor-Panel); images are now
+`ghcr.io/harbor-panel/harbor-panel-*` and `ghcr.io/harbor-panel/harbor-php`. Installations on 0.9.1 move over by themselves.
+
+### Added
+
+- **Installer progress**: `get.sh`, `install.sh`, `upgrade.sh` and `join.sh` show numbered steps with their duration, a live
+  status line for long steps (never more than a few seconds of silence), an explicit "waiting for apt" when Ubuntu is
+  installing updates in the background (unattended-upgrades) on a new server, one line per image, and a summary at the end.
+  All raw output goes to a log file (`/var/log/harbor-panel-install.log`); on an error you see its last lines. Ctrl+C says
+  where it stopped; running the installer again is safe.
+
 ## [0.9.1] - 2026-11-30
 
 ### Changed
@@ -317,7 +330,8 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.8.0...v0.8.1
