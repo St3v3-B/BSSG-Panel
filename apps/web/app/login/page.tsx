@@ -108,15 +108,10 @@ function LoginFlow() {
       ) : step === "password" ? (
         <PasswordStep redirectTo={redirectTo} onBack={discordOn ? () => setStep("discord") : undefined} onPassword={setTyped} />
       ) : (
-        <DiscordStep redirectTo={redirectTo} />
+        <DiscordStep redirectTo={redirectTo} onPassword={() => setStep("password")} />
       )}
       {(step === "discord" || (!discordOn && step === "password")) && (
         <div className="flex flex-col items-center gap-1.5">
-          {step === "discord" && (
-            <button type="button" data-testid="password-link" className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" onClick={() => setStep("password")}>
-              {t.login.passwordLink}
-            </button>
-          )}
           <button type="button" data-testid="emergency-link" className="text-xs text-muted-foreground underline-offset-4 hover:underline" onClick={() => setStep("emergency")}>
             {t.login.emergencyLink}
           </button>
@@ -134,7 +129,7 @@ function DiscordIcon(props: { className?: string }) {
   );
 }
 
-function DiscordStep({ redirectTo }: { redirectTo: string }) {
+function DiscordStep({ redirectTo, onPassword }: { redirectTo: string; onPassword: () => void }) {
   const login = trpc.auth.discordLoginUrl.useQuery({ redirectTo }, { retry: 1, staleTime: 60_000 });
   const t = useT();
   return (
@@ -154,6 +149,9 @@ function DiscordStep({ redirectTo }: { redirectTo: string }) {
           </Button>
         )}
         <PasskeyLoginButton redirectTo={redirectTo} />
+        <Button type="button" variant="outline" size="lg" className="w-full" onClick={onPassword} data-testid="password-link">
+          <KeyRound className="size-5" aria-hidden /> {t.login.passwordLink}
+        </Button>
         <p className="text-center text-xs text-muted-foreground">{t.login.noAccount}</p>
       </CardContent>
     </Card>
