@@ -127,7 +127,7 @@ export type NotifyEvent =
   /** Admin: nieuw admin-account (Beheer › Gebruikers) of een bestaande gebruiker admin gemaakt; `by` = de admin die het deed. */
   | { kind: "admin_created"; userId: number; name: string; username: string | null; by: string; promoted: boolean }
   /** Een eigen domein is vanzelf geverifieerd (./auto-verify.ts): webdomein, maildomein of zone op de eigen DNS. */
-  | { kind: "domain_active"; hostname: string; domainKind: "web" | "mail" | "dns"; refId: number };
+  | { kind: "domain_active"; hostname: string; domainKind: "web" | "mail" | "dns"; refId: number }
   /** Admin: een pakket kon niet helemaal geleverd worden (abonnement "deels geleverd"; opnieuw proberen onder Beheer › Facturatie). */
   | { kind: "plan_delivery"; subscriptionId: number; planName: string; userName: string; missing: number; total: number; error: string };
 
