@@ -137,6 +137,105 @@ function viaTcp(server: string, port: number, q: Buffer, timeout: number): Promi
   });
 }
 
+// ---------- recursieve vraag aan een publieke resolver (PTR, A, AAAA met TTL) ----------
+
+export const QTYPE = { A: 1, PTR: 12, AAAA: 28 } as const;
+
+/** Leest een (eventueel gecomprimeerde) naam; geeft de naam (kleine letters, zonder punt) en de offset erna. */
+function readName(b: Buffer, off: number): { name: string; next: number } {
+  const labels: string[] = [];
+  let next = -1;
+  for (let guard = 0; guard < 128; guard++) {
+    if (off >= b.length) throw new Error("truncated name");
+    const len = b[off]!;
+    if (len === 0) return { name: labels.join(".").toLowerCase(), next: next < 0 ? off + 1 : next };
+    if ((len & 0xc0) === 0xc0) {
+      if (next < 0) next = off + 2;
+      off = ((len & 0x3f) << 8) | b[off + 1]!;
+      continue;
+    }
+    labels.push(b.subarray(off + 1, off + 1 + len).toString("ascii"));
+    off += 1 + len;
+  }
+  throw new Error("name too long");
+}
+
+export interface RecordAnswer {
+  rcode: number;
+  /** Waarden van het gevraagde type (PTR: naam; A/AAAA: adres), met de TTL zoals de resolver hem teruggeeft. */
+  records: Array<{ value: string; ttl: number }>;
+}
+
+/** Antwoord op een vraag van type `type` (alleen PTR/A/AAAA worden gelezen; CNAME's in de keten worden overgeslagen). */
+export function decodeRecords(b: Buffer, id: number, type: number): RecordAnswer {
+  if (b.length < 12) throw new Error("short response");
+  if (b.readUInt16BE(0) !== id) throw new Error("wrong id");
+  const flags = b.readUInt16BE(2);
+  if (!(flags & 0x8000)) throw new Error("not a response");
+  const qd = b.readUInt16BE(4);
+  const an = b.readUInt16BE(6);
+  let off = 12;
+  for (let i = 0; i < qd; i++) off = skipName(b, off) + 4;
+  const records: RecordAnswer["records"] = [];
+  for (let i = 0; i < an && off < b.length; i++) {
+    off = skipName(b, off);
+    const t = b.readUInt16BE(off);
+    const ttl = b.readUInt32BE(off + 4);
+    const rdlen = b.readUInt16BE(off + 8);
+    const rd = off + 10;
+    if (t === type && type === QTYPE.PTR) records.push({ value: readName(b, rd).name, ttl });
+    else if (t === type && type === QTYPE.A && rdlen === 4) records.push({ value: [...b.subarray(rd, rd + 4)].join("."), ttl });
+    else if (t === type && type === QTYPE.AAAA && rdlen === 16) {
+      const parts: string[] = [];
+      for (let p = 0; p < 16; p += 2) parts.push(b.readUInt16BE(rd + p).toString(16));
+      records.push({ value: compressV6(parts), ttl });
+    }
+    off = rd + rdlen;
+  }
+  return { rcode: flags & 0x0f, records };
+}
+
+function compressV6(parts: string[]): string {
+  // Langste reeks nullen (≥ 2) wordt "::" (RFC 5952).
+  let best = -1, bestLen = 1;
+  for (let i = 0; i < 8; ) {
+    if (parts[i] !== "0") { i++; continue; }
+    let j = i;
+    while (j < 8 && parts[j] === "0") j++;
+    if (j - i > bestLen) [best, bestLen] = [i, j - i];
+    i = j;
+  }
+  if (best < 0) return parts.join(":");
+  return `${parts.slice(0, best).join(":")}::${parts.slice(best + bestLen).join(":")}`;
+}
+
+/** in-addr.arpa / ip6.arpa-naam van een IP. */
+export function reverseName(ip: string): string {
+  if (isIP(ip) === 4) return `${ip.split(".").reverse().join(".")}.in-addr.arpa`;
+  const [head = "", tail = ""] = ip.toLowerCase().split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const groups = ip.includes("::") ? [...h, ...Array(8 - h.length - t.length).fill("0"), ...t] : h;
+  return `${groups.map((g) => g.padStart(4, "0")).join("").split("").reverse().join(".")}.ip6.arpa`;
+}
+
+/**
+ * Recursieve vraag (RD=1) rechtstreeks aan `server` (bv. 1.1.1.1): nooit de resolver van het systeem of /etc/hosts.
+ * UDP, en bij een afgekapt antwoord (TC) opnieuw over TCP.
+ */
+export async function queryRecords(server: string, name: string, type: number, opts: QueryOpts = {}): Promise<RecordAnswer> {
+  const fam = isIP(server);
+  if (!fam) throw new Error(`not an IP address: ${server}`);
+  const port = opts.port ?? 53;
+  const timeout = opts.timeoutMs ?? 3000;
+  const id = randomInt(0, 0x10000);
+  const q = encodeQuery(id, name, type);
+  q.writeUInt16BE(0x0100, 2); // RD
+  let raw = opts.tcp ? await viaTcp(server, port, q, timeout) : await viaUdp(server, port, fam, q, timeout);
+  if (!opts.tcp && raw.length >= 4 && raw.readUInt16BE(2) & 0x0200) raw = await viaTcp(server, port, q, timeout);
+  return decodeRecords(raw, id, type);
+}
+
 /** RFC 1982: is serial a ouder dan b? */
 export function serialBefore(a: number, b: number): boolean {
   const d = (b - a + 2 ** 32) % 2 ** 32;
