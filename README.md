@@ -2,18 +2,18 @@
 
 <img src="docs/assets/banner.svg" alt="Harbor Panel: self-hosted control panel for game servers, websites and mail" width="100%">
 
-[![CI](https://github.com/St3v3-B/Harbor-Panel/actions/workflows/check.yml/badge.svg)](https://github.com/St3v3-B/Harbor-Panel/actions/workflows/check.yml)
-[![Release](https://img.shields.io/github/v/release/St3v3-B/Harbor-Panel?logo=github&label=release)](https://github.com/St3v3-B/Harbor-Panel/releases/latest)
+[![CI](https://github.com/harbor-panel/Harbor-Panel/actions/workflows/check.yml/badge.svg)](https://github.com/harbor-panel/Harbor-Panel/actions/workflows/check.yml)
+[![Release](https://img.shields.io/github/v/release/harbor-panel/Harbor-Panel?logo=github&label=release)](https://github.com/harbor-panel/Harbor-Panel/releases/latest)
 [![Status: beta](https://img.shields.io/badge/status-beta-f59e0b)](#faq)
-[![Images on GHCR](https://img.shields.io/badge/images-ghcr.io-2496ed?logo=docker&logoColor=white)](https://github.com/St3v3-B?tab=packages&repo_name=Harbor-Panel)
+[![Images on GHCR](https://img.shields.io/badge/images-ghcr.io-2496ed?logo=docker&logoColor=white)](https://github.com/orgs/harbor-panel/packages?repo_name=Harbor-Panel)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/St3v3-B/Harbor-Panel?style=flat&logo=github)](https://github.com/St3v3-B/Harbor-Panel/stargazers)
+[![Stars](https://img.shields.io/github/stars/harbor-panel/Harbor-Panel?style=flat&logo=github)](https://github.com/harbor-panel/Harbor-Panel/stargazers)
 
 **Run Minecraft and Steam game servers, websites and mail from one panel, on your own hardware.**<br>
 Docker containers with real isolation, automatic HTTPS, encrypted backups and one-command disaster recovery.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | sudo bash
 ```
 
 > [!NOTE]
@@ -261,7 +261,7 @@ orange **Admin** workspace for nodes, users, templates, mail and system settings
 **1. Install**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | sudo bash
 ```
 
 The script installs what is missing (git, curl, openssl, Docker with Compose), puts the latest release in `/opt/harbor-panel`, asks for your
@@ -278,13 +278,13 @@ starts the stack and prints a one-time **setup code**.
 
 ```bash
 # read it first
-curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | less
+curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | less
 
 # the manual way, same result
-git clone https://github.com/St3v3-B/Harbor-Panel.git && cd Harbor-Panel && sudo deploy/install.sh
+git clone https://github.com/harbor-panel/Harbor-Panel.git && cd Harbor-Panel && sudo deploy/install.sh
 
 # unattended
-curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo \
+curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | sudo \
   PANEL_DOMAIN=panel.example.com NODE_DOMAIN=node1.example.com ACME_EMAIL=you@example.com \
   bash -s -- --non-interactive
 ```
@@ -321,7 +321,7 @@ image and a Trivy scan before publishing), runs a health check and **rolls back 
 3. **Machine gone?** On a fresh server run the restore command the panel showed you, enter the key, and everything comes back:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash -s -- --restore <file-or-location>
+   curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | sudo bash -s -- --restore <file-or-location>
    ```
 
 Game and website files come back from their own server backups; the restore lists the latest one for each server.

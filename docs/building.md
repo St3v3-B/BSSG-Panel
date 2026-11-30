@@ -24,7 +24,7 @@ the tested target). Windows is fine for development and for building.
 | Mail module (optional, compose profile `mail`) | `deploy/mail/` | Docker images `panel-postfix:local`, `panel-dovecot:local`, `panel-rspamd:local`, `panel-unbound:local` |
 
 These local names are what `install.sh` builds on a development checkout. For a release, `.github/workflows/release.yml` builds
-the same images (multi-arch) as `ghcr.io/st3v3-b/harbor-panel-<name>:<version>` plus the daemon binaries with `SHA256SUMS`, all
+the same images (multi-arch) as `ghcr.io/harbor-panel/harbor-panel-<name>:<version>` plus the daemon binaries with `SHA256SUMS`, all
 signed with cosign, and `install.sh` verifies and uses those; see [installation.md](installation.md#prebuilt-images) and
 [Verifying a release](development.md#verifying-a-release).
 
@@ -73,7 +73,7 @@ node -v && pnpm -v && go version && docker compose version
 ### 2. Get the code and install dependencies
 
 ```bash
-git clone https://github.com/St3v3-B/Harbor-Panel.git
+git clone https://github.com/harbor-panel/Harbor-Panel.git
 cd Harbor-Panel
 pnpm install
 ```
@@ -178,7 +178,7 @@ unchanged. The native route is enough to work on the UI and to build images and 
 4. **Clone inside the Linux filesystem**, not under `/mnt/c/...`:
 
    ```bash
-   cd ~ && git clone https://github.com/St3v3-B/Harbor-Panel.git
+   cd ~ && git clone https://github.com/harbor-panel/Harbor-Panel.git
    ```
 
    On `/mnt/c` file watching is slow, `pnpm install` takes much longer and file permissions break the shell scripts.
@@ -208,7 +208,7 @@ but set Git to not convert anything to be safe, **before cloning**:
 
 ```powershell
 git config --global core.autocrlf input
-git clone https://github.com/St3v3-B/Harbor-Panel.git
+git clone https://github.com/harbor-panel/Harbor-Panel.git
 cd Harbor-Panel
 pnpm install
 ```
