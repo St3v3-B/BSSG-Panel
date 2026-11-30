@@ -34,7 +34,6 @@ export function AppShell({ me, children }: { me: Me; children: ReactNode }) {
       <Shell me={me}>{children}</Shell>
       <PaletteAnnouncer />
       <OnboardingTour me={me} />
-      <LoginPrompt me={me} />
     </RealtimeProvider>
   );
 }
@@ -85,6 +84,8 @@ function Shell({ me, children }: { me: Me; children: ReactNode }) {
             fullBleed ? "flex min-h-0 flex-col p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:p-3" : "mx-auto max-w-7xl px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-8",
           )}
         >
+          {/* Vraag na het inloggen: een balk boven de inhoud, niet over knoppen heen. */}
+          {!fullBleed && <LoginPrompt me={me} />}
           {children}
         </main>
       </div>

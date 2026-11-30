@@ -70,9 +70,9 @@ export function LoginPrompt({ me }: { me: Me }) {
       aria-labelledby={titleId}
       data-testid="login-prompt"
       data-prompt={prompt}
-      className="fixed inset-x-4 bottom-4 z-40 rounded-xl border border-border bg-card p-4 text-card-foreground shadow-lg sm:left-auto sm:right-6 sm:bottom-6 sm:w-96"
+      className="mb-6 rounded-xl border border-primary/30 bg-primary/5 p-4 text-card-foreground sm:flex sm:items-center sm:gap-4"
     >
-      <div className="flex gap-3">
+      <div className="flex min-w-0 gap-3 sm:flex-1">
         <span className="mt-0.5 text-primary" aria-hidden>
           {discord ? <MessageCircle className="size-5" /> : <KeyRound className="size-5" />}
         </span>
@@ -83,7 +83,7 @@ export function LoginPrompt({ me }: { me: Me }) {
           <p className="text-sm text-muted-foreground">{discord ? p.linkDiscordText : p.createPasswordText}</p>
         </div>
       </div>
-      <div className="mt-4 flex flex-wrap justify-end gap-2">
+      <div className="mt-4 flex flex-wrap justify-end gap-2 sm:mt-0 sm:shrink-0">
         <Button variant="ghost" size="sm" onClick={() => close(true)} data-testid="login-prompt-never">
           {p.never}
         </Button>
