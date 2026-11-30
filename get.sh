@@ -100,7 +100,7 @@ if [ -d "$PANEL_DIR/.git" ]; then
   fi
   # Naamswijziging (BSSG Panel -> Harbor Panel): een origin die precies de oude repo-URL is gaat naar de nieuwe. GitHub
   # stuurt de oude ook door; elke andere remote (fork, mirror) blijft staan. Zie deploy/rebrand-migrate.sh.
-  if [ "$(git -C "$PANEL_DIR" remote get-url origin 2>/dev/null || true)" = "https://github.com/St3v3-B/BSSG-Panel.git" ]; then
+  if [ "$(git -C "$PANEL_DIR" config --get remote.origin.url 2>/dev/null || true)" = "https://github.com/St3v3-B/BSSG-Panel.git" ]; then
     log "repository renamed: origin -> https://github.com/St3v3-B/Harbor-Panel.git"
     git -C "$PANEL_DIR" remote set-url origin https://github.com/St3v3-B/Harbor-Panel.git
   fi
