@@ -243,7 +243,7 @@ describe("wizard: Steam-game", () => {
     expect(screen.getByTestId("wizard-summary").textContent).toContain("••••");
     fireEvent.click(screen.getByTestId("wizard-create"));
     await waitFor(() => expect(nav.push).toHaveBeenCalled());
-    expect(input(bodies, "admin.servers.create")[0]).toMatchObject({ name: "Vikingen", ownerId: 1, nodeId: 1, templateId: 3, allocationIds: [3, 4], variables: { SERVER_NAME: "My Valheim server", SERVER_PASSWORD: "geheim123" }, startOnInstall: true, limits: { ramMb: 4096, diskMb: 4096, swapMb: 0 } });
+    expect(input(bodies, "admin.servers.create")[0]).toMatchObject({ name: "Vikingen", ownerId: 1, nodeId: 1, templateId: 3, allocationIds: [3, 4], variables: { SERVER_NAME: "My Valheim server", SERVER_PASSWORD: "geheim123" }, startOnInstall: true, limits: { ramMb: 4096, diskMb: 20_000, swapMb: 0 } }); // standaard (20 GB) wint van recommended (4 GB): die is lager
     expect(input(bodies, "servers.create")).toEqual([]);
   });
 

@@ -121,7 +121,7 @@ export function MinecraftWizard({ me }: { me: Me }) {
   useEffect(() => {
     if (!hydrated || STEPS[s.step] !== "resources" || s.ramMb !== "") return;
     const proxy = s.kind === "velocity";
-    const d = settings.data?.defaultLimits;
+    const d = settings.data?.defaultLimitsByType.game; // Minecraft = gameserver
     const want = { ram: proxy ? 512 : admin ? (d?.ramMb ?? 2048) : 2048, cpu: proxy ? 100 : admin ? (d?.cpuPct ?? 200) : 100, disk: proxy ? 1024 : admin ? (d?.diskMb ?? 4096) : 4096 };
     const cap = (n: number, b: { min: number; max: number }) => String(Math.max(b.min, Math.min(n, b.max)));
     set({ ramMb: cap(want.ram, bounds.ram), cpuPct: cap(want.cpu, { min: Math.max(1, bounds.cpu.min), max: bounds.cpu.max }), diskMb: cap(want.disk, bounds.disk) });

@@ -4,7 +4,8 @@
  * `admin.servers.create` (admin), daarna `domains.add` en (op de serverpagina) `apps.install`. De server dwingt
  * quotum, poorten, variabelen en functies af; zijn fouten worden hier aan een stap gekoppeld.
  */
-import type { FeatureFlags, QuotaOverview, ServerType, TemplatePortInfo } from "@panel/api";
+import type { DefaultLimitsByType, FeatureFlags, QuotaOverview, ServerType, TemplatePortInfo } from "@panel/api";
+import { withRecommended, type LimitCaps } from "@panel/api/default-limits";
 import { Hostname } from "@panel/api/schemas";
 import type { TemplatePort } from "@panel/api";
 import { minTemplatePorts, recommendedTemplatePorts } from "@panel/api/template-ports";
@@ -389,13 +390,16 @@ export function srvStepForError(err: unknown, steps: StepId[]): StepId | null {
   return null;
 }
 
-/** Standaardlimieten: aanbevolen uit de template (of de app), anders de instellingen (admin) of een bescheiden standaard. */
-export function defaultLimits(tpl: WizardTemplate | undefined, choice: Choice, admin: boolean, defaults: { ramMb: number; cpuPct: number; diskMb: number } | undefined) {
-  const web = choice.category !== "games";
-  const base = admin && defaults ? defaults : web ? { ramMb: 512, cpuPct: 100, diskMb: 2048 } : { ramMb: 2048, cpuPct: 100, diskMb: 4096 };
-  return {
-    ramMb: tpl?.recommended?.ramMb ?? base.ramMb,
-    cpuPct: base.cpuPct,
-    diskMb: Math.max(tpl?.recommended?.diskMb ?? base.diskMb, choice.app?.diskMb ?? 0),
-  };
+/** Standaard voor gebruikers (zij zien de instellingen niet); het quotum begrenst daarna. */
+const USER_DEFAULTS: Record<ServerType, { ramMb: number; cpuPct: number; diskMb: number }> = { web: { ramMb: 512, cpuPct: 100, diskMb: 2048 }, game: { ramMb: 2048, cpuPct: 100, diskMb: 4096 } };
+
+/**
+ * Standaardlimieten: de standaard van het template-type (admin: Beheer › Instellingen, gebruiker: een bescheiden
+ * standaard), `recommended` uit de template als die hoger is en binnen `caps` valt, en de schijf die een app vraagt.
+ */
+export function defaultLimits(tpl: WizardTemplate | undefined, choice: Choice, admin: boolean, defaults: DefaultLimitsByType | undefined, caps?: LimitCaps) {
+  const type: ServerType = tpl?.type ?? (choice.category !== "games" ? "web" : "game");
+  const base = admin && defaults ? defaults[type] : { ...USER_DEFAULTS[type], swapMb: 0 };
+  const d = withRecommended(base, tpl?.recommended, caps);
+  return { ramMb: d.ramMb, cpuPct: d.cpuPct, diskMb: Math.max(d.diskMb, choice.app?.diskMb ?? 0) };
 }

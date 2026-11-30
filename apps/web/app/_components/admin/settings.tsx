@@ -3,7 +3,7 @@ import { hostNodes } from "@/app/_lib/nodes";
 import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { z } from "zod";
-import type { DatabaseHost } from "@panel/api/schemas";
+import type { DatabaseHost, Limits, ServerType } from "@panel/api/schemas";
 import { trpc } from "@/lib/trpc";
 import { AdminError, Field } from "@/app/_components/admin/nodes";
 import { QueryError } from "@/app/_components/query-error";
@@ -21,16 +21,23 @@ import { cn } from "@/lib/utils";
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
+type LimitsForm = Record<keyof Limits, string>;
+const limitsForm = (l: Limits): LimitsForm => ({ cpuPct: String(l.cpuPct), ramMb: String(l.ramMb), swapMb: String(l.swapMb), diskMb: String(l.diskMb) });
+const num = (v: string) => (v.trim() === "" ? NaN : Math.trunc(Number(v)));
+const parseLimits = (f: LimitsForm): Limits => ({ cpuPct: num(f.cpuPct), ramMb: num(f.ramMb), swapMb: num(f.swapMb), diskMb: num(f.diskMb) });
+/** Zelfde regels als het contract (`Limits`), voor beide sets. */
+const limitsValid = (l: Limits) => Object.values(l).every(Number.isFinite) && l.cpuPct >= 0 && l.cpuPct <= 6400 && l.ramMb >= 64 && l.swapMb >= -1 && l.diskMb >= 0;
+
 export function SettingsAdmin() {
   const t = useT();
   const s = t.admin2.settings;
   const utils = trpc.useUtils();
   const q = trpc.admin.settings.get.useQuery();
-  const [form, setForm] = useState<null | { panelName: string; logoUrl: string; accentColor: string; cpuPct: string; ramMb: string; swapMb: string; diskMb: string; promo: string; showLogoIcon: boolean; seedLogoIcon: boolean; retentionDays: string }>(null);
+  const [form, setForm] = useState<null | { panelName: string; logoUrl: string; accentColor: string; limits: Record<ServerType, LimitsForm>; promo: string; showLogoIcon: boolean; seedLogoIcon: boolean; retentionDays: string }>(null);
   useEffect(() => {
     if (q.data && !form) {
       const d = q.data;
-      setForm({ panelName: d.panelName, logoUrl: d.logoUrl ?? "", accentColor: d.accentColor, cpuPct: String(d.defaultLimits.cpuPct), ramMb: String(d.defaultLimits.ramMb), swapMb: String(d.defaultLimits.swapMb), diskMb: String(d.defaultLimits.diskMb), promo: d.sleepMotd.promo, showLogoIcon: d.sleepMotd.showLogoIcon, seedLogoIcon: d.sleepMotd.seedLogoIcon, retentionDays: String(d.activityRetentionDays) });
+      setForm({ panelName: d.panelName, logoUrl: d.logoUrl ?? "", accentColor: d.accentColor, limits: { game: limitsForm(d.defaultLimitsByType.game), web: limitsForm(d.defaultLimitsByType.web) }, promo: d.sleepMotd.promo, showLogoIcon: d.sleepMotd.showLogoIcon, seedLogoIcon: d.sleepMotd.seedLogoIcon, retentionDays: String(d.activityRetentionDays) });
     }
   }, [q.data, form]);
   const save = trpc.admin.settings.update.useMutation({
@@ -42,10 +49,11 @@ export function SettingsAdmin() {
   const [touched, setTouched] = useState(false);
   if (q.error) return <QueryError error={q.error} />;
   if (!form) return <Skeleton className="h-64 rounded-xl" />;
-  const set = (k: "panelName" | "logoUrl" | "accentColor" | "cpuPct" | "ramMb" | "swapMb" | "diskMb" | "promo" | "retentionDays") => (e: React.ChangeEvent<HTMLInputElement>) => (save.reset(), setForm({ ...form, [k]: e.target.value }));
+  const set = (k: "panelName" | "logoUrl" | "accentColor" | "promo" | "retentionDays") => (e: React.ChangeEvent<HTMLInputElement>) => (save.reset(), setForm({ ...form, [k]: e.target.value }));
   const int = (v: string) => Math.trunc(Number(v));
-  const limits = { cpuPct: int(form.cpuPct), ramMb: int(form.ramMb), swapMb: int(form.swapMb), diskMb: int(form.diskMb) };
-  const invalid = !form.panelName.trim() || !HEX.test(form.accentColor) || Object.values(limits).some((v) => !Number.isFinite(v)) || limits.cpuPct < 0 || limits.ramMb < 64 || limits.swapMb < -1 || limits.diskMb < 0 || form.promo.length > 120 || !/^\d{1,4}$/.test(form.retentionDays.trim()) || int(form.retentionDays) > 3650;
+  const setLimit = (type: ServerType, k: keyof LimitsForm) => (e: React.ChangeEvent<HTMLInputElement>) => (save.reset(), setForm({ ...form, limits: { ...form.limits, [type]: { ...form.limits[type], [k]: e.target.value } } }));
+  const limits = { game: parseLimits(form.limits.game), web: parseLimits(form.limits.web) };
+  const invalid = !form.panelName.trim() || !HEX.test(form.accentColor) || !limitsValid(limits.game) || !limitsValid(limits.web) || form.promo.length > 120 || !/^\d{1,4}$/.test(form.retentionDays.trim()) || int(form.retentionDays) > 3650;
 
   return (
     <form
@@ -55,7 +63,7 @@ export function SettingsAdmin() {
         e.preventDefault();
         setTouched(true);
         if (invalid) return;
-        save.mutate({ panelName: form.panelName.trim(), logoUrl: form.logoUrl.trim() || null, accentColor: form.accentColor, defaultLimits: limits, sleepMotd: { promo: form.promo.trim(), showLogoIcon: form.showLogoIcon, seedLogoIcon: form.seedLogoIcon }, activityRetentionDays: int(form.retentionDays) });
+        save.mutate({ panelName: form.panelName.trim(), logoUrl: form.logoUrl.trim() || null, accentColor: form.accentColor, defaultLimitsByType: limits, sleepMotd: { promo: form.promo.trim(), showLogoIcon: form.showLogoIcon, seedLogoIcon: form.seedLogoIcon }, activityRetentionDays: int(form.retentionDays) });
       }}
     >
       <Card>
@@ -94,19 +102,24 @@ export function SettingsAdmin() {
           <CardTitle className="text-base">{s.defaultLimits}</CardTitle>
           <CardDescription>{s.defaultLimitsHint}</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2">
-          <Field id="lim-cpu" label={s.cpu}>
-            <Input id="lim-cpu" type="number" value={form.cpuPct} onChange={set("cpuPct")} />
-          </Field>
-          <Field id="lim-ram" label={s.ram}>
-            <Input id="lim-ram" type="number" value={form.ramMb} onChange={set("ramMb")} />
-          </Field>
-          <Field id="lim-swap" label={s.swap}>
-            <Input id="lim-swap" type="number" value={form.swapMb} onChange={set("swapMb")} />
-          </Field>
-          <Field id="lim-disk" label={s.disk}>
-            <Input id="lim-disk" type="number" value={form.diskMb} onChange={set("diskMb")} />
-          </Field>
+        <CardContent className="grid gap-6 sm:grid-cols-2">
+          {(["game", "web"] as const).map((type) => (
+            <fieldset key={type} className="min-w-0 space-y-4" data-testid={`limits-${type}`}>
+              <legend className="mb-3 text-sm font-semibold">{type === "game" ? s.limitsGame : s.limitsWeb}</legend>
+              {(
+                [
+                  ["cpuPct", "cpu", s.cpu],
+                  ["ramMb", "ram", s.ram],
+                  ["swapMb", "swap", s.swap],
+                  ["diskMb", "disk", s.disk],
+                ] as const
+              ).map(([k, id, label]) => (
+                <Field key={k} id={`lim-${type}-${id}`} label={label}>
+                  <Input id={`lim-${type}-${id}`} type="number" value={form.limits[type][k]} aria-invalid={touched && !Number.isFinite(limits[type][k]) ? true : undefined} onChange={setLimit(type, k)} />
+                </Field>
+              ))}
+            </fieldset>
+          ))}
         </CardContent>
       </Card>
       <Card data-testid="motd-card">

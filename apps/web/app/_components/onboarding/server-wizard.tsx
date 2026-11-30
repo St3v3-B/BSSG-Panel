@@ -137,7 +137,7 @@ export function ServerWizard({ me, choiceKey }: { me: Me; choiceKey: string }) {
   // Standaardlimieten zodra je bij de middelen komt.
   useEffect(() => {
     if (!s || !choice || stepId !== "resources" || s.ramMb !== "") return;
-    const want = defaultLimits(tpl, choice, admin, settings.data?.defaultLimits);
+    const want = defaultLimits(tpl, choice, admin, settings.data?.defaultLimitsByType, { ramMb: bounds.ram.max, diskMb: bounds.disk.max });
     const cap = (n: number, b: { min: number; max: number }) => String(Math.max(b.min, Math.min(n, b.max)));
     set({ ramMb: cap(want.ramMb, bounds.ram), cpuPct: cap(want.cpuPct, { min: Math.max(1, bounds.cpu.min), max: bounds.cpu.max }), diskMb: cap(want.diskMb, bounds.disk) });
     // eslint-disable-next-line react-hooks/exhaustive-deps

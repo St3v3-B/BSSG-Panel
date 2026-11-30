@@ -75,6 +75,30 @@ describe("CreateServerForm", () => {
     expect(onCreated.mock.calls[0]![0]).toMatchObject({ type: "web", allocations: [] });
   });
 
+  it("limieten wisselen mee met het template-type tot de admin ze aanpast", async () => {
+    const { bodies } = renderWithTrpc(<CreateServerForm onCreated={vi.fn()} />, { session: sessionFor("admin") });
+    await screen.findByTestId("create-server-form");
+    const val = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+    // gameserver: de gamestandaard uit de instellingen
+    await waitFor(() => expect(val("Geheugen (MB)")).toBe("4096"));
+    expect(val("Schijf (MB)")).toBe("20000");
+    // website: de websitestandaard
+    fireEvent.click(screen.getByRole("button", { name: "Website" }));
+    await waitFor(() => expect(val("Geheugen (MB)")).toBe("512"));
+    expect(val("CPU (%)")).toBe("50");
+    expect(val("Schijf (MB)")).toBe("5120");
+    // terug naar game: weer de gamestandaard
+    fireEvent.click(screen.getByRole("button", { name: "Game-server" }));
+    await waitFor(() => expect(val("Geheugen (MB)")).toBe("4096"));
+    // zelf aangepast: blijft staan bij een ander type
+    fireEvent.change(screen.getByLabelText("Geheugen (MB)"), { target: { value: "3000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Website" }));
+    await screen.findByTestId("web-templates");
+    expect(val("Geheugen (MB)")).toBe("3000");
+    expect(val("Schijf (MB)")).toBe("20000");
+    expect(bodies.filter((x) => x.path === "admin.servers.create")).toEqual([]);
+  });
+
   it("variableError controleert het patroon", () => {
     expect(variableError("latest", "^(latest|\\d+\\.\\d+(\\.\\d+)?)$")).toBeNull();
     expect(variableError("x", "^\\d+$")).toMatch(/patroon/);
