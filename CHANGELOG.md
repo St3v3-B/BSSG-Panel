@@ -6,6 +6,25 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-11-30
+
+### Added
+
+- **Mail DNS records are set automatically.** Switching the mail server on sets the A/AAAA and SPF of the mail host and the
+  full set for every mail domain (MX, SPF, DKIM, DMARC, MTA-STS, TLS-RPT, autoconfig, SRV, CalDAV/CardDAV): on the own DNS,
+  or through a linked Cloudflare zone (new; proxy off), otherwise as a list to copy. Existing records that clash (for
+  example an MX to another provider) are reported with a choice to replace or keep them, never overwritten silently. DKIM
+  rotation updates the record. Switching mail off or deleting a mail domain removes only the panel's records (after a
+  confirmation). Admin, Mail shows per record where it is set, plus the mail server's own DNS (PTR at your host).
+
+### Fixed
+
+- The mail checks (PTR, FCrDNS, HELO) used the server's own resolver and `/etc/hosts`, so a stale PTR cached by the hosting
+  company or a `127.0.1.1` hosts entry gave false errors. They now ask 1.1.1.1 and 8.8.8.8 and show both answers when they
+  differ.
+- "Could not verify" on the blacklist check (Spamhaus refuses public resolvers) no longer blocks switching mail on; once the
+  mail stack runs, its own resolver checks again.
+
 ## [0.9.3] - 2026-11-30
 
 ### Changed
@@ -352,7 +371,8 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.4...HEAD
+[0.9.4]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.0...v0.9.1
