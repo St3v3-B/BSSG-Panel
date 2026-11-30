@@ -322,8 +322,12 @@ pg_cleanup_add() { local q; printf -v q '%q ' "$@"; PG_CLEANUP+=("$q"); }
 pg_continue() { # <steps of the child> <cmd ...>
   local n="$1" rc=0; shift
   pg_ok ""
-  export HARBOR_PG_OFFSET=$((PG_OFFSET + PG_I)) HARBOR_PG_TOTAL=$((PG_OFFSET + PG_I + n))
-  PG_IN_CHILD=1; "$@" || rc=$?; PG_IN_CHILD=0
+  # n = 0: a child without steps (restore, ...); a script it starts in turn numbers on its own.
+  [ "$n" = 0 ] || export HARBOR_PG_OFFSET=$((PG_OFFSET + PG_I)) HARBOR_PG_TOTAL=$((PG_OFFSET + PG_I + n))
+  # Ctrl+C: a child with steps says itself where it stopped; for one without, this script does.
+  PG_IN_CHILD=1; [ "$n" != 0 ] || PG_IN_CHILD=0
+  "$@" || rc=$?
+  PG_IN_CHILD=0
   unset HARBOR_PG_OFFSET HARBOR_PG_TOTAL
   return "$rc"
 }
@@ -348,9 +352,10 @@ pg__on_signal() { # <name> <exit status>
   PG_ABORTED=1
   pg_spin_stop
   if [ "$PG_IN_CHILD" = 1 ]; then exit "$2"; fi   # the child script has said where it stopped
-  local where; where="$(pg_where)"
-  if [ "$1" = INT ]; then printf '\n%s%sAborted%s%s. %s\n' "$PG_INDENT" "$PG_R$PG_B" "$PG_RST" "${where:+ at $where}" "$PG_ABORT_HINT"
-  else printf '\n%s%sStopped (SIG%s)%s%s. %s\n' "$PG_INDENT" "$PG_R$PG_B" "$1" "$PG_RST" "${where:+ at $where}" "$PG_ABORT_HINT"; fi
+  local where at=" at"; where="$(pg_where)"
+  [ "$PG_OPEN" = 1 ] || at=" after"   # between steps (or in a child without steps)
+  if [ "$1" = INT ]; then printf '\n%s%sAborted%s%s. %s\n' "$PG_INDENT" "$PG_R$PG_B" "$PG_RST" "${where:+$at $where}" "$PG_ABORT_HINT"
+  else printf '\n%s%sStopped (SIG%s)%s%s. %s\n' "$PG_INDENT" "$PG_R$PG_B" "$1" "$PG_RST" "${where:+$at $where}" "$PG_ABORT_HINT"; fi
   if [ -n "$PG_LOG" ] && [ "$PG_DEPTH" = 0 ]; then pg__line "Full output: $PG_LOG"; fi
   exit "$2"
 }
@@ -561,7 +566,7 @@ main() {
   if [ "$upgrade" = 1 ]; then
     log "Harbor Panel is already installed: upgrading $repo"
     PG_TAIL=0   # upgrade.sh shows the end of its own log
-    pg_continue "$UPGRADE_STEPS" "$repo/deploy/upgrade.sh"
+    pg_continue $((total - 2)) "$repo/deploy/upgrade.sh"
     return
   fi
 
