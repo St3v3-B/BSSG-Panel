@@ -11,6 +11,7 @@ import { domainVerifyEn } from "./domain-verify-en";
 import { activationEn } from "./activation-en";
 import { dnsEn } from "./dns-en";
 import { mailFromDnsEn } from "./mail-from-dns-en";
+import { mailDnsAutoEn } from "./mail-dns-auto-en";
 import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
 import { mailFeaturesEn } from "./mail-features-en";
@@ -3188,6 +3189,7 @@ export const en = {
         srv_imaps: "Mail apps find the IMAP server (port 993)",
         srv_submissions: "Mail apps find the SMTP server (port 465)",
         ...mailFeaturesEn.purpose,
+        ...mailDnsAutoEn.purpose,
       },
       autoconfigTitle: "Automatic setup in mail apps",
       autoconfigText: "Optional but handy: with these records Outlook, Thunderbird and other mail apps find the server, ports and user name by themselves. Mail also works without them.",
@@ -3248,7 +3250,7 @@ export const en = {
       activeHint: "Inactive: mail for this domain is refused.",
       deleteDomain: "Delete domain",
       deleteTitle: (d: string) => `Delete ${d}?`,
-      deleteText: "All mailboxes including their mail, the aliases and the DKIM key are deleted permanently.",
+      deleteText: "All mailboxes including their mail, the aliases and the DKIM key are deleted permanently. The DNS records the panel set for this domain (own DNS or Cloudflare) are removed too; your own records stay.",
       typeToConfirmPre: "Type",
       typeToConfirmPost: "to confirm",
       deleteGo: "Delete permanently",
@@ -3494,6 +3496,7 @@ export const en = {
   activation: activationEn,
   ownDns: dnsEn,
   mailFromDns: mailFromDnsEn,
+  mailDnsAuto: mailDnsAutoEn,
   mcx: mcExtrasEn,
   dmarc: dmarcEn,
   mailq: mailQuarantineEn,

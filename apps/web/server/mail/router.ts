@@ -6,7 +6,7 @@
  * packages/db), die alleen geverifieerde domeinen bevatten. Daemon-aanroepen gaan naar de lokale node (mail/daemon.ts).
  */
 import { deleteMailboxSessions } from "../webmail/session";
-import type { Ctx, Implementation, MailAlias, MailDnsRecords, MailDomain, MailDomainAccess, MailDomainDetail, MailDomainRole, MailList, MailMailbox, MailMailboxMember } from "@panel/api";
+import type { Ctx, Implementation, MailAlias, MailDnsRecord, MailDnsRecords, MailDomain, MailDomainAccess, MailDomainDetail, MailDomainRole, MailList, MailMailbox, MailMailboxMember } from "@panel/api";
 import { TRPCError } from "@trpc/server";
 import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, lt, ne, or, sql, sum } from "drizzle-orm";
 import { logActivity } from "../activity";
@@ -14,7 +14,7 @@ import { DaemonHttpError, toTrpcError } from "../daemon";
 import { getDb, schema } from "../db";
 import { getEnv } from "../env";
 import { decrypt, encrypt } from "../lib/crypto";
-import { CloudflareError, setMxRecord, setTxtByPrefix, zoneFor } from "../lib/cloudflare";
+import { zoneFor } from "../lib/cloudflare";
 import { dns, type DnsLookup } from "../lib/dns";
 import { activationOf, scheduleAfterCheck, scheduleVerified, SYSTEM_CTX } from "../auto-verify";
 import { lastReport, reportForEnable, requireMailHostname, runChecks } from "./checks";
@@ -28,6 +28,8 @@ import { assertDomainAllowed, assertOwnerRoom, countsAsAlias, judgeVerification,
 import { accessMap, ADMIN, ADMIN_ACCESS, assertNeed, customerScope, logMail, mailDomainAccess, visibleDomains, type Need, type Scope } from "./access";
 import { domainActivity, domainAdminsAdmin, domainAdminsCustomer, myMailAccess } from "./domain-admins";
 import { adminSuggestions, mailCoveredFor, replaceDnsConflicts, userSuggestions } from "./suggestions";
+import { autoStatus, mailDnsActive, removeAllMailDns, setMailDnsActive, syncAllMailDns, syncDomainDns, syncDomainDnsByName } from "./dns-auto";
+import { hostDnsView, checkHostDns } from "./host-dns";
 
 type DomainRow = typeof schema.mailDomains.$inferSelect;
 type MailboxRow = typeof schema.mailMailboxes.$inferSelect;
@@ -230,19 +232,30 @@ function verificationOf(d: DomainRow): MailDnsRecords["verification"] {
   };
 }
 
-async function dnsView(d: DomainRow, scope: Scope = ADMIN): Promise<MailDnsRecords> {
+export async function dnsView(d: DomainRow, scope: Scope = ADMIN, live?: MailDnsRecord[]): Promise<MailDnsRecords> {
   const c = await recordContext(d);
-  // Cloudflare-koppelingen zijn van de beheerder: klanten zien en gebruiken ze niet.
+  // Cloudflare-koppelingen zijn van de beheerder: klanten zien en gebruiken ze niet (wel dat het panel er records zet).
   const cf = scope.userId === null ? await cloudflareFor(d.domain) : null;
+  const records = live ?? withStoredStatus(buildRecords(c), d.dnsLastCheck ?? null);
+  // Wie zet welk record (eigen DNS, Cloudflare, zelf) en wat botst er; zie ./dns-auto.ts.
+  let auto: MailDnsRecords["auto"] = null;
+  let annotated = records;
+  if (d.verifiedAt && d.active && c.mailHostname) {
+    // A/AAAA van de mailhost horen bij de mailserver (mail.dns), niet bij de status van dit domein.
+    const st = await autoStatus(records.filter((r) => r.id !== "a" && r.id !== "aaaa"), d.domain, d.dnsAuto ?? null, scope.userId === null);
+    auto = st.auto;
+    annotated = records.map((r) => (r.id === "a" || r.id === "aaaa" ? r : st.annotate(r)));
+  }
   return {
     domainId: d.id,
     domain: d.domain,
     mailHostname: c.mailHostname,
     dnsStatus: toDomain(d, NO_USAGE).dnsStatus,
     checkedAt: d.dnsCheckedAt,
-    records: withStoredStatus(buildRecords(c), d.dnsLastCheck ?? null),
+    records: annotated,
     cloudflare: cf ? { providerId: cf.provider.id, zone: cf.zone.name } : null,
     verification: verificationOf(d),
+    auto,
   };
 }
 
@@ -257,7 +270,7 @@ export async function checkDomainDns(d: DomainRow, scope: Scope = ADMIN): Promis
     .set({ dnsStatus: status, dnsCheckedAt: new Date(), dnsLastCheck: { ...toStored(records), ...(keep ? { [VERIFY_KEY]: keep } : {}) } })
     .where(eq(schema.mailDomains.id, d.id))
     .returning();
-  return { ...(await dnsView(row ?? d, scope)), records, dnsStatus: status, checkedAt: row?.dnsCheckedAt ?? new Date() };
+  return { ...(await dnsView(row ?? d, scope, records)), dnsStatus: status, checkedAt: row?.dnsCheckedAt ?? new Date() };
 }
 
 /** Uurlijks (scheduler): geverifieerde domeinen waarvan de laatste DNS-controle ouder is dan een uur. */
@@ -343,7 +356,7 @@ export async function autoVerifyMailDomain(id: number, o: { now: Date; lookup?: 
   const r = await verifyDomain(d, ADMIN, { auto: true, lookup: o.lookup, now: o.now });
   if (r.won) {
     await logActivity({ action: "mail.domain.verify", userId: null, mailDomainId: d.id, metadata: { id: d.id, domain: d.domain, verified: true, status: "ok", dkimPushed: r.dkimPushed, auto: true }, ctx: SYSTEM_CTX });
-    await import("../dns/zones").then((m) => m.dnsTouch(d.domain)).catch(() => {});
+    await syncDomainDnsByName(d.domain);
   }
   return r.won;
 }
@@ -528,7 +541,7 @@ const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 export type ScopeOf = (ctx: Ctx) => Promise<Scope>;
 type MailImpl = Implementation["mail"];
 type Shared = {
-  domains: Pick<MailImpl["domains"], "list" | "get" | "delete" | "dnsRecords" | "checkDns" | "setMtaSts">;
+  domains: Pick<MailImpl["domains"], "list" | "get" | "delete" | "dnsRecords" | "checkDns" | "setMtaSts" | "syncDns">;
   mailboxes: MailImpl["mailboxes"];
   aliases: MailImpl["aliases"];
   lists: MailImpl["lists"];
@@ -578,6 +591,17 @@ function sharedProcedures(scopeOf: ScopeOf): Shared {
         const r = await checkDomainDns(d, scope);
         await log(ctx, "domain.check_dns", { id: r.domainId, domain: r.domain, dnsStatus: r.dnsStatus }, scope, d.id);
         return r;
+      },
+
+      syncDns: async ({ input, ctx }) => {
+        const scope = await scopeOf(ctx);
+        requireMailHostname();
+        const d = await domainRow(input.id, getDb(), false, scope, "dns");
+        requireVerified(d);
+        // Zonder botsingen te overschrijven (dat is replaceDnsConflicts, na een keuze van de gebruiker).
+        const r = await syncDomainDns(d);
+        await log(ctx, "domain.dns_sync", { id: d.id, domain: d.domain, set: r.set, manual: r.manual, conflicts: r.conflicts }, scope, d.id);
+        return checkDomainDns(await domainRow(d.id), scope);
       },
 
       setMtaSts: async ({ input, ctx }) => {
@@ -942,15 +966,34 @@ export const mail: Omit<Implementation["mail"], "dmarc" | "tlsrpt" | "imports" |
     const d = await mailDaemon();
     await daemonCall(() => d.mailEnable());
     await syncAllDkim();
-    await log(ctx, "enable", { checkedAt: report.checkedAt.toISOString() });
-    return ok;
+    // Mailrecords automatisch zetten: de mailserver en alle bestaande maildomeinen (eigen DNS en Cloudflare).
+    await setMailDnsActive(true);
+    const dns = await syncAllMailDns();
+    await log(ctx, "enable", { checkedAt: report.checkedAt.toISOString(), dns: { set: dns.set, manual: dns.manual, conflicts: dns.conflicts } });
+    return { ok: true as const, dns };
   },
 
-  disable: async ({ ctx }) => {
+  disable: async ({ input, ctx }) => {
     const d = await mailDaemon();
     await daemonCall(() => d.mailDisable());
-    await log(ctx, "disable", {});
-    return ok;
+    // Alleen de records van het panel weg (eigen DNS en Cloudflare); eigen records van gebruikers blijven staan.
+    const dnsRemoved = (input?.removeDns ?? true) ? await removeAllMailDns() : 0;
+    await log(ctx, "disable", { removeDns: input?.removeDns ?? true, dnsRemoved });
+    return { ok: true as const, dnsRemoved };
+  },
+
+  dns: {
+    get: () => hostDnsView(),
+    check: async () => {
+      requireMailHostname();
+      return checkHostDns();
+    },
+    sync: async ({ ctx }) => {
+      requireMailHostname();
+      const r = await syncAllMailDns();
+      await log(ctx, "dns_sync", { set: r.set, manual: r.manual, conflicts: r.conflicts, domains: r.domains });
+      return r;
+    },
   },
 
   domains: {
@@ -1056,7 +1099,7 @@ export const mail: Omit<Implementation["mail"], "dmarc" | "tlsrpt" | "imports" |
     },
 
     applyDns: async ({ input, ctx }) => {
-      const host = requireMailHostname();
+      requireMailHostname();
       const d = await domainRow(input.id);
       const cf = await cloudflareFor(d.domain);
       if (!cf) {
@@ -1064,26 +1107,13 @@ export const mail: Omit<Implementation["mail"], "dmarc" | "tlsrpt" | "imports" |
         err("PRECONDITION_FAILED", any.length ? "MAIL_ZONE_NOT_FOUND" : "MAIL_NO_DNS_PROVIDER");
       }
       const { provider, zone } = cf!;
-      const c = await recordContext(d);
-      const token = decrypt(provider.apiTokenEnc);
-      const inZone = (n: string) => n === zone.name || n.endsWith(`.${zone.name}`);
-      const changes: Record<string, unknown> = {};
-      try {
-        for (const r of buildRecords(c)) {
-          // Alleen de records van dit domein zelf; A/AAAA van de mailhost en PTR blijven handwerk.
-          if (!inZone(r.name) || !(r.name === d.domain || r.name.endsWith(`.${d.domain}`))) continue;
-          if (r.id === "mx") changes.mx = await setMxRecord(token, zone.id, r.name, host, r.priority ?? 10);
-          else if (r.id === "spf") changes.spf = await setTxtByPrefix(token, zone.id, r.name, "v=spf1", r.value);
-          else if (r.id === "dkim") changes.dkim = await setTxtByPrefix(token, zone.id, r.name, "v=DKIM1", r.value);
-          else if (r.id === "dmarc") changes.dmarc = await setTxtByPrefix(token, zone.id, r.name, "v=DMARC1", r.value);
-          else if (r.id === "mta_sts") changes.mtaSts = await setTxtByPrefix(token, zone.id, r.name, "v=STSv1", r.value);
-          else if (r.id === "tlsrpt") changes.tlsrpt = await setTxtByPrefix(token, zone.id, r.name, "v=TLSRPTv1", r.value);
-        }
-      } catch (e) {
-        if (e instanceof CloudflareError) err("BAD_GATEWAY", `CLOUDFLARE_ERROR: ${e.message}`);
-        throw e;
-      }
-      await log(ctx, "domain.apply_dns", { id: d.id, domain: d.domain, zone: zone.name, providerId: provider.id, changes }, ADMIN, d.id);
+      // Mail uitgezet met "records weghalen": dan zet het panel niets (eerst mail.enable).
+      if (!(await mailDnsActive())) err("PRECONDITION_FAILED", "MAIL_DNS_OFF");
+      // Zoals de automatische koppeling (./dns-auto.ts), maar botsende records worden vervangen.
+      const r = await syncDomainDns(d, { replace: true });
+      const [fresh] = await getDb().select({ a: schema.mailDomains.dnsAuto }).from(schema.mailDomains).where(eq(schema.mailDomains.id, d.id));
+      if (fresh?.a?.error?.startsWith("CLOUDFLARE_ERROR")) err("BAD_GATEWAY", fresh.a.error);
+      await log(ctx, "domain.apply_dns", { id: d.id, domain: d.domain, zone: zone.name, providerId: provider.id, set: r.set, replaced: r.replaced }, ADMIN, d.id);
       return checkDomainDns(await domainRow(d.id));
     },
 

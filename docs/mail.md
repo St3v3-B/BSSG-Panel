@@ -76,7 +76,9 @@ nooit in die bestanden: de entrypoints vullen ze bij de start in vanuit de omgev
 
 ## Aanzetten
 
-1. Maak de DNS-records voor de mailserver zelf (zie hieronder: A/AAAA en PTR).
+1. Zet de PTR (reverse DNS) van het IP bij je hoster op `MAIL_HOSTNAME`. De andere records zet het panel zelf als de zone
+   op de eigen DNS of in een gekoppelde Cloudflare-zone staat (zie [Records worden automatisch gezet](#records-worden-automatisch-gezet));
+   anders zet je de A/AAAA van `MAIL_HOSTNAME` met de hand.
 2. Zet `MAIL_HOSTNAME` in `/etc/panel/panel.env` en draai de installatie opnieuw, zodat Caddy het certificaat haalt
    en panel en daemon de nieuwe waarde zien:
 
@@ -90,7 +92,13 @@ nooit in die bestanden: de entrypoints vullen ze bij de start in vanuit de omgev
    **Admin > Instellingen** schrijft `MAIL_HOSTNAME` (en `MAIL_PUBLIC_IPV4`/`MAIL_PUBLIC_IPV6`) via de daemon naar `panel.env`
    (`deploy/panel-env-apply.sh` maakt panel en Caddy daarna opnieuw aan; het panel is even weg).
 3. Open in het panel **Admin > Mail** en draai de systeemcheck. Als alle verplichte checks groen zijn, zet je de
-   mailserver aan. Het panel laat de daemon dan `deploy/mail.sh enable` uitvoeren.
+   mailserver aan. Het panel laat de daemon dan `deploy/mail.sh enable` uitvoeren, zet alle mailrecords (de mailserver en
+   bestaande maildomeinen) en toont een samenvatting: "X records automatisch gezet, Y zelf te doen (waaronder de PTR bij je
+   hoster)".
+
+**Uitzetten** vraagt eerst of de DNS-records van het panel weg moeten (standaard ja). Dan haalt het panel alleen de
+mailrecords weg die het zelf zette, op de eigen DNS en in Cloudflare; records die je zelf toevoegde (of die er al precies
+zo stonden voordat het panel ze overnam) blijven staan. Tot de volgende **aanzetten** zet het panel geen mailrecords meer.
 
 Met de hand kan het ook (zonder systeemcheck):
 
@@ -107,18 +115,55 @@ staat **en** `MAIL_HOSTNAME` gezet is.
 
 ## DNS
 
-Voor de mailserver zelf (eenmalig; voorbeeld `mail.voorbeeld.nl` op `203.0.113.10`):
+### Records worden automatisch gezet
+
+Het panel zet de mailrecords zelf, zonder overtypen (`apps/web/server/mail/dns-auto.ts`). Per record kijkt het waar de naam
+staat:
+
+1. in een zone op de **eigen DNS** van het panel ([dns.md](dns.md#records-the-panel-manages)): het panel zet hem daar;
+2. anders in een zone van een **gekoppelde Cloudflare-provider** (Admin > Instellingen > DNS-providers): het panel zet hem
+   via de API, zonder proxy (oranje wolk uit; die werkt niet voor SMTP/IMAP), en onthoudt welke records van hem zijn
+   (`mail_cloudflare_records`);
+3. anders zet je hem **zelf**: het scherm toont de records met kopieerknoppen en controleert ze live.
+
+Wat er gezet wordt:
+
+| Set | Records | Wanneer |
+|---|---|---|
+| Mailserver | A/AAAA van `MAIL_HOSTNAME` naar `MAIL_PUBLIC_IPV4/6`, SPF van de host (`v=spf1 a -all`, voor HELO en bounces), en per extern maildomein de DMARC-autorisatie `<domein>._report._dmarc.<MAIL_HOSTNAME>` | bij aanzetten, bij elke start van het panel (dus na een nieuwe `MAIL_HOSTNAME` of nieuwe IP's) en elk kwartier |
+| Maildomein | MX, SPF, DKIM (selector uit de actieve sleutel), DMARC, MTA-STS (`_mta-sts` + `mta-sts.`), TLS-RPT, autoconfig/autodiscover, SRV `_autodiscover`/`_imaps`/`_submissions`, en CalDAV/CardDAV-SRV als die aan staan | bij toevoegen, verifiëren, DKIM-rotatie, MTA-STS-wijziging, bij aanzetten, en elk kwartier (dus ook als het domein later op de eigen DNS of in Cloudflare komt) |
+
+**PTR (reverse DNS)** kan het panel niet zetten: die hoort bij de eigenaar van het IP. Admin > Mail > **DNS van de
+mailserver** toont de juiste waarde en controleert hem via 1.1.1.1 en 8.8.8.8.
+
+**Botsingen** worden nooit stil overschreven. Staat er al een MX naar een andere provider, een eigen SPF of DMARC, of een
+CNAME op een naam waar het panel iets wil, dan meldt het scherm de botsing met de keuze **Vervangen** (de botsende eigen
+records weg, die van het panel erin; `replaceDnsConflicts`, activiteitenlog `mail.domain.dns_replace`) of **Mijn records
+houden**. In Cloudflare kan alleen een admin vervangen (het token is van de beheerder). Een record dat er al precies goed
+stond neemt het panel over; bij verwijderen blijft zo'n record staan.
+
+**Weghalen**: een maildomein verwijderen haalt alleen de records van het panel voor dat domein weg (eigen DNS en
+Cloudflare); uitzetten met "records weghalen" alles van het panel. Een Cloudflare-koppeling verwijderen haalt eerst de
+mailrecords van het panel uit die zones.
+
+**Status in het scherm**: op het tabblad DNS van een maildomein (admin en klant) en bij de mailserver staat "DNS:
+automatisch gezet via eigen DNS / Cloudflare" of "zet deze records zelf", per record een badge (eigen DNS, Cloudflare,
+zelf zetten, botsing), de live-check per record en de knop **Records opnieuw zetten** (`mail.domains.syncDns`,
+`myMail.domains.syncDns`, `mail.dns.sync`).
+
+### Met de hand
+
+Zonder eigen DNS of Cloudflare zet je de records zelf. Voor de mailserver zelf (eenmalig; voorbeeld `mail.voorbeeld.nl` op `203.0.113.10`):
 
 | Record | Naam | Waarde |
 |---|---|---|
 | A | `mail.voorbeeld.nl` | `203.0.113.10` |
 | AAAA | `mail.voorbeeld.nl` | je IPv6-adres (alleen als je IPv6 hebt, en dan ook PTR voor IPv6) |
 | PTR | `10.113.0.203.in-addr.arpa` | `mail.voorbeeld.nl` (bij de provider van het IP) |
+| TXT | `mail.voorbeeld.nl` | `v=spf1 a -all` (aanbevolen: SPF voor HELO en bounces) |
 
-Staat het maildomein in een zone op de eigen DNS van het panel ([dns.md](dns.md)), dan zet het panel de records hieronder
-(MX, SPF, DKIM, DMARC, MTA-STS, TLS-RPT, autoconfig/autodiscover en de SRV-records, ook CalDAV/CardDAV als die aan staan)
-zelf in de zone en houdt ze bij, ook na een DKIM-rotatie of een andere MTA-STS-modus. Domeinbeheerders met het recht `dns`
-mogen daar de mailrecords bewerken.
+Op de eigen DNS of in Cloudflare zet het panel de records hieronder zelf (zie boven). Domeinbeheerders met het recht `dns`
+mogen op de eigen DNS de mailrecords bewerken.
 
 Per maildomein (het panel toont ze met een kopieerknop en controleert ze live):
 
@@ -909,6 +954,8 @@ Logs: `docker logs panel-postfix` (en `panel-dovecot`, `panel-rspamd`, `panel-cl
 | Inkomende mail komt niet aan | MX-record; poort 25 van buitenaf open (`telnet mail.voorbeeld.nl 25` vanaf een andere machine); `docker logs panel-postfix`. |
 | Uitgaande mail blijft in de wachtrij | `docker exec panel-postfix postqueue -p`; vaak blokkeert de provider uitgaand 25 of ontbreekt PTR/SPF. Opnieuw proberen: `docker exec panel-postfix postqueue -f`. |
 | Mail van ons komt bij anderen in spam | PTR = `MAIL_HOSTNAME`, SPF, DKIM en DMARC in het panel groen; IP niet op een blacklist (systeemcheck). |
+| Systeemcheck: PTR, FCrDNS of HELO rood terwijl de PTR bij je hoster al goed staat | Het panel beoordeelt deze drie checks met de publieke resolvers (1.1.1.1 en 8.8.8.8, rechtstreeks gevraagd: nooit de resolver van de host of `/etc/hosts`; `apps/web/server/mail/check-resolvers.ts`). Geven de resolvers verschillende antwoorden, dan staan ze allemaal bij de check, met de TTL: de resolver van de hoster (die de daemon op de host gebruikt) kan een oude PTR tot een dag cachen, en `/etc/hosts` met `127.0.1.1 <oude hostnaam>` telt niet mee. Verschillen 1.1.1.1 en 8.8.8.8 onderling, dan is een wijziging nog onderweg: wacht de TTL af. |
+| Botsing in het tabblad DNS (MX of SPF naar een andere provider) | Zie [Records worden automatisch gezet](#records-worden-automatisch-gezet): **Vervangen** of **Mijn records houden**. |
 | `Relay access denied` bij versturen | Het mailprogramma logt niet in of gebruikt poort 25: gebruik 465 of 587 met inloggen. |
 | `Sender address rejected: not owned by user` | Je verstuurt als een adres dat niet van jouw mailbox is. Maak een alias naar je mailbox. |
 | Outlook/Thunderbird vindt de instellingen niet | Is het domein geverifieerd en actief? Staan de aanbevolen records (CNAME `autoconfig.`/`autodiscover.`, SRV)? Test met `curl` (zie [Mailprogramma's automatisch instellen](#mailprogrammas-automatisch-instellen)); `curl -s --unix-socket /run/panel/daemon.sock -H "Authorization: Bearer $NODE_TOKEN" http://d/api/mail/autoconfig` toont de domeinen met routes. |

@@ -1,7 +1,7 @@
 "use client";
-import { AlertTriangle, CheckCircle2, CircleDashed, Cloud, MonitorSmartphone, RefreshCw, Server, ShieldCheck, XCircle } from "lucide-react";
-import { useEffect, useRef } from "react";
-import type { MailDnsRecord, MailDnsRecords, MailVerification } from "@panel/api";
+import { AlertTriangle, CheckCircle2, CircleDashed, Cloud, Hand, MonitorSmartphone, RefreshCw, Server, ShieldCheck, XCircle } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { MailDnsAuto, MailDnsRecord, MailDnsRecords, MailVerification } from "@panel/api";
 import { trpc } from "@/lib/trpc";
 import { QueryError } from "@/app/_components/query-error";
 import { Alert, AlertDescription } from "@/app/_components/ui/alert";
@@ -48,7 +48,25 @@ export function StatusPill({ status, animate }: { status: MailDnsRecord["status"
   );
 }
 
-function RecordCard({ r, justOk }: { r: MailDnsRecord; justOk: boolean }) {
+/** Wie het record zet: eigen DNS, Cloudflare of zelf (zie server/mail/dns-auto.ts). */
+export function ViaBadge({ r }: { r: Pick<MailDnsRecord, "via" | "conflict" | "where"> }) {
+  const ta = useT().mailDnsAuto;
+  if (r.conflict)
+    return (
+      <Badge variant="warning" className="text-[11px] font-normal" data-testid="dns-via" data-via="conflict">
+        <AlertTriangle /> {ta.conflictBadge}
+      </Badge>
+    );
+  if (!r.via || r.where === "hosting") return null;
+  const Icon = r.via === "own_dns" ? Server : r.via === "cloudflare" ? Cloud : Hand;
+  return (
+    <Badge variant={r.via === "manual" ? "outline" : "secondary"} className="text-[11px] font-normal" data-testid="dns-via" data-via={r.via}>
+      <Icon /> {ta.via[r.via]}
+    </Badge>
+  );
+}
+
+export function RecordCard({ r, justOk }: { r: MailDnsRecord; justOk: boolean }) {
   const t = useT().mail.dns;
   const ok = r.status === "ok";
   return (
@@ -59,6 +77,7 @@ function RecordCard({ r, justOk }: { r: MailDnsRecord; justOk: boolean }) {
         justOk && "shadow-[0_0_0_4px] shadow-success/10",
       )}
       data-testid={`dns-record-${r.id}`}
+      data-name={r.name}
     >
       <div className="flex items-start gap-3">
         <span className={cn("inline-flex h-7 min-w-12 shrink-0 items-center justify-center rounded-lg px-2 font-mono text-xs font-bold ring-1 ring-inset", TYPE_STYLE[r.type])}>{r.type}</span>
@@ -66,6 +85,7 @@ function RecordCard({ r, justOk }: { r: MailDnsRecord; justOk: boolean }) {
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="text-sm font-medium">{t.purpose[r.id]}</span>
             {!r.required && <Badge variant="secondary" className="text-[11px] font-normal">{t.recommended}</Badge>}
+            <ViaBadge r={r} />
           </div>
         </div>
         <StatusPill status={r.status} animate={justOk} />
@@ -256,6 +276,7 @@ export function VerificationCard({ domainId, v, auto = true }: { domainId: numbe
 export function DnsRecords({ domainId, auto = true, compact = false }: { domainId: number; auto?: boolean; compact?: boolean }) {
   const t = useT().mail.dns;
   const tx = useT().mailx.mtaSts;
+  const useTa = useT().mailDnsAuto;
   const { api, u, isAdmin } = useMailScope();
   const q = api.domains.dnsRecords.useQuery({ id: domainId });
   const onData = (d: MailDnsRecords) => {
@@ -264,7 +285,6 @@ export function DnsRecords({ domainId, auto = true, compact = false }: { domainI
     void u.domains.get.invalidate({ id: domainId });
   };
   const check = api.domains.checkDns.useMutation({ onSuccess: onData });
-  const apply = trpc.mail.domains.applyDns.useMutation({ onSuccess: onData });
   const data = q.data;
   const just = useJustOk(data);
   const unverified = !!data?.verification;
@@ -347,26 +367,15 @@ export function DnsRecords({ domainId, auto = true, compact = false }: { domainI
             {check.isPending ? t.checking : t.checkAgain}
           </Button>
         </div>
-        {(check.error || apply.error) && <p className="relative mt-3 text-sm text-destructive">{errorText(check.error ?? apply.error)}</p>}
+        {check.error && <p className="relative mt-3 text-sm text-destructive">{errorText(check.error)}</p>}
       </Card>
 
-      {isAdmin && data.cloudflare && !allOk && (
-        <Alert variant="info" data-testid="dns-cloudflare">
-          <Cloud />
-          <div className="flex-1">
-            <AlertDescription className="mt-0">{t.cloudflare(data.cloudflare.zone)}</AlertDescription>
-          </div>
-          <Button size="sm" onClick={() => apply.mutate({ id: domainId })} disabled={apply.isPending}>
-            {apply.isPending ? <Spinner /> : <Cloud />} {t.applyCloudflare}
-          </Button>
-        </Alert>
-      )}
-      {apply.isSuccess && <p className="text-sm text-success" role="status">{t.applied}</p>}
+      {data.auto && <AutoCard auto={data.auto} domainId={domainId} onData={onData} />}
 
       <section className="space-y-2.5">
         <div>
           <h3 className="text-sm font-semibold">{t.atDns}</h3>
-          <p className="text-xs text-muted-foreground">{t.atDnsText}</p>
+          <p className="text-xs text-muted-foreground">{data.auto && data.auto.via !== "manual" && data.auto.via !== "off" ? useTa.autoText : t.atDnsText}</p>
         </div>
         <ul className="space-y-2.5">
           {dnsRecs.map((r) => (
@@ -420,6 +429,120 @@ export function DnsRecords({ domainId, auto = true, compact = false }: { domainI
         </section>
       )}
     </div>
+  );
+}
+
+/**
+ * "DNS: automatisch gezet via eigen DNS / Cloudflare / zelf zetten", met botsingen (vervangen of houden) en de knop
+ * "Records opnieuw zetten". Ook gebruikt voor de mailserver zelf (host-dns.tsx, zonder domainId).
+ */
+export function AutoSummary({ auto, children }: { auto: MailDnsAuto; children?: React.ReactNode }) {
+  const ta = useT().mailDnsAuto;
+  const Icon = auto.via === "own_dns" ? Server : auto.via === "cloudflare" ? Cloud : auto.via === "off" ? CircleDashed : auto.via === "mixed" ? RefreshCw : Hand;
+  const good = (auto.via === "own_dns" || auto.via === "cloudflare" || auto.via === "mixed") && !auto.error;
+  return (
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+      <span className={cn("grid size-9 shrink-0 place-items-center rounded-xl", good ? "bg-success/12 text-success" : "bg-muted text-muted-foreground")}>
+        <Icon className="size-[18px]" aria-hidden />
+      </span>
+      <div className="min-w-0 flex-1 space-y-1">
+        <p className="font-semibold" data-testid="dns-auto-title" data-via={auto.via}>
+          {ta.title[auto.via](auto.zone)}
+        </p>
+        {auto.via !== "off" && (
+          <p className="text-sm text-muted-foreground" data-testid="dns-auto-counts">
+            {ta.counts(auto.set, auto.manual)}
+            {auto.syncedAt && (
+              <>
+                {" · "}
+                {ta.syncedAt} <RelativeTime date={auto.syncedAt} />
+              </>
+            )}
+          </p>
+        )}
+        {auto.via === "manual" && <p className="text-xs text-muted-foreground">{ta.manualText}</p>}
+        {auto.error && (
+          <p className="text-sm text-destructive" data-testid="dns-auto-error">
+            {ta.error}: {auto.error}
+          </p>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Botsende records met de keuze vervangen of houden. */
+export function ConflictList({ auto, onReplace, pending, error }: { auto: MailDnsAuto; onReplace?: () => void; pending?: boolean; error?: unknown }) {
+  const ta = useT().mailDnsAuto;
+  const [kept, setKept] = useState(false);
+  if (!auto.conflicts.length) return null;
+  return (
+    <div className="space-y-2 rounded-xl border border-warning/30 bg-warning/[0.06] p-3" data-testid="dns-auto-conflicts">
+      <p className="flex items-center gap-1.5 text-sm font-medium text-warning">
+        <AlertTriangle className="size-4" aria-hidden /> {ta.conflictsTitle(auto.conflicts.length)}
+      </p>
+      <p className="text-xs text-muted-foreground">{ta.conflictsText}</p>
+      <ul className="space-y-1.5">
+        {auto.conflicts.map((c) => (
+          <li key={`${c.name}|${c.type}`} className="grid gap-0.5 rounded-lg bg-card/60 px-2.5 py-1.5 text-xs" data-testid="dns-auto-conflict">
+            <span className="font-mono font-medium">
+              {c.type} {c.name}
+            </span>
+            <span className="min-w-0 truncate font-mono text-muted-foreground line-through decoration-warning/60" title={c.found.join(", ")}>
+              {ta.found}: {c.found.join(", ")}
+            </span>
+            <span className="min-w-0 truncate font-mono" title={c.wanted.join(", ")}>
+              {ta.wanted}: {c.wanted.join(", ")}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {kept ? (
+        <p className="text-xs text-muted-foreground" role="status">
+          {ta.kept}
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {auto.canReplace && onReplace ? (
+            <Button size="sm" onClick={onReplace} disabled={pending} data-testid="dns-auto-replace">
+              {pending ? <Spinner /> : <RefreshCw />} {ta.replace}
+            </Button>
+          ) : (
+            <p className="text-xs text-muted-foreground">{ta.replaceAdminOnly}</p>
+          )}
+          <Button size="sm" variant="outline" onClick={() => setKept(true)} data-testid="dns-auto-keep">
+            {ta.keep}
+          </Button>
+        </div>
+      )}
+      {!!error && <p className="text-sm text-destructive">{errorText(error as Parameters<typeof errorText>[0])}</p>}
+    </div>
+  );
+}
+
+function AutoCard({ auto, domainId, onData }: { auto: MailDnsAuto; domainId: number; onData: (d: MailDnsRecords) => void }) {
+  const ta = useT().mailDnsAuto;
+  const { api } = useMailScope();
+  const sync = api.domains.syncDns.useMutation({ onSuccess: onData });
+  const replace = api.domains.replaceDnsConflicts.useMutation({ onSuccess: onData });
+  return (
+    <Card className="space-y-3 p-4 sm:p-5" data-testid="dns-auto">
+      <AutoSummary auto={auto}>
+        {auto.via !== "off" && (
+          <Button variant="outline" size="sm" onClick={() => sync.mutate({ id: domainId })} disabled={sync.isPending} data-testid="dns-auto-sync">
+            {sync.isPending ? <Spinner /> : <RefreshCw />} {ta.resync}
+          </Button>
+        )}
+      </AutoSummary>
+      {sync.isSuccess && (
+        <p className="text-sm text-success" role="status">
+          {ta.resynced}
+        </p>
+      )}
+      {sync.error && <p className="text-sm text-destructive">{errorText(sync.error)}</p>}
+      <ConflictList auto={auto} onReplace={() => replace.mutate({ id: domainId })} pending={replace.isPending} error={replace.error} />
+    </Card>
   );
 }
 

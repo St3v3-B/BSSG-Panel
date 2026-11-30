@@ -1,0 +1,70 @@
+/** Nederlandse teksten: mailrecords automatisch zetten (docs/mail.md, "Records worden automatisch gezet"). */
+import type { mailDnsAutoEn } from "./mail-dns-auto-en";
+
+export const mailDnsAutoNl: typeof mailDnsAutoEn = {
+  purpose: {
+    host_spf: "SPF van de mailserver zelf (HELO en bounces)",
+    dmarc_auth: "Staat toe dat DMARC-rapporten voor dit domein naar de mailserver gaan",
+  },
+  via: {
+    own_dns: "Eigen DNS",
+    cloudflare: "Cloudflare",
+    manual: "Zelf zetten",
+  },
+  conflictBadge: "Botsing",
+  title: {
+    own_dns: (zone) => (zone ? `DNS: automatisch gezet via eigen DNS (${zone})` : "DNS: automatisch gezet via eigen DNS"),
+    cloudflare: (zone) => (zone ? `DNS: automatisch gezet via Cloudflare (${zone})` : "DNS: automatisch gezet via Cloudflare"),
+    mixed: () => "DNS: deels automatisch gezet",
+    manual: () => "DNS: zet deze records zelf",
+    off: () => "DNS: het panel zet geen mailrecords (mail staat uit)",
+  },
+  counts: (set, manual) => `${set} ${set === 1 ? "record" : "records"} gezet door het panel${manual ? `, ${manual} zelf te zetten` : ""}`,
+  manualText: "Dit domein staat niet op de eigen DNS van het panel en niet in een gekoppelde Cloudflare-zone. Zet de records hieronder bij je DNS-provider; de controle wordt groen zodra ze zichtbaar zijn.",
+  autoText: "Het panel heeft deze records gezet en houdt ze bij (ook na een DKIM-rotatie). De controle hieronder laat zien of de rest van het internet ze ziet.",
+  syncedAt: "Laatst gezet",
+  error: "Records zetten mislukt",
+  resync: "Records opnieuw zetten",
+  resynced: "Records opnieuw gezet.",
+  conflictsTitle: (n) => (n === 1 ? "1 bestaand record botst" : `${n} bestaande records botsen`),
+  conflictsText: "Deze records wijzen ergens anders heen (een andere mailprovider, een eigen SPF). Het panel overschrijft ze niet. Vervang ze door de records van het panel, of houd de jouwe (dan komt mail misschien niet hier binnen).",
+  found: "Nu",
+  wanted: "Panel wil",
+  replace: "Vervangen",
+  keep: "Mijn records houden",
+  kept: "Gehouden. Je kunt ze hier later alsnog vervangen.",
+  replaceAdminOnly: "Alleen een beheerder kan records in Cloudflare vervangen.",
+  atDnsAuto: "Gezet door het panel",
+  host: {
+    title: "DNS van de mailserver",
+    text: (host) => `Records voor ${host} zelf. Het panel zet ze op de eigen DNS of in Cloudflare als de zone daar staat; anders zet je ze zelf.`,
+    ptrTitle: "Reverse DNS (PTR): bij je hoster",
+    ptrText: "De PTR kan het panel niet zetten: die hoort bij de eigenaar van het IP-adres (je hoster of het VPS-paneel). Zet hem daar op precies de waarde hieronder; het panel controleert hem via 1.1.1.1 en 8.8.8.8.",
+    check: "Nu controleren",
+    checking: "Bezig met controleren…",
+    notChecked: "Nog niet gecontroleerd",
+    lastChecked: "Laatst gecontroleerd",
+    noHostname: "Zet eerst MAIL_HOSTNAME.",
+  },
+  enabled: {
+    title: "Mailserver staat aan",
+    summary: (set, manual) => `${set} ${set === 1 ? "record" : "records"} automatisch gezet, ${manual + 1} zelf te doen (waaronder de PTR bij je hoster).`,
+    conflicts: (n) => `${n} ${n === 1 ? "bestaand record botst" : "bestaande records botsen"}: zie het tabblad DNS van het domein.`,
+    ptr: (ip, host) => `PTR: ${ip} → ${host}`,
+  },
+  disable: {
+    removeDns: "Ook de DNS-records van het panel weghalen",
+    removeDnsText: "Haalt alleen de mailrecords weg die het panel zette (eigen DNS en Cloudflare). Records die je zelf toevoegde blijven staan. Zonder dit blijven de records staan en blijft mail van elders deze server proberen.",
+    removed: (n) => `${n} DNS-${n === 1 ? "record" : "records"} weggehaald.`,
+  },
+  resolvers: {
+    title: "Resolvers geven verschillende antwoorden",
+    host: "Deze server",
+    none: "(geen)",
+    noAnswer: "(geen antwoord)",
+    hours: (h) => `${String(h).replace(".", ",")} uur`,
+    minutes: (m) => `${m} min`,
+    staleHint: (ttl) =>
+      `De resolver van je hoster (of /etc/hosts op de server) heeft nog een oude waarde${ttl ? `; die kan hij tot ${ttl} bewaren (TTL)` : ""}. Andere mailservers gebruiken de publieke DNS, dus het panel oordeelt op 1.1.1.1 en 8.8.8.8.`,
+  },
+};

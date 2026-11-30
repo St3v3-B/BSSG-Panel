@@ -12,6 +12,7 @@ import { getAdminHook } from "../notify";
 import { deliverDue, enqueue } from "../outbox";
 import { mailDaemon, type DaemonMailCheckReport } from "./daemon";
 import { relayEnabled } from "./security";
+import { withPublicResolvers } from "./check-resolvers";
 
 export const REPORT_KEY = "mail_check_report";
 const RELOAD_KEY = "mail_last_reload";
@@ -78,7 +79,8 @@ export async function runChecks(): Promise<MailCheckReport> {
   const host = requireMailHostname();
   const d = await mailDaemon();
   const raw = await call(() => d.mailChecks({ mail_hostname: host, public_ipv4: env.MAIL_PUBLIC_IPV4 ?? null, public_ipv6: env.MAIL_PUBLIC_IPV6 ?? null }));
-  const report = withRelay(fromDaemon(raw), await relayEnabled());
+  // PTR/FCrDNS/HELO via de publieke resolvers, niet via de resolver van de host of /etc/hosts (./check-resolvers.ts).
+  const report = withRelay(await withPublicResolvers(fromDaemon(raw), host), await relayEnabled());
   const prev = await lastReport();
   await setSetting(REPORT_KEY, { checkedAt: report.checkedAt.toISOString(), checks: report.checks } satisfies StoredReport);
   const failed = newlyFailed(prev, report);
@@ -139,6 +141,10 @@ export async function mailTick(now = new Date()): Promise<void> {
     const { recheckStaleDomains, purgeUnverifiedDomains } = await import("./router");
     await recheckStaleDomains(now).catch((e) => console.warn(`[mail] dns: ${(e as Error).message}`));
     await purgeUnverifiedDomains(now).catch((e) => console.warn(`[mail] unverified: ${(e as Error).message}`));
+    // Mailrecords automatisch zetten (eigen DNS en Cloudflare): elk kwartier en meteen na een herstart (nieuwe
+    // MAIL_HOSTNAME of IP's). Zie ./dns-auto.ts.
+    const { mailDnsTick } = await import("./dns-auto");
+    await mailDnsTick(now).catch((e) => console.warn(`[mail] dns-auto: ${(e as Error).message}`));
     await dailyReload(now).catch((e) => console.warn(`[mail] reload: ${(e as Error).message}`));
     const { quarantineTick } = await import("./trace");
     await quarantineTick(now).catch((e) => console.warn(`[mail] quarantine: ${(e as Error).message}`));

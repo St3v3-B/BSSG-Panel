@@ -242,8 +242,15 @@ When a domain uses own DNS, the panel sets the records it needs and keeps them u
 | Websites and HTTP domains | A (or AAAA) of the host name, and `*.host` for a wildcard, to the HTTP(S) entry of the node (the relay node when the node is behind a relay) |
 | Game servers | A to the node itself and SRV `_minecraft._tcp.<host>` → `0 5 <port> <host>` (the Velocity proxy's port for a forced host) |
 | Mail (verified mail domain in the zone, `MAIL_HOSTNAME` set) | MX, SPF, DKIM, DMARC, MTA-STS (`_mta-sts` + `mta-sts`), TLS-RPT, autoconfig/autodiscover CNAMEs and SRV, CalDAV/CardDAV SRV when that service is on; the verification TXT of an unverified mail domain |
+| Mail server (`MAIL_HOSTNAME` inside the zone) | A/AAAA of `MAIL_HOSTNAME` (`MAIL_PUBLIC_IPV4/6`), SPF of the host (`v=spf1 a -all`), and per mail domain outside that domain the DMARC report authorization `<domain>._report._dmarc.<MAIL_HOSTNAME>` |
 | Domain verification | `_bssg-verify.<zone>` with the owner's value |
 | Certificates | CAA `0 issue "letsencrypt.org"` and `0 issuewild "letsencrypt.org"` |
+
+Mail records (both rows above) follow the mail server: they are set when mail is switched on (also for mail domains that
+already existed) and on every change to a mail domain (create, verify, DKIM rotation, MTA-STS mode, delete). Switching mail
+off with **remove DNS records** (the default) removes them from every zone; your own records stay. Names that are not on
+own DNS but in a linked Cloudflare zone get the same records via the Cloudflare API instead; see
+[mail.md](mail.md#records-worden-automatisch-gezet). Own DNS wins when a name is in both.
 
 Only domains of the zone owner count. Mail domains count when they belong to the zone owner, to a user with the
 **manager** role on the zone (subuser with `domain.manage`, see [Zones](#zones)), or to the panel (admin mail domains

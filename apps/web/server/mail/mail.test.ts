@@ -190,7 +190,7 @@ describe("systeemcheck en aan/uit", () => {
     // Rapport ouder dan een uur: opnieuw controleren (nu groen) en aanzetten.
     const [row] = await getDb().select().from(schema.settings).where(eq(schema.settings.key, REPORT_KEY));
     await getDb().update(schema.settings).set({ value: { ...(row!.value as object), checkedAt: new Date(Date.now() - 2 * 3_600_000).toISOString() } }).where(eq(schema.settings.key, REPORT_KEY));
-    expect(await admin.api.mail.enable()).toEqual({ ok: true });
+    expect(await admin.api.mail.enable()).toMatchObject({ ok: true, dns: { domains: expect.any(Number) } });
     expect(fake.checkCalls).toBe(calls + 1);
     expect(fake.enabled).toBe(true);
     expect(await activity("admin.mail.enable")).toHaveLength(1);
@@ -199,7 +199,7 @@ describe("systeemcheck en aan/uit", () => {
   it("niet-verplichte rode checks blokkeren niet", async () => {
     fake.checks = greenChecks().map((c) => (c.id === "disk" ? { ...c, ok: false } : c));
     await admin.api.mail.checks.run();
-    expect(await admin.api.mail.enable()).toEqual({ ok: true });
+    expect(await admin.api.mail.enable()).toMatchObject({ ok: true, dns: { domains: expect.any(Number) } });
   });
 
   it("groen → rood van een verplichte check gaat naar de admin-webhook", async () => {
@@ -218,7 +218,8 @@ describe("systeemcheck en aan/uit", () => {
   });
 
   it("disable en daemon onbereikbaar", async () => {
-    expect(await admin.api.mail.disable()).toEqual({ ok: true });
+    // Records laten staan: de DNS-tests hieronder gaan uit van automatisch zetten (removeDns: zie dns-auto.test.ts).
+    expect(await admin.api.mail.disable({ removeDns: false })).toEqual({ ok: true, dnsRemoved: 0 });
     expect(fake.enabled).toBe(false);
     fake.down = true;
     expect(await admin.api.mail.status()).toMatchObject({ reachable: false, enabled: false, containers: [], queue: null });

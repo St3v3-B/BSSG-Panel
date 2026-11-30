@@ -19,6 +19,7 @@ import { pdns } from "../dns/pdns";
 import { isDnsEnabled } from "../dns/state";
 import { syncZone, withPdns, zoneForHostname } from "../dns/zones";
 import { mailDomainAccess, logMail, type Scope } from "./access";
+import { loadRoutes, syncDomainDns } from "./dns-auto";
 import { assertDomainAllowed, effectiveQuota, ownerUsage } from "./quota";
 
 const under = (host: string, base: string) => host === base || host.endsWith(`.${base}`);
@@ -246,7 +247,17 @@ export async function replaceDnsConflicts(ctx: Ctx, scope: Scope, id: number, vi
   const { domain: d } = await mailDomainAccess(scope, id, "dns");
   if (!d.verifiedAt) err("PRECONDITION_FAILED", "MAIL_DOMAIN_UNVERIFIED");
   const z0 = await zoneForHostname(d.domain);
-  if (!z0) err("PRECONDITION_FAILED", "MAIL_NOT_ON_OWN_DNS");
+  if (!z0) {
+    // Gekoppelde Cloudflare-zone (./dns-auto.ts): botsende records weg en die van het panel erin. Het token is van de
+    // beheerder, dus alleen een admin.
+    const route = (await loadRoutes())(d.domain);
+    if (route.via !== "cloudflare") err("PRECONDITION_FAILED", "MAIL_NOT_ON_OWN_DNS");
+    if (scope.userId !== null) err("FORBIDDEN", "DNS_PROVIDER_ADMIN_ONLY");
+    const r = await syncDomainDns(d, { replace: true });
+    await logMail(ctx, scope, "domain.dns_replace", { id: d.id, domain: d.domain, zone: route.via === "cloudflare" ? route.zone.name : null, via: "cloudflare", removed: r.replaced }, d.id);
+    const [row] = await getDb().select().from(schema.mailDomains).where(eq(schema.mailDomains.id, d.id));
+    return view(row ?? d);
+  }
   const { z, role } = await requireZone(ctx, z0!.id, "records");
   const zone = normZone(z.name);
   await withPdns(() => syncZone(z));

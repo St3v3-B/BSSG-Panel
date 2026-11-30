@@ -20,6 +20,7 @@ import { useT } from "@/app/_lib/i18n";
 import { cn } from "@/lib/utils";
 import { Dot, Switch } from "./primitives";
 import { SystemCheck } from "./system-check";
+import { HostDnsCard } from "./host-dns";
 
 type Health = "healthy" | "unhealthy" | "starting" | "running" | "stopped";
 function containerHealth(c: MailContainer): Health {
@@ -113,10 +114,13 @@ function StackCard({ status }: { status: MailStatus }) {
   const t = useT().mail.overview;
   const tc = useT().common;
   const utils = trpc.useUtils();
+  const ta = useT().mailDnsAuto;
   const [confirm, setConfirm] = useState<"on" | "off" | null>(null);
+  const [removeDns, setRemoveDns] = useState(true);
   const done = () => {
     setConfirm(null);
     void utils.mail.status.invalidate();
+    void utils.mail.dns.get.invalidate();
   };
   const enable = trpc.mail.enable.useMutation({ onSuccess: done, onError: () => void utils.mail.checks.last.invalidate() });
   const disable = trpc.mail.disable.useMutation({ onSuccess: done });
@@ -152,6 +156,19 @@ function StackCard({ status }: { status: MailStatus }) {
           <Switch size="lg" checked={on} disabled={busy || (blocked && !on)} label={t.toggleLabel} onCheckedChange={(v) => (enable.reset(), disable.reset(), setConfirm(v ? "on" : "off"))} data-testid="mail-toggle" />
         </div>
       </div>
+      {enable.data && (
+        <div className="relative border-t border-success/25 bg-success/[0.07] px-5 py-3 text-sm sm:px-6" data-testid="mail-enable-summary" role="status">
+          <p className="font-medium text-success">{ta.enabled.title}</p>
+          <p className="text-muted-foreground">{ta.enabled.summary(enable.data.dns.set, enable.data.dns.manual)}</p>
+          {enable.data.dns.conflicts > 0 && <p className="text-warning">{ta.enabled.conflicts(enable.data.dns.conflicts)}</p>}
+          {enable.data.dns.ptr && <p className="font-mono text-xs text-muted-foreground">{ta.enabled.ptr(enable.data.dns.ptr.name, enable.data.dns.ptr.value)}</p>}
+        </div>
+      )}
+      {disable.data && disable.data.dnsRemoved > 0 && (
+        <div className="relative border-t border-border px-5 py-3 text-sm text-muted-foreground sm:px-6" role="status" data-testid="mail-disable-summary">
+          {ta.disable.removed(disable.data.dnsRemoved)}
+        </div>
+      )}
       {blocked && (
         <div className="relative border-t border-warning/25 bg-warning/[0.07] px-5 py-3 text-sm sm:px-6" data-testid="mail-blocked">
           <div className="flex items-start gap-2.5">
@@ -182,6 +199,15 @@ function StackCard({ status }: { status: MailStatus }) {
           </span>
           <DialogTitle className="text-lg font-semibold">{confirm === "on" ? t.enableTitle : t.disableTitle}</DialogTitle>
           <DialogDescription className="mt-2 text-sm text-muted-foreground">{confirm === "on" ? t.enableText(host) : t.disableText}</DialogDescription>
+          {confirm === "off" && (
+            <label className="mt-4 flex items-start gap-2.5 rounded-xl border border-border p-3 text-sm" data-testid="mail-disable-dns">
+              <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={removeDns} onChange={(e) => setRemoveDns(e.target.checked)} />
+              <span>
+                <span className="font-medium">{ta.disable.removeDns}</span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">{ta.disable.removeDnsText}</span>
+              </span>
+            </label>
+          )}
           {mut.error && (
             <Alert variant="destructive" className="mt-4">
               <CircleAlert />
@@ -192,7 +218,7 @@ function StackCard({ status }: { status: MailStatus }) {
             <DialogClose asChild>
               <Button variant="outline">{tc.cancel}</Button>
             </DialogClose>
-            <Button variant={confirm === "on" ? "default" : "destructive"} onClick={() => mut.mutate()} disabled={mut.isPending} data-testid="mail-toggle-confirm">
+            <Button variant={confirm === "on" ? "default" : "destructive"} onClick={() => (confirm === "on" ? enable.mutate() : disable.mutate({ removeDns }))} disabled={mut.isPending} data-testid="mail-toggle-confirm">
               {mut.isPending && <Spinner />} {confirm === "on" ? t.enableGo : t.disableGo}
             </Button>
           </div>
@@ -265,6 +291,7 @@ export function MailOverview() {
       <QuarantineLinks />
       <MailStatsCard showDomainPicker />
       <SystemCheck host={s.mailHostname} configured={s.configured} />
+      <HostDnsCard />
     </div>
   );
 }
