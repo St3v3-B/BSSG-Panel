@@ -348,6 +348,68 @@ check "join: PANEL_PREBUILT=0 -> image vars gone" test "$(grep -c '^PANEL_IMAGE_
 rm "$JR/opt/panel-node/release.env"
 bash "$REPO/deploy/join/join.sh" --dry-run --root "$JR" --http-mode direct > "$W/join3.log" 2>&1
 check "join: panel without release.env -> up --build" grep -q 'up -d --build$' "$W/join3.log"
+# Node of 0.8.x (old image names) on a panel of a newer release: the next join run writes the new names.
+echo "PANEL_RELEASE=$V" > "$JR/opt/panel-node/release.env"
+sed -i '/^PANEL_IMAGE_/d; /^PANEL_PREBUILT=/d' "$JR/etc/panel/panel.env"
+printf 'PANEL_IMAGE_PREFIX=ghcr.io/st3v3-b/bssg-panel-\nPANEL_IMAGE_TAG=0.8.0\n' >> "$JR/etc/panel/panel.env"
+bash "$REPO/deploy/join/join.sh" --dry-run --root "$JR" --http-mode direct > "$W/join4.log" 2>&1
+check "join: node of 0.8.x -> harbor-panel-caddy:$V" test "$(sed -n 's/^PANEL_IMAGE_PREFIX=//p' "$JR/etc/panel/panel.env")$(sed -n 's/^PANEL_IMAGE_TAG=//p' "$JR/etc/panel/panel.env")" = "ghcr.io/st3v3-b/harbor-panel-$V"
+
+echo "== keyless signer identities (fake cosign): Harbor-Panel, and BSSG-Panel only for releases up to 0.8.x"
+# Fake cosign: verify-blob succeeds only for the identity in FAKE_SIGNER (with the GitHub issuer) and logs what it was asked.
+cat > "$W/bin/fake-cosign" <<'FAKE'
+#!/usr/bin/env bash
+id="" iss=""
+while [ $# -gt 0 ]; do
+  case "$1" in --certificate-identity) id="$2" ;; --certificate-oidc-issuer) iss="$2" ;; esac
+  shift
+done
+echo "$id" >> "$FAKE_COSIGN_LOG"
+[ -n "$id" ] && [ "$id" = "$FAKE_SIGNER" ] && [ "$iss" = https://token.actions.githubusercontent.com ] && exit 0
+echo "Error: none of the expected identities matched what was in the certificate"; exit 1
+FAKE
+chmod +x "$W/bin/fake-cosign"
+touch "$W/srv/v$V/SHA256SUMS.sigstore.json"
+NEW_ID=https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main
+OLD_ID=https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main
+KL=(PANEL_DOMAIN=panel.test NODE_DOMAIN=node1.test ACME_EMAIL=it@panel.test PANEL_RELEASE_BASE_URL="$BASE" PANEL_COSIGN="$W/bin/fake-cosign" PANEL_VERIFY=require)
+kl() { # kl <name> <signer> [install.sh path]: keyless dry-run with the fake cosign
+  rm -f "$W/$1.ids"
+  FAKE_SIGNER="$2" FAKE_COSIGN_LOG="$W/$1.ids" INSTALL="${3:-$INSTALL}" inst "$1" "${KL[@]}" FAKE_SIGNER="$2" FAKE_COSIGN_LOG="$W/$1.ids"
+}
+kl klnew "$NEW_ID"; rc=$?
+check "release $V signed by Harbor-Panel: accepted" test "$rc" = 0 -a -n "$(grep "signature of SHA256SUMS OK (keyless, $NEW_ID)" "$W/klnew.log")"
+kl klold "$OLD_ID"; rc=$?
+check "release $V signed by BSSG-Panel: refused (old identity only up to 0.8.x)" test "$rc" != 0 -a -n "$(grep "is not valid" "$W/klold.log")"
+check "release $V: only the Harbor-Panel identity was tried" test "$(cat "$W/klold.ids")" = "$NEW_ID"
+kl klwf "https://github.com/St3v3-B/Harbor-Panel/.github/workflows/php-images.yml@refs/heads/main"; rc=$?
+check "other workflow of the same repo: refused" test "$rc" != 0
+kl klrepo "https://github.com/someone/Harbor-Panel/.github/workflows/release.yml@refs/heads/main"; rc=$?
+check "same workflow in another repo: refused" test "$rc" != 0
+kl klref "https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/dev"; rc=$?
+check "other branch: refused" test "$rc" != 0
+# A checkout of release 0.8.5 (from before the rename): the old identity is accepted there, the new one as well.
+R8="$W/repo08"; cp -a "$REPO" "$R8"; printf '# Version\n\n0.8.5\n' > "$R8/VERSION.md"
+git -C "$R8" commit -q -am "release 0.8.5" && git -C "$R8" tag v0.8.5
+cp -a "$W/srv/v$V" "$W/srv/v0.8.5"
+kl kl08old "$OLD_ID" "$R8/deploy/install.sh"; rc=$?
+check "release 0.8.5 signed by BSSG-Panel: accepted" test "$rc" = 0 -a -n "$(grep "signature of SHA256SUMS OK (keyless, $OLD_ID)" "$W/kl08old.log")"
+check "release 0.8.5: Harbor-Panel tried first, then BSSG-Panel" test "$(tr '\n' ' ' < "$W/kl08old.ids")" = "$NEW_ID $OLD_ID "
+kl kl08new "$NEW_ID" "$R8/deploy/install.sh"; rc=$?
+check "release 0.8.5 signed by Harbor-Panel: accepted" test "$rc" = 0
+
+echo "== install.sh: git remote of a checkout from before the rename (dry-run only prints)"
+prev_origin="$(git -C "$REPO" config --get remote.origin.url || true)"
+git -C "$REPO" remote remove origin 2>/dev/null
+git -C "$REPO" remote add origin https://github.com/St3v3-B/BSSG-Panel.git
+# No network: the old GitHub URL leads to the local origin (as GitHub's redirect would); remote.origin.url stays literal.
+[ -z "$prev_origin" ] || git -C "$REPO" config "url.$prev_origin.insteadOf" https://github.com/St3v3-B/BSSG-Panel.git
+inst remotedry "${PANEL_VARS[@]}"; rc=$?
+check "dry-run: exit 0 and says it would set the new URL" test "$rc" = 0 -a -n "$(grep "would set the git remote origin of $REPO to https://github.com/St3v3-B/Harbor-Panel.git" "$W/remotedry.log")"
+check "dry-run: remote unchanged" test "$(git -C "$REPO" config --get remote.origin.url)" = https://github.com/St3v3-B/BSSG-Panel.git
+git -C "$REPO" remote remove origin
+git -C "$REPO" config --unset-all "url.$prev_origin.insteadOf" 2>/dev/null
+[ -z "$prev_origin" ] || git -C "$REPO" remote add origin "$prev_origin"
 
 echo
 if [ "$FAILS" = 0 ]; then echo "test-prebuilt: all green"; else echo "test-prebuilt: $FAILS failure(s)"; exit 1; fi

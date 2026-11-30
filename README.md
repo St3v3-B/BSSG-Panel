@@ -258,7 +258,7 @@ orange **Admin** workspace for nodes, users, templates, mail and system settings
 curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash
 ```
 
-The script installs what is missing (git, curl, openssl, Docker with Compose), puts the latest release in `/opt/bssg-panel`, asks for your
+The script installs what is missing (git, curl, openssl, Docker with Compose), puts the latest release in `/opt/harbor-panel`, asks for your
 two domains and a Let's Encrypt e-mail, generates every secret, pulls the prebuilt images and daemon (or builds them when a release has none),
 starts the stack and prints a one-time **setup code**.
 

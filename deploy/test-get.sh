@@ -76,13 +76,13 @@ get() { # out-file [VAR=value ...] [get.sh arguments ...]
   while [ $# -gt 0 ] && [[ "$1" == *=* && "$1" != -* ]]; do extra+=("$1"); shift; done
   docker exec -i "$C" env -i "${ENVV[@]}" HOME=/root "${extra[@]}" bash -s -- "$@" < "$SRC/get.sh" >"$out" 2>&1
 }
-head_in() { docker exec "$C" git -C "${1:-/opt/bssg-panel}" rev-parse HEAD 2>/dev/null; }
+head_in() { docker exec "$C" git -C "${1:-/opt/harbor-panel}" rev-parse HEAD 2>/dev/null; }
 
 echo "== first run: clone + install.sh --dry-run"
 docker exec "$C" sh -c ': > /tmp/stub.log'
 get "$W/run1" --dry-run --non-interactive; rc=$?
 check "exit 0" test "$rc" = 0
-check "clone into /opt/bssg-panel" grep -q "downloading Harbor Panel to /opt/bssg-panel" "$W/run1"
+check "clone into /opt/harbor-panel" grep -q "downloading Harbor Panel to /opt/harbor-panel" "$W/run1"
 check "checkout at the origin commit" test "$(head_in)" = "$(head_in /srv/origin.git)"
 check "missing curl/openssl installed via apt-get" docker exec "$C" grep -q "apt-get install .*curl openssl" /tmp/stub.log
 check "install.sh ran (dry-run)" grep -q "dry-run: everything is under" "$W/run1"
@@ -96,10 +96,18 @@ docker exec "$C" sh -ec 'cd /srv/work && echo update >> VERSION.md && git commit
 before="$(head_in)"
 get "$W/run2" --dry-run --non-interactive; rc=$?
 check "exit 0" test "$rc" = 0
-check "log: updating" grep -q "updating /opt/bssg-panel" "$W/run2"
+check "log: updating" grep -q "updating /opt/harbor-panel" "$W/run2"
 check "fast-forwarded to v2" test "$(head_in)" = "$(head_in /srv/origin.git)" -a "$(head_in)" != "$before"
 check "install.sh ran again" grep -q "dry-run: everything is under" "$W/run2"
-check "still on branch main" test "$(docker exec "$C" git -C /opt/bssg-panel symbolic-ref --short HEAD)" = main
+check "still on branch main" test "$(docker exec "$C" git -C /opt/harbor-panel symbolic-ref --short HEAD)" = main
+
+echo "== checkout from before the rename (/opt/bssg-panel) is used, no second clone"
+docker exec "$C" mv /opt/harbor-panel /opt/bssg-panel
+get "$W/run2b" --dry-run --non-interactive; rc=$?
+check "exit 0" test "$rc" = 0
+check "log: updating /opt/bssg-panel" grep -q "updating /opt/bssg-panel" "$W/run2b"
+check "no new clone in /opt/harbor-panel" docker exec "$C" test ! -e /opt/harbor-panel
+docker exec "$C" mv /opt/bssg-panel /opt/harbor-panel
 
 echo "== refuses without root"
 docker exec "$C" sh -c 'useradd -m u 2>/dev/null || true'
@@ -108,16 +116,16 @@ check "exit 1" test "$rc" = 1
 check "message: run as root" grep -q "run as root" "$W/run3"
 
 echo "== refuses local changes in PANEL_DIR"
-docker exec "$C" sh -c 'echo local >> /opt/bssg-panel/README.md'
+docker exec "$C" sh -c 'echo local >> /opt/harbor-panel/README.md'
 before="$(head_in)"
 get "$W/run4" --dry-run --non-interactive; rc=$?
 check "exit 1" test "$rc" = 1
 check "message: local changes" grep -q "has local changes" "$W/run4"
-check "checkout not moved, change kept" test "$(head_in)" = "$before" -a -n "$(docker exec "$C" git -C /opt/bssg-panel status --porcelain)"
-docker exec "$C" sh -c 'echo staged > /opt/bssg-panel/README.md && git -C /opt/bssg-panel add README.md'
+check "checkout not moved, change kept" test "$(head_in)" = "$before" -a -n "$(docker exec "$C" git -C /opt/harbor-panel status --porcelain)"
+docker exec "$C" sh -c 'echo staged > /opt/harbor-panel/README.md && git -C /opt/harbor-panel add README.md'
 get "$W/run4b" --dry-run --non-interactive; rc=$?
 check "staged change: also refused" test "$rc" = 1 -a -n "$(grep "has local changes" "$W/run4b")"
-docker exec "$C" git -C /opt/bssg-panel reset -q --hard
+docker exec "$C" git -C /opt/harbor-panel reset -q --hard
 
 echo "== refuses a non-empty PANEL_DIR that is no checkout"
 docker exec "$C" sh -c 'mkdir -p /srv/other && touch /srv/other/x'

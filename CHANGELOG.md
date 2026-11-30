@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to this project are documented in this file. The format is based on
+All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are documented in this file. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html); the version lives in [`VERSION.md`](VERSION.md).
 
@@ -227,7 +227,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Added
 
 - **Versions**: the version lives in `VERSION.md`. Panels only offer an update when that number goes up, and install exactly the release commit; plain pushes are no longer updates. Every new version is tagged and released on GitHub.
-- **One-command install**: `curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash` installs Docker when needed, clones the repo and runs the installer (or upgrades an existing install).
+- **One-command install**: `curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash` installs Docker when needed, clones the repo and runs the installer (or upgrades an existing install).
 - **Owner in the installation wizard**: the wizard asks for the owner's Discord ID; that account is always an admin, cannot be blocked or removed and opens with Discord sign-in too.
 
 ## [0.1.0]
@@ -267,15 +267,15 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.8.0...HEAD
-[0.8.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.4...v0.8.0
-[0.7.4]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.3...v0.7.4
-[0.7.3]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.2...v0.7.3
-[0.7.2]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.1...v0.7.2
-[0.7.1]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.0...v0.7.1
-[0.7.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/St3v3-B/BSSG-Panel/releases/tag/v0.2.0
+[Unreleased]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.7.4...v0.8.0
+[0.7.4]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.7.3...v0.7.4
+[0.7.3]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.7.2...v0.7.3
+[0.7.2]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.7.1...v0.7.2
+[0.7.1]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/St3v3-B/Harbor-Panel/releases/tag/v0.2.0

@@ -77,7 +77,7 @@ sudo deploy/panel-backup.sh --postfix-spool         # include the Postfix queue
 ```
 
 Copy the file (and its `.sha256` and `.md5`) off the machine afterwards. A cron job works too:
-`30 3 * * * root /opt/bssg-panel/deploy/panel-backup.sh --keep 7 && rclone copy /var/backups/panel offsite:panel`.
+`30 3 * * * root /opt/harbor-panel/deploy/panel-backup.sh --keep 7 && rclone copy /var/backups/panel offsite:panel`.
 
 The backup is made live: PostgreSQL with `pg_dump` and MariaDB with `mariadb-dump --single-transaction` inside their containers, volumes
 through a short-lived container with read-only mounts and no network. Mail keeps flowing. Everything is first collected in

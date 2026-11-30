@@ -22,11 +22,16 @@
 # upgrade.sh installeert). Op een release haalt install.sh kant-en-klare images en de daemon-binary in plaats van alles
 # te bouwen (zie docs/installation.md). PANEL_REF=main = de nieuwste commit van main (wordt lokaal gebouwd).
 #
-# Omgeving: PANEL_DIR (standaard /opt/bssg-panel), PANEL_GIT_URL (standaard de GitHub-repo), PANEL_REF (branch; leeg =
-# nieuwste release op main), INSTALL_DOCKER (1/0, standaard 1).
+# Omgeving: PANEL_DIR (standaard /opt/harbor-panel; een bestaande checkout van vóór de naamswijziging in /opt/bssg-panel
+# wordt gewoon verder gebruikt), PANEL_GIT_URL (standaard de GitHub-repo), PANEL_REF (branch; leeg = nieuwste release op
+# main), INSTALL_DOCKER (1/0, standaard 1).
 set -euo pipefail
 
-PANEL_DIR="${PANEL_DIR:-/opt/bssg-panel}"
+LEGACY_PANEL_DIR=/opt/bssg-panel # standaard t/m 0.8.x (BSSG Panel)
+if [ -z "${PANEL_DIR:-}" ]; then
+  PANEL_DIR=/opt/harbor-panel
+  if [ ! -e "$PANEL_DIR" ] && [ -d "$LEGACY_PANEL_DIR/.git" ]; then PANEL_DIR="$LEGACY_PANEL_DIR"; fi
+fi
 PANEL_GIT_URL="${PANEL_GIT_URL:-https://github.com/St3v3-B/Harbor-Panel.git}"
 RELEASE_ONLY=0; [ -n "${PANEL_REF:-}" ] || RELEASE_ONLY=1
 PANEL_REF="${PANEL_REF:-main}"
@@ -92,6 +97,12 @@ if [ -d "$PANEL_DIR/.git" ]; then
   before="$(git -C "$PANEL_DIR" rev-parse HEAD)"
   if ! git -C "$PANEL_DIR" diff --quiet || ! git -C "$PANEL_DIR" diff --cached --quiet; then
     die "$PANEL_DIR has local changes; commit or remove them first"
+  fi
+  # Naamswijziging (BSSG Panel -> Harbor Panel): een origin die precies de oude repo-URL is gaat naar de nieuwe. GitHub
+  # stuurt de oude ook door; elke andere remote (fork, mirror) blijft staan. Zie deploy/rebrand-migrate.sh.
+  if [ "$(git -C "$PANEL_DIR" remote get-url origin 2>/dev/null || true)" = "https://github.com/St3v3-B/BSSG-Panel.git" ]; then
+    log "repository renamed: origin -> https://github.com/St3v3-B/Harbor-Panel.git"
+    git -C "$PANEL_DIR" remote set-url origin https://github.com/St3v3-B/Harbor-Panel.git
   fi
   git -C "$PANEL_DIR" fetch -q origin "$PANEL_REF"
   git -C "$PANEL_DIR" checkout -q "$PANEL_REF" 2>/dev/null || git -C "$PANEL_DIR" checkout -q -b "$PANEL_REF" FETCH_HEAD
