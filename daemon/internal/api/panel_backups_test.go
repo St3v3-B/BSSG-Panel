@@ -54,7 +54,7 @@ func TestPanelBackupEndpoints(t *testing.T) {
 			defer c.Close()
 		}
 	}()
-	body := `{"s3":{"endpoint":"http://` + ln.Addr().String() + `","bucket":"b","region":"us-east-1","access_key":"a","secret_key":"s","path_style":true},"key":"panel-backups/a.tar.zst.age","recipient":"` + rec + `"}`
+	body := `{"s3":{"endpoint":"http://` + ln.Addr().String() + `","bucket":"panel-test","region":"us-east-1","access_key":"a","secret_key":"s","path_style":true},"key":"panel-backups/a.tar.zst.age","recipient":"` + rec + `"}`
 	if w := do(h, "PUT", "/api/panel-backups/1", body, "tok"); w.Code != 202 {
 		t.Fatalf("start: %d %s", w.Code, w.Body)
 	}

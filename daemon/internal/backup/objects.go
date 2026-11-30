@@ -15,7 +15,8 @@ func ValidKey(key string) bool { return reSafe2.MatchString(key) && !strings.Con
 
 // PutObject uploadt r naar de locatie onder key: S3 met multipart (een object bestaat pas na de laatste stap), SFTP,
 // FTP en SMB via `<key>.part` en hernoemen. Na een fout is er geen (half) object onder key. Voor andere pakketten
-// (mailbackups); serverbackups gebruiken runBackup.
+// (mailbackups); serverbackups gebruiken runBackup. Bij annuleren (ctx) keert hij meteen terug, ook als de locatie niet
+// antwoordt (zie putStream); de aanroeper sluit r daarna.
 func PutObject(ctx context.Context, c S3, key string, r io.Reader) (int64, error) {
 	if !ValidKey(key) {
 		return 0, errors.New("invalid key")
@@ -24,13 +25,11 @@ func PutObject(ctx context.Context, c S3, key string, r io.Reader) (int64, error
 	if err != nil {
 		return 0, err
 	}
-	defer st.Close()
-	n, err := st.put(ctx, key, r)
-	if err != nil {
-		_ = st.remove(context.Background(), key)
-		return n, err
+	n, err, handedOff := putStream(ctx, st, key, r)
+	if !handedOff {
+		st.Close()
 	}
-	return n, nil
+	return n, err
 }
 
 // PutObjectSums is PutObject met SHA-256 en MD5 over de bytes zoals ze geüpload zijn (in dezelfde pass). Op S3 komt de
@@ -43,11 +42,13 @@ func PutObjectSums(ctx context.Context, c S3, key string, r io.Reader) (Sums, er
 	if err != nil {
 		return Sums{}, err
 	}
-	defer st.Close()
 	cs := NewChecksums()
-	n, err := st.put(ctx, key, io.TeeReader(r, cs))
+	n, err, handedOff := putStream(ctx, st, key, io.TeeReader(r, cs))
+	if handedOff {
+		return Sums{}, err
+	}
+	defer st.Close()
 	if err != nil {
-		_ = st.remove(context.Background(), key)
 		return Sums{Size: n}, err
 	}
 	sums := Sums{Size: n, SHA256: cs.SHA256(), MD5: cs.MD5()}
