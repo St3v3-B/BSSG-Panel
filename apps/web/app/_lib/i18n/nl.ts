@@ -24,6 +24,7 @@ import { serverWizardNl } from "./server-wizard-nl";
 import { bundlesNl } from "./bundles-nl";
 import { obsNl } from "./obs-nl";
 import { sharingNl } from "./sharing-nl";
+import { sizeUnitsNl } from "./size-units-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -3505,5 +3506,6 @@ export const nl: Dict = {
   obs: obsNl,
   loginLinks: loginLinksNl,
   sharing: sharingNl,
+  size: sizeUnitsNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

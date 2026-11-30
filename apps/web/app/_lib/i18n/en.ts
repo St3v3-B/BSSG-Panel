@@ -27,6 +27,7 @@ import { serverWizardEn } from "./server-wizard-en";
 import { bundlesEn } from "./bundles-en";
 import { obsEn } from "./obs-en";
 import { sharingEn } from "./sharing-en";
+import { sizeUnitsEn } from "./size-units-en";
 
 export const en = {
   common: {
@@ -3506,6 +3507,7 @@ export const en = {
   obs: obsEn,
   loginLinks: loginLinksEn,
   sharing: sharingEn,
+  size: sizeUnitsEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 
