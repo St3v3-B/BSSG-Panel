@@ -94,7 +94,7 @@ jobs:
         run: trivy image --scanners vuln --severity CRITICAL,HIGH,MEDIUM --format sarif --output trivy.sarif "$IMG"
       - name: Upload SARIF to code scanning
         if: always() && steps.sarif.outcome == 'success'
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy.sarif
           category: trivy-php-${{ matrix.php }}
@@ -122,10 +122,10 @@ jobs:
           cache-from: type=gha,scope=php-${{ matrix.php }}
           cache-to: type=gha,scope=php-${{ matrix.php }},mode=max
 
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: ${{ env.COSIGN_VERSION }}
-      - uses: anchore/sbom-action/download-syft@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
+      - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         id: syft
       - name: SBOM per architecture (attestation) and signature by digest
         env:

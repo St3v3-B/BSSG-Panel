@@ -117,7 +117,7 @@ jobs:
               -o "../dist/panel-daemon-linux-$arch" ./cmd/panel-daemon
           done
       - name: SBOM of the daemon (Go modules)
-        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: daemon
           format: spdx-json
@@ -219,7 +219,7 @@ jobs:
 
       # ---- SBOM
       - name: SBOM (syft, SPDX-JSON)
-        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: ${{ steps.ref.outputs.ref }}
           registry-username: ${{ github.actor }}
@@ -244,7 +244,7 @@ jobs:
         run: trivy image --scanners vuln --severity CRITICAL,HIGH,MEDIUM --format sarif --output trivy.sarif "$REF"
       - name: Upload SARIF to code scanning
         if: always() && steps.sarif.outcome == 'success'
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy.sarif
           category: trivy-${{ matrix.image.name }}-${{ matrix.platform.arch }}
@@ -259,7 +259,7 @@ jobs:
           trivy image --scanners vuln --severity CRITICAL --ignore-unfixed "${ign[@]}" --exit-code 1 "$REF"
 
       # ---- SBOM als ondertekende attestation op de digest van deze architectuur
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: ${{ env.COSIGN_VERSION }}
       - name: Attest SBOM
@@ -326,7 +326,7 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for $img:$V"; exit 1; }
           echo "ref=$img@$digest" >> "$GITHUB_OUTPUT"
           mkdir -p images && echo "$NAME $img@$digest" > "images/$NAME"
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: ${{ env.COSIGN_VERSION }}
       - name: Sign by digest (manifest list and every platform)
@@ -353,7 +353,7 @@ jobs:
           path: dist
           pattern: release-*
           merge-multiple: true
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: ${{ env.COSIGN_VERSION }}
       - name: IMAGES, SHA256SUMS and signatures
