@@ -94,8 +94,6 @@ pg_dur() {
   elif [ "$s" -lt 3600 ]; then printf '%d:%02d' $((s / 60)) $((s % 60))
   else printf '%d:%02d:%02d' $((s / 3600)) $((s % 3600 / 60)) $((s % 60)); fi
 }
-# Clock for the live status line: always m:ss ("0:35", "12:04").
-pg__clock() { printf '%d:%02d' $(($1 / 60)) $(($1 % 60)); }
 
 pg_init() { # <steps> [log file] [name]
   PG_NAME="${3:-installer}"
@@ -188,7 +186,7 @@ pg_where() { if [ "$PG_TOTAL" -gt 0 ] && [ "$PG_I" -gt 0 ]; then printf 'step %d
 
 # ---------------------------------------------------------------- live status line
 pg__spinner() { # <label>
-  local label="$1" t0 el i=0 next hb="${HARBOR_PG_HEARTBEAT:-20}" c sfd=""
+  local label="$1" t0 el i=0 next hb="${HARBOR_PG_HEARTBEAT:-20}" c sfd=""   # c: the clock, always m:ss ("0:35")
   local frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
   # Sleep without an external `sleep`: a killed spinner must not leave a process behind that holds the script's file
   # descriptors (upgrade.sh's flock, the log pipes). `read -t` on a pipe nobody writes to.
