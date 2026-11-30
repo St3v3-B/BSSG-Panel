@@ -26,6 +26,7 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 - One temporary network error while pulling an image made the installer build all images locally. Pulls are retried
   (3x) and only an image that really fails is built locally.
 - `curl … | sudo bash` with sudo-rs stopped the installer silently at its first question; it now says what to run instead.
+- A finished upgrade could appear twice in the activity log when two browser tabs polled the update status at once.
 
 ## [0.9.2] - 2026-11-30
 
