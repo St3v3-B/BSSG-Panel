@@ -954,7 +954,18 @@ export const contract = {
       setMtaSts: mutation("admin", s.MailMtaStsInput, s.MailDnsRecords),
       /** Activiteitenlog van het domein (eigenaar, domeinbeheerders en admins), nieuwste eerst; `cursor` = laatste id. */
       activity: query("admin", s.MailDomainActivityInput, s.MailDomainActivityPage),
+      /**
+       * Eigen DNS: de eigen waarden die met de mailrecords van dit domein botsen (MX naar een andere provider, eigen
+       * SPF/DMARC; zie de conflicten van de zone) weghalen, zodat het panel zijn records zet. PRECONDITION_FAILED
+       * `MAIL_NOT_ON_OWN_DNS` als het domein niet op een actieve zone van het panel staat. Activiteitenlog `admin.mail.domain.dns_replace`.
+       */
+      replaceDnsConflicts: mutation("admin", byId, s.MailDnsRecords),
     },
+    /**
+     * Domeinen in het panel die nog geen maildomein zijn (zones en apexen van webdomeinen), met eigenaar, eigen DNS en
+     * botsende records; voor de keuzelijst bij "Maildomein toevoegen". Zie packages/api/mail-suggestions-schemas.ts.
+     */
+    domainSuggestions: query("admin", s.MailDomainSuggestionsAdminInput, s.MailDomainSuggestions),
     /**
      * Domeinbeheerders van een domein met een eigenaar (zie packages/api/mail-admins-schemas.ts). Een admin mag ze altijd
      * beheren. Activiteitenlog `admin.mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`), ook bij pauzeren/herstellen omdat de eigenaar zijn mail verliest of terugkrijgt (`paused`/`resumed`, server/mail/access-notify.ts).
@@ -1166,7 +1177,11 @@ export const contract = {
       /** Eigen domeinen plus beheerde domeinen; `access` per domein geeft de rol en rechten van deze gebruiker. */
       list: query("user", none, z.array(s.MailDomain)),
       get: query("user", byId, s.MailDomainDetail),
-      /** Maakt het domein ongeverifieerd, met een verificatietoken en een DKIM-sleutel (pas na de verificatie naar de daemon). */
+      /**
+       * Maakt het domein met een verificatietoken en een DKIM-sleutel. Ongeverifieerd (DKIM pas na de verificatie naar de
+       * daemon), behalve als de gebruiker het al bewezen heeft: een geverifieerde zone, webdomein of maildomein van hem
+       * dekt het, of het ligt in een actieve zone van een ander waarop hij de rol beheren heeft (zie `domainSuggestions`).
+       */
       create: mutation("user", s.MyMailDomainCreateInput, s.MailDomainDetail),
       delete: mutation("user", byId, s.Ok),
       dnsRecords: query("user", byId, s.MailDnsRecords),
@@ -1177,7 +1192,20 @@ export const contract = {
       setMtaSts: mutation("user", s.MailMtaStsInput, s.MailDnsRecords),
       /** Activiteitenlog van het domein (eigenaar of volledige beheerder, recht `admins`). */
       activity: query("user", s.MailDomainActivityInput, s.MailDomainActivityPage),
+      /**
+       * Zoals `mail.domains.replaceDnsConflicts`; vraagt het recht `dns` op het maildomein én recht op de mailrecords van
+       * de zone (eigenaar, beheerder of domeinbeheerder met `dns`). Activiteitenlog `mail.domain.dns_replace`.
+       */
+      replaceDnsConflicts: mutation("user", byId, s.MailDnsRecords),
     },
+    /**
+     * Domeinen die de gebruiker al heeft en die nog geen maildomein zijn: eigen zones, zones van een ander met de rol
+     * beheren, apexen van zijn webdomeinen en subdomeinen onder een eigen geverifieerd maildomein. Per domein: al
+     * geverifieerd (dan maakt `domains.create` het meteen actief, zonder TXT-stap), op eigen DNS (het panel zet de
+     * mailrecords) en botsende records. Zonder mailrechten (geen eigen mailquota of geen MAIL_HOSTNAME) een lege lijst.
+     * Gooit niet. Zie packages/api/mail-suggestions-schemas.ts.
+     */
+    domainSuggestions: query("user", none, s.MailDomainSuggestions),
     /**
      * Domeinbeheerders van een eigen domein: alleen de eigenaar en volledige beheerders (recht `admins`); een beheerder
      * wordt nooit eigenaar en kan het domein niet verwijderen. Uitnodigen op Discord-ID of gebruikersnaam (zoals subusers).

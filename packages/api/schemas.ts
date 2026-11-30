@@ -2418,6 +2418,7 @@ export type UserUsageRow = z.infer<typeof UserUsageRow>;
 export * from "./billing-schemas";
 export * from "./hostops-schemas";
 export * from "./mail-schemas";
+export * from "./mail-suggestions-schemas";
 export * from "./dmarc-schemas";
 export * from "./mail-quarantine-schemas";
 export * from "./mail-features-schemas";

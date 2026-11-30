@@ -25,6 +25,7 @@ import { useT } from "@/app/_lib/i18n";
 import { checkVariant, NameserverList, zoneStatusVariant } from "./zones";
 import { RecordDialog } from "./record-dialog";
 import { ShareTab } from "./share-tab";
+import { ZoneMailButton } from "@/app/_components/mail/domain-suggestions";
 
 type Tab = "records" | "setup" | "transfer" | "share" | "activity";
 
@@ -60,6 +61,7 @@ export function DnsZoneView({ id }: { id: number }) {
       <BackLink />
       <PageHeader
         title={<span className="break-all">{z.name}</span>}
+        actions={<ZoneMailButton zone={z} />}
         description={
           <span className="flex flex-wrap items-center gap-2">
             <Badge variant={zoneStatusVariant(z.status)} data-testid="dns-zone-status">

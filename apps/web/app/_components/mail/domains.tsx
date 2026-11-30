@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, AtSign, Building2, Check, Globe, Inbox, Pause, P
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import type { MailDomain, MailDomainDetail } from "@panel/api";
+import type { MailDomain, MailDomainDetail, MailDomainSuggestion } from "@panel/api";
 import { MailAddress, MailDomainName, MailLocalPart } from "@panel/api/schemas";
 import { trpc } from "@/lib/trpc";
 import { QueryError } from "@/app/_components/query-error";
@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { DnsRecords, DnsStatusBadge } from "./dns-records";
 import { PasswordField } from "./forms";
 import { UnverifiedBadge } from "./domain-detail";
+import { AdminDomainSuggestions, MailReadyCard } from "./domain-suggestions";
 import { QuotaBar, RelativeTime, Switch } from "./primitives";
 import { useMailScope } from "./scope";
 
@@ -264,6 +265,8 @@ export function DomainWizard() {
   const [quotaMb, setQuotaMb] = useState("1024");
   const [postmasterTo, setPostmasterTo] = useState("");
   const [created, setCreated] = useState<MailDomainDetail | null>(null);
+  // Gekozen uit "Jouw domeinen" (domain-suggestions.tsx): op eigen DNS na het aanmaken "Mail is klaar".
+  const [picked, setPicked] = useState<MailDomainSuggestion | null>(null);
   const create = trpc.mail.domains.create.useMutation({
     onSuccess: (d) => {
       setCreated(d);
@@ -294,6 +297,17 @@ export function DomainWizard() {
       <Card className="p-4 sm:p-5">
         <Stepper step={step} />
       </Card>
+
+      {step === 0 && (
+        <AdminDomainSuggestions
+          onPick={(s) => {
+            setPicked(s);
+            setDomain(s.domain);
+            setTouched(true);
+            setStep(1);
+          }}
+        />
+      )}
 
       {step === 0 && (
         <Card className="animate-rise p-5 sm:p-6">
@@ -438,7 +452,8 @@ export function DomainWizard() {
 
       {step === 2 && created && (
         <div className="animate-rise space-y-4">
-          <Card className="relative overflow-hidden p-5 sm:p-6" data-testid="wizard-created">
+          {picked?.ownDns && picked.domain === created.domain && <MailReadyCard admin domain={created.domain} domainId={created.id} conflicts={picked.conflicts.length > 0} />}
+          <Card className={cn("relative overflow-hidden p-5 sm:p-6", picked?.ownDns && picked.domain === created.domain && "hidden")} data-testid="wizard-created">
             <span aria-hidden className="pointer-events-none absolute -right-12 -top-16 size-56 rounded-full bg-success/15 blur-3xl" />
             <div className="relative flex items-start gap-4">
               <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-success/15 text-success">

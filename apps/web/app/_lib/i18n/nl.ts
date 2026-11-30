@@ -6,6 +6,7 @@ import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
 import { dnsNl } from "./dns-nl";
+import { mailFromDnsNl } from "./mail-from-dns-nl";
 import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
 import { mailFeaturesNl } from "./mail-features-nl";
@@ -1312,6 +1313,7 @@ export const nl: Dict = {
       MAIL_QUOTA_ALIASES: "Het maximale aantal aliassen is bereikt.",
       MAIL_QUOTA_STORAGE: "Niet genoeg mailopslag over. Geef een mailbox minder opslag of verlaag eerst een andere.",
       MAIL_DOMAIN_TAKEN: "Dit domein is al in gebruik op deze server.",
+      MAIL_NOT_ON_OWN_DNS: "Dit domein staat niet op de eigen DNS van het panel.",
       MAIL_DOMAIN_UNVERIFIED: "Verifieer eerst het domein: zet het TXT-record uit het tabblad DNS.",
       MAIL_DOMAIN_FORBIDDEN: "Dit domein kan niet gebruikt worden voor mailhosting.",
       PLAN_SERVER:"De limieten van deze server komen uit zijn pakket.",
@@ -3480,6 +3482,7 @@ export const nl: Dict = {
   bsec: backupSecurityNl,
   domainVerify: domainVerifyNl,
   ownDns: dnsNl,
+  mailFromDns: mailFromDnsNl,
   mcx: mcExtrasNl,
   dmarc: dmarcNl,
   mailq: mailQuarantineNl,

@@ -5,11 +5,11 @@
 import type { DnsDsRecord, DnsManagedSource, DnsRrset, DnsZone, DnsZoneDetail, DnsZoneRole } from "@panel/api";
 import { contentToValue, DNS_NEGATIVE_TTL, DNS_RECORD_TYPES, DNS_SYSTEM_TYPES, normZone, relName, txtToContent } from "@panel/api";
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { domainVerifyValue } from "../domain-verify";
 import { httpIp, nodeIp } from "../relay";
-import { canEditRecord, permissionsOf, zoneReadOnly, type ZoneRow } from "./access";
+import { canEditRecord, permissionsOf, zoneManagerIds, zoneReadOnly, type ZoneRow } from "./access";
 import { applyZoneAcl, catalogZone, ensureCatalogZone, listNameservers, toApiNameserver } from "./nameservers";
 import { pdns, PdnsError, PdnsUnreachableError, type PdnsRrset, type RrsetChange } from "./pdns";
 import { planManaged, type CurrentRrset, type Desired, type ManagedRow } from "./plan";
@@ -106,11 +106,12 @@ export async function desiredRecords(z: ZoneRow): Promise<{ desired: Desired[]; 
     }
   }
 
-  // Mail: maildomeinen in deze zone (van de eigenaar, of van de beheerder).
+  // Mail: maildomeinen in deze zone (van de eigenaar, van een gebruiker met de rol beheren, of van de beheerder).
+  const mailOwners = [z.ownerUserId, ...(await zoneManagerIds(z))];
   const mailDomains = await db
     .select()
     .from(schema.mailDomains)
-    .where(and(sql`(${schema.mailDomains.domain} = ${zone} or ${schema.mailDomains.domain} like ${`%.${zone}`})`, sql`(${schema.mailDomains.ownerUserId} = ${z.ownerUserId} or ${schema.mailDomains.ownerUserId} is null)`));
+    .where(and(sql`(${schema.mailDomains.domain} = ${zone} or ${schema.mailDomains.domain} like ${`%.${zone}`})`, or(inArray(schema.mailDomains.ownerUserId, mailOwners), isNull(schema.mailDomains.ownerUserId))));
   if (mailDomains.length) {
     const { recordContext } = await import("../mail/router");
     const { buildRecords } = await import("../mail/core");

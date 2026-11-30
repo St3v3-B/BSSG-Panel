@@ -129,3 +129,18 @@ export function canEditRecord(role: DnsZoneRole, zone: string, name: string, typ
   if (role === "mail") return isMailRecord(zone, fqdn, type);
   return true;
 }
+
+/**
+ * Gebruikers met de rol beheren (`manager`) op een zone: subusers met domain.manage op een server van de eigenaar met
+ * een domein in de zone (zelfde regel als zoneRole). Hun maildomeinen in de zone krijgen ook de mailrecords van het
+ * panel (zones.ts, desiredRecords). Docs: docs/dns.md, "Mail aanzetten voor dit domein".
+ */
+export async function zoneManagerIds(z: Pick<ZoneRow, "name" | "ownerUserId">): Promise<number[]> {
+  const rows = await getDb()
+    .select({ u: schema.subusers.userId, h: schema.domains.hostname })
+    .from(schema.subusers)
+    .innerJoin(schema.servers, eq(schema.servers.id, schema.subusers.serverId))
+    .innerJoin(schema.domains, eq(schema.domains.serverId, schema.servers.id))
+    .where(and(eq(schema.servers.ownerId, z.ownerUserId), sql`'domain.manage' = any(${schema.subusers.permissions})`));
+  return [...new Set(rows.filter((r) => under(r.h, z.name)).map((r) => r.u))].filter((u) => u !== z.ownerUserId);
+}
