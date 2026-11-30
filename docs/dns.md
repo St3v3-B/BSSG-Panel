@@ -185,7 +185,7 @@ automatically), no CNAME on `@` or next to other records, no duplicates.
 raises the SOA serial (`SOA-EDIT-API: DEFAULT`) and sends a NOTIFY to all secondaries right away; they fetch the new
 version immediately.
 
-- **TTL:** new records get 60 s (choices 1 min, 5 min, 15 min, 1 h, 4 h, 1 day; per record, and a default per zone). With
+- **TTL:** new records get 60 s (choices 1 s, 30 s, 1 min, 5 min, 15 min, 1 h, 4 h, 1 day; per record, and a default per zone). With
   60 s a changed record is everywhere within a minute.
 - **Negative TTL:** the SOA minimum is 60 s. A resolver that asked for `testing.example.com` *before* you created it
   remembers "does not exist" for at most 60 seconds.

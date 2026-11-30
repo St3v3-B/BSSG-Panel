@@ -18,11 +18,11 @@ export const DNS_IMPORT_ONLY_TYPES = ["PTR", "TLSA", "SSHFP", "HTTPS", "SVCB", "
 export const DNS_SYSTEM_TYPES = ["SOA", "DNSKEY", "RRSIG", "NSEC", "NSEC3", "NSEC3PARAM", "CDS", "CDNSKEY"] as const;
 
 /** Keuzes voor de TTL in het scherm (seconden). Standaard 60: een nieuwe of gewijzigde naam werkt vrijwel meteen. */
-export const DNS_TTL_CHOICES = [60, 300, 900, 3600, 14400, 86400] as const;
+export const DNS_TTL_CHOICES = [1, 30, 60, 300, 900, 3600, 14400, 86400] as const;
 export const DNS_DEFAULT_TTL = 60;
 /** SOA-minimum (negative TTL): zo lang onthoudt een resolver "bestaat niet". */
 export const DNS_NEGATIVE_TTL = 60;
-export const DNS_MIN_TTL = 30;
+export const DNS_MIN_TTL = 1;
 export const DNS_MAX_TTL = 86400;
 
 const LABEL = /^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?|\*)$/;

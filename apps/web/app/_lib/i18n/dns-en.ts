@@ -61,7 +61,7 @@ export const dnsEn = {
     managedNote: "Values set by the panel are kept and cannot be changed here:",
     save: "Save",
     cancel: "Cancel",
-    ttlOptions: { 60: "1 minute", 300: "5 minutes", 900: "15 minutes", 3600: "1 hour", 14400: "4 hours", 86400: "1 day" } as Record<number, string>,
+    ttlOptions: { 1: "1 second", 30: "30 seconds", 60: "1 minute", 300: "5 minutes", 900: "15 minutes", 3600: "1 hour", 14400: "4 hours", 86400: "1 day" } as Record<number, string>,
     examples: {
       A: "192.0.2.10",
       AAAA: "2001:db8::10",
@@ -94,7 +94,7 @@ export const dnsEn = {
     ns_at_apex: "The NS records of @ are set by the panel.",
     wildcard_ns: "NS records cannot be on a wildcard.",
     too_many_values: "Give 1 to 100 values.",
-    invalid_ttl: "TTL must be between 30 and 86400 seconds.",
+    invalid_ttl: "TTL must be between 1 and 86400 seconds.",
     duplicate_value: "This value is listed twice.",
     type_not_editable: "This type cannot be edited here.",
     invalid_ipv4: "Not a valid IPv4 address.",
