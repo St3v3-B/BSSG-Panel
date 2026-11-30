@@ -2012,6 +2012,9 @@ export const nl: Dict = {
     available: (n: string) => `${n} beschikbaar`,
     ram: "Geheugen (MB)",
     disk: "Schijf (MB)",
+    // invoervelden met GB|MB-schakelaar: eenheid niet in het label
+    ramInput: "Geheugen",
+    diskInput: "Schijf",
     cpu: "CPU (%)",
     servers: "Servers",
     databases: "Databases",

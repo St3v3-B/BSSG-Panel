@@ -8,6 +8,7 @@ import { Button } from "@/app/_components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/app/_components/ui/card";
 import { Checkbox } from "@/app/_components/ui/checkbox";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Skeleton } from "@/app/_components/ui/skeleton";
 import { Spinner } from "@/app/_components/ui/spinner";
@@ -37,7 +38,11 @@ function QuotaForm({ userId, current }: { userId: number; current: QuotaInput | 
   const num = (k: "maxRamMb" | "maxDiskMb" | "maxCpuPct" | "maxServers" | "maxDatabases", label: string) => (
     <div className="space-y-1.5" key={k}>
       <Label htmlFor={`q-${k}`}>{label}</Label>
-      <Input id={`q-${k}`} type="number" min={0} value={Number.isNaN(v[k]) ? "" : v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value === "" ? NaN : Number(e.target.value) })} />
+      {k === "maxRamMb" || k === "maxDiskMb" ? (
+        <SizeInput id={`q-${k}`} label={label} min={0} value={Number.isNaN(v[k]) ? "" : v[k]} onChange={(mb) => setV({ ...v, [k]: mb === "" ? NaN : Number(mb) })} />
+      ) : (
+        <Input id={`q-${k}`} type="number" min={0} value={Number.isNaN(v[k]) ? "" : v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value === "" ? NaN : Number(e.target.value) })} />
+      )}
     </div>
   );
   const pick = (key: "templateIds" | "nodeIds", all: string, list: Array<{ id: number; name: string }>) => {
@@ -73,8 +78,8 @@ function QuotaForm({ userId, current }: { userId: number; current: QuotaInput | 
         {on && (
           <>
             <div className="grid gap-4 sm:grid-cols-3">
-              {num("maxRamMb", t.ram)}
-              {num("maxDiskMb", t.disk)}
+              {num("maxRamMb", t.ramInput)}
+              {num("maxDiskMb", t.diskInput)}
               {num("maxCpuPct", t.cpu)}
               {num("maxServers", t.servers)}
               {num("maxDatabases", t.databases)}

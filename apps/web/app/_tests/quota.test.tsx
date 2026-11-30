@@ -56,10 +56,13 @@ const owned = { uuid: "3a1d9b7c-5e6f-4a8b-9c0d-112233445566", name: "Creative", 
 describe("eigen server", () => {
   it("limieten binnen quotum worden opgeslagen, erboven geblokkeerd", async () => {
     const { bodies } = renderWithTrpc(<OwnLimitsCard server={owned} />, user);
-    const ram = (await screen.findByLabelText("Memory (MB)")) as HTMLInputElement;
-    fireEvent.change(ram, { target: { value: "99999" } });
+    // 2048 MB staat als 2 GB; de grens uit het quotum ook in GB
+    const ram = (await screen.findByLabelText("Memory")) as HTMLInputElement;
+    expect(ram.value).toBe("2");
+    expect(screen.getByText(/64 MB to \d+(\.\d+)? GB/)).toBeTruthy();
+    fireEvent.change(ram, { target: { value: "99" } });
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(ram, { target: { value: "1024" } });
+    fireEvent.change(ram, { target: { value: "1" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(input(bodies, "servers.updateOwnLimits")[0]).toMatchObject({ uuid: owned.uuid, limits: { ramMb: 1024 } }));
   });
@@ -81,15 +84,15 @@ describe("eigen server", () => {
 describe("admin", () => {
   it("quota-editor op de gebruikerspagina: instellen en weghalen", async () => {
     const { bodies, calls } = renderWithTrpc(<UserDetail id={2} />, admin);
-    const ram = (await screen.findByLabelText("Memory (MB)")) as HTMLInputElement;
-    expect(ram.value).toBe("4096");
-    fireEvent.change(ram, { target: { value: "8192" } });
+    const ram = (await screen.findByLabelText("Memory")) as HTMLInputElement;
+    expect(ram.value).toBe("4");
+    fireEvent.change(ram, { target: { value: "8" } });
     fireEvent.click(screen.getByRole("button", { name: "Save quota" }));
     await waitFor(() => expect(input(bodies, "admin.users.setQuota")[0]).toMatchObject({ id: 2, maxRamMb: 8192, maxServers: 3, templateIds: null }));
     // Na het opslaan laadt getQuota opnieuw en wordt het formulier opnieuw opgebouwd (key); pas
     // daarna klikken, anders zet die remount het vinkje terug en is de test timing-afhankelijk.
     await waitFor(() => expect(calls.filter((c) => c.includes("admin.users.getQuota")).length).toBeGreaterThanOrEqual(2), { timeout: 5000 });
-    await waitFor(() => expect((screen.getByLabelText("Memory (MB)") as HTMLInputElement).value).toBe("8192"), { timeout: 5000 });
+    await waitFor(() => expect((screen.getByLabelText("Memory") as HTMLInputElement).value).toBe("8"), { timeout: 5000 });
     await new Promise((r) => setTimeout(r, 50));
     fireEvent.click(screen.getByLabelText("Allow this user to create servers"));
     fireEvent.click(await screen.findByRole("button", { name: "Remove quota" }));
@@ -98,8 +101,8 @@ describe("admin", () => {
 
   it("quota-editor: na opslaan blijft 'Saved.' zichtbaar", async () => {
     const { calls } = renderWithTrpc(<UserDetail id={2} />, admin);
-    const ram = (await screen.findByLabelText("Memory (MB)")) as HTMLInputElement;
-    fireEvent.change(ram, { target: { value: "6144" } });
+    const ram = (await screen.findByLabelText("Memory")) as HTMLInputElement;
+    fireEvent.change(ram, { target: { value: "6" } });
     fireEvent.click(screen.getByRole("button", { name: "Save quota" }));
     expect(await screen.findByText("Saved.")).toBeTruthy();
     // ook nadat getQuota opnieuw geladen is

@@ -2012,6 +2012,9 @@ export const en = {
     available: (n: string) => `${n} available`,
     ram: "Memory (MB)",
     disk: "Disk (MB)",
+    // inputs with a GB|MB switch: no unit in the label
+    ramInput: "Memory",
+    diskInput: "Disk",
     cpu: "CPU (%)",
     servers: "Servers",
     databases: "Databases",
