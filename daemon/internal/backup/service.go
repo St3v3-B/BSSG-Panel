@@ -253,7 +253,12 @@ func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req 
 	if err != nil {
 		return Sums{}, err
 	}
-	defer store.Close()
+	handedOff := false // true: putStream ruimt store op de achtergrond op (annulering)
+	defer func() {
+		if !handedOff {
+			store.Close()
+		}
+	}()
 	var dumpDir string
 	if len(req.Databases) > 0 {
 		if err := j.enter(PhaseDumping, 0); err != nil {
@@ -317,7 +322,9 @@ func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req 
 		pw.CloseWithError(err) // nil = EOF
 		encDone <- err
 	}()
-	size, putErr := store.put(ctx, req.Key, pr)
+	var size int64
+	var putErr error
+	size, putErr, handedOff = putStream(ctx, store, req.Key, pr)
 	pr.CloseWithError(errors.New("upload ended")) // maakt de encoder los bij een fout
 	encErr := <-encDone
 	if putErr == nil && encErr == nil {
@@ -327,7 +334,10 @@ func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req 
 		}
 	}
 	if putErr != nil || encErr != nil {
-		_ = store.remove(context.Background(), req.Key)
+		if putErr == nil {
+			// Geüpload, maar daarna afgebroken: het object weer weg (na een mislukte put is er al geen object).
+			_ = store.remove(context.Background(), req.Key)
+		}
 		if j.isCancelled() {
 			return Sums{}, errCancelled
 		}
