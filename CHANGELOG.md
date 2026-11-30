@@ -6,6 +6,27 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-11-30
+
+### Changed
+
+- **A better-looking installer** (install, upgrade and join): an anchor header with version, clear steps, questions in one
+  calm style with the answer confirmed on one line, the server's public IP with a check that your domains point to it
+  (warning when Let's Encrypt would fail), "10 secrets generated" instead of ten lines, one line per image with its size,
+  and a summary box with the setup code at the end. Without colour, UTF-8 or a terminal the output stays plain ASCII and
+  fits in 80 columns.
+- **IPv4 for all downloads** (curl, git, apt). Docker picks its own address; when a pull fails over IPv6 the installer
+  retries over IPv4. `HARBOR_IPV6=1` allows IPv6; servers without IPv4 fall back automatically.
+- The documented install line is `sudo bash -c "$(curl -fsSL …/get.sh)"`, which also works with sudo-rs (Ubuntu 25.10+).
+
+### Fixed
+
+- The first question appeared too early (during "Checking requirements") and the answer could get lost, giving "not a
+  valid domain"; error messages now appear on their own line under the question.
+- One temporary network error while pulling an image made the installer build all images locally. Pulls are retried
+  (3x) and only an image that really fails is built locally.
+- `curl … | sudo bash` with sudo-rs stopped the installer silently at its first question; it now says what to run instead.
+
 ## [0.9.2] - 2026-11-30
 
 First release from the GitHub organisation [`harbor-panel`](https://github.com/harbor-panel/Harbor-Panel); images are now
@@ -330,7 +351,8 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.3...HEAD
+[0.9.3]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.8.1...v0.9.0
