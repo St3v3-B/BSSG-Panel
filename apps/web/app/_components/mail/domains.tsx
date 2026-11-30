@@ -1,9 +1,10 @@
 "use client";
+import { activationPoll } from "@/app/_components/domains/activation";
 import { ArrowLeft, ArrowRight, AtSign, Building2, Check, Globe, Inbox, Pause, Plus, Search, ShieldCheck, UserRound, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import type { MailDomain, MailDomainDetail } from "@panel/api";
+import type { MailDomain, MailDomainDetail, MailDomainSuggestion } from "@panel/api";
 import { MailAddress, MailDomainName, MailLocalPart } from "@panel/api/schemas";
 import { trpc } from "@/lib/trpc";
 import { QueryError } from "@/app/_components/query-error";
@@ -13,6 +14,7 @@ import { Button } from "@/app/_components/ui/button";
 import { Card } from "@/app/_components/ui/card";
 import { EmptyState } from "@/app/_components/ui/empty-state";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Select } from "@/app/_components/ui/select";
 import { Skeleton } from "@/app/_components/ui/skeleton";
@@ -24,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { DnsRecords, DnsStatusBadge } from "./dns-records";
 import { PasswordField } from "./forms";
 import { UnverifiedBadge } from "./domain-detail";
+import { AdminDomainSuggestions, MailReadyCard } from "./domain-suggestions";
 import { QuotaBar, RelativeTime, Switch } from "./primitives";
 import { useMailScope } from "./scope";
 
@@ -81,7 +84,7 @@ function DomainCard({ d }: { d: MailDomain }) {
           </div>
         </div>
         <div className="relative mt-3 flex flex-wrap gap-1.5">
-          {d.verifiedAt ? <DnsStatusBadge status={d.dnsStatus} /> : <UnverifiedBadge />}
+          {d.verifiedAt ? <DnsStatusBadge status={d.dnsStatus} /> : <UnverifiedBadge item={d} />}
           {!d.active && <Badge variant="secondary">{t.domains.inactive}</Badge>}
           {isAdmin && d.owner && (
             <Badge variant="outline" data-testid="domain-card-owner">
@@ -127,7 +130,8 @@ export function MailDomainList() {
   const t = useT().mail.domains;
   const to = useT().mail.owner;
   const { api, isAdmin, newHref } = useMailScope();
-  const q = api.domains.list.useQuery();
+  // Zolang er een domein op DNS wacht: af en toe verversen (de taak op de server verifieert het vanzelf).
+  const q = api.domains.list.useQuery(undefined, { refetchInterval: (query) => activationPoll(query.state.data) });
   const [search, setSearch] = useState("");
   const [owner, setOwner] = useState<OwnerFilter>("all");
   // ?owner=<id> (link vanaf Admin > Gebruikers): meteen op die eigenaar filteren.
@@ -247,7 +251,8 @@ export function Stepper({ step, labels }: { step: Step; labels?: [string, string
 const domainOk = (v: string) => MailDomainName.safeParse(v).success;
 
 export function DomainWizard() {
-  const t = useT().mail;
+  const all = useT();
+  const t = all.mail;
   const w = t.wizard;
   const router = useRouter();
   const utils = trpc.useUtils();
@@ -256,7 +261,7 @@ export function DomainWizard() {
   const [touched, setTouched] = useState(false);
   const [description, setDescription] = useState("");
   const [maxMailboxes, setMaxMailboxes] = useState("0");
-  const [maxQuotaGb, setMaxQuotaGb] = useState("0");
+  const [maxQuotaMb, setMaxQuotaMb] = useState("0");
   const [withMailbox, setWithMailbox] = useState(true);
   const [localPart, setLocalPart] = useState("info");
   const [name, setName] = useState("");
@@ -264,6 +269,8 @@ export function DomainWizard() {
   const [quotaMb, setQuotaMb] = useState("1024");
   const [postmasterTo, setPostmasterTo] = useState("");
   const [created, setCreated] = useState<MailDomainDetail | null>(null);
+  // Gekozen uit "Jouw domeinen" (domain-suggestions.tsx): op eigen DNS na het aanmaken "Mail is klaar".
+  const [picked, setPicked] = useState<MailDomainSuggestion | null>(null);
   const create = trpc.mail.domains.create.useMutation({
     onSuccess: (d) => {
       setCreated(d);
@@ -277,14 +284,14 @@ export function DomainWizard() {
   const int = (s: string) => (/^\d+$/.test(s.trim()) ? Number(s.trim()) : NaN);
   const lpValid = MailLocalPart.safeParse(localPart).success;
   const pmValid = MailAddress.safeParse(postmasterTo).success;
-  const limitsValid = Number.isFinite(int(maxMailboxes)) && Number.isFinite(int(maxQuotaGb)) && (withMailbox ? lpValid && password.length >= 12 && int(quotaMb) >= 1 : pmValid);
+  const limitsValid = Number.isFinite(int(maxMailboxes)) && Number.isFinite(int(maxQuotaMb)) && (withMailbox ? lpValid && password.length >= 12 && int(quotaMb) >= 1 : pmValid);
 
   const submit = () =>
     create.mutate({
       domain: dom,
       description: description.trim() || null,
       maxMailboxes: int(maxMailboxes),
-      maxQuotaMb: int(maxQuotaGb) * 1024,
+      maxQuotaMb: int(maxQuotaMb),
       firstMailbox: withMailbox ? { localPart: localPart.trim().toLowerCase(), name: name.trim(), password, quotaMb: int(quotaMb) } : null,
       postmasterTo: withMailbox ? null : postmasterTo.trim().toLowerCase(),
     });
@@ -294,6 +301,17 @@ export function DomainWizard() {
       <Card className="p-4 sm:p-5">
         <Stepper step={step} />
       </Card>
+
+      {step === 0 && (
+        <AdminDomainSuggestions
+          onPick={(s) => {
+            setPicked(s);
+            setDomain(s.domain);
+            setTouched(true);
+            setStep(1);
+          }}
+        />
+      )}
 
       {step === 0 && (
         <Card className="animate-rise p-5 sm:p-6">
@@ -374,7 +392,7 @@ export function DomainWizard() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="wiz-max-q">{w.maxQuota}</Label>
-                <Input id="wiz-max-q" inputMode="numeric" value={maxQuotaGb} onChange={(e) => setMaxQuotaGb(e.target.value)} aria-invalid={!Number.isFinite(int(maxQuotaGb)) || undefined} />
+                <SizeInput id="wiz-max-q" label={w.maxQuota} min={0} special={{ 0: all.size.unlimited }} value={maxQuotaMb} onChange={setMaxQuotaMb} aria-invalid={!Number.isFinite(int(maxQuotaMb)) || undefined} />
                 <p className="text-xs text-muted-foreground">{w.zeroUnlimited}</p>
               </div>
             </div>
@@ -408,7 +426,7 @@ export function DomainWizard() {
                   <PasswordField id="wiz-pw" value={password} onChange={setPassword} />
                   <div className="max-w-48 space-y-1.5">
                     <Label htmlFor="wiz-quota">{t.mailboxes.quotaMb}</Label>
-                    <Input id="wiz-quota" inputMode="numeric" value={quotaMb} onChange={(e) => setQuotaMb(e.target.value)} />
+                    <SizeInput id="wiz-quota" label={t.mailboxes.quotaMb} min={1} value={quotaMb} onChange={setQuotaMb} aria-invalid={!(int(quotaMb) >= 1) || undefined} />
                   </div>
                 </div>
               ) : (
@@ -438,7 +456,8 @@ export function DomainWizard() {
 
       {step === 2 && created && (
         <div className="animate-rise space-y-4">
-          <Card className="relative overflow-hidden p-5 sm:p-6" data-testid="wizard-created">
+          {picked?.ownDns && picked.domain === created.domain && <MailReadyCard admin domain={created.domain} domainId={created.id} conflicts={picked.conflicts.length > 0} />}
+          <Card className={cn("relative overflow-hidden p-5 sm:p-6", picked?.ownDns && picked.domain === created.domain && "hidden")} data-testid="wizard-created">
             <span aria-hidden className="pointer-events-none absolute -right-12 -top-16 size-56 rounded-full bg-success/15 blur-3xl" />
             <div className="relative flex items-start gap-4">
               <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-success/15 text-success">

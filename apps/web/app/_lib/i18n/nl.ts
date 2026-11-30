@@ -5,12 +5,15 @@ import { dnsSecondaryNl } from "./dns-secondary-nl";
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
+import { activationNl } from "./activation-nl";
 import { dnsNl } from "./dns-nl";
+import { mailFromDnsNl } from "./mail-from-dns-nl";
 import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
 import { mailFeaturesNl } from "./mail-features-nl";
 import { mailAdminsNl } from "./mail-admins-nl";
 import { accountsNl } from "./accounts-nl";
+import { loginLinksNl } from "./login-links-nl";
 import { realtimeNl } from "./realtime-nl";
 import { apiHubNl } from "./api-hub-nl";
 import { backupSecurityNl } from "./backup-security-nl";
@@ -18,7 +21,10 @@ import { mailSecurityNl } from "./mail-security-nl";
 import { drNl } from "./dr-nl";
 import { onboardingNl } from "./onboarding-nl";
 import { serverWizardNl } from "./server-wizard-nl";
+import { bundlesNl } from "./bundles-nl";
 import { obsNl } from "./obs-nl";
+import { sharingNl } from "./sharing-nl";
+import { sizeUnitsNl } from "./size-units-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -1106,7 +1112,7 @@ export const nl: Dict = {
       savedTitle: "Backup-login staat aan",
       savedText: (name) => `Je kunt nu inloggen als ${name} met je wachtwoord.`,
       disableSure: "Backup-login uitzetten?",
-      disableSureText: "Je gebruikersnaam en wachtwoord worden gewist. Daarna kun je alleen nog met Discord inloggen.",
+      disableSureText: "Je gebruikersnaam en wachtwoord worden gewist. Daarna log je in met Discord of een passkey.",
       disabledTitle: "Backup-login staat uit",
     },
     passkeys: {
@@ -1190,9 +1196,9 @@ export const nl: Dict = {
     limits: "Limieten",
     limitsText: "Standaard uit de instellingen. CPU: 100 = één core, 0 = onbeperkt. Swap: -1 = onbeperkt, 0 = geen.",
     cpu: "CPU (%)",
-    ram: "Geheugen (MB)",
-    swap: "Swap (MB)",
-    disk: "Schijf (MB)",
+    ram: "Geheugen",
+    swap: "Swap",
+    disk: "Schijf",
     startOnInstall: "Direct starten na de installatie",
     createFailed: "Aanmaken mislukt",
     invalid: (list) => `Niet alles is goed ingevuld: ${list}.`,
@@ -1214,6 +1220,7 @@ export const nl: Dict = {
     unknown: "Onbekende fout.",
     messages: {
       ...mcExtrasNl.errors,
+      ...sharingNl.errors,
       ...drNl.errors,
       DEPLOY_RUNNING: "Er loopt al een deploy voor deze website.",
       DEPLOY_NOT_RUNNING: "Deze deploy loopt niet meer.",
@@ -1309,6 +1316,7 @@ export const nl: Dict = {
       MAIL_QUOTA_ALIASES: "Het maximale aantal aliassen is bereikt.",
       MAIL_QUOTA_STORAGE: "Niet genoeg mailopslag over. Geef een mailbox minder opslag of verlaag eerst een andere.",
       MAIL_DOMAIN_TAKEN: "Dit domein is al in gebruik op deze server.",
+      MAIL_NOT_ON_OWN_DNS: "Dit domein staat niet op de eigen DNS van het panel.",
       MAIL_DOMAIN_UNVERIFIED: "Verifieer eerst het domein: zet het TXT-record uit het tabblad DNS.",
       MAIL_DOMAIN_FORBIDDEN: "Dit domein kan niet gebruikt worden voor mailhosting.",
       PLAN_SERVER:"De limieten van deze server komen uit zijn pakket.",
@@ -1363,9 +1371,9 @@ export const nl: Dict = {
       DATABASE_EXISTS: "Er bestaat al een database met deze naam.",
       NO_DATABASE_HOST: "Er is nog geen databaseserver ingesteld. Vraag een beheerder.",
       ALREADY_SUBUSER: "Deze gebruiker heeft al toegang.",
-      IS_OWNER: "Deze gebruiker is de eigenaar van de server.",
+      IS_OWNER: "Deze gebruiker is de eigenaar en heeft al alle rechten.",
       USER_NOT_FOUND: "Gebruiker niet gevonden.",
-      USER_AMBIGUOUS: "Meerdere gebruikers hebben deze naam; gebruik het Discord-ID.",
+      USER_AMBIGUOUS: "Meerdere gebruikers hebben deze naam; gebruik de gebruikersnaam of het Discord-ID.",
       USER_EXISTS: "Deze gebruiker bestaat al.",
       TOTP_ALREADY_ENABLED: "2FA staat al aan.",
       TOTP_NOT_ENABLED: "2FA staat niet aan.",
@@ -1434,8 +1442,8 @@ export const nl: Dict = {
       fqdn: "Domein (FQDN)",
       daemonPort: "Daemon-poort",
       sftpPort: "SFTP-poort",
-      maxRam: "Max. geheugen (MB)",
-      maxDisk: "Max. schijf (MB)",
+      maxRam: "Max. geheugen (0 = onbeperkt)",
+      maxDisk: "Max. schijf (0 = onbeperkt)",
       create: "Node aanmaken",
       tokenTitle: "Node aangemaakt: kopieer het token nu",
       tokenText: "Het token en het installcommando worden maar één keer getoond. Voer het commando uit op de nieuwe machine.",
@@ -1854,14 +1862,16 @@ export const nl: Dict = {
       preview: "Voorbeeld",
       previewButton: "Knop",
       defaultLimits: "Standaardlimieten",
-      defaultLimitsHint: "Vooraf ingevuld bij het aanmaken van een server.",
+      defaultLimitsHint: "Vooraf ingevuld bij het aanmaken van een server, volgens het type van de template. Aanbevolen geheugen of schijf uit de template wint als die hoger is.",
+      limitsGame: "Gameservers",
+      limitsWeb: "Websites",
       cpu: "CPU (%, 100 = 1 core, 0 = onbeperkt)",
-      ram: "Geheugen (MB)",
-      swap: "Swap (MB, -1 = onbeperkt)",
-      disk: "Schijf (MB, 0 = onbeperkt)",
+      ram: "Geheugen",
+      swap: "Swap (-1 = onbeperkt)",
+      disk: "Schijf (0 = onbeperkt)",
       save: "Instellingen opslaan",
       saved: "Instellingen opgeslagen.",
-      invalid: "Controleer de velden: de kleur moet eruitzien als #22c55e en de bewaartermijn moet 0–3650 dagen zijn.",
+      invalid: "Controleer de velden: de kleur moet eruitzien als #22c55e, de standaardlimieten moeten hele getallen zijn (geheugen minstens 64 MB) en de bewaartermijn moet 0–3650 dagen zijn.",
       motdTitle: "MOTD van slapende servers",
       motdHint: "Wat spelers in de serverlijst zien terwijl een Minecraft-server slaapt.",
       promo: "Promoregel (tweede regel)",
@@ -2002,6 +2012,9 @@ export const nl: Dict = {
     available: (n: string) => `${n} beschikbaar`,
     ram: "Geheugen (MB)",
     disk: "Schijf (MB)",
+    // invoervelden met GB|MB-schakelaar: eenheid niet in het label
+    ramInput: "Geheugen",
+    diskInput: "Schijf",
     cpu: "CPU (%)",
     servers: "Servers",
     databases: "Databases",
@@ -2211,8 +2224,8 @@ export const nl: Dict = {
     defaultName: (name: string) => `${name} (kopie)`,
     limits: "Limieten",
     cpu: "CPU (%)",
-    ram: "Geheugen (MB)",
-    disk: "Disk (MB)",
+    ram: "Geheugen",
+    disk: "Disk",
     quotaLeft: (ram: string, disk: string, cpu: number, servers: number) => `Nog vrij in je quotum: ${ram} geheugen, ${disk} disk, ${cpu}% CPU, ${servers} server(s).`,
     noQuota: "Je hebt geen quotum, dus je kunt zelf geen servers maken. Vraag een beheerder om deze server voor je te dupliceren.",
     ports: (n: number) => `De kopie krijgt ${n} nieuwe poort(en) op de node.`,
@@ -2426,6 +2439,7 @@ export const nl: Dict = {
       uptime: "Uptime-check onbereikbaar of weer bereikbaar",
       error_new: "Nieuwe soort fout (foutenoverzicht)",
       admin_security: "Nieuw admin-account of gebruiker admin gemaakt (admin, altijd in de inbox)",
+      domain_active: "Domein vanzelf geverifieerd en actief",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Meldingen",
@@ -2631,16 +2645,16 @@ export const nl: Dict = {
       templates: "Toegestane templates",
       nodes: "Nodes",
       nodesAuto: "Automatisch (elke node met genoeg capaciteit)",
-      ramMb: "Geheugen (MB)",
+      ramMb: "Geheugen",
       cpuPct: "CPU (%)",
-      diskMb: "Schijf (MB)",
+      diskMb: "Schijf",
       maxDatabases: "Databases",
       maxBackups: "Backups",
       mailTitle: "Mailhosting (0 = geen)",
       mailDomains: "Maildomeinen",
       mailMailboxes: "Mailboxen",
       mailAliases: "Aliassen",
-      mailStorageMb: "Mailopslag (MB)",
+      mailStorageMb: "Mailopslag",
       mailSendLimitHour: "Verzendlimiet per uur",
       mailSendLimitDay: "Verzendlimiet per dag",
       mailSendLimitDefault: "standaard",
@@ -3213,7 +3227,7 @@ export const nl: Dict = {
       descriptionPlaceholder: "Bijvoorbeeld: webshop",
       preview: "Adressen zien er zo uit",
       maxMailboxes: "Maximaal aantal mailboxen",
-      maxQuota: "Totale quota (GB)",
+      maxQuota: "Totale quota",
       zeroUnlimited: "0 = onbeperkt",
       firstMailbox: "Meteen een eerste mailbox aanmaken",
       firstMailboxHint: "postmaster@ en abuse@ sturen ernaar door.",
@@ -3271,7 +3285,7 @@ export const nl: Dict = {
       generate: "Genereren",
       showPassword: "Wachtwoord tonen",
       hidePassword: "Wachtwoord verbergen",
-      quotaMb: "Opslag (MB)",
+      quotaMb: "Opslag",
       quotaHint: (left: string) => `Nog beschikbaar in dit domein: ${left}`,
       createGo: "Mailbox aanmaken",
       created: (a: string) => `${a} is aangemaakt.`,
@@ -3435,7 +3449,7 @@ export const nl: Dict = {
       maxDomains: "Domeinen",
       maxMailboxes: "Mailboxen",
       maxAliases: "Aliassen",
-      maxStorageMb: "Opslag (MB)",
+      maxStorageMb: "Opslag",
       usePlan: "Pakketlimieten gebruiken",
       removeCustom: "Instelling weghalen",
     },
@@ -3476,7 +3490,9 @@ export const nl: Dict = {
   rt: realtimeNl,
   bsec: backupSecurityNl,
   domainVerify: domainVerifyNl,
+  activation: activationNl,
   ownDns: dnsNl,
+  mailFromDns: mailFromDnsNl,
   mcx: mcExtrasNl,
   dmarc: dmarcNl,
   mailq: mailQuarantineNl,
@@ -3489,6 +3505,10 @@ export const nl: Dict = {
   dr: drNl,
   onb: onboardingNl,
   swz: serverWizardNl,
+  bundles: bundlesNl,
   obs: obsNl,
+  loginLinks: loginLinksNl,
+  sharing: sharingNl,
+  size: sizeUnitsNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };

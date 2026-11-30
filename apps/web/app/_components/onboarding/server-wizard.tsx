@@ -19,6 +19,7 @@ import { Button } from "@/app/_components/ui/button";
 import { Card, CardContent } from "@/app/_components/ui/card";
 import { Checkbox } from "@/app/_components/ui/checkbox";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Select } from "@/app/_components/ui/select";
 import { Skeleton } from "@/app/_components/ui/skeleton";
@@ -137,7 +138,7 @@ export function ServerWizard({ me, choiceKey }: { me: Me; choiceKey: string }) {
   // Standaardlimieten zodra je bij de middelen komt.
   useEffect(() => {
     if (!s || !choice || stepId !== "resources" || s.ramMb !== "") return;
-    const want = defaultLimits(tpl, choice, admin, settings.data?.defaultLimits);
+    const want = defaultLimits(tpl, choice, admin, settings.data?.defaultLimitsByType, { ramMb: bounds.ram.max, diskMb: bounds.disk.max });
     const cap = (n: number, b: { min: number; max: number }) => String(Math.max(b.min, Math.min(n, b.max)));
     set({ ramMb: cap(want.ramMb, bounds.ram), cpuPct: cap(want.cpuPct, { min: Math.max(1, bounds.cpu.min), max: bounds.cpu.max }), diskMb: cap(want.diskMb, bounds.disk) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -361,12 +362,29 @@ export function ServerWizard({ me, choiceKey }: { me: Me; choiceKey: string }) {
                 ).map(([k, lbl, b, hint]) => (
                   <div key={k} className="space-y-1.5">
                     <Label htmlFor={field(k).id}>{lbl}</Label>
-                    <Input {...field(k)} type="number" inputMode="numeric" min={b.min} max={b.max} value={s[k]} onChange={(e) => set({ [k]: e.target.value } as Partial<SrvWizardState>)} />
-                    <p id={`${baseId}-${k}-hint`} className="text-xs text-muted-foreground">
-                      {!admin ? w.left(b.max) : null}
-                      {!admin && hint ? " · " : null}
-                      {hint}
-                    </p>
+                    {k === "cpuPct" ? (
+                      <>
+                        <Input {...field(k)} type="number" inputMode="numeric" min={b.min} max={b.max} value={s[k]} onChange={(e) => set({ [k]: e.target.value } as Partial<SrvWizardState>)} />
+                        <p id={`${baseId}-${k}-hint`} className="text-xs text-muted-foreground">
+                          {!admin ? w.left(b.max) : null}
+                          {!admin && hint ? " · " : null}
+                          {hint}
+                        </p>
+                      </>
+                    ) : (
+                      <SizeInput
+                        id={field(k).id}
+                        label={lbl}
+                        aria-invalid={field(k)["aria-invalid"]}
+                        aria-describedby={errors[k] ? `${baseId}-${k}-err` : undefined}
+                        min={b.min}
+                        max={b.max}
+                        showBounds={!admin}
+                        hint={hint}
+                        value={s[k]}
+                        onChange={(mb) => set({ [k]: mb } as Partial<SrvWizardState>)}
+                      />
+                    )}
                     {err(k)}
                   </div>
                 ))}

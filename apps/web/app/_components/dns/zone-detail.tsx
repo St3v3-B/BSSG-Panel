@@ -1,6 +1,7 @@
 "use client";
 /** Eén zone op eigen DNS (pagina /dns/[id]): records, nameservers en DNSSEC, importeren/exporteren, activiteit. */
-import { ArrowLeft, Download, FileUp, History, KeyRound, ListTree, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
+import { ActivationBadge, ActivationInfo } from "@/app/_components/domains/activation";
+import { ArrowLeft, Download, FileUp, History, KeyRound, ListTree, LogOut, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, TriangleAlert, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -24,12 +25,16 @@ import { errorText } from "@/app/_lib/errors";
 import { useT } from "@/app/_lib/i18n";
 import { checkVariant, NameserverList, zoneStatusVariant } from "./zones";
 import { RecordDialog } from "./record-dialog";
+import { ShareTab } from "./share-tab";
+import { ZoneMailButton } from "@/app/_components/mail/domain-suggestions";
 
-type Tab = "records" | "setup" | "transfer" | "activity";
+type Tab = "records" | "setup" | "transfer" | "share" | "activity";
 
 export function DnsZoneView({ id }: { id: number }) {
   const t = useT().ownDns;
-  const q = trpc.dns.zones.get.useQuery({ id });
+  const tShare = useT().sharing;
+  // Wacht de zone op DNS, dan af en toe verversen: de taak op de server verifieert hem vanzelf.
+  const q = trpc.dns.zones.get.useQuery({ id }, { refetchInterval: (query) => (query.state.data?.status === "pending_verification" ? 30_000 : false) });
   const utils = trpc.useUtils();
   const [tab, setTab] = useState<Tab>("records");
   useDocumentTitle(q.data ? `${q.data.name} · ${t.docTitle}` : t.docTitle);
@@ -48,7 +53,9 @@ export function DnsZoneView({ id }: { id: number }) {
   const tabs: TabDef<Tab>[] = [
     { key: "records", label: t.tabs.records, icon: ListTree, count: z.rrsets.length },
     // Alleen-lezen (eigenaar zonder toegang): de tabs blijven om te kijken, exporteren en (eigenaar) te verwijderen.
-    ...(z.permissions.records || (z.readOnly && z.role !== "mail") ? [{ key: "setup" as const, label: t.tabs.setup, icon: ShieldCheck }, { key: "transfer" as const, label: t.tabs.transfer, icon: FileUp }] : []),
+    // Alleen lezen (lid met `read`) ziet nameservers, de controle en de export, zonder iets te wijzigen.
+    ...(z.permissions.records || z.role === "viewer" || (z.readOnly && z.role !== "mail") ? [{ key: "setup" as const, label: t.tabs.setup, icon: ShieldCheck }, { key: "transfer" as const, label: t.tabs.transfer, icon: FileUp }] : []),
+    ...(z.permissions.share ? [{ key: "share" as const, label: tShare.zone.tab, icon: Users }] : []),
     ...(z.permissions.manage || (z.readOnly && z.permissions.delete) ? [{ key: "activity" as const, label: t.tabs.activity, icon: History }] : []),
   ];
   return (
@@ -56,12 +63,22 @@ export function DnsZoneView({ id }: { id: number }) {
       <BackLink />
       <PageHeader
         title={<span className="break-all">{z.name}</span>}
+        actions={<ZoneMailButton zone={z} />}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            <Badge variant={zoneStatusVariant(z.status)} data-testid="dns-zone-status">
-              {t.status[z.status]}
-            </Badge>
+            {z.status === "pending_verification" ? (
+              <ActivationBadge item={{ ...z, verifiedAt: null }} />
+            ) : (
+              <Badge variant={zoneStatusVariant(z.status)} data-testid="dns-zone-status">
+                {t.status[z.status]}
+              </Badge>
+            )}
             {z.role !== "owner" && <Badge variant="secondary">{t.role[z.role]}</Badge>}
+            {z.shared && (
+              <Badge variant="info" title={tShare.zone.sharedWithYou(z.ownerName)}>
+                {tShare.zone.sharedBadge}
+              </Badge>
+            )}
             {z.dnssec && z.status === "active" && (
               <Badge variant="info">
                 <KeyRound aria-hidden /> DNSSEC
@@ -71,6 +88,7 @@ export function DnsZoneView({ id }: { id: number }) {
           </span>
         }
       />
+      {z.shared && <LeaveZone z={z} />}
       {z.readOnly && (
         <Alert variant="warning" className="mb-4" data-testid="dns-zone-readonly">
           <TriangleAlert aria-hidden />
@@ -95,11 +113,41 @@ export function DnsZoneView({ id }: { id: number }) {
             {tab === "records" && <RecordsTab z={z} onChange={setData} />}
             {tab === "setup" && <SetupTab z={z} onChange={setData} />}
             {tab === "transfer" && <TransferTab z={z} />}
+            {tab === "share" && <ShareTab zoneId={z.id} readOnly={z.readOnly} />}
             {tab === "activity" && <ActivityTab id={z.id} />}
           </TabPanel>
         </div>
       )}
     </>
+  );
+}
+
+/** Lid via Delen: "Stop met deze zone". */
+function LeaveZone({ z }: { z: DnsZoneDetail }) {
+  const s = useT().sharing.zone;
+  const router = useRouter();
+  const utils = trpc.useUtils();
+  const leave = trpc.dns.members.leave.useMutation({
+    onSuccess: () => {
+      void utils.dns.zones.list.invalidate();
+      void utils.dns.status.invalidate();
+      router.push("/dns");
+    },
+  });
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-3" data-testid="dns-zone-shared">
+      <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+        {s.sharedWithYou(z.ownerName)}. {s.leaveText}
+      </p>
+      <Button size="sm" variant="outline" disabled={leave.isPending} onClick={() => window.confirm(s.leaveConfirm(z.name)) && leave.mutate({ id: z.id })} data-testid="dns-zone-leave">
+        {leave.isPending ? <Spinner /> : <LogOut aria-hidden />} {s.leave}
+      </Button>
+      {leave.error && (
+        <p className="w-full text-sm text-destructive" role="alert">
+          {errorText(leave.error)}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -115,6 +163,7 @@ function BackLink() {
 function VerifyCard({ z, onDone }: { z: DnsZoneDetail; onDone: (z: DnsZoneDetail) => void }) {
   const t = useT().ownDns;
   const dv = useT().domainVerify;
+  const ta = useT().activation;
   const me = trpc.auth.me.useQuery();
   const verify = trpc.dns.zones.verify.useMutation({ onSuccess: onDone });
   const v = z.verification!;
@@ -138,6 +187,10 @@ function VerifyCard({ z, onDone }: { z: DnsZoneDetail; onDone: (z: DnsZoneDetail
         <p className="text-sm" role="status">
           <Badge variant={v.status === "ok" ? "success" : v.status === "wrong" ? "destructive" : "warning"}>{dv.status[v.status]}</Badge>{" "}
           {v.checkedAt && <span className="text-xs text-muted-foreground">{dv.checked(v.checkedAt.toLocaleString())}</span>}
+        </p>
+        <ActivationInfo item={{ ...z, verifiedAt: null }} className="text-muted-foreground" />
+        <p className="text-xs text-muted-foreground" data-testid="dns-verify-old-provider">
+          {ta.zoneOldProvider}
         </p>
         {verify.error && <p className="text-sm text-destructive">{errorText(verify.error)}</p>}
         <div className="flex flex-wrap gap-2">
@@ -380,7 +433,7 @@ function SetupTab({ z, onChange }: { z: DnsZoneDetail; onChange: (z: DnsZoneDeta
           {update.error && <p className="text-sm text-destructive">{errorText(update.error)}</p>}
         </CardContent>
       </Card>
-      <CheckCard id={z.id} />
+      <CheckCard id={z.id} canRun={z.role !== "viewer"} />
       {(z.permissions.delete || z.permissions.manage) && (
         <Card className="border-destructive/40">
           <CardHeader>
@@ -398,7 +451,7 @@ function SetupTab({ z, onChange }: { z: DnsZoneDetail; onChange: (z: DnsZoneDeta
   );
 }
 
-function CheckCard({ id }: { id: number }) {
+function CheckCard({ id, canRun }: { id: number; canRun: boolean }) {
   const t = useT().ownDns;
   const utils = trpc.useUtils();
   const last = trpc.dns.zones.lastCheck.useQuery({ id });
@@ -419,9 +472,11 @@ function CheckCard({ id }: { id: number }) {
           <CardTitle className="text-base">{t.setup.checkTitle}</CardTitle>
           {c && <Badge variant={checkVariant(c.status)}>{t.checkStatus[c.status]}</Badge>}
           {c && <RelativeTime date={c.checkedAt} className="text-xs text-muted-foreground" />}
-          <Button variant="outline" size="sm" className="ml-auto" onClick={() => run.mutate({ id })} disabled={run.isPending} data-testid="dns-check-run">
-            {run.isPending ? <Spinner /> : <RefreshCw aria-hidden />} {t.setup.checkNow}
-          </Button>
+          {canRun && (
+            <Button variant="outline" size="sm" className="ml-auto" onClick={() => run.mutate({ id })} disabled={run.isPending} data-testid="dns-check-run">
+              {run.isPending ? <Spinner /> : <RefreshCw aria-hidden />} {t.setup.checkNow}
+            </Button>
+          )}
         </div>
       </CardHeader>
       <CardContent>
@@ -472,7 +527,7 @@ function TransferTab({ z }: { z: DnsZoneDetail }) {
   };
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-      {!z.readOnly && (<Card>
+      {z.permissions.records && (<Card>
         <CardHeader>
           <CardTitle className="text-base">{t.transfer.importTitle}</CardTitle>
           <CardDescription>{t.transfer.importText}</CardDescription>
@@ -534,7 +589,7 @@ function TransferTab({ z }: { z: DnsZoneDetail }) {
           </div>
         </CardContent>
       </Card>)}
-      <Card>
+      {z.permissions.export && (<Card>
         <CardHeader>
           <CardTitle className="text-base">{t.transfer.exportTitle}</CardTitle>
           <CardDescription>{t.transfer.exportText}</CardDescription>
@@ -545,7 +600,7 @@ function TransferTab({ z }: { z: DnsZoneDetail }) {
           </Button>
           {exportError != null && <p className="text-sm text-destructive">{errorText(exportError)}</p>}
         </CardContent>
-      </Card>
+      </Card>)}
     </div>
   );
 }

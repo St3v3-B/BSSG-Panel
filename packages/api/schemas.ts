@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { DnsZoneCheck } from "./dns-schemas";
+import { DomainActivation } from "./activation-schemas";
 import { MailBackupVerification } from "./backup-verify-schemas";
 import { NodeMaintenance } from "./hostops-schemas";
 import { PublicUptimeCheck } from "./observability-schemas";
@@ -150,6 +151,35 @@ export const PasswordLoginStatus = z.object({
 });
 export type PasswordLoginStatus = z.infer<typeof PasswordLoginStatus>;
 
+// ---------- inlogmethoden koppelen ----------
+
+/** Vraag na het inloggen: Discord koppelen, of een gebruikersnaam + wachtwoord aanmaken als reserve. */
+export const LoginPrompt = z.enum(["link_discord", "create_password"]);
+export type LoginPrompt = z.infer<typeof LoginPrompt>;
+/**
+ * Waarom Discord ontkoppelen niet kan: `LAST_LOGIN_METHOD` (geen wachtwoord en geen passkey), `OWNER_DISCORD` (het
+ * Discord-ID van de eigenaar), `DISCORD_GRANTS_ADMIN` (admin-schap hangt aan dit Discord-ID via admin_discord_ids).
+ */
+export const DiscordUnlinkBlock = z.enum(["LAST_LOGIN_METHOD", "OWNER_DISCORD", "DISCORD_GRANTS_ADMIN"]);
+export type DiscordUnlinkBlock = z.infer<typeof DiscordUnlinkBlock>;
+/** Overzicht van de eigen inlogmethoden (Account › Inloggen). */
+export const LoginMethods = z.object({
+  discord: z.object({
+    /** Discord-login is ingesteld op dit panel (anders kan er niet gekoppeld of mee ingelogd worden). */
+    available: z.boolean(),
+    linked: z.boolean(),
+    /** Het echte gekoppelde Discord-ID (nooit een plaatshouder); null = niet gekoppeld. */
+    discordId: DiscordId.nullable(),
+    /** null = ontkoppelen kan. */
+    unlinkBlockedBy: DiscordUnlinkBlock.nullable(),
+  }),
+  password: z.object({ enabled: z.boolean(), username: z.string().nullable() }),
+  passkeys: z.number().int(),
+  /** Wat de vraag na het inloggen nu voorstelt; null = niets (beide al aan, "niet meer vragen", "later" in deze sessie, …). */
+  prompt: LoginPrompt.nullable(),
+});
+export type LoginMethods = z.infer<typeof LoginMethods>;
+
 // ---------- passkeys (WebAuthn) ----------
 
 export const PasskeyName = z.string().trim().min(1).max(64);
@@ -217,6 +247,10 @@ export const Limits = z.object({
   diskMb: z.number().int().min(0),
 });
 export type Limits = z.infer<typeof Limits>;
+
+/** Standaardlimieten per servertype (Beheer › Instellingen); zie `default-limits.ts` voor de rangorde. */
+export const DefaultLimitsByType = z.object({ game: Limits, web: Limits });
+export type DefaultLimitsByType = z.infer<typeof DefaultLimitsByType>;
 
 export const Allocation = z.object({
   id: Id,
@@ -325,6 +359,10 @@ export const ServerSummary = z.object({
   lastSeenAt: z.date().nullable().optional(),
   /** De node van deze server is in onderhoud (banner voor de eigenaar); null = niet. */
   maintenance: NodeMaintenance.nullable().optional(),
+  /** HTTP-domeinen van deze server die nog niet actief zijn (wachten op DNS of verlopen); indicator op "Mijn servers". */
+  pendingDomains: z.array(z.string()).optional(),
+  /** Hoort bij een pakket (abonnement); null = niet. */
+  plan: z.object({ subscriptionId: Id, name: z.string() }).nullable().optional(),
 });
 export type ServerSummary = z.infer<typeof ServerSummary>;
 
@@ -555,6 +593,8 @@ export const Domain = z.object({
   verification: DomainVerification.nullable().optional(),
   /** Alleen-lezen route: Caddy laat alleen GET en HEAD door (405 voor de rest). Gezet voor de BlueMap-kaart. */
   readOnly: z.boolean().default(false),
+  /** Automatische verificatie (zie ./activation-schemas.ts). Ontbreekt bij oude clients/mock: afleiden uit verifiedAt. */
+  activation: DomainActivation.optional(),
 });
 export type Domain = z.infer<typeof Domain>;
 
@@ -1576,7 +1616,10 @@ export const SleepMotdSettings = z.object({
 export type SleepMotdSettings = z.infer<typeof SleepMotdSettings>;
 
 export const Settings = Branding.extend({
+  /** Verouderd: alias voor `defaultLimitsByType.game` (lezen en schrijven), voor oudere API-clients. */
   defaultLimits: Limits,
+  /** Standaardlimieten van nieuwe gameservers en websites. */
+  defaultLimitsByType: DefaultLimitsByType,
   imageUpdates: ImageUpdateSettings,
   sleepMotd: SleepMotdSettings,
   /** Activiteitenlog zoveel dagen bewaren; 0 = altijd. Oudere regels ruimt een periodieke taak op. */
@@ -1585,6 +1628,14 @@ export const Settings = Branding.extend({
   terminalEnabled: z.boolean(),
 });
 export type Settings = z.infer<typeof Settings>;
+/**
+ * Invoer van admin.settings.update: alles optioneel; per type mag één set ontbreken. Komen `defaultLimits`
+ * (oud) en `defaultLimitsByType.game` allebei mee, dan wint de nieuwe.
+ */
+export const SettingsUpdate = Settings.partial().extend({
+  defaultLimitsByType: z.object({ game: Limits.optional(), web: Limits.optional() }).optional(),
+});
+export type SettingsUpdate = z.infer<typeof SettingsUpdate>;
 
 /** Admin-overzicht van de image-status per server. */
 export const AdminImageRow = z.object({
@@ -1906,6 +1957,8 @@ export const NotificationEvent = z.enum([
   "error_new",
   /** Admin: er is een nieuw admin-account aangemaakt of een gebruiker is admin gemaakt (in de inbox altijd aan). */
   "admin_security",
+  /** Een eigen domein (website, mail of DNS-zone) is vanzelf geverifieerd en nu actief. */
+  "domain_active",
 ]);
 export type NotificationEvent = z.infer<typeof NotificationEvent>;
 export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "panel_update", "mail_security", "error_new", "admin_security"];
@@ -1944,6 +1997,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   uptime: { panel: true, discord: true, email: true, push: true },
   error_new: { panel: true, discord: true, email: false, push: false },
   admin_security: { panel: true, discord: true, email: true, push: true },
+  domain_active: { panel: true, discord: false, email: true, push: false },
 };
 
 export const EmailAddress = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -2389,6 +2443,7 @@ export type UserUsageRow = z.infer<typeof UserUsageRow>;
 export * from "./billing-schemas";
 export * from "./hostops-schemas";
 export * from "./mail-schemas";
+export * from "./mail-suggestions-schemas";
 export * from "./dmarc-schemas";
 export * from "./mail-quarantine-schemas";
 export * from "./mail-features-schemas";
@@ -2398,6 +2453,7 @@ export * from "./mail-admins-schemas";
 export * from "./setup-schemas";
 export * from "./dr-schemas";
 export * from "./dns-schemas";
+export * from "./activation-schemas";
 
 // ---------- Minecraft: BlueMap ----------
 
@@ -2506,3 +2562,90 @@ export const InviteInfo = z.object({
   expiresAt: z.date(),
 });
 export type InviteInfo = z.infer<typeof InviteInfo>;
+
+// ---------- delen: uitnodigen per e-mail (servers en DNS-zones) ----------
+
+/**
+ * Uitnodigen met alleen een e-mailadres (Server › Gebruikers, DNS-zone › Delen). Er ontstaat altijd eerst een open
+ * uitnodiging (tabel `resource_invites`, alleen de SHA-256 van het token), ook als er al een account met dat adres
+ * bestaat: zo verraden het antwoord en de lijst niet of een adres een account heeft. Een bestaand account met dat
+ * bevestigde adres krijgt dezelfde mail en accepteert met één klik (ingelogd). Zonder account maakt de ontvanger er
+ * met de link `/invite/r/<token>` een aan (gebruikersnaam + wachtwoord; zonder quotum en zonder eigen DNS, alleen deze
+ * toegang). De link werkt één keer en verloopt na RESOURCE_INVITE_TTL_HOURS.
+ */
+export const RESOURCE_INVITE_TTL_HOURS = 168;
+/** Uitnodigingen (nieuw en opnieuw versturen) per uitnodiger per uur. */
+export const RESOURCE_INVITE_PER_INVITER_HOUR = 20;
+/** Uitnodigingen per server/zone per uur. */
+export const RESOURCE_INVITE_PER_RESOURCE_HOUR = 10;
+/** Mails naar hetzelfde adres per dag (alle uitnodigers samen). */
+export const RESOURCE_INVITE_PER_EMAIL_DAY = 5;
+
+/** Rol van een lid op een gedeelde DNS-zone: beheren (records, import, controle), alleen lezen, of alleen mailrecords. */
+export const DnsZoneMemberRole = z.enum(["manage", "read", "mail"]);
+export type DnsZoneMemberRole = z.infer<typeof DnsZoneMemberRole>;
+
+export const InviteResource = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("server"), uuid: Uuid }),
+  z.object({ kind: z.literal("dns_zone"), zoneId: Id }),
+]);
+export type InviteResource = z.infer<typeof InviteResource>;
+
+/** Open uitnodiging zoals de uitnodiger hem ziet (nooit de link zelf). */
+export const ResourceInvite = z.object({
+  id: Id,
+  email: z.string(),
+  /** Server: de rechten na acceptatie (leeg bij een zone). */
+  permissions: z.array(Permission),
+  /** Zone: de rol na acceptatie (null bij een server). */
+  dnsRole: DnsZoneMemberRole.nullable(),
+  invitedBy: z.string().nullable(),
+  expiresAt: z.date(),
+  /** Laatste keer verstuurd. */
+  sentAt: z.date(),
+  expired: z.boolean(),
+  createdAt: z.date(),
+});
+export type ResourceInvite = z.infer<typeof ResourceInvite>;
+
+export const ResourceInviteCreate = z.object({
+  resource: InviteResource,
+  email: EmailAddress,
+  /** Server: de rechten (nooit meer dan de uitnodiger zelf heeft). */
+  permissions: z.array(Permission).default([]),
+  /** Zone: verplicht. */
+  dnsRole: DnsZoneMemberRole.nullable().default(null),
+});
+export type ResourceInviteCreate = z.infer<typeof ResourceInviteCreate>;
+
+/** Hetzelfde antwoord of het adres al een account heeft of niet. */
+export const ResourceInviteSent = z.object({ ok: z.literal(true), email: z.string(), expiresAt: z.date() });
+export type ResourceInviteSent = z.infer<typeof ResourceInviteSent>;
+
+/** Wat de pagina /invite/r/<token> toont. */
+export const ResourceInviteInfo = z.object({
+  kind: z.enum(["server", "dns_zone"]),
+  /** Servernaam of zonenaam. */
+  resourceName: z.string(),
+  /** Alleen bij een server: gameserver of website. */
+  serverType: z.enum(["game", "web"]).nullable(),
+  invitedBy: z.string().nullable(),
+  email: z.string(),
+  permissions: z.array(Permission),
+  dnsRole: DnsZoneMemberRole.nullable(),
+  expiresAt: z.date(),
+});
+export type ResourceInviteInfo = z.infer<typeof ResourceInviteInfo>;
+
+/** Na acceptatie: waar de gebruiker heen gaat. */
+export const ResourceInviteAccepted = z.object({ ok: z.literal(true), kind: z.enum(["server", "dns_zone"]), href: z.string() });
+export type ResourceInviteAccepted = z.infer<typeof ResourceInviteAccepted>;
+
+/** Lid van een gedeelde zone. */
+export const DnsZoneMember = z.object({
+  user: UserPublic,
+  role: DnsZoneMemberRole,
+  addedBy: z.string().nullable(),
+  createdAt: z.date(),
+});
+export type DnsZoneMember = z.infer<typeof DnsZoneMember>;

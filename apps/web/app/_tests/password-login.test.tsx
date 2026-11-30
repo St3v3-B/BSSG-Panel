@@ -42,10 +42,10 @@ const meOf = (totpEnabled: boolean, totpVerified: boolean) => ({
 });
 
 describe("login: backup-login", () => {
-  it("link naar het wachtwoordformulier staat onder Discord, naast de noodlogin", async () => {
+  it("knop naar het wachtwoordformulier staat bij Discord en passkey, naast de noodlogin", async () => {
     renderWithTrpc(<LoginPage />, { session: null });
     expect(await screen.findByTestId("discord-login")).toBeTruthy();
-    expect(screen.getByTestId("password-link").textContent).toBe("Inloggen met gebruikersnaam en wachtwoord");
+    expect(screen.getByTestId("password-link").textContent?.trim()).toBe("Inloggen met gebruikersnaam en wachtwoord");
     expect(screen.getByTestId("emergency-link")).toBeTruthy();
     fireEvent.click(screen.getByTestId("password-link"));
     expect(await screen.findByTestId("password-step")).toBeTruthy();

@@ -147,6 +147,6 @@ export const setupEn = {
     INVALID_PANEL_ENV: "That value is not accepted.",
     PANEL_ENV_NOT_LOCAL: "panel.env can only be changed on the panel machine.",
     TOTP_SETUP_FIRST: "Scan the QR code first.",
-    LAST_LOGIN_METHOD: "This is your only way to sign in; link Discord first.",
+    LAST_LOGIN_METHOD: "This is your only way to sign in; link Discord or add a passkey first.",
   },
 };

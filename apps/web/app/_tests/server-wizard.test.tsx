@@ -181,8 +181,10 @@ describe("wizard: Steam-game", () => {
     fireEvent.change(max, { target: { value: "8" } });
     next();
     expect(heading()).toBe("Resources");
-    const ram = screen.getByLabelText("Memory (MB)") as HTMLInputElement;
-    await waitFor(() => expect(ram.value).toBe("2048")); // aanbevolen 12288, begrensd door wat er over is
+    const ram = screen.getByLabelText("Memory") as HTMLInputElement;
+    await waitFor(() => expect(ram.value).toBe("2")); // 2 GB: aanbevolen 12288, begrensd door wat er over is
+    expect(screen.getByText(/64 MB to 2 GB/)).toBeTruthy(); // ruimte in het quotum, in de gekozen eenheid
+    fireEvent.change(ram, { target: { value: "1.5" } });
     next();
     expect(heading()).toBe("Node and ports");
     const ports = screen.getByTestId("template-ports");
@@ -194,7 +196,7 @@ describe("wizard: Steam-game", () => {
     expect(screen.getByTestId("wizard-summary").textContent).toContain("2 ports (automatic)");
     fireEvent.click(screen.getByTestId("wizard-create"));
     await waitFor(() => expect(nav.push).toHaveBeenCalled());
-    expect(input(bodies, "servers.create")[0]).toMatchObject({ name: "Fabriek", templateId: 7, nodeId: 1, ports: 2, variables: { MAX_PLAYERS: "8" }, limits: { ramMb: 2048 } });
+    expect(input(bodies, "servers.create")[0]).toMatchObject({ name: "Fabriek", templateId: 7, nodeId: 1, ports: 2, variables: { MAX_PLAYERS: "8" }, limits: { ramMb: 1536 } });
     expect(input(bodies, "admin.servers.create")).toEqual([]);
     const uuid = String(nav.push.mock.calls[0]![0]).split("/").pop()!;
     expect(loadFollowUp(uuid)).toMatchObject({ generic: true });
@@ -207,7 +209,7 @@ describe("wizard: Steam-game", () => {
     fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "x" } });
     next();
     next();
-    await waitFor(() => expect((screen.getByLabelText("Memory (MB)") as HTMLInputElement).value).not.toBe(""));
+    await waitFor(() => expect((screen.getByLabelText("Memory") as HTMLInputElement).value).not.toBe(""));
     next();
     next();
     expect(heading()).toBe("Node and ports");
@@ -224,7 +226,7 @@ describe("wizard: Steam-game", () => {
     expect(screen.getByLabelText("Password").getAttribute("aria-invalid")).toBe("true");
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "geheim123" } });
     next();
-    await waitFor(() => expect((screen.getByLabelText("Memory (MB)") as HTMLInputElement).value).toBe("4096"));
+    await waitFor(() => expect((screen.getByLabelText("Memory") as HTMLInputElement).value).toBe("4")); // 4 GB
     next();
     expect(heading()).toBe("Node and ports");
     const slot0 = (await screen.findByTestId("port-slot-0")) as HTMLSelectElement;
@@ -243,7 +245,7 @@ describe("wizard: Steam-game", () => {
     expect(screen.getByTestId("wizard-summary").textContent).toContain("••••");
     fireEvent.click(screen.getByTestId("wizard-create"));
     await waitFor(() => expect(nav.push).toHaveBeenCalled());
-    expect(input(bodies, "admin.servers.create")[0]).toMatchObject({ name: "Vikingen", ownerId: 1, nodeId: 1, templateId: 3, allocationIds: [3, 4], variables: { SERVER_NAME: "My Valheim server", SERVER_PASSWORD: "geheim123" }, startOnInstall: true, limits: { ramMb: 4096, diskMb: 4096, swapMb: 0 } });
+    expect(input(bodies, "admin.servers.create")[0]).toMatchObject({ name: "Vikingen", ownerId: 1, nodeId: 1, templateId: 3, allocationIds: [3, 4], variables: { SERVER_NAME: "My Valheim server", SERVER_PASSWORD: "geheim123" }, startOnInstall: true, limits: { ramMb: 4096, diskMb: 20_000, swapMb: 0 } }); // standaard (20 GB) wint van recommended (4 GB): die is lager
     expect(input(bodies, "servers.create")).toEqual([]);
   });
 
@@ -264,7 +266,7 @@ describe("wizard: Steam-game", () => {
     expect(nav.push).not.toHaveBeenCalled();
     cleanup();
     renderWithTrpc(<ServerWizard me={userMe} choiceKey="valheim" />, user);
-    expect(((await screen.findByLabelText("Memory (MB)")) as HTMLInputElement).value).toBe("512");
+    expect(((await screen.findByLabelText("Memory")) as HTMLInputElement).value).toBe("512");
   });
 
   it("onbekende of niet-toegestane keuze", async () => {
@@ -281,7 +283,7 @@ describe("wizard: website", () => {
     fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Mijn site" } });
     next();
     expect(heading()).toBe("Resources");
-    await waitFor(() => expect((screen.getByLabelText("Memory (MB)") as HTMLInputElement).value).toBe("512"));
+    await waitFor(() => expect((screen.getByLabelText("Memory") as HTMLInputElement).value).toBe("512"));
     next();
     expect(screen.getByText(en.swz.webNoPorts)).toBeTruthy();
     next();
@@ -318,7 +320,7 @@ describe("wizard: website", () => {
     expect(await screen.findByLabelText("PHP memory limit")).toBeTruthy();
     expect(screen.queryByLabelText("PHP ini scan dir")).toBeNull(); // niet user_editable
     next();
-    await waitFor(() => expect((screen.getByLabelText("Memory (MB)") as HTMLInputElement).value).not.toBe(""));
+    await waitFor(() => expect((screen.getByLabelText("Memory") as HTMLInputElement).value).not.toBe(""));
     next();
     expect((screen.getByLabelText("Node") as HTMLSelectElement).value).toBe("1");
     next();
@@ -335,7 +337,7 @@ describe("wizard: website", () => {
     fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "WP" } });
     next();
     next();
-    await waitFor(() => expect((screen.getByLabelText("Disk (MB)") as HTMLInputElement).value).toBe("2048"));
+    await waitFor(() => expect((screen.getByLabelText("Disk") as HTMLInputElement).value).toBe("2")); // 2 GB
     next();
     next();
     next();

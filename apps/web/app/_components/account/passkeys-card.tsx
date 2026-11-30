@@ -28,7 +28,7 @@ export function PasskeysCard() {
   const [notice, setNotice] = useState<null | "added" | "cancelled">(null);
 
   return (
-    <Card data-testid="passkeys-card">
+    <Card data-testid="passkeys-card" id="passkeys" className="scroll-mt-20">
       <CardHeader>
         <div className="flex items-center justify-between gap-3">
           <CardTitle className="flex items-center gap-2 text-base">
@@ -106,7 +106,7 @@ function AddPasskey({ onCancel, onDone }: { onCancel: () => void; onDone: (r: "a
       const opts = await options.mutateAsync();
       const response = await createPasskey(opts);
       await register.mutateAsync({ name: name.trim(), response });
-      await utils.account.passkeys.list.invalidate();
+      await Promise.all([utils.account.passkeys.list.invalidate(), utils.account.loginMethods.invalidate()]);
       onDone("added");
     } catch (e) {
       if (e instanceof PasskeyCancelled) return onDone("cancelled");
@@ -155,7 +155,7 @@ function PasskeyRow({ passkey: k }: { passkey: Passkey }) {
   const [name, setName] = useState(k.name);
   const done = async () => {
     setMode(null);
-    await utils.account.passkeys.list.invalidate();
+    await Promise.all([utils.account.passkeys.list.invalidate(), utils.account.loginMethods.invalidate()]);
   };
   const rename = trpc.account.passkeys.rename.useMutation({ onSuccess: done });
   const del = trpc.account.passkeys.delete.useMutation({ onSuccess: done });

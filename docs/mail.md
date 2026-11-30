@@ -331,11 +331,66 @@ groeien kan dan niet meer. Ook een admin blijft in een domein met een eigenaar b
 waarde `bssg-verify=<token>` heeft gezet (het panel toont het als eerste stap). Tot dan staat het domein in geen
 enkele view (`mail.v_*`), dus Postfix en Dovecot kennen het niet; er gaat geen DKIM-sleutel naar Rspamd en er kunnen
 geen mailboxen of aliassen in. Ongeverifieerde domeinen verdwijnen na 7 dagen. Een admin kan een domein ook met de
-hand als geverifieerd markeren. Het panel-, node- en maildomein (met subdomeinen), bekende freemail-domeinen en
+hand als geverifieerd markeren.
+
+**Verificatie gaat vanzelf.** Net als bij [websites](websites.md#domains-and-ssl) controleert het panel ongeverifieerde
+maildomeinen zelf (`apps/web/server/auto-verify.ts`, alleen met `MAIL_HOSTNAME`): de eerste 15 minuten elke minuut, daarna
+elke 5 minuten tot 24 uur, daarna elk uur, met dezelfde controle als **Controleer nu**. Klopt het record, dan is het domein
+actief (in de views, DKIM naar de daemon), staat `mail.domain.verify` met `auto: true` in het log en krijgt de eigenaar de
+melding **Domein actief** (`domain_active`). Omdat een ongeverifieerd domein na 7 dagen verdwijnt, stopt de controle dan ook
+(`activation.expiresAt`). In de lijst staat tot dan de oranje badge **Nog niet actief, wacht op DNS**; de lijst ververst
+vanzelf. Verdwijnt het record later, dan blijft het domein actief. Het panel-, node- en maildomein (met subdomeinen), bekende freemail-domeinen en
 domeinen die al bestaan kan een klant niet toevoegen.
 
 Admin > Mail > Domeinen toont de eigenaar per domein, filtert erop en kan hem wijzigen (het domein moet dan met inhoud
 in de quota van de nieuwe eigenaar passen). Was de nieuwe eigenaar domeinbeheerder van dat domein, dan vervalt die rol.
+
+### Domein uit je eigen DNS
+
+Heeft de gebruiker al domeinen in het panel, dan staan ze bovenaan **Maildomein toevoegen** als kaarten onder **Jouw
+domeinen** (`myMail.domainSuggestions`, code in `apps/web/server/mail/suggestions.ts`). Eén klik voegt het maildomein
+toe via de gewone `myMail.domains.create`; het invoerveld blijft eronder voor andere domeinen. Zonder zulke domeinen
+(of zonder mailrechten) is er alleen het invoerveld.
+
+Wat in de lijst komt (domeinen die nog geen maildomein zijn, ook niet van een ander, en die een klant mag toevoegen):
+
+| Bron | Domein |
+|---|---|
+| Eigen zone | een actieve zone op de [eigen DNS](dns.md) waarvan de gebruiker eigenaar is |
+| Gedeelde zone | een actieve zone van een ander waarop de gebruiker de rol beheren heeft (zie de rechten in [dns.md](dns.md#zones)) |
+| Website | de apex van elke hostnaam van zijn websites en gameservers (`www.klant.nl` → `klant.nl`) |
+| Subdomein van je mail | een hostnaam van een site onder een eigen geverifieerd maildomein (`shop.klant.nl` onder `klant.nl`) |
+
+Per domein een badge:
+
+- **Eigen DNS: records gaan vanzelf**: het domein ligt in zo'n zone. Het panel zet direct MX, SPF, DKIM, DMARC, MTA-STS,
+  TLS-RPT en autoconfig/autodiscover in de zone (zie [dns.md](dns.md#records-the-panel-manages)); na de klik toont de
+  wizard **Mail is klaar** met de records en de controle.
+- **Al geverifieerd**: een geverifieerde zone, website of maildomein van de gebruiker dekt het al (`coveredForOwner`
+  in `domain-verify.ts`), of het ligt in een gedeelde zone met de rol beheren (wie de records mag zetten, kan ook het
+  TXT-record zetten). Het maildomein is dan meteen actief: geen TXT-stap, en DKIM gaat meteen naar de daemon.
+- **Records zelf zetten**: het bestaande scherm met eerst het TXT-record en daarna de mailrecords.
+
+**Botsende records.** Wijst een bestaande MX naar een andere provider (of staat er op eigen DNS een eigen SPF of DMARC),
+dan krijgt de kaart **Bestaande mailrecords** en vraagt een klik eerst om een keuze. Op eigen DNS: *vervangen*
+(`myMail.domains.replaceDnsConflicts` haalt na het aanmaken de eigen waarden weg die met de mailrecords botsen, zodat het
+panel de zijne zet; activiteitenlog `mail.domain.dns_replace`), *toevoegen en mijn records houden* (het panel meldt het
+conflict op de zonepagina, zoals altijd) of annuleren. Buiten eigen DNS controleert het panel alleen de MX via
+1.1.1.1/8.8.8.8 (hoogstens 25 domeinen per keer) en waarschuwt het; de gebruiker past de MX zelf aan.
+
+**Beveiliging.** De lijst is alleen gemak. `myMail.domains.create` controleert alles opnieuw: mailrechten en quota,
+verboden en bezette namen, en of het domein al bewezen is. Een domein van een ander (zonder rol op zijn zone) blijft een
+gewoon ongeverifieerd domein met de TXT-stap.
+
+**Vanaf de zonepagina.** Op een actieve zone toont de DNS-pagina voor de eigenaar of een beheerder met mailrechten de knop
+**Mail aanzetten voor dit domein** (hetzelfde als de kaart). Is mail al actief, dan staat er een link naar het
+maildomein.
+
+**Admin.** Admin > Mail > Domein toevoegen toont dezelfde kaarten voor alle zones en websites in het panel, met de
+eigenaar (`mail.domainSuggestions`, optioneel per gebruiker). Een klik vult het domein in; daarna vraagt de wizard de
+eerste mailbox of het postmasteradres. Een admin-domein is altijd meteen geverifieerd en hoort bij het panel (eigenaar
+zetten via de domeinpagina); op eigen DNS zet het panel de records en kan de admin botsende records vervangen
+(`mail.domains.replaceDnsConflicts`).
 
 ### Domeinbeheerders
 

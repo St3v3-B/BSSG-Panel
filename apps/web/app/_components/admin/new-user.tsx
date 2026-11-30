@@ -13,6 +13,7 @@ import { Button } from "@/app/_components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/app/_components/ui/card";
 import { Checkbox } from "@/app/_components/ui/checkbox";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Spinner } from "@/app/_components/ui/spinner";
 import { cn } from "@/lib/utils";
@@ -170,7 +171,11 @@ export function NewUserForm() {
   const num = (k: "maxRamMb" | "maxDiskMb" | "maxCpuPct" | "maxServers" | "maxDatabases", label: string) => (
     <div className="space-y-1.5" key={k}>
       <Label htmlFor={`nq-${k}`}>{label}</Label>
-      <Input id={`nq-${k}`} type="number" min={0} inputMode="numeric" value={Number.isNaN(quota[k]) ? "" : quota[k]} onChange={(e) => setQuota({ ...quota, [k]: e.target.value === "" ? NaN : Number(e.target.value) })} />
+      {k === "maxRamMb" || k === "maxDiskMb" ? (
+        <SizeInput id={`nq-${k}`} label={label} min={0} value={Number.isNaN(quota[k]) ? "" : quota[k]} onChange={(mb) => setQuota({ ...quota, [k]: mb === "" ? NaN : Number(mb) })} />
+      ) : (
+        <Input id={`nq-${k}`} type="number" min={0} inputMode="numeric" value={Number.isNaN(quota[k]) ? "" : quota[k]} onChange={(e) => setQuota({ ...quota, [k]: e.target.value === "" ? NaN : Number(e.target.value) })} />
+      )}
     </div>
   );
 
@@ -232,8 +237,8 @@ export function NewUserForm() {
             <p id="nu-quota-hint" className="text-xs text-muted-foreground">{t.quotaHint}</p>
             {quotaOn && (
               <div className="grid gap-4 sm:grid-cols-3">
-                {num("maxRamMb", qt.ram)}
-                {num("maxDiskMb", qt.disk)}
+                {num("maxRamMb", qt.ramInput)}
+                {num("maxDiskMb", qt.diskInput)}
                 {num("maxCpuPct", qt.cpu)}
                 {num("maxServers", qt.servers)}
                 {num("maxDatabases", qt.databases)}

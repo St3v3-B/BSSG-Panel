@@ -1,11 +1,14 @@
 "use client";
 import type { InvoiceStatus, SubscriptionStatus } from "@panel/api";
+import { RotateCw } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { AdminError, Field } from "@/app/_components/admin/nodes";
-import { formatDay, formatMoney, InvoiceBadge, PriceText, SubscriptionBadge } from "@/app/_components/billing/common";
+import { DeliveryBadge, formatDay, formatMoney, InvoiceBadge, planSummary, PriceText, SubscriptionBadge } from "@/app/_components/billing/common";
+import { choicesValid, initialChoices, OrderServers, toServerChoices, type SlotChoice } from "@/app/_components/billing/order-servers";
+import { SubscriptionServers } from "@/app/_components/billing/subscription-servers";
 import { QueryError } from "@/app/_components/query-error";
 import { Badge } from "@/app/_components/ui/badge";
 import { Button } from "@/app/_components/ui/button";
@@ -29,19 +32,19 @@ function GrantForm({ onDone }: { onDone: () => void }) {
   const plans = trpc.admin.plans.list.useQuery();
   const [userId, setUserId] = useState<number | null>(null);
   const [planId, setPlanId] = useState<number | null>(null);
-  const [templateId, setTemplateId] = useState<number | null>(null);
-  const [name, setName] = useState("");
+  const [choices, setChoices] = useState<{ planId: number; list: SlotChoice[] } | null>(null);
   const grant = trpc.admin.subscriptions.grant.useMutation({
     onSuccess: async (r) => {
       await utils.admin.subscriptions.list.invalidate();
       onDone();
-      router.push(`/servers/${r.serverUuid}`);
+      // Eén server: naar die server; anders blijft de admin op de lijst.
+      if (r.serverUuids.length === 1 && r.subscription.servers.length === 1) router.push(`/servers/${r.serverUuids[0]}`);
     },
   });
   const plan = plans.data?.find((p) => p.id === (planId ?? plans.data?.[0]?.id));
   const uid = userId ?? users.data?.items[0]?.id ?? null;
-  const tpl = templateId ?? plan?.templates[0]?.id ?? null;
-  const valid = uid !== null && !!plan && tpl !== null && !!name.trim();
+  const list = plan ? (choices?.planId === plan.id ? choices.list : initialChoices(plan)) : [];
+  const valid = uid !== null && !!plan && choicesValid(list);
   return (
     <Card data-testid="grant-form">
       <CardHeader>
@@ -52,7 +55,7 @@ function GrantForm({ onDone }: { onDone: () => void }) {
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (valid) grant.mutate({ userId: uid!, planId: plan!.id, templateId: tpl!, name: name.trim(), variables: {} });
+            if (valid) grant.mutate({ userId: uid!, planId: plan!.id, variables: {}, servers: toServerChoices(list) });
           }}
         >
           <div className="grid gap-4 sm:grid-cols-2">
@@ -66,7 +69,7 @@ function GrantForm({ onDone }: { onDone: () => void }) {
               </Select>
             </Field>
             <Field id="grant-plan" label={all.billing.page.plan}>
-              <Select id="grant-plan" value={plan?.id ?? ""} onChange={(e) => (setPlanId(Number(e.target.value)), setTemplateId(null))}>
+              <Select id="grant-plan" value={plan?.id ?? ""} onChange={(e) => setPlanId(Number(e.target.value))}>
                 {(plans.data ?? []).map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -74,19 +77,15 @@ function GrantForm({ onDone }: { onDone: () => void }) {
                 ))}
               </Select>
             </Field>
-            <Field id="grant-template" label={all.billing.plans.template}>
-              <Select id="grant-template" value={tpl ?? ""} onChange={(e) => setTemplateId(Number(e.target.value))}>
-                {(plan?.templates ?? []).map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field id="grant-name" label={all.billing.plans.name}>
-              <Input id="grant-name" value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
-            </Field>
           </div>
+          {plan && (
+            <>
+              <p className="text-sm text-muted-foreground" data-testid="grant-summary">
+                {planSummary(all.bundles, plan)}
+              </p>
+              <OrderServers plan={plan} value={list} onChange={(l) => setChoices({ planId: plan.id, list: l })} idPrefix="grant" />
+            </>
+          )}
           {grant.error && <AdminError error={grant.error} />}
           <div className="flex gap-2">
             <Button type="submit" disabled={!valid || grant.isPending}>
@@ -111,6 +110,7 @@ function SubscriptionsTab() {
   const [confirm, setConfirm] = useState<number | null>(null);
   const list = trpc.admin.subscriptions.list.useInfiniteQuery({ limit: 50, status: status || undefined }, { getNextPageParam: (p) => p.nextCursor });
   const cancel = trpc.admin.subscriptions.cancel.useMutation({ onSuccess: () => (setConfirm(null), void utils.admin.subscriptions.list.invalidate()) });
+  const retry = trpc.admin.subscriptions.retry.useMutation({ onSuccess: () => void utils.admin.subscriptions.list.invalidate() });
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
   return (
     <div className="space-y-4">
@@ -127,6 +127,7 @@ function SubscriptionsTab() {
       </div>
       {granting && <GrantForm onDone={() => setGranting(false)} />}
       {cancel.error && <AdminError error={cancel.error} />}
+      {retry.error && <AdminError error={retry.error} />}
       {list.error ? (
         <QueryError error={list.error} />
       ) : !list.data ? (
@@ -141,7 +142,7 @@ function SubscriptionsTab() {
                 <tr className="border-b border-border text-left text-muted-foreground">
                   <th className="p-3 font-medium">{t.user}</th>
                   <th className="p-3 font-medium">{all.billing.page.plan}</th>
-                  <th className="p-3 font-medium">{all.billing.page.server}</th>
+                  <th className="p-3 font-medium">{all.bundles.servers}</th>
                   <th className="p-3 font-medium">{all.billing.page.price}</th>
                   <th className="p-3 font-medium">{all.billing.page.status}</th>
                   <th className="p-3" />
@@ -149,7 +150,7 @@ function SubscriptionsTab() {
               </thead>
               <tbody>
                 {items.map((s) => (
-                  <tr key={s.id} className="border-b border-border last:border-0">
+                  <tr key={s.id} className="border-b border-border align-top last:border-0" data-testid="admin-subscription-row">
                     <td className="p-3">
                       <Link className="hover:underline" href={`/admin/users/${s.user.id}`}>
                         {s.user.name ?? s.user.discordId}
@@ -158,12 +159,25 @@ function SubscriptionsTab() {
                     <td className="p-3">
                       {s.plan.name} {s.free && s.priceCents === 0 && <Badge variant="outline">{t.granted}</Badge>}
                     </td>
-                    <td className="p-3">{s.server ? <Link className="hover:underline" href={`/admin/servers/${s.server.uuid}`}>{s.server.name}</Link> : "–"}</td>
+                    <td className="p-3">
+                      <SubscriptionServers s={s} admin />
+                      {s.delivery === "partial" && (
+                        <div className="mt-2 space-y-1.5">
+                          <p className="text-xs text-muted-foreground">{all.bundles.partialAdmin}</p>
+                          <Button size="sm" variant="outline" onClick={() => retry.mutate({ id: s.id })} disabled={retry.isPending && retry.variables?.id === s.id}>
+                            {retry.isPending && retry.variables?.id === s.id ? <Spinner /> : <RotateCw />} {all.bundles.retry}
+                          </Button>
+                        </div>
+                      )}
+                    </td>
                     <td className="p-3">
                       <PriceText cents={s.priceCents} currency={s.currency} />
                     </td>
                     <td className="p-3">
-                      <SubscriptionBadge status={s.status} />
+                      <div className="flex flex-wrap gap-1">
+                        <SubscriptionBadge status={s.status} />
+                        <DeliveryBadge delivery={s.delivery} />
+                      </div>
                       {s.cancelAtPeriodEnd && s.status !== "canceled" && <div className="text-xs text-muted-foreground">{all.billing.page.endsOn(formatDay(s.currentPeriodEnd))}</div>}
                     </td>
                     <td className="p-3 text-right">

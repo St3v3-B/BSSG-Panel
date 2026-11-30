@@ -5,6 +5,7 @@
  */
 import type { Me, ModpackSearchSource, ModpackSource, QuotaOverview, VersionOptions } from "@panel/api";
 import { errorInfo } from "@/app/_lib/errors";
+import { formatMb } from "@/app/_lib/format";
 import type { Dict } from "@/app/_lib/i18n";
 
 export type WizardKind = "paper" | "fabric" | "folia" | "velocity" | "modpack";
@@ -127,9 +128,9 @@ export type Errors = Partial<Record<string, string>>;
 
 export const num = (v: string) => (v.trim() === "" ? NaN : Number(v));
 /** Fout als `v` geen geheel getal binnen `b` is (ook gebruikt door de wizard "Nieuwe server"). */
-export function range(v: string, b: { min: number; max: number }, w: Dict["onb"]["wizard"]): string | undefined {
+export function range(v: string, b: { min: number; max: number }, w: Dict["onb"]["wizard"], fmt: (n: number) => string | number = (n) => n): string | undefined {
   const n = num(v);
-  if (!Number.isInteger(n) || n < b.min || n > b.max) return b.max >= b.min ? w.errRange(b.min, b.max) : w.quotaNoRoom;
+  if (!Number.isInteger(n) || n < b.min || n > b.max) return b.max >= b.min ? w.errRange(fmt(b.min), fmt(b.max)) : w.quotaNoRoom;
   return undefined;
 }
 
@@ -149,9 +150,9 @@ export function validateStep(step: StepId, s: WizardState, c: StepContext, w: Di
       break;
     case "resources": {
       if (c.quotaFull) e.quota = w.quotaFull;
-      const r = range(s.ramMb, c.bounds.ram, w);
+      const r = range(s.ramMb, c.bounds.ram, w, formatMb);
       const p = range(s.cpuPct, c.bounds.cpu, w);
-      const d = range(s.diskMb, c.bounds.disk, w);
+      const d = range(s.diskMb, c.bounds.disk, w, formatMb);
       if (r) e.ramMb = r;
       if (p) e.cpuPct = p;
       if (d) e.diskMb = d;

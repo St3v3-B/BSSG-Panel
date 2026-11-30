@@ -15,6 +15,7 @@
     "./player-activity": "./player-activity.ts",
     "./template-schema": "./template-schema.ts",
     "./template-ports": "./template-ports.ts",
+    "./default-limits": "./default-limits.ts",
     "./openapi.yaml": "./openapi.yaml",
     "./realtime": "./realtime.ts",
     "./webmail": "./webmail.ts",

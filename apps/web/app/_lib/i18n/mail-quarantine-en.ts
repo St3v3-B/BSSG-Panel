@@ -84,7 +84,7 @@ export const mailQuarantineEn = {
     title: "Retention",
     text: "Applies to the quarantine and the message trace. Cleaning up happens every hour.",
     retentionDays: "Retention (days)",
-    maxSizeMb: "Maximum size of the quarantine (MB)",
+    maxSizeMb: "Maximum size of the quarantine",
     save: "Save",
     saved: "Saved",
   },

@@ -13,6 +13,7 @@ import { Card } from "@/app/_components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/app/_components/ui/dropdown-menu";
 import { EmptyState } from "@/app/_components/ui/empty-state";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Skeleton } from "@/app/_components/ui/skeleton";
 import { errorText } from "@/app/_lib/errors";
@@ -230,7 +231,7 @@ function CreateMailboxDialog({ domain, open, onOpenChange }: { domain: MailDomai
           <PasswordField id="mb-pw" value={pw} onChange={setPw} />
           <div className="space-y-1.5">
             <Label htmlFor="mb-quota">{t.quotaMb}</Label>
-            <Input id="mb-quota" inputMode="numeric" value={quota} onChange={(e) => setQuota(e.target.value)} className="max-w-40" />
+            <SizeInput id="mb-quota" label={t.quotaMb} min={1} max={left != null ? Math.max(0, left) : undefined} value={quota} onChange={setQuota} className="max-w-56" />
             {left != null && <p className={cn("text-xs", Number.isFinite(q) && q > left ? "text-destructive" : "text-muted-foreground")}>{t.quotaHint(formatMb(Math.max(0, left)))}</p>}
           </div>
         </>
@@ -261,7 +262,7 @@ function EditMailboxDialog({ m, onClose }: { m: MailMailbox; onClose: () => void
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="mbe-quota">{t.quotaMb}</Label>
-        <Input id="mbe-quota" inputMode="numeric" value={quota} onChange={(e) => setQuota(e.target.value)} className="max-w-40" />
+        <SizeInput id="mbe-quota" label={t.quotaMb} min={1} value={quota} onChange={setQuota} className="max-w-56" />
       </div>
     </FormDialog>
   );

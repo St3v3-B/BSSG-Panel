@@ -15,7 +15,8 @@ import { getDb, schema } from "../db";
 import { getEnv } from "../env";
 import { decrypt, encrypt } from "../lib/crypto";
 import { CloudflareError, setMxRecord, setTxtByPrefix, zoneFor } from "../lib/cloudflare";
-import { dns } from "../lib/dns";
+import { dns, type DnsLookup } from "../lib/dns";
+import { activationOf, scheduleAfterCheck, scheduleVerified, SYSTEM_CTX } from "../auto-verify";
 import { lastReport, reportForEnable, requireMailHostname, runChecks } from "./checks";
 import { buildRecords, dnsStatusOf, generateDkimKey, hashMailPassword, lookupRecords, nextSelector, splitGoto, toStored, withStoredStatus, type RecordContext } from "./core";
 import { mailDaemon } from "./daemon";
@@ -26,6 +27,7 @@ import { securityAdmin, securityCustomer } from "./security";
 import { assertDomainAllowed, assertOwnerRoom, countsAsAlias, judgeVerification, newVerifyToken, ownerHasMailSql, ownerUsage, quotaOverview, SYSTEM_LOCAL_PARTS, UNVERIFIED_TTL_MS, verifyName, verifyValue } from "./quota";
 import { accessMap, ADMIN, ADMIN_ACCESS, assertNeed, customerScope, logMail, mailDomainAccess, visibleDomains, type Need, type Scope } from "./access";
 import { domainActivity, domainAdminsAdmin, domainAdminsCustomer, myMailAccess } from "./domain-admins";
+import { adminSuggestions, mailCoveredFor, replaceDnsConflicts, userSuggestions } from "./suggestions";
 
 type DomainRow = typeof schema.mailDomains.$inferSelect;
 type MailboxRow = typeof schema.mailMailboxes.$inferSelect;
@@ -137,6 +139,7 @@ function toDomain(d: DomainRow, u: Usage, access: MailDomainAccess = ADMIN_ACCES
     mtaStsMode: normMtaStsMode(d.mtaStsMode),
     access,
     adminsPaused: u.adminsPaused,
+    activation: mailActivation(d),
   };
 }
 
@@ -204,6 +207,13 @@ async function cloudflareFor(domain: string) {
 
 /** Sleutel in dns_last_check voor de laatste verificatiecontrole (naast de record-id's). */
 const VERIFY_KEY = "_verify";
+
+/** Automatische verificatie; een ongeverifieerd domein wordt na UNVERIFIED_TTL_MS opgeruimd, dus dan stopt het ook. */
+function mailActivation(d: DomainRow) {
+  const s = d.dnsLastCheck?.[VERIFY_KEY];
+  const last = s && d.verifyToken && s.value === verifyValue(d.verifyToken) ? (s.status as "ok" | "missing" | "wrong") : null;
+  return activationOf(d, d.verifiedAt ? "ok" : last, new Date(), new Date(d.createdAt.getTime() + UNVERIFIED_TTL_MS));
+}
 
 /** Verificatierecord van een ongeverifieerd domein (met de laatst bewaarde controle), anders null. */
 function verificationOf(d: DomainRow): MailDnsRecords["verification"] {
@@ -306,20 +316,36 @@ async function syncAllDkim(): Promise<void> {
  * Eigendom controleren via TXT `_bssg-verify.<domein>` = `bssg-verify=<token>`. Klopt het, dan verified_at = nu
  * (vanaf dan in de views, dus bij Postfix/Dovecot) en DKIM naar de daemon.
  */
-async function verifyDomain(d: DomainRow, scope: Scope): Promise<{ view: MailDnsRecords; verified: boolean; dkimPushed: boolean }> {
-  if (d.verifiedAt || !d.verifyToken) return { view: await dnsView(d, scope), verified: !!d.verifiedAt, dkimPushed: false };
-  const l = dns();
+async function verifyDomain(d: DomainRow, scope: Scope, o: { auto?: boolean; lookup?: DnsLookup; now?: Date } = {}): Promise<{ view: MailDnsRecords; verified: boolean; dkimPushed: boolean; won: boolean }> {
+  if (d.verifiedAt || !d.verifyToken) return { view: await dnsView(d, scope), verified: !!d.verifiedAt, dkimPushed: false, won: false };
+  const l = o.lookup ?? dns();
+  const now = o.now ?? new Date();
   const actual = l.txt ? await l.txt(verifyName(d.domain)) : [];
   const status = judgeVerification(d.verifyToken, actual);
   const stored = { ...(d.dnsLastCheck ?? {}), [VERIFY_KEY]: { status, actual, value: verifyValue(d.verifyToken) } };
+  // Alleen zolang hij ongeverifieerd is: knop en automatische taak tegelijk verifiëren hem één keer.
   const [row] = await getDb()
     .update(schema.mailDomains)
-    .set({ dnsLastCheck: stored, dnsCheckedAt: new Date(), ...(status === "ok" ? { verifiedAt: new Date() } : {}) })
+    .set({ dnsLastCheck: stored, dnsCheckedAt: now, ...(status === "ok" ? { verifiedAt: now, ...scheduleVerified(now) } : scheduleAfterCheck(d, now, !o.auto)) })
     .where(and(eq(schema.mailDomains.id, d.id), isNull(schema.mailDomains.verifiedAt)))
     .returning();
   const cur = row ?? (await domainRow(d.id));
-  const dkimPushed = status === "ok" ? await pushActiveDkim(cur) : false;
-  return { view: await dnsView(cur, scope), verified: status === "ok", dkimPushed };
+  // `won`: deze aanroep heeft hem geverifieerd (niet een gelijktijdige andere).
+  const won = status === "ok" && !!row;
+  const dkimPushed = won ? await pushActiveDkim(cur) : false;
+  return { view: await dnsView(cur, scope), verified: status === "ok", dkimPushed, won };
+}
+
+/** Automatische taak (../auto-verify.ts): één maildomein controleren zoals myMail.domains.verify. */
+export async function autoVerifyMailDomain(id: number, o: { now: Date; lookup?: DnsLookup }): Promise<boolean> {
+  const [d] = await getDb().select().from(schema.mailDomains).where(eq(schema.mailDomains.id, id));
+  if (!d || d.verifiedAt || !d.verifyToken) return false;
+  const r = await verifyDomain(d, ADMIN, { auto: true, lookup: o.lookup, now: o.now });
+  if (r.won) {
+    await logActivity({ action: "mail.domain.verify", userId: null, mailDomainId: d.id, metadata: { id: d.id, domain: d.domain, verified: true, status: "ok", dkimPushed: r.dkimPushed, auto: true }, ctx: SYSTEM_CTX });
+    await import("../dns/zones").then((m) => m.dnsTouch(d.domain)).catch(() => {});
+  }
+  return r.won;
 }
 
 // ---------- adressen ----------
@@ -1065,8 +1091,12 @@ export const mail: Omit<Implementation["mail"], "dmarc" | "tlsrpt" | "imports" |
       await domainRow(input.id);
       return domainActivity(input.id, input.cursor, input.limit);
     },
+
+    // Maildomein uit een domein dat al in het panel staat: ./suggestions.ts.
+    replaceDnsConflicts: ({ input, ctx }) => replaceDnsConflicts(ctx, ADMIN, input.id, (d) => dnsView(d)),
   },
 
+  domainSuggestions: ({ input }) => adminSuggestions(input.userId),
   domainAdmins: domainAdminsAdmin,
   mailboxes: adminShared.mailboxes,
   aliases: adminShared.aliases,
@@ -1160,6 +1190,8 @@ export const myMail: Omit<Implementation["myMail"], "dmarc" | "tlsrpt" | "import
       if (!scope.ownMail) err("FORBIDDEN", "MAIL_NOT_ENABLED");
       const domain = input.domain;
       assertDomainAllowed(domain);
+      // Al bewezen (eigen zone, webdomein of maildomein, of een zone met de rol beheren): meteen actief, geen TXT-stap.
+      const covered = await mailCoveredFor(ctx, userId, domain);
       const key = generateDkimKey();
       let row: DomainRow;
       try {
@@ -1167,7 +1199,7 @@ export const myMail: Omit<Implementation["myMail"], "dmarc" | "tlsrpt" | "import
           await assertOwnerRoom(tx, userId, { domains: 1 });
           const [taken] = await tx.select({ id: schema.mailDomains.id }).from(schema.mailDomains).where(eq(schema.mailDomains.domain, domain));
           if (taken) err("CONFLICT", "MAIL_DOMAIN_TAKEN");
-          const [d] = await tx.insert(schema.mailDomains).values({ domain, description: input.description, ownerUserId: userId, verifyToken: newVerifyToken(), verifiedAt: null }).returning();
+          const [d] = await tx.insert(schema.mailDomains).values({ domain, description: input.description, ownerUserId: userId, verifyToken: newVerifyToken(), verifiedAt: covered ? new Date() : null }).returning();
           // De sleutel staat klaar; hij gaat pas na de verificatie naar de daemon.
           await tx.insert(schema.mailDkimKeys).values({ domainId: d!.id, selector: "dkim", privateKeyEnc: encrypt(key.privateKeyPem), publicKey: key.publicKey, active: true });
           return d!;
@@ -1176,7 +1208,8 @@ export const myMail: Omit<Implementation["myMail"], "dmarc" | "tlsrpt" | "import
         if (isUnique(e)) err("CONFLICT", "MAIL_DOMAIN_TAKEN");
         throw e;
       }
-      await log(ctx, "domain.create", { id: row.id, domain }, scope, row.id, "owner");
+      const dkimPushed = covered ? await pushActiveDkim(row) : false;
+      await log(ctx, "domain.create", { id: row.id, domain, ...(covered ? { verified: true, covered: true, dkimPushed } : {}) }, scope, row.id, "owner");
       return domainDetail(row);
     },
 
@@ -1193,8 +1226,14 @@ export const myMail: Omit<Implementation["myMail"], "dmarc" | "tlsrpt" | "import
       await domainRow(input.id, getDb(), false, await customerScope(ctx), "admins");
       return domainActivity(input.id, input.cursor, input.limit);
     },
+
+    replaceDnsConflicts: async ({ input, ctx }) => {
+      const scope = await customerScope(ctx);
+      return replaceDnsConflicts(ctx, scope, input.id, (d) => dnsView(d, scope));
+    },
   },
 
+  domainSuggestions: ({ ctx }) => userSuggestions(ctx),
   mailboxes: customerShared.mailboxes,
   aliases: customerShared.aliases,
   lists: customerShared.lists,

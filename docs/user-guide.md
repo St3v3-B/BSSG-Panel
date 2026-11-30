@@ -70,6 +70,25 @@ Two other ways to sign in, both set up under **Account**:
 - **Backup login** with your own username and password, off by default, for when signing in with Discord does not work. With 2FA on,
   the panel still asks for your code. On the login page choose **Sign in with username and password**.
 
+### Linking sign-in methods
+
+**Account, Sign-in methods** lists your ways to sign in: Discord, username and password, and passkeys. Keep at least two, so you
+still get in when one stops working.
+
+- **Link Discord** (only when Discord sign-in is set up on the panel): the panel sends you to Discord to confirm which Discord account
+  you link, and back to the account page. With 2FA on it first asks for your code. The link expires after 10 minutes and works once,
+  only in the browser session that started it. Does the Discord account already belong to another account on the panel? Then nothing
+  is linked or merged; sign in with that account or ask an admin.
+- **Unlink** Discord only works when a password or a passkey remains. The owner's Discord account, and a Discord ID that gives
+  you admin rights, stay linked (ask another admin).
+- **Create** a username and password: the same form and rules as the backup login (at least 12 characters).
+
+Right after signing in, the panel asks once per sign-in for the method you are missing: **Link Discord** after a sign-in with your
+username and password, or **Create a username and password** after a sign-in with Discord. **Do it now** opens the form on the account
+page, **Later** asks again at your next sign-in, and **Don't ask again** stops asking on every device (you can still do it under
+Account). The question waits until the tour is done and never shows on the setup, invitation or password-change pages. You get
+a notification (inbox, and e-mail if you chose so for "New sign-in") when Discord is linked to or unlinked from your account.
+
 ### Accepting an invitation
 
 An admin can create an account for you and send you an **invitation link** (`https://panel.example.com/invite/...`). Open it,
@@ -302,7 +321,12 @@ panel sends them directly to the push service of your browser (Google, Mozilla, 
 
 ## Subusers and permissions
 
-As the owner of a server you invite people by Discord ID on the **Users** tab and pick what they may do.
+As the owner of a server (game server or website) you add people on the **Users** tab and pick what they may do. Enter
+one of:
+
+- an **e-mail address**: the panel sends an invitation (see below);
+- a **username** or a **Discord ID** of someone with an account: they get access right away (an unknown Discord ID gets an
+  account that becomes active on their first Discord login).
 
 | Permission | Allows |
 |---|---|
@@ -320,6 +344,35 @@ As the owner of a server you invite people by Discord ID on the **Users** tab an
 | `terminal` | Web terminal and SSH shell (implies `files.read` and `files.write`) |
 
 Only the owner manages subusers and can delete the server.
+
+### Inviting by e-mail
+
+Type an e-mail address, choose the permissions and press **Send invitation**. The address is normalised (spaces removed,
+lower case). The recipient gets an e-mail with a link (`/invite/r/…`) that works **once** and is valid for **7 days**; the
+date is in the e-mail.
+
+- **They already have an account**: they sign in and press **Accept invitation**.
+- **They don't have an account yet**: on the same page they choose a username and password (they can link Discord
+  later). The new account only gets access to this server: no quota to create servers and no own DNS. The address counts
+  as confirmed (the link came by e-mail).
+
+The panel always answers the same, whether the address already has an account or not, so an invitation never reveals
+who has an account. The invitation is listed under **Invited, waiting for an account** until it is accepted. There you
+can **change the rights**, **send it again** (a new link; the old one stops working, and an expired invitation becomes
+valid again) or **revoke** it. When it is accepted, the person moves to the list of users and the server's activity log
+shows `server.subuser.invite_accepted`.
+
+Limits against abuse: invitations (new and sent again) per inviter (20 per hour), per server (10 per hour) and per e-mail
+address (5 per day); invalid links per IP. Only the owner (or an admin) can invite, never with an API key, and never with
+more rights than they have themselves. If the server changes owner before the invitation is accepted, the link no longer
+works. E-mail must be set up by an admin (Admin › Settings › E-mail); otherwise you get *E-mail is not set up*.
+
+### Sharing a DNS zone
+
+See [Sharing a zone](dns.md#sharing-a-zone): on the zone page the owner opens the **Share** tab, enters a username or an
+e-mail address and picks a role (**Manage**, **Read only** or **Mail records only**). Members see the zone in their **DNS**
+list (with their role, marked *shared*), even without DNS access of their own, and can leave it with **Stop with this
+zone**.
 
 ## Duplicating a server
 

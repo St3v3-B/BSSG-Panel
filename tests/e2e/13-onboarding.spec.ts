@@ -94,9 +94,9 @@ test("wizard: new Paper server via the steps, then the console with the installa
   await page.reload();
   await expect(page.getByLabel("Server name")).toHaveValue("Wizard Paper");
   await next.click();
-  await page.getByLabel("Memory (MB)").fill("1024");
+  await page.getByLabel(/^Memory( \(.*\))?$/).fill("1024");
   await page.getByLabel("CPU (%)").fill("100");
-  await page.getByLabel("Disk (MB)").fill("2048");
+  await page.getByLabel(/^Disk( \(.*\))?$/).fill("2048");
   await next.click();
   await page.getByLabel("Port").selectOption({ label: `127.0.0.1:${port}` });
   await next.click();

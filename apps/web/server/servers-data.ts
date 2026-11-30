@@ -1,7 +1,7 @@
 /** Servers ophalen met alles wat ServerSummary/ServerDetail nodig heeft, plus rechten. */
 import { ALL_PERMISSIONS, type ImageUpdateInfo, type Ctx, type Permission, type ServerDetail, type ServerNetwork, type ServerStatus, type ServerSummary, type UserPublic } from "@panel/api";
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, inArray, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { apiKeyOf, keyAllowsServer } from "./apikey";
 import { getDb, schema } from "./db";
@@ -41,19 +41,34 @@ export async function fetchServers(where: SQL | undefined, opts: { orderBy?: "na
     ? await db.select().from(schema.allocations).where(inArray(schema.allocations.serverId, ids)).orderBy(asc(schema.allocations.port))
     : [];
   const doms = ids.length
-    ? await db.select({ serverId: schema.domains.serverId, hostname: schema.domains.hostname }).from(schema.domains).where(inArray(schema.domains.serverId, ids)).orderBy(asc(schema.domains.id))
+    ? await db.select({ serverId: schema.domains.serverId, hostname: schema.domains.hostname, verifiedAt: schema.domains.verifiedAt, protocol: schema.domains.protocol }).from(schema.domains).where(inArray(schema.domains.serverId, ids)).orderBy(asc(schema.domains.id))
     : [];
+  // Pakket (abonnement dat nog loopt) per server, voor de markering in Mijn servers.
+  const plansOf = ids.length
+    ? await db
+        .select({ serverId: schema.subscriptionServers.serverId, subscriptionId: schema.subscriptions.id, name: schema.plans.name })
+        .from(schema.subscriptionServers)
+        .innerJoin(schema.subscriptions, eq(schema.subscriptions.id, schema.subscriptionServers.subscriptionId))
+        .innerJoin(schema.plans, eq(schema.plans.id, schema.subscriptions.planId))
+        .where(and(inArray(schema.subscriptionServers.serverId, ids), ne(schema.subscriptions.status, "canceled")))
+    : [];
+  const planBy = new Map(plansOf.map((p) => [p.serverId!, { subscriptionId: p.subscriptionId, name: p.name }]));
   const defaultImagePolicy = (await getImageUpdateSettings()).defaultPolicy;
   // Eén keer groeperen (niet per server de hele lijst filteren: dat is kwadratisch bij honderden servers).
   const allocsBy = new Map<number, typeof allocs>();
   for (const a of allocs) if (a.serverId !== null) (allocsBy.get(a.serverId) ?? allocsBy.set(a.serverId, []).get(a.serverId)!).push(a);
   const domsBy = new Map<number, string[]>();
   for (const d of doms) if (d.serverId !== null) (domsBy.get(d.serverId) ?? domsBy.set(d.serverId, []).get(d.serverId)!).push(d.hostname);
+  // HTTP-domeinen die nog op hun verificatie wachten (indicator op "Mijn servers").
+  const pendingBy = new Map<number, string[]>();
+  for (const d of doms) if (d.serverId !== null && !d.verifiedAt && d.protocol !== "minecraft") (pendingBy.get(d.serverId) ?? pendingBy.set(d.serverId, []).get(d.serverId)!).push(d.hostname);
   return rows.map((r) => ({
     ...r,
     defaultImagePolicy,
     allocations: (allocsBy.get(r.server.id) ?? []).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.port - b.port),
     domains: domsBy.get(r.server.id) ?? [],
+    pendingDomains: pendingBy.get(r.server.id) ?? [],
+    plan: planBy.get(r.server.id) ?? null,
   }));
 }
 
@@ -105,6 +120,8 @@ export function toSummary(b: ServerBundle, viewerId: number, status?: ServerStat
     imageUpdate: imageInfo(b),
     lastSeenAt: lastSeenAt ?? null,
     maintenance: maintenanceOut(b.node.maintenance),
+    pendingDomains: b.pendingDomains,
+    plan: b.plan,
   };
 }
 

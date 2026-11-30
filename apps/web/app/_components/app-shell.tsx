@@ -20,6 +20,7 @@ import { CommandPalette, PaletteAnnouncer } from "@/app/_components/command-pale
 import { RealtimeProvider, useLiveState } from "@/app/_lib/realtime/provider";
 import { initPwa } from "@/app/_lib/pwa";
 import { OnboardingTour } from "@/app/_components/onboarding/tour";
+import { LoginPrompt } from "@/app/_components/account/login-prompt";
 
 const COLLAPSE_KEY = "panel.sidebar.collapsed";
 const CLOSED_GROUPS_KEY = "panel.nav.closedGroups";
@@ -83,6 +84,8 @@ function Shell({ me, children }: { me: Me; children: ReactNode }) {
             fullBleed ? "flex min-h-0 flex-col p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:p-3" : "mx-auto max-w-7xl px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-8",
           )}
         >
+          {/* Vraag na het inloggen: een balk boven de inhoud, niet over knoppen heen. */}
+          {!fullBleed && <LoginPrompt me={me} />}
           {children}
         </main>
       </div>

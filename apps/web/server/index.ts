@@ -33,6 +33,7 @@ import { statusPages } from "./routers/status-pages";
 import { servers } from "./routers/servers";
 import { stats } from "./routers/stats";
 import { subusers } from "./routers/subusers";
+import { invites } from "./sharing";
 import { billing, billingAdmin } from "./billing/router";
 import { cloneProcedures } from "./clone";
 import { publishProcedures } from "./publish";
@@ -47,6 +48,7 @@ import { mailBackups as mailBoxBackups, myMailBackups } from "./mail/backups";
 import { mailDav } from "./mail/dav";
 import { passwordLoginAccount, passwordLoginAdmin, passwordLoginAuth } from "./password-login";
 import { passkeyAccount, passkeyAdmin, passkeyAuth } from "./passkeys";
+import { loginMethodsAccount } from "./login-methods";
 import { withGuards } from "./setup/guard";
 import { setup, setupSettings } from "./setup/router";
 import { search } from "./routers/search";
@@ -105,7 +107,7 @@ function afterAccessChange<T extends Record<string, unknown>>(procs: T, names: s
   return out as T;
 }
 
-const phase1 = { uptime: uptimeProcedures, setup, mail: { ...mail, dmarc: mailDmarc, tlsrpt: mailTlsRpt, imports: mailImports, backups: mailBoxBackups, dav: mailDav }, myMail: { ...myMail, dmarc: myMailDmarc, tlsrpt: myMailTlsRpt, imports: myMailImports, backups: myMailBackups }, deploy, publish: publishProcedures, billing, inbox, statusPages, apps, auth: { ...auth, verifyEmail, ...passwordLoginAuth, ...passkeyAuth, ...accountsAuth }, backups, schedules, restarts, bluemap, siteSettings, account: { ...account, ...tourAccount, ...credentials, ...quotaAccount, ...notificationsAccount, ...notifyAccount, ...passwordLoginAccount, passkeys: passkeyAccount, push: pushAccount }, search, usage, servers: { ...servers, ...stats, ...network, ...bedrock, ...quotaServers, ...notificationsServer, ...cloneProcedures, ...alarmProcedures }, files, content, players, playerActivity, subusers: afterAccessChange(subusers, ["invite", "update", "remove"]), domains, dns: dnsRouter, databases, admin: { ...admin, ...billingAdmin, servers: afterAccessChange(admin.servers, ["updateOwner", "delete"]), alarms: alarmAdmin, usage: usageAdmin, notifications: notificationsAdmin, smtp: smtpAdmin, users: { ...admin.users, ...quotaAdmin.users, ...passwordLoginAdmin, ...passkeyAdmin }, quotas: quotaAdmin.quotas, nodes: { ...admin.nodes, ...nodeMutations, ...nodeDns }, maintenance, importer, databaseHosts, dnsProviders, dnsServer: dnsServerRouter, s3Targets, monitoring, errors: errorsAdmin, backupSecurity, panelBackups, settings: { ...admin.settings, ...setupSettings, ...curseforgeSettings } } };
+const phase1 = { uptime: uptimeProcedures, setup, mail: { ...mail, dmarc: mailDmarc, tlsrpt: mailTlsRpt, imports: mailImports, backups: mailBoxBackups, dav: mailDav }, myMail: { ...myMail, dmarc: myMailDmarc, tlsrpt: myMailTlsRpt, imports: myMailImports, backups: myMailBackups }, deploy, publish: publishProcedures, billing, inbox, statusPages, apps, auth: { ...auth, verifyEmail, ...passwordLoginAuth, ...passkeyAuth, ...accountsAuth }, backups, schedules, restarts, bluemap, siteSettings, account: { ...account, ...tourAccount, ...credentials, ...quotaAccount, ...notificationsAccount, ...notifyAccount, ...passwordLoginAccount, ...loginMethodsAccount, passkeys: passkeyAccount, push: pushAccount }, search, usage, servers: { ...servers, ...stats, ...network, ...bedrock, ...quotaServers, ...notificationsServer, ...cloneProcedures, ...alarmProcedures }, files, content, players, playerActivity, subusers: afterAccessChange(subusers, ["invite", "update", "remove"]), invites, domains, dns: dnsRouter, databases, admin: { ...admin, ...billingAdmin, servers: afterAccessChange(admin.servers, ["updateOwner", "delete"]), alarms: alarmAdmin, usage: usageAdmin, notifications: notificationsAdmin, smtp: smtpAdmin, users: { ...admin.users, ...quotaAdmin.users, ...passwordLoginAdmin, ...passkeyAdmin }, quotas: quotaAdmin.quotas, nodes: { ...admin.nodes, ...nodeMutations, ...nodeDns }, maintenance, importer, databaseHosts, dnsProviders, dnsServer: dnsServerRouter, s3Targets, monitoring, errors: errorsAdmin, backupSecurity, panelBackups, settings: { ...admin.settings, ...setupSettings, ...curseforgeSettings } } };
 
 /** Paden die echt geïmplementeerd zijn (de rest is NOT_IMPLEMENTED). */
 export function implementedPaths(tree: Tree = phase1 as unknown as Tree, prefix = ""): string[] {

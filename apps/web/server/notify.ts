@@ -102,6 +102,8 @@ export type NotifyEvent =
   /** Admin: een nameserver (secundaire op een node) is onbereikbaar, loopt langer dan N minuten achter, of is weer in orde. */
   | { kind: "dns_nameserver"; state: "down" | "lagging" | "ok"; hostname: string; nodeName: string | null; zones: string[]; minutes: number | null; error: string | null }
   | { kind: "login_new_ip"; ip: string; userAgent: string | null }
+  /** Eigen inlogmethode gewijzigd (Discord gekoppeld of ontkoppeld); persoonlijk, voorkeur als login_new_ip. */
+  | { kind: "login_method"; change: "discord_linked" | "discord_unlinked"; discordId: string }
   | { kind: "image_update"; reinstallRequired: boolean }
   | { kind: "usage_alarm"; metric: "cpu" | "ram" | "disk"; state: "triggered" | "resolved"; valuePct: number; thresholdPct: number; durationMinutes: number }
   | { kind: "server_cloned"; result: "succeeded" | "failed"; sourceName: string; targetName: string; error: string | null }
@@ -123,7 +125,11 @@ export type NotifyEvent =
   /** Admin: een nieuwe soort fout in het foutenoverzicht (of een opgeloste die terugkomt). */
   | { kind: "error_new"; groupId: number; source: string; errorKind: string; cause: string; count: number; reopened: boolean }
   /** Admin: nieuw admin-account (Beheer › Gebruikers) of een bestaande gebruiker admin gemaakt; `by` = de admin die het deed. */
-  | { kind: "admin_created"; userId: number; name: string; username: string | null; by: string; promoted: boolean };
+  | { kind: "admin_created"; userId: number; name: string; username: string | null; by: string; promoted: boolean }
+  /** Een eigen domein is vanzelf geverifieerd (./auto-verify.ts): webdomein, maildomein of zone op de eigen DNS. */
+  | { kind: "domain_active"; hostname: string; domainKind: "web" | "mail" | "dns"; refId: number }
+  /** Admin: een pakket kon niet helemaal geleverd worden (abonnement "deels geleverd"; opnieuw proberen onder Beheer › Facturatie). */
+  | { kind: "plan_delivery"; subscriptionId: number; planName: string; userName: string; missing: number; total: number; error: string };
 
 export interface Target {
   /** Voor de titel en de link; null bij node- en accountgebeurtenissen. */
@@ -157,6 +163,10 @@ export function prefKeyOf(e: NotifyEvent): NotificationEvent {
       return "backup_failed";
     case "admin_created":
       return "admin_security";
+    case "login_method":
+      return "login_new_ip";
+    case "plan_delivery":
+      return "error_new";
     default:
       return e.kind;
   }
@@ -170,11 +180,12 @@ export function adminPrefKeyOf(e: NotifyEvent): NotificationEvent | null {
   if (e.kind === "mail_send_limit" || e.kind === "mail_ip_blocked") return "mail_security";
   if (e.kind === "error_new") return "error_new";
   if (e.kind === "admin_created") return "admin_security";
+  if (e.kind === "plan_delivery") return "error_new";
   return null;
 }
 
 /** Persoonlijk: nooit naar server- of admin-webhooks. */
-const isPersonal = (e: NotifyEvent) => e.kind === "login_new_ip" || e.kind === "mail_access";
+const isPersonal = (e: NotifyEvent) => e.kind === "login_new_ip" || e.kind === "login_method" || e.kind === "mail_access" || e.kind === "domain_active";
 /**
  * Te veel ruis voor gedeelde kanalen (alleen wie het zelf aanzet). `error_new` gaat alleen naar admins persoonlijk
  * (inbox, eigen webhook, e-mail, push): de fout zelf (crash, mislukte backup, …) ging al naar de gedeelde webhooks.
@@ -196,6 +207,7 @@ export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
   // Per nameserver en toestand (dedupKey); de drempel (onbereikbaar, N minuten achter) zit al in ./dns-secondary.
   dns_nameserver: 30 * 60_000,
   login_new_ip: 10 * 60_000,
+  login_method: 0,
   image_update: 24 * 3_600_000,
   // Hysterese en cooldown zitten al in ./alarms; hier alleen dubbele aanroepen samenvoegen.
   usage_alarm: 60_000,
@@ -217,6 +229,10 @@ export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
   error_new: 3_600_000,
   // Elk nieuw admin-account is een eigen bericht (dedupKey per gebruiker).
   admin_created: 1_000,
+  // Per domein (dedupKey); gebeurt één keer per verificatie.
+  domain_active: 60_000,
+  // Per abonnement (dedupKey).
+  plan_delivery: 1_000,
 };
 
 // ---------- opmaak (kanaalonafhankelijk) ----------
@@ -495,6 +511,17 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
     f.push({ name: "Occurrences", value: String(e.count), inline: true });
     link = `/admin/errors?id=${e.groupId}`;
   }
+  if (e.kind === "login_method") {
+    const linked = e.change === "discord_linked";
+    title = linked ? "Discord linked to your account" : "Discord unlinked from your account";
+    level = linked ? "warning" : "info";
+    describe = (b, c) =>
+      linked
+        ? `The Discord account ${c(clip(e.discordId, 30))} was linked to your panel account. You can now sign in with it.`
+        : `The Discord account ${c(clip(e.discordId, 30))} was unlinked. You can no longer sign in with it.`;
+    f.push({ name: "Was this not you?", value: "Sign out all other sessions and check your sign-in methods under Account." });
+    link = "/account";
+  }
   if (e.kind === "admin_created") {
     title = e.promoted ? "User made admin" : "New admin account created";
     level = "warning";
@@ -503,6 +530,25 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
     if (e.username) f.push({ name: "Username", value: clip(e.username, 64), inline: true });
     f.push({ name: "Did you not expect this?", value: "Check the activity log and remove the admin right under Admin › Users." });
     link = e.userId ? `/admin/users/${e.userId}` : "/admin/users";
+  }
+  if (e.kind === "domain_active") {
+    title = "Domain active";
+    level = "success";
+    const host = clip(e.hostname, 200);
+    describe = (b, c) =>
+      e.domainKind === "mail"
+        ? `The mail domain ${c(host)} is verified and now active.`
+        : e.domainKind === "dns"
+          ? `The DNS zone ${c(host)} is verified and is now served by our name servers.`
+          : `The domain ${c(host)}${server ? ` of ${b(sname)}` : ""} is verified and now active. The certificate is requested automatically.`;
+    link = e.domainKind === "mail" ? `/mail/domains/${e.refId}` : e.domainKind === "dns" ? `/dns/${e.refId}` : server ? `/servers/${server.uuid}/domains` : null;
+  }
+  if (e.kind === "plan_delivery") {
+    title = "Plan only partly delivered";
+    level = "warning";
+    describe = (b) => `${e.missing} of ${e.total} servers of plan ${b(clip(e.planName, 100))} for ${b(clip(e.userName, 100))} could not be created. The other servers were kept; retry under Admin › Billing.`;
+    f.push({ name: "Error", value: e.error, code: true, limit: 500 });
+    link = "/admin/billing";
   }
   if (opts.repeats && opts.repeats > 0) f.push({ name: "Repeats", value: `${opts.repeats} more since the previous message (merged)`, inline: true });
   return { title, level, describe, fields: f, link };
@@ -708,6 +754,8 @@ function dedupKey(e: NotifyEvent, t: Target): string {
         ? e.hostname
         : e.kind === "login_new_ip"
           ? `${e.ip}:${(t.users ?? []).join(",")}`
+        : e.kind === "login_method"
+          ? `${e.change}:${(t.users ?? []).join(",")}`
           : e.kind === "usage_alarm"
             ? `${t.server?.uuid ?? "-"}:${e.metric}:${e.state}`
             : e.kind === "server_cloned"
@@ -724,6 +772,10 @@ function dedupKey(e: NotifyEvent, t: Target): string {
                         ? String(e.groupId)
                         : e.kind === "admin_created"
                           ? String(e.userId)
+                        : e.kind === "domain_active"
+                          ? `${e.domainKind}:${e.refId}`
+                        : e.kind === "plan_delivery"
+                          ? String(e.subscriptionId)
                         : (t.server?.uuid ?? "-");
   return `${e.kind}:${id}`;
 }

@@ -9,6 +9,14 @@
  *             importeren en exporteren; niet: zone verwijderen, DNSSEC of de standaard-TTL wijzigen
  * - `mail`    domeinbeheerder van het maildomein (= de zone) met het recht `dns`: alleen mailrecords (MX, TXT op de apex,
  *             `_dmarc`, `*._domainkey`, `_mta-sts`, `mta-sts`, `_smtp._tls`, autoconfig/autodiscover en de mail-SRV's)
+ * - `viewer`  lid met de rol "alleen lezen" (Delen): bekijken en exporteren, niets wijzigen of controleren
+ *
+ * Delen (tabel dns_zone_members, `dns.members.*`): de eigenaar (of een admin) geeft een gebruiker een rol op de zone:
+ * `manage` → rol `manager`, `mail` → rol `mail`, `read` → rol `viewer`. Leden hebben zelf geen DNS-toegang nodig (delen
+ * kost geen quotum), kunnen de zone niet verwijderen, DNSSEC/TTL niet wijzigen en niet verder delen; ze kunnen zichzelf
+ * verwijderen (`dns.members.leave`). Via een API-sleutel telt een lidmaatschap niet (zoals subuser- en
+ * domeinbeheerderrechten): alleen de eigenaar handelt met een sleutel. Heeft de eigenaar geen toegang meer, dan is de
+ * zone ook voor de leden alleen-lezen. Activiteitenlog `dns.member.<add|update|remove|leave>`.
  *
  * Fouten (message): DNS_DISABLED (eigen DNS staat uit, PRECONDITION_FAILED), DNS_UNREACHABLE (PowerDNS antwoordt niet),
  * DNS_ZONE_NOT_FOUND, DNS_ZONE_TAKEN, DNS_ZONE_INVALID, DNS_ZONE_RESERVED, DNS_ZONE_UNVERIFIED, DNS_RECORD_INVALID: <code>
@@ -22,6 +30,7 @@
  * `DNS_ZONE_LIMIT` als de eigenaar zijn limiet heeft bereikt.
  */
 import { z } from "zod";
+import { DomainActivation } from "./activation-schemas";
 import { DNS_MAX_TTL, DNS_MIN_TTL, DNS_RECORD_TYPES, isZoneName, normZone } from "./dns-util";
 
 const Id = z.number().int().positive();
@@ -85,7 +94,7 @@ export const DnsNameserver = z.object({
 });
 export type DnsNameserver = z.infer<typeof DnsNameserver>;
 
-export const DnsZoneRole = z.enum(["admin", "owner", "manager", "mail"]);
+export const DnsZoneRole = z.enum(["admin", "owner", "manager", "mail", "viewer"]);
 export type DnsZoneRole = z.infer<typeof DnsZoneRole>;
 
 /**
@@ -114,6 +123,10 @@ export const DnsZone = z.object({
    * maar niemand behalve een admin kan hem nog wijzigen (wel bekijken en, als eigenaar, verwijderen).
    */
   readOnly: z.boolean().default(false),
+  /** De rol komt (ook) uit Delen: de aanroeper is lid en kan zichzelf verwijderen (`dns.members.leave`). */
+  shared: z.boolean().default(false),
+  /** Automatische verificatie (zie ./activation-schemas.ts); de zone staat pas op de eigen nameservers na `active`. */
+  activation: DomainActivation.optional(),
 });
 export type DnsZone = z.infer<typeof DnsZone>;
 
@@ -136,6 +149,10 @@ export const DnsZonePermissions = z.object({
   manage: z.boolean(),
   /** Zone verwijderen (ook als hij alleen-lezen is). */
   delete: z.boolean().default(false),
+  /** Leden beheren (tabblad Delen): eigenaar en admin. */
+  share: z.boolean().default(false),
+  /** Zonebestand exporteren (niet voor de rol `mail`). */
+  export: z.boolean().default(true),
 });
 
 /** Verificatie van een nog niet geverifieerde zone (zelfde soort TXT-record als bij domeinen). */
@@ -272,7 +289,7 @@ export const DnsServiceStatus = z.object({
   nameservers: z.array(DnsNameserver),
   /** null als eigen DNS uit staat. */
   access: DnsUserAccess.extend({
-    /** De aanroeper heeft een rol op minstens één zone (eigenaar, subuser of domeinbeheerder): het menu-item blijft. */
+    /** De aanroeper heeft een rol op minstens één zone (eigenaar, subuser, domeinbeheerder of lid via Delen): het menu-item blijft. */
     hasZones: z.boolean(),
   })
     .nullable()

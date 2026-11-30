@@ -112,7 +112,29 @@ Discord ID out of the admin list. The panel refuses to remove the owner's admin 
 notification cannot be switched off; Discord, e-mail and push follow the preference "New admin account" under notifications. The
 admin created by the installation wizard carries the owner's Discord ID (so Discord sign-in opens the same account) and is also
 an admin through the `is_admin` flag on its user row. Turning off its username/password login is only allowed once Discord
-sign-in is configured. Both kinds need TOTP, verified in the current session, for the admin area.
+sign-in is configured and linked, or a passkey exists. Both kinds need TOTP, verified in the current session, for the admin area.
+
+#### Linking Discord and admin rights
+
+Users can link Discord to an existing account themselves (Account, Sign-in methods) and unlink it again. Because a Discord ID in the
+admin list (`admin_discord_ids`, including `OWNER_DISCORD_ID`) makes its account an admin, linking never grants admin rights by
+itself:
+
+- A Discord ID from the admin list can only be linked to an account that is **already an admin** through `users.is_admin` (for
+  example the admin from the installation wizard linking the owner's Discord). Any other account gets "This Discord ID has admin
+  rights" (`DISCORD_ADMIN_ID`); make that account admin first under Admin, Users, or let the person sign in with Discord directly.
+- A Discord ID that already belongs to another account is never moved or merged (`DISCORD_ALREADY_LINKED`). Pre-created accounts
+  (by Discord ID, or a subuser invitation) count as accounts too: delete the unused one first if the person wants to keep the other.
+- Unlinking is refused for the owner's Discord ID and when the admin right of that account comes only from its Discord ID
+  (`DISCORD_GRANTS_ADMIN`); otherwise unlinking would silently remove an admin. **Make admin** sets `is_admin` on the account; after
+  that remove the Discord ID from the admin list (**Admins**) and the user can unlink.
+- Unlinking, turning off the username/password login and deleting the last passkey all need another working sign-in method left.
+  An account may now exist with passkeys only (migration 0061 dropped the "Discord or username" check on `users`).
+- Blocked users cannot link. The OAuth state for linking is single-use, valid for 10 minutes and bound to the browser session and user
+  that started it (table `oauth_states`, `purpose = link`, only its SHA-256). With 2FA on, starting a link needs a TOTP code, so a
+  stolen session cookie alone is not enough to add a Discord login.
+- The activity log shows `account.discord.link.start`, `account.discord.link`, `account.discord.link.refused` (with the reason) and
+  `account.discord.unlink`; the user gets a notification on link and unlink.
 
 ### Dashboard
 
@@ -448,7 +470,7 @@ running; switch them off yourself when you are done.
    e-mail is kept as an unconfirmed address), link to another account, or skip the user (their servers are skipped too).
 4. **Servers.** Choose which servers come along, the default target node and, per server, another node. Allocations: the same
    port as on the source when it is free on the target node, otherwise the first free one. Limits are taken over (unlimited RAM in
-   the source becomes 1024 MB). Variables the template does not know are dropped and listed in the dry run.
+   the source becomes the default memory of the template's type, see [Default limits](#default-limits-per-server-type)). Variables the template does not know are dropped and listed in the dry run.
 5. **Dry run** shows, with the current choices, which accounts would be created and for every server the owner, template, node, ports,
    file method, dropped variables, warnings, or why it would be skipped. It creates and changes nothing (it does read the list of
    backups on the source).
@@ -468,7 +490,7 @@ matches names, sections and keywords; Enter opens the first hit (for example `sm
 
 | Section | Page | What |
 |---|---|---|
-| General | Name, logo and limits (`/admin/settings`) | Panel name, logo URL and accent colour; default limits for new servers; the MOTD of sleeping servers; data retention of the activity log |
+| General | Name, logo and limits (`/admin/settings`) | Panel name, logo URL and accent colour; default limits for new game servers and websites (see below); the MOTD of sleeping servers; data retention of the activity log |
 | Access and sign-in | Discord sign-in (`/admin/settings/login`) | Discord sign-in (OAuth2 app) and bot token; these take precedence over `panel.env` |
 | | Features (`/admin/settings/features`) | Switched-off features disappear from the menus and the server refuses them |
 | | Terminal and SSH (`/admin/settings/terminal`) | The global switch for the web terminal and SSH shell |
@@ -481,9 +503,37 @@ matches names, sections and keywords; Enter opens the first hit (for example `sm
 | | DNS server (`/admin/settings/dns-server`) | The panel's own nameservers (PowerDNS, compose profile `dns`, port 53): on/off, status, **Who may create zones** (only admins, users with permission, or everyone with a default limit), and **Nameservers**: host names (e.g. `ns1.example.com`, `ns2.example.com`), IP addresses, on/off of secondaries and their order, with an "NS domain" helper and what to set at the registrar (nameservers and glue). The panel is the source of truth; `DNS_PRIMARY_*` in panel.env is only the start value unless `DNS_PRIMARY_OVERRIDE=1`. See [dns.md, Choosing your nameserver names](dns.md#choosing-your-nameserver-names) |
 | | Database hosts (`/admin/settings/database-hosts`) | The local MariaDB is registered at startup (`local`, host `panel-mariadb`); add and test more hosts |
 | Mail server | Mail server (`/admin/settings/mail-host`) | The mail host name and public IPs (written to `panel.env` through the daemon, the panel restarts briefly) |
-| Billing | Billing settings (`/admin/settings/billing`) | Optional plans and payments with Stripe or Mollie (off by default). Once on, **Billing** appears in the sidebar |
+| Billing | Billing settings (`/admin/settings/billing`) | Optional plans and payments with Stripe or Mollie (off by default). Once on, **Billing** appears in the sidebar. Plans can bundle several servers with mail and DNS: see [billing.md](billing.md) |
 
 Backup locations, encryption, restore tests and disaster recovery are not settings but their own item: **Admin, Backups**.
+
+### Default limits per server type
+
+*Name, logo and limits* has two sets of default limits side by side: **Game servers** and **Websites** (CPU, memory, swap and disk,
+with the same rules: memory at least 64 MB, swap -1 = unlimited, CPU and disk 0 = unlimited). The type follows from the template
+(`type: game` or `type: web`). A new install starts with:
+
+| | CPU | Memory | Swap | Disk |
+|---|---|---|---|---|
+| Game servers | 200% (2 cores) | 2048 MB | 0 | 10 GB |
+| Websites | 50% (half a core) | 512 MB | 0 | 5 GB |
+
+Websites get less because a PHP or static site with a CMS runs well within 512 MB, half a core is enough for normal traffic (a peak
+only gets slower, it is not cut off) and 5 GB holds the code, uploads and logs of an ordinary site. After an update from a version with
+one set, both sets start with the old values, so nothing changes until you adjust them.
+
+What a new server gets, in this order:
+
+1. what the admin (or the user in the wizard) fills in;
+2. the template's `recommended` memory or disk, when it is higher than the default and fits (on the node, or in the user's quota);
+3. the default of the template's type.
+
+Where it is used: *Admin, Servers, Create* (the fields follow the chosen template and switch along with another template or type
+until you change them yourself), the *New server* and Minecraft wizards for admins (Minecraft is always a game server), one-click apps
+(websites; an app that needs more disk gets that), and `admin.servers.create` through the API when `limits` is left out. Users without
+admin rights see a modest default in the wizards (they cannot read these settings), always within their quota. Cloning keeps the limits
+of the source; billing plans have their own limits. Through the API, `defaultLimitsByType: { game, web }` is the field to read and write;
+the old `defaultLimits` still works and means the game-server set.
 
 Install-specific settings (domains, keys, ports) live in `/etc/panel/panel.env`, not in the database. Discord values there are a fallback for the
 ones set in the panel. After changing that file: `systemctl restart panel-daemon` and bring the Compose stack up again. Reference:

@@ -5,11 +5,12 @@
 import type { DnsDsRecord, DnsManagedSource, DnsRrset, DnsZone, DnsZoneDetail, DnsZoneRole } from "@panel/api";
 import { contentToValue, DNS_NEGATIVE_TTL, DNS_RECORD_TYPES, DNS_SYSTEM_TYPES, normZone, relName, txtToContent } from "@panel/api";
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { domainVerifyValue } from "../domain-verify";
+import { activationOf } from "../auto-verify";
 import { httpIp, nodeIp } from "../relay";
-import { canEditRecord, permissionsOf, zoneReadOnly, type ZoneRow } from "./access";
+import { canEditRecord, permissionsOf, zoneManagerIds, zoneReadOnly, type ZoneRow } from "./access";
 import { applyZoneAcl, catalogZone, ensureCatalogZone, listNameservers, toApiNameserver } from "./nameservers";
 import { pdns, PdnsError, PdnsUnreachableError, type PdnsRrset, type RrsetChange } from "./pdns";
 import { planManaged, type CurrentRrset, type Desired, type ManagedRow } from "./plan";
@@ -106,11 +107,12 @@ export async function desiredRecords(z: ZoneRow): Promise<{ desired: Desired[]; 
     }
   }
 
-  // Mail: maildomeinen in deze zone (van de eigenaar, of van de beheerder).
+  // Mail: maildomeinen in deze zone (van de eigenaar, van een gebruiker met de rol beheren, of van de beheerder).
+  const mailOwners = [z.ownerUserId, ...(await zoneManagerIds(z))];
   const mailDomains = await db
     .select()
     .from(schema.mailDomains)
-    .where(and(sql`(${schema.mailDomains.domain} = ${zone} or ${schema.mailDomains.domain} like ${`%.${zone}`})`, sql`(${schema.mailDomains.ownerUserId} = ${z.ownerUserId} or ${schema.mailDomains.ownerUserId} is null)`));
+    .where(and(sql`(${schema.mailDomains.domain} = ${zone} or ${schema.mailDomains.domain} like ${`%.${zone}`})`, or(inArray(schema.mailDomains.ownerUserId, mailOwners), isNull(schema.mailDomains.ownerUserId))));
   if (mailDomains.length) {
     const { recordContext } = await import("../mail/router");
     const { buildRecords } = await import("../mail/core");
@@ -291,7 +293,7 @@ export function zoneStatus(z: ZoneRow): DnsZone["status"] {
   return z.syncError ? "error" : "active";
 }
 
-export function toZone(z: ZoneRow, role: DnsZoneRole, ownerName: string | null, readOnly = false): DnsZone {
+export function toZone(z: ZoneRow, role: DnsZoneRole, ownerName: string | null, readOnly = false, shared = false): DnsZone {
   const lc = z.lastCheck as { status?: "ok" | "warning" | "error" } | null;
   return {
     id: z.id,
@@ -308,6 +310,8 @@ export function toZone(z: ZoneRow, role: DnsZoneRole, ownerName: string | null, 
     lastCheckStatus: lc?.status ?? null,
     createdAt: z.createdAt,
     readOnly,
+    shared,
+    activation: activationOf(z, (z.verifyCheck as { status?: "ok" | "missing" | "wrong" } | null)?.status),
   };
 }
 
@@ -329,12 +333,12 @@ export async function dsRecords(zone: string): Promise<{ ds: DnsDsRecord[]; dnsk
   return { ds, dnskey };
 }
 
-export async function zoneDetail(z: ZoneRow, role: DnsZoneRole): Promise<DnsZoneDetail> {
+export async function zoneDetail(z: ZoneRow, role: DnsZoneRole, shared = false): Promise<DnsZoneDetail> {
   const db = getDb();
   const [owner] = await db.select({ name: schema.users.name }).from(schema.users).where(eq(schema.users.id, z.ownerUserId));
   const nameservers = (await listNameservers({ enabledOnly: true })).map(toApiNameserver);
   const readOnly = await zoneReadOnly(role, z);
-  const base = toZone(z, role, owner?.name ?? null, readOnly);
+  const base = toZone(z, role, owner?.name ?? null, readOnly, shared);
   const zone = normZone(z.name);
   const glue = nameservers.filter((n) => under(n.hostname, zone)).map((n) => ({ hostname: n.hostname, ipv4: n.ipv4, ipv6: n.ipv6 }));
   let rrsets: DnsRrset[] = [];

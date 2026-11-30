@@ -63,7 +63,7 @@ const under = (host: string, base: string) => host === base || host.endsWith(`.$
 
 /**
  * Heeft deze eigenaar al een geverifieerde naam die `hostname` dekt (gelijk of bovenliggend)? Telt webdomeinen op
- * al zijn servers en zijn geverifieerde maildomeinen.
+ * al zijn servers, zijn geverifieerde maildomeinen en zijn geverifieerde zones op eigen DNS.
  */
 export async function coveredForOwner(ownerId: number, hostname: string): Promise<boolean> {
   const db = getDb();
@@ -77,7 +77,12 @@ export async function coveredForOwner(ownerId: number, hostname: string): Promis
     .select({ h: schema.mailDomains.domain })
     .from(schema.mailDomains)
     .where(and(eq(schema.mailDomains.ownerUserId, ownerId), isNotNull(schema.mailDomains.verifiedAt)));
-  return mail.some((r) => under(hostname, r.h.toLowerCase()));
+  if (mail.some((r) => under(hostname, r.h.toLowerCase()))) return true;
+  const zones = await db
+    .select({ h: schema.dnsZones.name })
+    .from(schema.dnsZones)
+    .where(and(eq(schema.dnsZones.ownerUserId, ownerId), isNotNull(schema.dnsZones.verifiedAt)));
+  return zones.some((r) => under(hostname, r.h.toLowerCase()));
 }
 
 /** Ongeverifieerde rijen van deze eigenaar die onder `hostname` vallen (worden mee geverifieerd). */

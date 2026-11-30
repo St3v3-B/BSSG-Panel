@@ -4,6 +4,7 @@ import { Check, Star, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Limits as LimitsT, ServerDetail, ServerType } from "@panel/api";
 import { DiscordId, Limits } from "@panel/api/schemas";
+import { defaultLimitsFor } from "@panel/api/default-limits";
 import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/app/_components/ui/alert";
@@ -14,6 +15,7 @@ import { Checkbox } from "@/app/_components/ui/checkbox";
 import { Input } from "@/app/_components/ui/input";
 import { Label } from "@/app/_components/ui/label";
 import { Select } from "@/app/_components/ui/select";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Skeleton } from "@/app/_components/ui/skeleton";
 import { Spinner } from "@/app/_components/ui/spinner";
 import { displayName, UserAvatar } from "@/app/_components/user-avatar";
@@ -72,6 +74,8 @@ export function CreateServerForm({ onCreated, initialKind = "game" }: { onCreate
   const [variables, setVariables] = useState<Record<string, string>>({});
   const [allocationIds, setAllocationIds] = useState<number[]>([]);
   const [limits, setLimits] = useState<Record<keyof LimitsT, string> | null>(null);
+  /** Zelf aangepast: dan wisselen de limieten niet meer mee met het template-type. */
+  const [limitsTouched, setLimitsTouched] = useState(false);
   const [startOnInstall, setStartOnInstall] = useState(true);
   const [submitted, setSubmitted] = useState(false);
 
@@ -91,11 +95,6 @@ export function CreateServerForm({ onCreated, initialKind = "game" }: { onCreate
     if (!templates.data) return;
     if (templateId == null || !kindTemplates.some((t) => t.id === templateId)) setTemplateId(kindTemplates[0]?.id ?? null);
   }, [templates.data, kindTemplates, templateId]);
-  useEffect(() => {
-    const d = settings.data?.defaultLimits;
-    if (d && !limits) setLimits({ cpuPct: String(d.cpuPct), ramMb: String(d.ramMb), swapMb: String(d.swapMb), diskMb: String(d.diskMb) });
-  }, [settings.data, limits]);
-
   const template = trpc.admin.templates.get.useQuery({ id: templateId ?? 0 }, { enabled: templateId != null });
   const templateType = template.data?.type ?? templates.data?.find((t) => t.id === templateId)?.type;
   const templateVars = useMemo(() => (template.data?.id === templateId ? template.data.variables : []), [template.data, templateId]);
@@ -104,6 +103,18 @@ export function CreateServerForm({ onCreated, initialKind = "game" }: { onCreate
   useEffect(() => {
     setVariables(Object.fromEntries(templateVars.map((v) => [v.key, v.default])));
   }, [templateVars]);
+  // Standaardlimieten van het template-type (game/web), met `recommended` als die hoger is en op de node past;
+  // wisselen mee met de template tot de admin zelf iets aanpast.
+  const limitType = templateType ?? kind;
+  const node = nodes.data?.find((n) => n.id === nodeId);
+  const recRam = recommended?.ramMb ?? null;
+  const recDisk = recommended?.diskMb ?? null;
+  useEffect(() => {
+    const by = settings.data?.defaultLimitsByType;
+    if (!by || limitsTouched) return;
+    const d = defaultLimitsFor(by, limitType, { ramMb: recRam, diskMb: recDisk }, { ramMb: node?.maxRamMb, diskMb: node?.maxDiskMb });
+    setLimits({ cpuPct: String(d.cpuPct), ramMb: String(d.ramMb), swapMb: String(d.swapMb), diskMb: String(d.diskMb) });
+  }, [settings.data, limitType, recRam, recDisk, node?.maxRamMb, node?.maxDiskMb, limitsTouched]);
 
   const allocations = trpc.admin.allocations.list.useQuery({ nodeId: nodeId ?? 0 }, { enabled: nodeId != null });
   const freeAllocations = (allocations.data ?? []).filter((a) => a.serverUuid === null);
@@ -440,14 +451,26 @@ export function CreateServerForm({ onCreated, initialKind = "game" }: { onCreate
               ] as const
             ).map(([k, label]) => (
               <Field key={k} id={`limit-${k}`} label={label} error={show(limitErrors[k] ?? null)}>
-                <Input
-                  id={`limit-${k}`}
-                  type="number"
-                  inputMode="numeric"
-                  value={limits[k]}
-                  onChange={(e) => setLimits((cur) => (cur ? { ...cur, [k]: e.target.value } : cur))}
-                  aria-invalid={!!show(limitErrors[k] ?? null) || undefined}
-                />
+                {k === "cpuPct" ? (
+                  <Input
+                    id={`limit-${k}`}
+                    type="number"
+                    inputMode="numeric"
+                    value={limits[k]}
+                    onChange={(e) => (setLimitsTouched(true), setLimits((cur) => (cur ? { ...cur, [k]: e.target.value } : cur)))}
+                    aria-invalid={!!show(limitErrors[k] ?? null) || undefined}
+                  />
+                ) : (
+                  <SizeInput
+                    id={`limit-${k}`}
+                    label={label}
+                    value={limits[k]}
+                    min={k === "ramMb" ? 64 : k === "swapMb" ? -1 : 0}
+                    special={k === "swapMb" ? { [-1]: i18n.size.unlimited, 0: i18n.size.none } : k === "diskMb" ? { 0: i18n.size.unlimited } : undefined}
+                    onChange={(mb) => (setLimitsTouched(true), setLimits((cur) => (cur ? { ...cur, [k]: mb } : cur)))}
+                    aria-invalid={!!show(limitErrors[k] ?? null) || undefined}
+                  />
+                )}
               </Field>
             ))}
           </div>
@@ -459,7 +482,10 @@ export function CreateServerForm({ onCreated, initialKind = "game" }: { onCreate
               type="button"
               variant="secondary"
               size="sm"
-              onClick={() => setLimits((cur) => (cur ? { ...cur, ...(recommended.ramMb ? { ramMb: String(recommended.ramMb) } : {}), ...(recommended.diskMb ? { diskMb: String(recommended.diskMb) } : {}) } : cur))}
+              onClick={() => {
+                setLimitsTouched(true);
+                setLimits((cur) => (cur ? { ...cur, ...(recommended.ramMb ? { ramMb: String(recommended.ramMb) } : {}), ...(recommended.diskMb ? { diskMb: String(recommended.diskMb) } : {}) } : cur));
+              }}
             >
               {i18n.ports.useRecommended}
             </Button>

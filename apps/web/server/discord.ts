@@ -89,7 +89,7 @@ export function profileFrom(u: DiscordUser): DiscordProfile {
   };
 }
 
-async function fetchProfile(code: string): Promise<DiscordProfile> {
+export async function fetchProfile(code: string): Promise<DiscordProfile> {
   const cfg = await getDiscordConfig();
   if (!discordLoginConfigured(cfg)) throw new Error("Discord login is not configured");
   const tok = await fetch(`${DISCORD_API}/oauth2/token`, {
@@ -114,7 +114,7 @@ async function fetchProfile(code: string): Promise<DiscordProfile> {
   return profileFrom(u);
 }
 
-function redirect(to: string, setCookies: string[]): Response {
+export function redirect(to: string, setCookies: string[]): Response {
   const h = new Headers({ location: to, "cache-control": "no-store" });
   for (const c of setCookies) h.append("set-cookie", c);
   return new Response(null, { status: 302, headers: h });

@@ -172,6 +172,23 @@ export const contract = {
     setPasswordLogin: mutation("user", z.object({ username: s.LoginUsername, password: s.LoginPassword, code: z.string().regex(/^\d{6}$/).optional() }), s.PasswordLoginStatus),
     /** Uitzetten: naam en wachtwoord worden gewist. */
     disablePasswordLogin: mutation("user", none, s.PasswordLoginStatus),
+    /** Inlogmethoden (Discord, wachtwoord, passkeys) en de vraag na het inloggen om de andere methode te koppelen. */
+    loginMethods: query("user", none, s.LoginMethods),
+    /**
+     * Start "Discord koppelen": geeft de Discord-autorisatie-URL met een eenmalige state (`purpose=link`, 10 minuten,
+     * gebonden aan deze sessie; ook als cookie). De callback /api/auth/discord/callback koppelt het Discord-ID dan aan
+     * deze gebruiker in plaats van in te loggen, en stuurt door naar `/account?discordLink=<uitslag>`.
+     * Met TOTP aan is `code` verplicht (BAD_REQUEST `INVALID_CODE`). PRECONDITION_FAILED `DISCORD_NOT_CONFIGURED`,
+     * CONFLICT `DISCORD_LINK_EXISTS` (al gekoppeld), FORBIDDEN `EMERGENCY_ACCOUNT`. Geen API-sleutels.
+     */
+    discordLinkUrl: mutation("user", z.object({ code: z.string().regex(/^\d{6}$/).optional() }), z.object({ url: z.string() })),
+    /**
+     * Discord ontkoppelen; alleen als er een wachtwoord of passkey overblijft. FORBIDDEN `LAST_LOGIN_METHOD`,
+     * `OWNER_DISCORD`, `DISCORD_GRANTS_ADMIN`; BAD_REQUEST `NOT_LINKED`. Geen API-sleutels.
+     */
+    unlinkDiscord: mutation("user", none, s.LoginMethods),
+    /** De vraag na het inloggen wegklikken: `forever: false` = "Later" (deze sessie), `true` = "Niet meer vragen" (alle apparaten). */
+    dismissLoginPrompt: mutation("user", z.object({ forever: z.boolean() }), s.Ok),
     /** Eigen passkeys (WebAuthn). Geen API-sleutels; niet voor het noodaccount (FORBIDDEN `EMERGENCY_ACCOUNT`). */
     passkeys: {
       list: query("user", none, z.array(s.Passkey)),
@@ -638,6 +655,21 @@ export const contract = {
       /** De eigen waarden van een RRset weghalen (beheerde blijven). */
       delete: mutation("user", s.DnsRecordDeleteInput, s.DnsZoneDetail),
     },
+    /**
+     * Delen (tabblad Delen, zie dns-schemas.ts). `list`/`add`/`update`/`remove`: alleen eigenaar of admin (FORBIDDEN
+     * `OWNER_ONLY`; geen rol → NOT_FOUND `DNS_ZONE_NOT_FOUND`); `add` op een alleen-lezen zone → FORBIDDEN `DNS_NOT_ALLOWED`.
+     * `add.who`: gebruikersnaam (login of weergavenaam) of Discord-ID van een bestaand account (NOT_FOUND `USER_NOT_FOUND`,
+     * CONFLICT `USER_AMBIGUOUS`); een e-mailadres gaat via `invites.create`. BAD_REQUEST `IS_OWNER`, CONFLICT
+     * `ALREADY_MEMBER`. `leave`: een lid verwijdert zichzelf (NOT_FOUND `NOT_A_MEMBER`). Niet met een API-sleutel
+     * (FORBIDDEN `NOT_WITH_API_KEY`) behalve `list`.
+     */
+    members: {
+      list: query("user", byId, z.array(s.DnsZoneMember)),
+      add: mutation("user", byId.extend({ who: z.string().trim().min(1).max(100), role: s.DnsZoneMemberRole }), s.DnsZoneMember),
+      update: mutation("user", byId.extend({ userId: s.Id, role: s.DnsZoneMemberRole }), s.DnsZoneMember),
+      remove: mutation("user", byId.extend({ userId: s.Id }), s.Ok),
+      leave: mutation("user", byId, s.Ok),
+    },
   },
 
   databases: {
@@ -794,9 +826,39 @@ export const contract = {
     updatePhp: mutation("user", server.extend({ settings: s.PhpSettings }), s.Ok),
   },
 
+  /**
+   * Uitnodigen per e-mail voor een server (subuser) of een DNS-zone (lid); zie ResourceInvite in schemas.ts.
+   * Beheren (`list`/`create`/`resend`/`update`/`revoke`): wie de gebruikers van die server of zone beheert (eigenaar of
+   * volledige admin; geen API-sleutel: FORBIDDEN `NOT_WITH_API_KEY`). `create` geeft altijd hetzelfde antwoord, of het adres
+   * al een account heeft of niet. Fouten: FORBIDDEN `OWNER_ONLY` / `PERMISSION_ESCALATION` (meer rechten dan je zelf hebt),
+   * BAD_REQUEST `DNS_ROLE_REQUIRED`, CONFLICT `ALREADY_INVITED` (open uitnodiging
+   * voor dat adres: wijzig of verstuur hem opnieuw), PRECONDITION_FAILED `SMTP_NOT_CONFIGURED`, BAD_REQUEST `EMAIL_FAILED`,
+   * TOO_MANY_REQUESTS `RATE_LIMITED` (per uitnodiger, per server/zone, per adres).
+   * Accepteren: `info` en `acceptNew` openbaar (elk ongeldig token → BAD_REQUEST `INVALID_INVITE`, TOO_MANY_REQUESTS per
+   * IP); `accept` met het huidige account (ook als het adres niet het bevestigde adres van dat account is: de link is het
+   * bewijs). Heeft het account al toegang, dan verandert er niets (de uitnodiging is wel verbruikt). BAD_REQUEST `IS_OWNER`
+   * (de eigenaar zelf). `acceptNew` maakt een account (gebruikersnaam + wachtwoord, bevestigd e-mailadres, geen quotum, geen eigen
+   * DNS) en zet het sessiecookie; CONFLICT `USERNAME_TAKEN`. Activiteitenlog: `server.subuser.invite_email`,
+   * `server.subuser.invite_accepted` (serverlog), `dns.member.invite_email`, `dns.member.invite_accepted` (zonelog),
+   * `<…>.invite_resend|invite_update|invite_revoke`.
+   */
+  invites: {
+    info: query("public", z.object({ token: s.InviteToken }), s.ResourceInviteInfo),
+    accept: mutation("user", z.object({ token: s.InviteToken }), s.ResourceInviteAccepted),
+    acceptNew: mutation("public", z.object({ token: s.InviteToken, username: s.LoginUsername, password: s.LoginPassword }), s.ResourceInviteAccepted),
+    list: query("user", z.object({ resource: s.InviteResource }), z.array(s.ResourceInvite)),
+    create: mutation("user", s.ResourceInviteCreate, s.ResourceInviteSent),
+    resend: mutation("user", byId, s.ResourceInviteSent),
+    update: mutation("user", byId.extend({ permissions: z.array(s.Permission).optional(), dnsRole: s.DnsZoneMemberRole.optional() }), s.ResourceInvite),
+    revoke: mutation("user", byId, s.Ok),
+  },
+
   subusers: {
     list: query("user", server, z.array(s.Subuser)),
-    /** Op Discord-ID of op naam van een bekende gebruiker. Onbekend ID → leeg account. Alleen eigenaar. */
+    /**
+     * Op Discord-ID, gebruikersnaam (login) of naam van een bekende gebruiker. Onbekend ID → leeg account. Alleen eigenaar.
+     * Uitnodigen met alleen een e-mailadres: `invites.create` met `resource: { kind: "server" }`.
+     */
     invite: mutation("user", server.extend({ who: z.string().min(1), permissions: z.array(s.Permission) }), s.Subuser),
     update: mutation("user", server.extend({ userId: s.Id, permissions: z.array(s.Permission) }), s.Subuser),
     remove: mutation("user", server.extend({ userId: s.Id }), s.Ok),
@@ -815,21 +877,21 @@ export const contract = {
     /** Eigen factuur (volledige admin: elke factuur), printbaar. */
     invoice: query("user", byId, s.InvoiceDetail),
     /**
-     * Pakket kiezen en de server aanmaken (node automatisch: voldoende RAM/disk en vrije poorten, binnen de
-     * nodes van het pakket). Fouten: FORBIDDEN `PLANS_DISABLED` / `SELF_SERVICE_DISABLED` / `TEMPLATE_NOT_ALLOWED`,
-     * NOT_FOUND `PLAN_NOT_FOUND`, PRECONDITION_FAILED `NO_CAPACITY` / `BILLING_PROVIDER_NOT_CONFIGURED`.
-     * Betaald pakket: de server staat opgeschort (`BILLING_UNPAID`) tot de eerste factuur betaald is.
+     * Pakket kiezen en alle servers van het pakket aanmaken (per onderdeel en per aantal één; node automatisch:
+     * voldoende RAM/disk en vrije poorten, binnen de nodes van het onderdeel). Lukt een deel niet (geen capaciteit),
+     * dan blijven de andere staan en is het abonnement "deels geleverd" (`delivery: partial`; de admins krijgen een
+     * melding). Lukt geen enkele server, dan wordt niets aangemaakt en volgt de fout. Fouten: FORBIDDEN `PLANS_DISABLED` /
+     * `SELF_SERVICE_DISABLED` / `TEMPLATE_NOT_ALLOWED`, NOT_FOUND `PLAN_NOT_FOUND`, BAD_REQUEST `SERVER_CHOICES_INVALID`,
+     * PRECONDITION_FAILED `NO_CAPACITY` / `BILLING_PROVIDER_NOT_CONFIGURED`.
+     * Betaald pakket: de servers staan opgeschort (`BILLING_UNPAID`) tot de eerste factuur betaald is.
      */
-    subscribe: mutation(
-      "user",
-      z.object({ planId: s.Id, name: z.string().min(1).max(100), templateId: s.Id, variables: z.record(z.string(), z.string()).default({}) }),
-      s.SubscribeResult,
-    ),
+    subscribe: mutation("user", s.OrderInput, s.SubscribeResult),
     /** Betaalpagina voor een eigen open/achterstallige factuur. CONFLICT `INVOICE_NOT_OPEN`, PRECONDITION_FAILED `BILLING_DISABLED`. */
     pay: mutation("user", z.object({ invoiceId: s.Id }), z.object({ url: z.string() })),
     /**
-     * Opzeggen. Betaald: aan het einde van de periode (server opgeschort met `SUBSCRIPTION_ENDED`);
-     * gratis: meteen. `deleteServer` (alleen gratis/meteen) verwijdert de server direct; `confirmName` moet dan de servernaam zijn.
+     * Opzeggen (geldt voor alle servers van het abonnement). Betaald: aan het einde van de periode (servers opgeschort
+     * met `SUBSCRIPTION_ENDED`); gratis: meteen. `deleteServer` (alleen gratis/meteen) verwijdert de servers direct;
+     * `confirmName` moet dan de servernaam zijn (één server) of de pakketnaam (meerdere servers).
      */
     cancel: mutation("user", byId.extend({ deleteServer: z.boolean().default(false), confirmName: z.string().optional() }), s.Subscription),
     /** Opzegging intrekken (verlengen) zolang de periode nog loopt. */
@@ -892,7 +954,18 @@ export const contract = {
       setMtaSts: mutation("admin", s.MailMtaStsInput, s.MailDnsRecords),
       /** Activiteitenlog van het domein (eigenaar, domeinbeheerders en admins), nieuwste eerst; `cursor` = laatste id. */
       activity: query("admin", s.MailDomainActivityInput, s.MailDomainActivityPage),
+      /**
+       * Eigen DNS: de eigen waarden die met de mailrecords van dit domein botsen (MX naar een andere provider, eigen
+       * SPF/DMARC; zie de conflicten van de zone) weghalen, zodat het panel zijn records zet. PRECONDITION_FAILED
+       * `MAIL_NOT_ON_OWN_DNS` als het domein niet op een actieve zone van het panel staat. Activiteitenlog `admin.mail.domain.dns_replace`.
+       */
+      replaceDnsConflicts: mutation("admin", byId, s.MailDnsRecords),
     },
+    /**
+     * Domeinen in het panel die nog geen maildomein zijn (zones en apexen van webdomeinen), met eigenaar, eigen DNS en
+     * botsende records; voor de keuzelijst bij "Maildomein toevoegen". Zie packages/api/mail-suggestions-schemas.ts.
+     */
+    domainSuggestions: query("admin", s.MailDomainSuggestionsAdminInput, s.MailDomainSuggestions),
     /**
      * Domeinbeheerders van een domein met een eigenaar (zie packages/api/mail-admins-schemas.ts). Een admin mag ze altijd
      * beheren. Activiteitenlog `admin.mail.domain_admin.<invite|update|remove>`; de beheerder krijgt een melding (`mail_access`), ook bij pauzeren/herstellen omdat de eigenaar zijn mail verliest of terugkrijgt (`paused`/`resumed`, server/mail/access-notify.ts).
@@ -1104,7 +1177,11 @@ export const contract = {
       /** Eigen domeinen plus beheerde domeinen; `access` per domein geeft de rol en rechten van deze gebruiker. */
       list: query("user", none, z.array(s.MailDomain)),
       get: query("user", byId, s.MailDomainDetail),
-      /** Maakt het domein ongeverifieerd, met een verificatietoken en een DKIM-sleutel (pas na de verificatie naar de daemon). */
+      /**
+       * Maakt het domein met een verificatietoken en een DKIM-sleutel. Ongeverifieerd (DKIM pas na de verificatie naar de
+       * daemon), behalve als de gebruiker het al bewezen heeft: een geverifieerde zone, webdomein of maildomein van hem
+       * dekt het, of het ligt in een actieve zone van een ander waarop hij de rol beheren heeft (zie `domainSuggestions`).
+       */
       create: mutation("user", s.MyMailDomainCreateInput, s.MailDomainDetail),
       delete: mutation("user", byId, s.Ok),
       dnsRecords: query("user", byId, s.MailDnsRecords),
@@ -1115,7 +1192,20 @@ export const contract = {
       setMtaSts: mutation("user", s.MailMtaStsInput, s.MailDnsRecords),
       /** Activiteitenlog van het domein (eigenaar of volledige beheerder, recht `admins`). */
       activity: query("user", s.MailDomainActivityInput, s.MailDomainActivityPage),
+      /**
+       * Zoals `mail.domains.replaceDnsConflicts`; vraagt het recht `dns` op het maildomein én recht op de mailrecords van
+       * de zone (eigenaar, beheerder of domeinbeheerder met `dns`). Activiteitenlog `mail.domain.dns_replace`.
+       */
+      replaceDnsConflicts: mutation("user", byId, s.MailDnsRecords),
     },
+    /**
+     * Domeinen die de gebruiker al heeft en die nog geen maildomein zijn: eigen zones, zones van een ander met de rol
+     * beheren, apexen van zijn webdomeinen en subdomeinen onder een eigen geverifieerd maildomein. Per domein: al
+     * geverifieerd (dan maakt `domains.create` het meteen actief, zonder TXT-stap), op eigen DNS (het panel zet de
+     * mailrecords) en botsende records. Zonder mailrechten (geen eigen mailquota of geen MAIL_HOSTNAME) een lege lijst.
+     * Gooit niet. Zie packages/api/mail-suggestions-schemas.ts.
+     */
+    domainSuggestions: query("user", none, s.MailDomainSuggestions),
     /**
      * Domeinbeheerders van een eigen domein: alleen de eigenaar en volledige beheerders (recht `admins`); een beheerder
      * wordt nooit eigenaar en kan het domein niet verwijderen. Uitnodigen op Discord-ID of gebruikersnaam (zoals subusers).
@@ -1351,7 +1441,8 @@ export const contract = {
           ownerId: s.Id,
           nodeId: s.Id,
           templateId: s.Id,
-          limits: s.Limits,
+          /** Weglaten = de standaard van het template-type (settings.defaultLimitsByType), met `recommended` als die hoger is. */
+          limits: s.Limits.optional(),
           /** Verplicht voor game-servers; de eerste is de primaire. Leeg voor web. */
           allocationIds: z.array(s.Id),
           variables: z.record(z.string(), z.string()).default({}),
@@ -1617,14 +1708,15 @@ export const contract = {
 
     subscriptions: {
       list: query("admin", s.PageInput.extend({ userId: s.Id.optional(), status: s.SubscriptionStatus.optional() }), s.page(s.Subscription)),
-      /** Pakket gratis toekennen: maakt de server voor de gebruiker (zelfde node-keuze als subscribe). */
-      grant: mutation(
-        "admin",
-        z.object({ userId: s.Id, planId: s.Id, name: z.string().min(1).max(100), templateId: s.Id, variables: z.record(z.string(), z.string()).default({}) }),
-        s.SubscribeResult,
-      ),
-      /** Meteen beëindigen; `deleteServer` verwijdert ook de server, anders wordt hij opgeschort. */
+      /** Pakket gratis toekennen: maakt alle servers voor de gebruiker (zelfde node-keuze en "deels geleverd" als subscribe). */
+      grant: mutation("admin", s.OrderInput.extend({ userId: s.Id }), s.SubscribeResult),
+      /** Meteen beëindigen; `deleteServer` verwijdert ook alle servers, anders worden ze opgeschort. */
       cancel: mutation("admin", byId.extend({ deleteServer: z.boolean().default(false) }), s.Ok),
+      /**
+       * Deels geleverd: de nog niet geleverde servers opnieuw proberen. Geeft het abonnement terug (nog steeds
+       * `delivery: partial` als het weer niet lukte; de fout staat per server). CONFLICT `SUBSCRIPTION_ENDED`.
+       */
+      retry: mutation("admin", byId, s.Subscription),
     },
 
     invoices: {
@@ -1676,7 +1768,7 @@ export const contract = {
 
     settings: {
       get: query("admin", none, s.Settings),
-      update: mutation("admin", s.Settings.partial(), s.Settings),
+      update: mutation("admin", s.SettingsUpdate, s.Settings),
       /** Discord-koppeling (instellingen boven panel.env). Secret en bot-token worden nooit teruggegeven. */
       discord: query("admin", none, s.DiscordSettings),
       setDiscord: mutation("admin", s.DiscordSettingsInput, s.DiscordSettings),

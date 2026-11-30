@@ -317,8 +317,12 @@ export function accountsAdmin(adminUser: (id: number) => ReturnType<Users["get"]
       const u = await userById(input.id);
       if (u.isEmergency) throw forbidden("EMERGENCY_ACCOUNT");
       if (input.admin) {
-        if (await userIsAdmin(u)) return ok;
+        // Ook als hij al admin is via admin_discord_ids: zet is_admin, zodat de rechten niet aan dat Discord-ID hangen
+        // (anders kan hij Discord nooit ontkoppelen). Geen melding als er niets verandert.
+        if (u.isAdmin) return ok;
+        const already = await userIsAdmin(u);
         await db.update(schema.users).set({ isAdmin: true }).where(eq(schema.users.id, u.id));
+        if (already) return ok;
         await logActivity({ action: "admin.user.admin_grant", userId: ctx.session!.userId, ip: ctx.ip, ctx, metadata: { targetUserId: u.id } });
         await notifyNewAdmin(ctx, u, true);
         return ok;

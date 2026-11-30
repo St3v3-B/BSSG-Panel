@@ -149,6 +149,6 @@ export const setupNl: typeof setupEn = {
     INVALID_PANEL_ENV: "Die waarde wordt niet geaccepteerd.",
     PANEL_ENV_NOT_LOCAL: "panel.env kan alleen op de panel-machine gewijzigd worden.",
     TOTP_SETUP_FIRST: "Scan eerst de QR-code.",
-    LAST_LOGIN_METHOD: "Dit is je enige manier om in te loggen; koppel eerst Discord.",
+    LAST_LOGIN_METHOD: "Dit is je enige manier om in te loggen; koppel eerst Discord of voeg een passkey toe.",
   },
 };

@@ -29,7 +29,7 @@ export interface DnsMockUsers {
   summary: (userId: number) => { allowed: boolean; limit: number | null; zones: number };
 }
 
-export function createDnsMock(d: { id: () => number; userName: (id: number) => string | null; isAdmin: (id: number) => boolean }): { dns: Implementation["dns"]; dnsServer: Implementation["admin"]["dnsServer"]; users: DnsMockUsers } {
+export function createDnsMock(d: { id: () => number; userName: (id: number) => string | null; isAdmin: (id: number) => boolean; user?: (id: number) => s.UserPublic | null }): { dns: Implementation["dns"]; dnsServer: Implementation["admin"]["dnsServer"]; users: DnsMockUsers } {
   let enabled = true;
   // Toegang (zie dns/quota.ts op de server): gebruiker 2 heeft een eigen limiet van 3 zones.
   let access: s.DnsAccessSettings = { mode: "granted", defaultLimit: 5 };
@@ -75,7 +75,22 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
       { fqdn: "_bssg-verify.blokgenoten.test.", type: "TXT", ttl: 60, values: [{ content: '"bssg-verify=mocktoken"', managed: { source: "verify", ref: null } }] },
     ],
   };
-  const zones: MockZone[] = [z1];
+  // Een zone van een ander die met gebruiker 2 gedeeld is (alleen lezen), voor de lijst en het tabblad Delen.
+  const z2: MockZone = { ...z1, id: 2, name: "gedeeld.test", ownerUserId: 1, dnssec: false, createdAt: new Date(Date.now() - 3 * 86_400_000), rr: z1.rr.filter((r) => r.type === "NS").map((r) => ({ ...r, fqdn: "gedeeld.test." })) };
+  const zones: MockZone[] = [z1, z2];
+  const members: Array<{ zoneId: number; userId: number; role: s.DnsZoneMemberRole; createdAt: Date }> = [
+    { zoneId: 2, userId: 2, role: "read", createdAt: new Date(Date.now() - 86_400_000) },
+  ];
+  const ROLE: Record<s.DnsZoneMemberRole, s.DnsZoneRole> = { manage: "manager", read: "viewer", mail: "mail" };
+  let viewer = 2;
+  const roleOf = (z: MockZone): s.DnsZoneRole => {
+    if (z.ownerUserId === viewer) return "owner";
+    const m = members.find((x) => x.zoneId === z.id && x.userId === viewer);
+    return m ? ROLE[m.role] : "admin";
+  };
+  const sharedOf = (z: MockZone) => z.ownerUserId !== viewer && members.some((x) => x.zoneId === z.id && x.userId === viewer);
+  const visible = (z: MockZone) => z.ownerUserId === viewer || members.some((x) => x.zoneId === z.id && x.userId === viewer) || d.isAdmin(viewer);
+  const memberOut = (m: (typeof members)[number]): s.DnsZoneMember => ({ user: d.user?.(m.userId) ?? { id: m.userId, discordId: "200000000000000099", name: d.userName(m.userId), avatarUrl: null }, role: m.role, addedBy: "Eigenaar", createdAt: m.createdAt });
   const ok = { ok: true as const };
   const err = (code: "NOT_FOUND" | "BAD_REQUEST" | "PRECONDITION_FAILED" | "CONFLICT", message: string) => {
     throw new TRPCError({ code, message });
@@ -90,13 +105,14 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
     status: z.verified ? "active" : "pending_verification",
     dnssec: z.dnssec,
     defaultTtl: z.defaultTtl,
-    role: "owner",
+    role: roleOf(z),
     conflicts: 0,
     syncError: null,
     lastCheckedAt: z.check?.checkedAt ?? null,
     lastCheckStatus: z.check?.status ?? null,
     createdAt: z.createdAt,
     readOnly: readOnlyOf(z),
+    shared: sharedOf(z),
   });
   const detail = (z: MockZone): s.DnsZoneDetail => ({
     ...list(z),
@@ -109,7 +125,7 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
         type: r.type,
         ttl: r.ttl,
         values: r.values.map((v) => ({ value: contentToValue(r.type, v.content), managed: v.managed })),
-        editable: !readOnlyOf(z) && !(r.type === "NS" && r.fqdn === `${z.name}.`),
+        editable: !readOnlyOf(z) && roleOf(z) !== "viewer" && !(r.type === "NS" && r.fqdn === `${z.name}.`),
       })),
     conflictList: [],
     nameservers: NS,
@@ -119,7 +135,11 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
     verification: z.verified ? null : { name: `_bssg-verify.${z.name}`, value: "bssg-verify=mocktoken", status: "unchecked", actual: [], checkedAt: null },
     serial: z.verified ? 2026112901 : null,
     negativeTtl: DNS_NEGATIVE_TTL,
-    permissions: { records: !readOnlyOf(z), mailRecords: !readOnlyOf(z), manage: !readOnlyOf(z), delete: true },
+    permissions: (() => {
+      const r = roleOf(z);
+      const own = r === "owner" || r === "admin";
+      return { records: !readOnlyOf(z) && r !== "viewer" && r !== "mail", mailRecords: !readOnlyOf(z) && r !== "viewer", manage: !readOnlyOf(z) && own, delete: own, share: own, export: r !== "mail" };
+    })(),
   });
   const needOn = () => {
     if (!enabled) err("PRECONDITION_FAILED", "DNS_DISABLED");
@@ -128,10 +148,44 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
   const dns: Implementation["dns"] = {
     status: ({ ctx }) => {
       const uid = ctx.session?.userId ?? 2;
-      return { enabled, nameservers: enabled ? NS : [], access: enabled ? { ...accessOf(uid), hasZones: zones.some((z) => z.ownerUserId === uid) } : null };
+      viewer = uid;
+      return { enabled, nameservers: enabled ? NS : [], access: enabled ? { ...accessOf(uid), hasZones: zones.some((z) => z.ownerUserId === uid || members.some((m) => m.zoneId === z.id && m.userId === uid)) } : null };
+    },
+    members: {
+      list: ({ input }) => (find(input.id), members.filter((m) => m.zoneId === input.id).map(memberOut)),
+      add: ({ input }) => {
+        const z = find(input.id);
+        if (members.some((m) => m.zoneId === z.id && m.userId === 3)) err("CONFLICT", "ALREADY_MEMBER");
+        if (input.who.toLowerCase() === "onbekend") err("NOT_FOUND", "USER_NOT_FOUND");
+        const m = { zoneId: z.id, userId: 3, role: input.role, createdAt: new Date() };
+        members.push(m);
+        return memberOut(m);
+      },
+      update: ({ input }) => {
+        const m = members.find((x) => x.zoneId === input.id && x.userId === input.userId) ?? err("NOT_FOUND", "MEMBER_NOT_FOUND");
+        m.role = input.role;
+        return memberOut(m);
+      },
+      remove: ({ input }) => {
+        const i = members.findIndex((x) => x.zoneId === input.id && x.userId === input.userId);
+        if (i < 0) err("NOT_FOUND", "MEMBER_NOT_FOUND");
+        members.splice(i, 1);
+        return ok;
+      },
+      leave: ({ input, ctx }) => {
+        const uid = ctx.session?.userId ?? 2;
+        const i = members.findIndex((x) => x.zoneId === input.id && x.userId === uid);
+        if (i < 0) err("NOT_FOUND", "NOT_A_MEMBER");
+        members.splice(i, 1);
+        return ok;
+      },
     },
     zones: {
-      list: () => (needOn(), zones.map(list)),
+      list: ({ ctx }) => {
+        needOn();
+        viewer = ctx.session?.userId ?? 2;
+        return zones.filter(visible).map(list);
+      },
       create: ({ input, ctx }) => {
         needOn();
         if (!input.ownerUserId) {
@@ -144,7 +198,13 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
         zones.push(z);
         return detail(z);
       },
-      get: ({ input }) => (needOn(), detail(find(input.id))),
+      get: ({ input, ctx }) => {
+        needOn();
+        viewer = ctx.session?.userId ?? 2;
+        const z = find(input.id);
+        if (!visible(z)) err("NOT_FOUND", "DNS_ZONE_NOT_FOUND");
+        return detail(z);
+      },
       verify: ({ input }) => {
         const z = find(input.id);
         z.verified = true;

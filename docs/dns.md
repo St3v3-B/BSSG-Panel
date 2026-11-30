@@ -117,7 +117,8 @@ In both cases a secondary shows the state **waiting for the primary** (`waiting_
 ## Zones
 
 Users open **DNS** in the menu. It is shown when the DNS server is on and the user may create zones or already has a
-role on a zone (owner, subuser, mail domain admin). See [Who may create zones](#who-may-create-zones).
+role on a zone (owner, member via [sharing](#sharing-a-zone), subuser, mail domain admin). See
+[Who may create zones](#who-may-create-zones).
 
 **Add a zone.** Enter the domain (`example.com`). Ownership is proven as for [websites](websites.md#domains-and-ssl) and
 [mail](mail.md): the TXT record `_bssg-verify.<domain>` with the owner's `bssg-verify=<token>`, already covered when the
@@ -126,6 +127,15 @@ another user). Until it is verified, the zone is **not on the nameservers** at a
 answer the TXT lookup itself. So verify at the old DNS provider **before** you switch the nameservers. An unverified claim
 by someone else gives way to whoever proves it (like domains); a verified zone of another user above or below the name
 blocks it (`DNS_ZONE_TAKEN`). The panel and node domains are reserved for admins.
+
+**Verification happens by itself.** As for [websites](websites.md#domains-and-ssl), the panel checks unverified zones
+on its own (`apps/web/server/auto-verify.ts`): every minute for 15 minutes, every 5 minutes up to 24 hours, then hourly, and
+it stops after 14 days (**Check now** starts again). The lookup goes through the public resolvers, so the TXT record must be
+at the **old** provider: an unverified zone is still not on our nameservers, and if you already switched the nameservers the
+record can not be found until you switch back or an admin verifies the zone. As soon as it is right, the zone goes to
+PowerDNS with its panel records, `dns.zone.verify` is logged with `auto: true` and the owner gets the notification
+**Domain active**. Zones of an owner without access to own DNS (read-only) are not verified automatically. The zone list and
+the zone page show **Not active yet, waiting for DNS** until then and update by themselves.
 
 **Point the domain here.** The zone page (**Nameservers & DNSSEC**) lists the nameservers to set at the registrar: the
 primary plus the enabled secondaries. If a nameserver host name lies inside this zone (`ns1.example.com` for
@@ -138,10 +148,38 @@ The panel shows these and sets the A/AAAA records in the zone itself.
 |---|---|
 | Owner, admin (2FA) | everything, also delete the zone, DNSSEC, default TTL, activity log |
 | Subuser with `domain.manage` on a server of the owner that has a domain in the zone | records, import, export, check |
-| Mail domain admin of the mail domain equal to the zone, with the right `dns` | only mail records: MX and TXT on `@`, `_dmarc`, `*._domainkey`, `_mta-sts`, `mta-sts`, `_smtp._tls`, autoconfig/autodiscover and the mail SRV records |
+| Member with the role **Manage** (see [Sharing a zone](#sharing-a-zone)) | records, import, export, check (role `manager`) |
+| Mail domain admin of the mail domain equal to the zone, with the right `dns`, or member with **Mail records only** | only mail records: MX and TXT on `@`, `_dmarc`, `*._domainkey`, `_mta-sts`, `mta-sts`, `_smtp._tls`, autoconfig/autodiscover and the mail SRV records |
+| Member with **Read only** | view the zone, the nameservers and the last check, export (role `viewer`, `DNS_READ_ONLY_ROLE` for anything else) |
 | Anyone else | nothing (`DNS_ZONE_NOT_FOUND`) |
 
-API keys only act as owner. Every change is in the activity log of the zone (`dns.zone.*`, `dns.record.*`).
+When several apply, the strongest counts (manager > mail > viewer). API keys only act as owner: memberships, subuser
+rights and mail domain admin rights don't count with a key. Every change is in the activity log of the zone
+(`dns.zone.*`, `dns.record.*`, `dns.member.*`).
+
+### Sharing a zone
+
+The owner (or an admin) shares a zone on its **Share** tab (`dns.members.*`, table `dns_zone_members`):
+
+- enter a **username** (or Discord ID) of an existing account, or an **e-mail address**. An e-mail address always becomes an
+  invitation (table `resource_invites`, shared with server invitations, see the
+  [user guide](user-guide.md#inviting-by-e-mail)): the recipient accepts with their account or creates one with the link.
+  An account created that way gets no DNS access of its own (`users.max_dns_zones = 0`) and no quota;
+- pick a role: **Manage** (records, import, check), **Read only** (view and export) or **Mail records only** (as for mail
+  domain admins). The role can be changed later, also on an open invitation.
+
+Rules:
+
+- Sharing is not a quota: members don't need DNS access themselves and the zone doesn't count for them. The **DNS** menu
+  item appears for them (`dns.status` → `access.hasZones`), and the zone is in their list with the role and *shared*.
+- Members can't delete the zone, change DNSSEC or the default TTL, see the activity log, or share it further (only the
+  owner and admins: `permissions.share`).
+- When the owner loses DNS access, the zone is read-only for the members too (`DNS_NOT_ALLOWED`); the owner can still stop
+  sharing, but not add members.
+- A member can leave with **Stop with this zone** (`dns.members.leave`).
+- Activity log of the zone: `dns.member.add|update|remove|leave`, and for e-mail invitations
+  `dns.member.invite_email|invite_resend|invite_update|invite_revoke|invite_accepted`.
+- Deleting the zone removes its members and open invitations.
 
 ### Who may create zones
 
@@ -170,8 +208,8 @@ date. They become **read-only**: the owner can still view, check, export and syn
 so. We chose this over deleting or fully freezing: deleting would break live domains, and a frozen zone without delete
 would leave the user stuck with a domain they want to move elsewhere. An admin can still change everything.
 
-Subusers and mail domain admins keep their rights on the zones of an owner with access; when the owner loses access, the
-same read-only rule applies to them (they never delete). API keys follow the rules of their user.
+Subusers, members and mail domain admins keep their rights on the zones of an owner with access; when the owner loses
+access, the same read-only rule applies to them (they never delete). API keys follow the rules of their user.
 
 ## Records
 
@@ -185,7 +223,7 @@ automatically), no CNAME on `@` or next to other records, no duplicates.
 raises the SOA serial (`SOA-EDIT-API: DEFAULT`) and sends a NOTIFY to all secondaries right away; they fetch the new
 version immediately.
 
-- **TTL:** new records get 60 s (choices 1 min, 5 min, 15 min, 1 h, 4 h, 1 day; per record, and a default per zone). With
+- **TTL:** new records get 60 s (choices 1 s, 30 s, 1 min, 5 min, 15 min, 1 h, 4 h, 1 day; per record, and a default per zone). With
   60 s a changed record is everywhere within a minute.
 - **Negative TTL:** the SOA minimum is 60 s. A resolver that asked for `testing.example.com` *before* you created it
   remembers "does not exist" for at most 60 seconds.
@@ -207,7 +245,19 @@ When a domain uses own DNS, the panel sets the records it needs and keeps them u
 | Domain verification | `_bssg-verify.<zone>` with the owner's value |
 | Certificates | CAA `0 issue "letsencrypt.org"` and `0 issuewild "letsencrypt.org"` |
 
-Only domains and mail domains of the zone owner count (and admin mail domains without an owner).
+Only domains of the zone owner count. Mail domains count when they belong to the zone owner, to a user with the
+**manager** role on the zone (subuser with `domain.manage`, see [Zones](#zones)), or to the panel (admin mail domains
+without an owner).
+
+**Enable mail for this domain.** On an active zone the owner (or a manager) with mail hosting gets the button **Enable
+mail for this domain** on the zone page. It adds the zone as a mail domain (`myMail.domains.create`); because the zone
+is verified, the mail domain is active right away (no TXT step) and the panel sets the mail records above. If your own
+MX, SPF or DMARC conflicts, you choose first: replace them (`myMail.domains.replaceDnsConflicts`) or keep them (the
+conflict is listed). When mail is already active the button is a link to the mail domain. The same list ("Your domains")
+is on the mail page when adding a mail domain; see [mail.md](mail.md#domein-uit-je-eigen-dns).
+
+A verified zone also proves ownership of every name under it for the same owner (`coveredForOwner`): websites, mail
+domains and sub-zones under it need no TXT record.
 
 **Own records stay.** The panel stores which values are its own (`dns_managed_records`), so an RRset can hold both (an
 extra TXT next to the panel's SPF, an extra CAA next to Let's Encrypt). Rules:

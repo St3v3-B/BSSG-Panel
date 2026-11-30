@@ -17,6 +17,7 @@
  * Andermans domein/mailbox/alias → NOT_FOUND (zelfde als niet bestaand).
  */
 import { z } from "zod";
+import { DomainActivation } from "./activation-schemas";
 import { MailDomainAccess } from "./mail-admins-schemas";
 
 const Id = z.number().int().positive();
@@ -137,6 +138,8 @@ export const MailDomain = z.object({
    * Altijd false voor een domein zonder eigenaar (van het panel).
    */
   adminsPaused: z.boolean(),
+  /** Automatische verificatie (zie ./activation-schemas.ts). */
+  activation: DomainActivation.optional(),
 });
 export type MailDomain = z.infer<typeof MailDomain>;
 

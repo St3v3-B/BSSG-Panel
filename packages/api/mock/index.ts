@@ -12,6 +12,7 @@ import type * as s from "../schemas";
 import type { Implementation, SessionCtx } from "../trpc-builder";
 import { contentProfile } from "../content";
 import { BLUEMAP_PORT } from "../schemas";
+import { defaultLimitsFor } from "../default-limits";
 import * as data from "./data";
 import { mockHistory, mockSparkline } from "./stats";
 import { createNotifyMock } from "./notify";
@@ -98,6 +99,8 @@ export function mockSession(role: MockRole = (process.env.MOCK_ROLE as MockRole)
 const ok = { ok: true as const };
 // ---- domeinverificatie ----
 const MOCK_VERIFY_VALUE = "bssg-verify=mock-token-0123456789ab";
+/** Automatische verificatie: net toegevoegd, gecontroleerd, volgende controle over een minuut. */
+const mockPending = (now = new Date()): s.DomainActivation => ({ state: "pending", since: now, lastCheckAt: now, nextCheckAt: new Date(now.getTime() + 60_000), lastResult: "missing", expiresAt: new Date(now.getTime() + 14 * 86_400_000) });
 const mockVerification = (hostname: string): s.DomainVerification => ({
   name: `_bssg-verify.${hostname.replace(/^\*\./, "").split(".").slice(-2).join(".")}`,
   value: MOCK_VERIFY_VALUE,
@@ -158,11 +161,12 @@ export function createMock(): Implementation {
     /** Rondleiding per gebruiker en deel. */
     tours: new Map<number, Map<s.TourId, s.TourProgress>>(),
     subusers: [] as Array<{ serverUuid: string; userId: number; permissions: s.Permission[]; createdAt: Date }>,
+    resourceInvites: [] as Array<{ key: string; invite: s.ResourceInvite }>,
     apiKeys: [] as s.ApiKey[],
     terminalDisabled: new Set<string>(),
     phpSettings: new Map<string, s.PhpSettings>(),
     admins: ["100000000000000001"],
-    settings: { panelName: "Blokgenoten Panel", logoUrl: null, accentColor: "#22c55e", defaultLimits: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, imageUpdates: { defaultPolicy: "notify", windowStart: "04:00", windowEnd: "05:00" }, sleepMotd: { promo: "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lBSSG Panel", showLogoIcon: true, seedLogoIcon: true }, activityRetentionDays: 90, terminalEnabled: true } as s.Settings,
+    settings: { panelName: "Blokgenoten Panel", logoUrl: null, accentColor: "#22c55e", defaultLimits: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, defaultLimitsByType: { game: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, web: { cpuPct: 50, ramMb: 512, swapMb: 0, diskMb: 5_120 } }, imageUpdates: { defaultPolicy: "notify", windowStart: "04:00", windowEnd: "05:00" }, sleepMotd: { promo: "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lBSSG Panel", showLogoIcon: true, seedLogoIcon: true }, activityRetentionDays: 90, terminalEnabled: true } as s.Settings,
     totpEnabled: new Map<number, boolean>([[1, true]]),
     /** Backup-login per gebruiker (standaard uit). */
     passwordLogins: new Map<number, { username: string; updatedAt: Date; setByAdmin: boolean }>(),
@@ -177,6 +181,11 @@ export function createMock(): Implementation {
     mustChange: new Set<number>(),
     /** users.is_admin (admins zonder Discord-ID). */
     adminFlags: new Set<number>(),
+    /** Gebruikers die Discord ontkoppeld (true) of in de mock gekoppeld (false) hebben. */
+    discordLink: new Map<number, boolean>(),
+    /** Vraag na het inloggen: "Niet meer vragen" en "Later" (deze sessie). */
+    promptDismissed: new Set<number>(),
+    promptSnoozed: new Set<number>(),
     nextId: 1000,
   };
   const hookStatus = (url: string | null | undefined): s.WebhookStatus => (url ? { set: true, hint: `…${url.slice(-4)}` } : { set: false, hint: null });
@@ -287,6 +296,32 @@ export function createMock(): Implementation {
     if ([...db.passwordLogins].some(([k, v]) => k !== userId && v.username === username)) throw new TRPCError({ code: "CONFLICT", message: "USERNAME_TAKEN" });
     db.passwordLogins.set(userId, { username, updatedAt: new Date(), setByAdmin });
     return pwStatus(userId);
+  };
+  // ---- inlogmethoden ----
+  const discordLinked = (userId: number) => {
+    const v = db.discordLink.get(userId);
+    return v === undefined ? !user(userId).discordId.startsWith("000") : !v;
+  };
+  const loginMethods = (userId: number): s.LoginMethods => {
+    const linked = discordLinked(userId);
+    const password = db.passwordLogins.has(userId);
+    const passkeys = db.passkeys.get(userId)?.length ?? 0;
+    const discordId = user(userId).discordId;
+    const unlinkBlockedBy: s.LoginMethods["discord"]["unlinkBlockedBy"] = !linked
+      ? null
+      : discordId === "100000000000000001"
+        ? "OWNER_DISCORD"
+        : !password && passkeys === 0
+          ? "LAST_LOGIN_METHOD"
+          : null;
+    const prompt: s.LoginMethods["prompt"] =
+      db.promptDismissed.has(userId) || db.promptSnoozed.has(userId) || (linked && password) ? null : !linked ? "link_discord" : "create_password";
+    return {
+      discord: { available: true, linked, discordId: linked ? discordId : null, unlinkBlockedBy },
+      password: { enabled: password, username: db.passwordLogins.get(userId)?.username ?? null },
+      passkeys,
+      prompt,
+    };
   };
   // ---- passkeys ----
   const pkOptions = (): s.PasskeyOptions => ({ challenge: `mock-${id()}`, rpId: "panel.test", timeout: 300_000, userVerification: "required", allowCredentials: [] });
@@ -406,7 +441,7 @@ export function createMock(): Implementation {
     isAdmin: (ctx) => !!ctx.session?.isAdmin,
     nextId: id,
   });
-  const dnsMock = createDnsMock({ id, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null, isAdmin: (uid) => { const u = db.users.find((x) => x.id === uid); return !!u && (db.admins.includes(u.discordId) || db.adminFlags.has(u.id)); } });
+  const dnsMock = createDnsMock({ id, user: (uid) => db.users.find((u) => u.id === uid) ?? null, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null, isAdmin: (uid) => { const u = db.users.find((x) => x.id === uid); return !!u && (db.admins.includes(u.discordId) || db.adminFlags.has(u.id)); } });
   return {
     dns: dnsMock.dns,
     uptime: obs.uptime,
@@ -489,6 +524,22 @@ export function createMock(): Implementation {
         return setPw(uid(ctx), input.username, false);
       },
       disablePasswordLogin: ({ ctx }) => (db.passwordLogins.delete(uid(ctx)), pwStatus(uid(ctx))),
+      loginMethods: ({ ctx }) => loginMethods(uid(ctx)),
+      discordLinkUrl: ({ input, ctx }) => {
+        if (discordLinked(uid(ctx))) throw new TRPCError({ code: "CONFLICT", message: "DISCORD_LINK_EXISTS" });
+        if ((db.totpEnabled.get(uid(ctx)) ?? false) && input.code !== "123456") throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_CODE (mock: use 123456)" });
+        // Geen echte OAuth in de mock: meteen gekoppeld, terug naar het account.
+        db.discordLink.set(uid(ctx), false);
+        return { url: "/account?discordLink=linked" };
+      },
+      unlinkDiscord: ({ ctx }) => {
+        const m = loginMethods(uid(ctx));
+        if (!m.discord.linked) throw new TRPCError({ code: "BAD_REQUEST", message: "NOT_LINKED" });
+        if (m.discord.unlinkBlockedBy) throw new TRPCError({ code: "FORBIDDEN", message: m.discord.unlinkBlockedBy });
+        db.discordLink.set(uid(ctx), true);
+        return loginMethods(uid(ctx));
+      },
+      dismissLoginPrompt: ({ input, ctx }) => ((input.forever ? db.promptDismissed : db.promptSnoozed).add(uid(ctx)), ok),
       passkeys: {
         list: ({ ctx }) => pkList(uid(ctx)),
         registerOptions: () => pkOptions(),
@@ -805,7 +856,7 @@ export function createMock(): Implementation {
       list: ({ input }) => db.domains.filter((x) => x.serverUuid === input.uuid),
       add: ({ input }) => {
         // Domeinverificatie: een nieuw domein is ongeverifieerd (de mock doet alsof de gebruiker geen admin is).
-        const dom: s.Domain = { id: id(), serverUuid: input.uuid, hostname: input.hostname, protocol: input.protocol, targetPort: input.targetPort, redirectTo: input.redirectTo, wildcard: input.wildcard, dnsProviderId: input.dnsProviderId, sslStatus: "pending", dnsStatus: "unchecked", lastCheckedAt: null, verifiedAt: null, verification: mockVerification(input.hostname), readOnly: false };
+        const dom: s.Domain = { id: id(), serverUuid: input.uuid, hostname: input.hostname, protocol: input.protocol, targetPort: input.targetPort, redirectTo: input.redirectTo, wildcard: input.wildcard, dnsProviderId: input.dnsProviderId, sslStatus: "pending", dnsStatus: "unchecked", lastCheckedAt: null, verifiedAt: null, verification: mockVerification(input.hostname), readOnly: false, activation: mockPending() };
         db.domains.push(dom);
         return dom;
       },
@@ -822,7 +873,7 @@ export function createMock(): Implementation {
       // ---- domeinverificatie: de mock vindt het record altijd ----
       verify: ({ input }) => {
         const dom = db.domains.find((x) => x.id === input.id) ?? notFound("domain");
-        if (dom.verifiedAt === null) Object.assign(dom, { verifiedAt: new Date(), verification: null, sslStatus: "issuing" });
+        if (dom.verifiedAt === null) Object.assign(dom, { verifiedAt: new Date(), verification: null, sslStatus: "issuing", activation: { ...mockPending(), state: "active", nextCheckAt: null, lastResult: "ok", expiresAt: null } });
         return dom;
       },
       verificationValue: () => ({ value: MOCK_VERIFY_VALUE }),
@@ -974,6 +1025,42 @@ export function createMock(): Implementation {
         return { user: user(su.userId), permissions: su.permissions, createdAt: su.createdAt };
       },
       remove: ({ input }) => ((db.subusers = db.subusers.filter((x) => !(x.serverUuid === input.uuid && x.userId === input.userId))), ok),
+    },
+    // Uitnodigen per e-mail: een open uitnodiging per adres; token "mocktoken…" werkt op /invite/r/<token>.
+    invites: {
+      info: ({ input }) => {
+        if (!input.token.startsWith("mock")) throw new TRPCError({ code: "BAD_REQUEST", message: "INVALID_INVITE" });
+        const x = db.servers[0]!;
+        return { kind: "server", resourceName: x.name, serverType: x.type, invitedBy: "sanne", email: "nieuw@example.test", permissions: ["console.read", "files.read"], dnsRole: null, expiresAt: new Date(Date.now() + 6 * 86_400_000) };
+      },
+      accept: () => ({ ok: true as const, kind: "server" as const, href: `/servers/${db.servers[0]!.uuid}` }),
+      acceptNew: ({ input }) => {
+        if (input.username === "bezet") throw new TRPCError({ code: "CONFLICT", message: "USERNAME_TAKEN" });
+        return { ok: true as const, kind: "server" as const, href: `/servers/${db.servers[0]!.uuid}` };
+      },
+      list: ({ input }) => {
+        const key = input.resource.kind === "server" ? `s:${input.resource.uuid}` : `z:${input.resource.zoneId}`;
+        return db.resourceInvites.filter((x) => x.key === key).map((x) => x.invite);
+      },
+      create: ({ input }) => {
+        const key = input.resource.kind === "server" ? `s:${input.resource.uuid}` : `z:${input.resource.zoneId}`;
+        if (db.resourceInvites.some((x) => x.key === key && x.invite.email === input.email)) throw new TRPCError({ code: "CONFLICT", message: "ALREADY_INVITED" });
+        const now = new Date();
+        const invite: s.ResourceInvite = { id: id(), email: input.email, permissions: input.resource.kind === "server" ? input.permissions : [], dnsRole: input.resource.kind === "dns_zone" ? (input.dnsRole ?? "read") : null, invitedBy: "sanne", expiresAt: new Date(now.getTime() + 7 * 86_400_000), sentAt: now, expired: false, createdAt: now };
+        db.resourceInvites.push({ key, invite });
+        return { ok: true as const, email: input.email, expiresAt: invite.expiresAt };
+      },
+      resend: ({ input }) => {
+        const r = db.resourceInvites.find((x) => x.invite.id === input.id) ?? notFound("invite");
+        r.invite = { ...r.invite, sentAt: new Date(), expiresAt: new Date(Date.now() + 7 * 86_400_000), expired: false };
+        return { ok: true as const, email: r.invite.email, expiresAt: r.invite.expiresAt };
+      },
+      update: ({ input }) => {
+        const r = db.resourceInvites.find((x) => x.invite.id === input.id) ?? notFound("invite");
+        r.invite = { ...r.invite, permissions: input.permissions ?? r.invite.permissions, dnsRole: input.dnsRole ?? r.invite.dnsRole };
+        return r.invite;
+      },
+      revoke: ({ input }) => ((db.resourceInvites = db.resourceInvites.filter((x) => x.invite.id !== input.id)), ok),
     },
     billing: billing.user,
     admin: {
@@ -1144,7 +1231,7 @@ export function createMock(): Implementation {
           allocs.forEach((a, i) => Object.assign(a, { serverUuid: uuid, primary: i === 0, ...(t.ports[i] ? { protocol: t.ports[i].protocol, label: t.ports[i].name } : {}) }));
           const x = {
             uuid, shortId: uuid.slice(0, 8), name: input.name, type: t.type, status: "installing" as const, templateName: t.name, templateSlug: t.slug, nodeName: "node1",
-            primaryAddress: allocs[0] ? `${allocs[0].ip}:${allocs[0].port}` : null, limits: input.limits, isOwner: false, owner, ownerId: owner.id,
+            primaryAddress: allocs[0] ? `${allocs[0].ip}:${allocs[0].port}` : null, limits: input.limits ?? defaultLimitsFor(db.settings.defaultLimitsByType, t.type, t.recommended), isOwner: false, owner, ownerId: owner.id,
             permissions: [], allocations: allocs,
             variables: t.variables.map((v) => ({ ...v, value: input.variables[v.key] ?? v.default })),
             node: { id: 1, name: "node1", fqdn: "node1.test", supportsDomains: true }, sftp: { host: "node1.test", port: 2022, username: `${owner.name ?? owner.discordId}.${uuid.slice(0, 8)}` },
@@ -1404,7 +1491,13 @@ export function createMock(): Implementation {
       smtp: nm.smtp,
       settings: {
         get: () => db.settings,
-        update: ({ input }) => Object.assign(db.settings, input),
+        update: ({ input }) => {
+          // Zoals het panel: `defaultLimits` is de oude naam voor de gamestandaard; de nieuwe wint.
+          const { defaultLimits, defaultLimitsByType, ...rest } = input;
+          const game = defaultLimitsByType?.game ?? defaultLimits ?? db.settings.defaultLimitsByType.game;
+          const web = defaultLimitsByType?.web ?? db.settings.defaultLimitsByType.web;
+          return Object.assign(db.settings, rest, { defaultLimits: game, defaultLimitsByType: { game, web } });
+        },
         ...sm.settings,
         curseforge: () => ({ keySet: db.curseforgeKey }),
         setCurseforge: ({ input }) => ((db.curseforgeKey = input.apiKey !== null), { keySet: db.curseforgeKey }),

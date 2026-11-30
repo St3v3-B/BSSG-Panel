@@ -7,21 +7,23 @@ import { forbidApiKey } from "../apikey";
 import { getDb, schema } from "../db";
 import { isFullAdmin } from "../servers-data";
 import {
-  deletePlanServer,
+  deleteSubscriptionServers,
   endSubscription,
   fetchInvoices,
   fetchSubscriptions,
   invoiceDetail,
   liftBillingSuspension,
   markInvoicePaid,
-  provisionPlanServer,
+  provisionPlan,
   recomputeSubscription,
+  retryDelivery,
+  serverIdsOf,
   startCheckout,
   subscriptionById,
   type ProvisionResult,
 } from "./core";
 import { pushRateLimitsSoon } from "../mail/security";
-import { toPlans, validatePlan } from "./plans";
+import { savePlan, toPlans } from "./plans";
 import { billingActive, getBillingConfig, toBillingSettings, updateBillingConfig } from "./settings";
 
 const ok = { ok: true as const };
@@ -40,8 +42,15 @@ async function planRow(id: number) {
 }
 
 async function subscribeResult(r: ProvisionResult, checkoutUrl: string | null) {
-  return { subscription: await subscriptionById(r.subscriptionId), serverUuid: r.serverUuid, checkoutUrl };
+  return { subscription: await subscriptionById(r.subscriptionId), serverUuid: r.serverUuids[0] ?? null, serverUuids: r.serverUuids, checkoutUrl };
 }
+
+const orderOf = (i: { name?: string; templateId?: number; variables: Record<string, string>; servers: Array<{ itemId: number; name?: string; templateId?: number; variables: Record<string, string> }> }) => ({
+  name: i.name,
+  templateId: i.templateId,
+  variables: i.variables,
+  servers: i.servers,
+});
 
 async function ownSubscription(ctx: Ctx, id: number) {
   const [s] = await getDb().select().from(schema.subscriptions).where(and(eq(schema.subscriptions.id, id), eq(schema.subscriptions.userId, uid(ctx))));
@@ -90,7 +99,7 @@ export const billing: Implementation["billing"] = {
     const plan = await planRow(input.planId);
     if (!plan.visible) throw new TRPCError({ code: "NOT_FOUND", message: "PLAN_NOT_FOUND" });
     const paid = active && plan.priceCents > 0;
-    const r = await provisionPlanServer({ userId: uid(ctx), plan, templateId: input.templateId, name: input.name, variables: input.variables, paid, grantedBy: null, ctx });
+    const r = await provisionPlan({ userId: uid(ctx), plan, order: orderOf(input), paid, grantedBy: null, ctx });
     let url: string | null = null;
     if (r.invoiceId) {
       try {
@@ -116,15 +125,20 @@ export const billing: Implementation["billing"] = {
     // Gratis of nooit betaald: meteen beëindigen. Betaald: aan het einde van de periode.
     if (s.free || s.status === "pending") {
       let del = s.status === "pending";
-      if (input.deleteServer && s.serverId) {
-        const [srv] = await getDb().select({ name: schema.servers.name }).from(schema.servers).where(eq(schema.servers.id, s.serverId));
-        if (srv && input.confirmName !== srv.name) throw new TRPCError({ code: "BAD_REQUEST", message: "NAME_MISMATCH" });
+      const ids = await serverIdsOf(getDb(), s.id);
+      if (input.deleteServer && ids.length) {
+        // Eén server: zijn naam; meerdere: de pakketnaam.
+        const [expected] =
+          ids.length === 1
+            ? await getDb().select({ name: schema.servers.name }).from(schema.servers).where(eq(schema.servers.id, ids[0]!))
+            : await getDb().select({ name: schema.plans.name }).from(schema.plans).where(eq(schema.plans.id, s.planId));
+        if (expected && input.confirmName !== expected.name) throw new TRPCError({ code: "BAD_REQUEST", message: "NAME_MISMATCH" });
         del = true;
       }
       await endSubscription(s.id, { deleteServer: del, reason: "canceled_by_user" });
     } else {
       await getDb().update(schema.subscriptions).set({ cancelAtPeriodEnd: true }).where(eq(schema.subscriptions.id, s.id));
-      await logActivity({ action: "billing.subscription.cancel", userId: uid(ctx), serverId: s.serverId, metadata: { subscriptionId: s.id, at: s.currentPeriodEnd }, ip: ctx.ip, ctx });
+      await logActivity({ action: "billing.subscription.cancel", userId: uid(ctx), metadata: { subscriptionId: s.id, at: s.currentPeriodEnd }, ip: ctx.ip, ctx });
     }
     return subscriptionById(s.id);
   },
@@ -135,7 +149,7 @@ export const billing: Implementation["billing"] = {
     if (s.status === "canceled") throw new TRPCError({ code: "CONFLICT", message: "SUBSCRIPTION_ENDED" });
     if (s.cancelAtPeriodEnd) {
       await getDb().update(schema.subscriptions).set({ cancelAtPeriodEnd: false }).where(eq(schema.subscriptions.id, s.id));
-      await logActivity({ action: "billing.subscription.resume", userId: uid(ctx), serverId: s.serverId, metadata: { subscriptionId: s.id }, ip: ctx.ip, ctx });
+      await logActivity({ action: "billing.subscription.resume", userId: uid(ctx), metadata: { subscriptionId: s.id }, ip: ctx.ip, ctx });
     }
     return subscriptionById(s.id);
   },
@@ -145,22 +159,20 @@ export const billingAdmin: Pick<Implementation["admin"], "plans" | "subscription
   plans: {
     list: async () => toPlans(await getDb().select().from(schema.plans).orderBy(asc(schema.plans.sortOrder), asc(schema.plans.id))),
     create: async ({ input, ctx }) => {
-      await validatePlan(input);
-      const [p] = await getDb().insert(schema.plans).values(input).returning();
-      await logActivity({ action: "admin.plan.create", userId: uid(ctx), metadata: { id: p!.id, name: p!.name }, ip: ctx.ip, ctx });
+      const p = await savePlan(null, input);
+      await logActivity({ action: "admin.plan.create", userId: uid(ctx), metadata: { id: p.id, name: p.name, items: input.items.length }, ip: ctx.ip, ctx });
       await pushRateLimitsSoon();
-      return (await toPlans([p!]))[0]!;
+      return (await toPlans([p]))[0]!;
     },
     update: async ({ input, ctx }) => {
       const { id, ...rest } = input;
       await planRow(id);
-      await validatePlan(rest);
       // Bestaande servers houden hun limieten; wijzigingen gelden voor nieuwe abonnementen.
-      const [p] = await getDb().update(schema.plans).set({ ...rest, updatedAt: new Date() }).where(eq(schema.plans.id, id)).returning();
-      await logActivity({ action: "admin.plan.update", userId: uid(ctx), metadata: { id, name: p!.name }, ip: ctx.ip, ctx });
+      const p = await savePlan(id, rest);
+      await logActivity({ action: "admin.plan.update", userId: uid(ctx), metadata: { id, name: p.name, items: rest.items.length }, ip: ctx.ip, ctx });
       // Uitgaande mail-limieten van het pakket gelden wel meteen voor de lopende abonnementen.
       await pushRateLimitsSoon();
-      return (await toPlans([p!]))[0]!;
+      return (await toPlans([p]))[0]!;
     },
     delete: async ({ input, ctx }) => {
       const p = await planRow(input.id);
@@ -185,18 +197,24 @@ export const billingAdmin: Pick<Implementation["admin"], "plans" | "subscription
       const [u] = await getDb().select().from(schema.users).where(eq(schema.users.id, input.userId));
       if (!u || u.isEmergency) throw new TRPCError({ code: "NOT_FOUND", message: "USER_NOT_FOUND" });
       const plan = await planRow(input.planId);
-      const r = await provisionPlanServer({ userId: u.id, plan, templateId: input.templateId, name: input.name, variables: input.variables, paid: false, grantedBy: uid(ctx), ctx });
+      const r = await provisionPlan({ userId: u.id, plan, order: orderOf(input), paid: false, grantedBy: uid(ctx), ctx });
       return subscribeResult(r, null);
+    },
+    retry: async ({ input, ctx }) => {
+      await retryDelivery(input.id, { byUserId: uid(ctx), ctx });
+      return subscriptionById(input.id);
     },
     cancel: async ({ input, ctx }) => {
       const [s] = await getDb().select().from(schema.subscriptions).where(eq(schema.subscriptions.id, input.id));
       if (!s) throw new TRPCError({ code: "NOT_FOUND", message: "SUBSCRIPTION_NOT_FOUND" });
-      if (s.status === "canceled" && !(input.deleteServer && s.serverId)) throw new TRPCError({ code: "CONFLICT", message: "SUBSCRIPTION_ENDED" });
+      const ids = await serverIdsOf(getDb(), s.id);
+      if (s.status === "canceled" && !(input.deleteServer && ids.length)) throw new TRPCError({ code: "CONFLICT", message: "SUBSCRIPTION_ENDED" });
       if (s.status === "canceled") {
-        // Al beëindigd maar de server staat er nog (opgeschort): alsnog verwijderen.
-        await deletePlanServer(s.serverId!, "admin");
+        // Al beëindigd maar er staan nog servers (opgeschort): alsnog verwijderen.
+        const r = await deleteSubscriptionServers(s.id, "admin", { suspendOnFailure: false });
+        if (r.failed) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "DAEMON_UNREACHABLE" });
       } else await endSubscription(s.id, { deleteServer: input.deleteServer, reason: "admin" });
-      await logActivity({ action: "admin.subscription.cancel", userId: uid(ctx), serverId: s.serverId, metadata: { subscriptionId: s.id, deleteServer: input.deleteServer }, ip: ctx.ip, ctx });
+      await logActivity({ action: "admin.subscription.cancel", userId: uid(ctx), serverId: ids[0] ?? null, metadata: { subscriptionId: s.id, deleteServer: input.deleteServer, servers: ids.length }, ip: ctx.ip, ctx });
       return ok;
     },
   },
@@ -232,9 +250,9 @@ export const billingAdmin: Pick<Implementation["admin"], "plans" | "subscription
         }
         if (!inv.subscriptionId) return null;
         const [sub] = await tx.select().from(schema.subscriptions).where(eq(schema.subscriptions.id, inv.subscriptionId)).for("update");
-        return sub && (await recomputeSubscription(tx, sub)) ? sub.serverId : null;
+        return sub && (await recomputeSubscription(tx, sub)) ? await serverIdsOf(tx, sub.id) : null;
       });
-      if (lifted) await liftBillingSuspension(lifted);
+      for (const id of lifted ?? []) await liftBillingSuspension(id);
       await logActivity({ action: "admin.invoice.void", userId: uid(ctx), metadata: { invoiceId: input.id }, ip: ctx.ip, ctx });
       const [r] = await fetchInvoices(eq(schema.invoices.id, input.id));
       return r!;

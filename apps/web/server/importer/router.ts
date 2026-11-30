@@ -11,7 +11,8 @@
  * Sleutels staan versleuteld in `import_sessions` en worden gewist zodra alles klaar is of bij `disconnect`.
  */
 import { randomUUID } from "node:crypto";
-import type { Ctx, ImportPlan, ImportSession as ImportSessionOut, Implementation } from "@panel/api";
+import type { Ctx, DefaultLimitsByType, ImportPlan, ImportSession as ImportSessionOut, Implementation } from "@panel/api";
+import { getDefaultLimitsByType } from "../settings";
 import { TRPCError } from "@trpc/server";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { logActivity } from "../activity";
@@ -43,7 +44,6 @@ export interface Mapping {
 
 const uid = (ctx: Ctx) => ctx.session!.userId;
 const bad = (m: string) => new TRPCError({ code: "BAD_REQUEST", message: m });
-const DEFAULT_RAM_MB = 1024;
 
 /** Vervangbaar in tests. */
 export const importerDeps = {
@@ -215,15 +215,18 @@ interface PlanCtx {
   byDiscord: Map<string, number>;
   client: SourceClient | null;
   sftp: boolean;
+  /** Standaardlimieten per type: RAM voor bronservers met onbeperkt RAM. */
+  defaults: DefaultLimitsByType;
 }
 
 async function planCtx(r: SessionRow, withClient: boolean): Promise<PlanCtx> {
   const db = getDb();
-  const [templates, nodes, free, accounts] = await Promise.all([
+  const [templates, nodes, free, accounts, defaults] = await Promise.all([
     templatesLite(),
     db.select().from(schema.nodes),
     db.select().from(schema.allocations).where(isNull(schema.allocations.serverId)).orderBy(asc(schema.allocations.port), asc(schema.allocations.id)),
     db.select({ id: schema.users.id, name: schema.users.name, discordId: schema.users.discordId }).from(schema.users),
+    getDefaultLimitsByType(),
   ]);
   const byNode = new Map<number, AllocRow[]>();
   for (const a of free) byNode.set(a.nodeId, [...(byNode.get(a.nodeId) ?? []), a]);
@@ -238,13 +241,13 @@ async function planCtx(r: SessionRow, withClient: boolean): Promise<PlanCtx> {
     byDiscord: new Map(accounts.filter((a) => a.discordId).map((a) => [a.discordId!, a.id])),
     client: withClient && r.apiKeyEnc ? clientOf(r) : null,
     sftp: !!r.sftp,
+    defaults,
   };
 }
 
 async function planServer(pc: PlanCtx, src: SrcServer, probe: boolean): Promise<ServerPlan> {
   const warnings: string[] = [];
-  const p: ServerPlan = { src, blocked: null, owner: null, template: null, node: null, allocations: [], method: "none", backup: null, values: {}, dropped: [], warnings, limits: { cpuPct: Math.max(0, src.limits.cpu), ramMb: src.limits.memory > 0 ? Math.max(64, src.limits.memory) : DEFAULT_RAM_MB, swapMb: Math.max(-1, src.limits.swap), diskMb: Math.max(0, src.limits.disk) } };
-  if (src.limits.memory <= 0) warnings.push(`unlimited RAM in the source: ${DEFAULT_RAM_MB} MB set`);
+  const p: ServerPlan = { src, blocked: null, owner: null, template: null, node: null, allocations: [], method: "none", backup: null, values: {}, dropped: [], warnings, limits: { cpuPct: Math.max(0, src.limits.cpu), ramMb: src.limits.memory > 0 ? Math.max(64, src.limits.memory) : pc.defaults.game.ramMb, swapMb: Math.max(-1, src.limits.swap), diskMb: Math.max(0, src.limits.disk) } };
   const sm = pc.m.servers[src.id];
   if (sm && !sm.include) return { ...p, blocked: "excluded" };
   // Eigenaar
@@ -267,6 +270,11 @@ async function planServer(pc: PlanCtx, src: SrcServer, probe: boolean): Promise<
   const t = pc.templates.get(em.templateId);
   if (!t) return { ...p, blocked: `template ${em.templateId} not found` };
   p.template = t;
+  // Onbeperkt RAM bestaat hier niet: de standaard van het template-type (Beheer › Instellingen).
+  if (src.limits.memory <= 0) {
+    p.limits.ramMb = pc.defaults[t.type].ramMb;
+    warnings.push(`unlimited RAM in the source: ${p.limits.ramMb} MB set (default for ${t.type === "web" ? "websites" : "game servers"})`);
+  }
   const mv = mapVariables(src.variables, { variables: t.variables });
   p.values = mv.values;
   p.dropped = mv.dropped;

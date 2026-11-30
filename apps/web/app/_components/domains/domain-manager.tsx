@@ -23,6 +23,7 @@ import { dnsStatus, providerHelp, recordStatus, sslStatus, warningText, wwwCount
 import { useT } from "@/app/_lib/i18n";
 import { Table } from "@/app/_components/ui/table";
 import { DomainVerificationPanel, DomainVerifyHint } from "./domain-verification";
+import { ActivationBadge, isActive } from "./activation";
 
 /** Interval van de live DNS-controle zolang het scherm open is (ontwerp: 30 s). */
 export const LIVE_CHECK_MS = 30_000;
@@ -245,9 +246,10 @@ function DomainCard({ uuid, domain, all, isWeb }: { uuid: string; domain: Domain
             )}
           </CardTitle>
           <div className="flex flex-wrap items-center gap-2">
-            {domain.verification && <Badge variant="warning" data-testid="domain-unverified">{t.domainVerify.badge}</Badge>}
+            <ActivationBadge item={domain} sslStatus={mc ? undefined : domain.sslStatus} />
             <Badge variant={dns.variant}>{dns.label}</Badge>
-            {!mc && !domain.verification && (
+            {/* Certificaat wordt aangevraagd: dat zegt de activeringsbadge al. */}
+            {!mc && isActive(domain) && domain.sslStatus !== "issuing" && (
               <Badge variant={ssl.variant} title={ssl.hint} data-testid="ssl-status">
                 {ssl.label}
               </Badge>

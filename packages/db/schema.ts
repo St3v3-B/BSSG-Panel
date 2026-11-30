@@ -94,9 +94,14 @@ export const users = pgTable("users", {
    * Zie apps/web/server/dns/quota.ts en docs/dns.md.
    */
   maxDnsZones: integer("max_dns_zones"),
+  /**
+   * "Niet meer vragen" bij de vraag na het inloggen om de andere inlogmethode te koppelen (Discord of gebruikersnaam +
+   * wachtwoord). null = wel vragen. Zie apps/web/server/login-methods.ts.
+   */
+  loginPromptDismissedAt: ts("login_prompt_dismissed_at"),
 }, (t) => [
-  // Elke gewone gebruiker heeft een loginmethode: Discord, of (wizard-admin) een eigen gebruikersnaam.
-  check("users_discord_or_emergency", sql`${t.discordId} is not null or ${t.isEmergency} or ${t.loginUsername} is not null`),
+  // Geen check meer op "Discord of gebruikersnaam" (migratie 0061): een account met alleen passkeys mag ook. Dat er altijd
+  // een inlogmethode overblijft, bewaakt de code bij ontkoppelen/uitzetten/verwijderen (server/login-methods.ts).
   uniqueIndex("users_one_emergency").on(t.isEmergency).where(sql`${t.isEmergency}`),
   check("users_login_username_not_emergency", sql`${t.loginUsername} is null or not ${t.isEmergency}`),
 ]);
@@ -140,7 +145,24 @@ export const sessions = pgTable("sessions", {
   lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
   /** Absolute levensduur */
   expiresAt: ts("expires_at").notNull(),
+  /** "Later" bij de vraag om een inlogmethode te koppelen: in deze sessie niet meer vragen (bij een volgende login wel). */
+  loginPromptSnoozedAt: ts("login_prompt_snoozed_at"),
 }, (t) => [index("sessions_user_idx").on(t.userId)]);
+
+/**
+ * Eenmalige OAuth-states voor iets anders dan inloggen (nu alleen `link`: Discord koppelen aan het ingelogde account).
+ * Alleen de SHA-256 van de state; gebonden aan de sessie die hem aanvroeg, kort geldig, `used_at` gevuld = verbruikt.
+ */
+export const oauthStates = pgTable("oauth_states", {
+  id: pk(),
+  tokenHash: text("token_hash").notNull().unique(),
+  purpose: text("purpose", { enum: ["link"] }).notNull(),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  sessionId: uuid("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
+  expiresAt: ts("expires_at").notNull(),
+  usedAt: ts("used_at"),
+  createdAt: createdAt(),
+}, (t) => [index("oauth_states_user_idx").on(t.userId), check("oauth_states_purpose", sql`${t.purpose} in ('link')`)]);
 
 /** Herstelcodes voor 2FA: alleen SHA-256 van de code; usedAt gevuld = verbruikt. */
 export const recoveryCodes = pgTable("recovery_codes", {
@@ -502,7 +524,15 @@ export const domains = pgTable("domains", {
   verifyCheck: jsonb("verify_check"),
   /** Alleen-lezen route (Caddy: alleen GET/HEAD), bv. de BlueMap-kaart. */
   readOnly: boolean("read_only").notNull().default(false),
-}, (t) => [index("domains_server_idx").on(t.serverId)]);
+  /**
+   * Automatische verificatie (apps/web/server/auto-verify.ts): begin van het huidige venster (null = created_at; "Nu
+   * controleren" op een verlopen domein zet hem op nu), de volgende geplande controle (null = niet gepland: geverifieerd
+   * of verlopen na 14 dagen) en de laatste controle door de taak of de knop.
+   */
+  autoVerifySince: ts("auto_verify_since"),
+  autoVerifyNextAt: ts("auto_verify_next_at"),
+  autoVerifyLastAt: ts("auto_verify_last_at"),
+}, (t) => [index("domains_server_idx").on(t.serverId), index("domains_auto_verify_idx").on(t.autoVerifyNextAt)]);
 
 // ---------- eigen DNS (PowerDNS, zie docs/dns.md) ----------
 
@@ -530,7 +560,59 @@ export const dnsZones = pgTable("dns_zones", {
   syncedAt: ts("synced_at"),
   syncError: text("sync_error"),
   createdAt: createdAt(),
-}, (t) => [index("dns_zones_owner_idx").on(t.ownerUserId)]);
+  /**
+   * Automatische verificatie (apps/web/server/auto-verify.ts): begin van het huidige venster (null = created_at; "Nu
+   * controleren" op een verlopen domein zet hem op nu), de volgende geplande controle (null = niet gepland: geverifieerd
+   * of verlopen na 14 dagen) en de laatste controle door de taak of de knop.
+   */
+  autoVerifySince: ts("auto_verify_since"),
+  autoVerifyNextAt: ts("auto_verify_next_at"),
+  autoVerifyLastAt: ts("auto_verify_last_at"),
+}, (t) => [index("dns_zones_owner_idx").on(t.ownerUserId), index("dns_zones_auto_verify_idx").on(t.autoVerifyNextAt)]);
+
+/**
+ * Delen van een zone (tabblad Delen): een gebruiker krijgt een rol op een zone van een ander. `role`: manage (records,
+ * import, controle), read (bekijken, exporteren) of mail (alleen mailrecords). Leden hebben zelf geen DNS-toegang nodig.
+ */
+export const dnsZoneMembers = pgTable("dns_zone_members", {
+  zoneId: integer("zone_id").notNull().references(() => dnsZones.id, { onDelete: "cascade" }),
+  userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  role: text("role").notNull(),
+  addedBy: integer("added_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+}, (t) => [
+  primaryKey({ columns: [t.zoneId, t.userId] }),
+  index("dns_zone_members_user_idx").on(t.userId),
+  check("dns_zone_members_role", sql`${t.role} in ('manage', 'read', 'mail')`),
+]);
+
+/**
+ * Uitnodigingen per e-mail voor een server (subuser, `permissions`) of een DNS-zone (lid, `dns_role`). Eenmalig en
+ * tijdsgebonden; alleen de SHA-256 van het token. `email` genormaliseerd (trim, kleine letters). Hooguit één open
+ * uitnodiging per resource en adres. Verdwijnt met de server of zone.
+ */
+export const resourceInvites = pgTable("resource_invites", {
+  id: pk(),
+  kind: text("kind").notNull(),
+  serverId: integer("server_id").references(() => servers.id, { onDelete: "cascade" }),
+  dnsZoneId: integer("dns_zone_id").references(() => dnsZones.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  permissions: text("permissions").array().notNull().default(sql`'{}'::text[]`),
+  dnsRole: text("dns_role"),
+  tokenHash: text("token_hash").notNull().unique(),
+  invitedBy: integer("invited_by").references(() => users.id, { onDelete: "set null" }),
+  expiresAt: ts("expires_at").notNull(),
+  sentAt: ts("sent_at").notNull().defaultNow(),
+  acceptedAt: ts("accepted_at"),
+  acceptedBy: integer("accepted_by").references(() => users.id, { onDelete: "set null" }),
+  revokedAt: ts("revoked_at"),
+  createdAt: createdAt(),
+}, (t) => [
+  check("resource_invites_kind", sql`(${t.kind} = 'server' and ${t.serverId} is not null and ${t.dnsZoneId} is null) or (${t.kind} = 'dns_zone' and ${t.dnsZoneId} is not null and ${t.serverId} is null and ${t.dnsRole} in ('manage', 'read', 'mail'))`),
+  uniqueIndex("resource_invites_open_server").on(t.serverId, t.email).where(sql`${t.acceptedAt} is null and ${t.revokedAt} is null and ${t.serverId} is not null`),
+  uniqueIndex("resource_invites_open_zone").on(t.dnsZoneId, t.email).where(sql`${t.acceptedAt} is null and ${t.revokedAt} is null and ${t.dnsZoneId} is not null`),
+  index("resource_invites_email_idx").on(t.email),
+]);
 
 /**
  * Records die het panel zelf in een zone zet en bijhoudt (sites, gameservers, mail, verificatie, CAA, NS). Per waarde,
@@ -1120,21 +1202,14 @@ export const serverStats = pgTable("server_stats", {
 export const subscriptionStatus = pgEnum("subscription_status", ["pending", "active", "past_due", "suspended", "canceled"]);
 export const invoiceStatus = pgEnum("invoice_status", ["open", "paid", "overdue", "void"]);
 
-/** Pakketten (plans): vaste limieten waarmee een gebruiker zelf een server maakt. */
+/**
+ * Pakketten (plans): wat een gebruiker krijgt. De servers zitten in onderdelen (`plan_items`); mail, DNS-zones,
+ * prijs, zichtbaarheid en volgorde gelden voor het hele pakket. Een pakket zonder onderdelen (alleen mail/DNS) mag.
+ */
 export const plans = pgTable("plans", {
   id: pk(),
   name: text("name").notNull(),
   description: text("description").notNull().default(""),
-  type: serverType("type").notNull(),
-  /** Toegestane templates (minstens één, van hetzelfde type). */
-  templateIds: jsonb("template_ids").$type<number[]>().notNull(),
-  /** null = automatisch kiezen uit alle nodes; anders alleen deze nodes. */
-  nodeIds: jsonb("node_ids").$type<number[] | null>(),
-  ramMb: integer("ram_mb").notNull(),
-  cpuPct: integer("cpu_pct").notNull(),
-  diskMb: integer("disk_mb").notNull(),
-  maxDatabases: integer("max_databases").notNull().default(0),
-  maxBackups: integer("max_backups").notNull().default(0),
   /** Mailhosting die bij het pakket hoort (opgeteld over de lopende abonnementen; 0 = geen). Zie mail.user_quotas. */
   mailDomains: integer("mail_domains").notNull().default(0),
   mailMailboxes: integer("mail_mailboxes").notNull().default(0),
@@ -1149,8 +1224,6 @@ export const plans = pgTable("plans", {
    */
   mailSendLimitHour: integer("mail_send_limit_hour"),
   mailSendLimitDay: integer("mail_send_limit_day"),
-  /** Aantal poorten (allocations) van een game-server; 0 voor websites. */
-  allocations: integer("allocations").notNull().default(1),
   /** Prijs per maand in centen; 0 = gratis. */
   priceCents: integer("price_cents").notNull().default(0),
   currency: text("currency").notNull().default("EUR"),
@@ -1160,13 +1233,35 @@ export const plans = pgTable("plans", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 }, (t) => [check("plans_price_nonneg", sql`${t.priceCents} >= 0`)]);
 
-/** Abonnement: gebruiker ↔ pakket, met hooguit één server. `free` = zonder facturen (toegekend of gratis pakket). */
+/** Onderdeel van een pakket: `quantity` servers van één type met vaste limieten (migratie 0061: elk oud pakket = één onderdeel). */
+export const planItems = pgTable("plan_items", {
+  id: pk(),
+  planId: integer("plan_id").notNull().references(() => plans.id, { onDelete: "cascade" }),
+  /** Volgorde binnen het pakket. */
+  position: integer("position").notNull().default(0),
+  type: serverType("type").notNull(),
+  /** Optionele naam van het onderdeel ("Lobby", "Webshop"); leeg = het type. */
+  label: text("label").notNull().default(""),
+  /** Toegestane templates (minstens één, van hetzelfde type). */
+  templateIds: jsonb("template_ids").$type<number[]>().notNull(),
+  /** null = automatisch kiezen uit alle nodes; anders alleen deze nodes. */
+  nodeIds: jsonb("node_ids").$type<number[] | null>(),
+  ramMb: integer("ram_mb").notNull(),
+  cpuPct: integer("cpu_pct").notNull(),
+  diskMb: integer("disk_mb").notNull(),
+  maxDatabases: integer("max_databases").notNull().default(0),
+  maxBackups: integer("max_backups").notNull().default(0),
+  /** Aantal poorten (allocations) per game-server; 0 voor websites. */
+  allocations: integer("allocations").notNull().default(1),
+  /** Zoveel servers van dit onderdeel per abonnement. */
+  quantity: integer("quantity").notNull().default(1),
+}, (t) => [index("plan_items_plan_idx").on(t.planId, t.position), check("plan_items_quantity", sql`${t.quantity} between 1 and 20`)]);
+
+/** Abonnement: gebruiker ↔ pakket. De servers staan in `subscription_servers`. `free` = zonder facturen (toegekend of gratis pakket). */
 export const subscriptions = pgTable("subscriptions", {
   id: pk(),
   userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   planId: integer("plan_id").notNull().references(() => plans.id, { onDelete: "restrict" }),
-  /** null zodra de server weg is (verwijderd door eigenaar/admin of na opzeggen). */
-  serverId: integer("server_id").unique().references(() => servers.id, { onDelete: "set null" }),
   status: subscriptionStatus("status").notNull().default("pending"),
   free: boolean("free").notNull().default(false),
   /** Prijs op het moment van afsluiten (centen per maand). */
@@ -1184,6 +1279,30 @@ export const subscriptions = pgTable("subscriptions", {
   grantedBy: integer("granted_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: createdAt(),
 }, (t) => [index("subscriptions_user_idx").on(t.userId), index("subscriptions_status_idx").on(t.status)]);
+
+/**
+ * Eén server van een abonnement: per onderdeel en per aantal een rij (`slot` = 0..quantity-1).
+ * - geleverd: `server_id` gezet;
+ * - nog niet geleverd (mislukt, bv. geen capaciteit): `provisioned_at` null, `last_error` gezet; opnieuw proberen kan;
+ * - verwijderd: `provisioned_at` gezet maar `server_id` null (eigenaar/admin/facturatie verwijderde de server).
+ * Naam, template en variabelen zijn de keuze bij het bestellen (nodig om het opnieuw te proberen).
+ */
+export const subscriptionServers = pgTable("subscription_servers", {
+  id: pk(),
+  subscriptionId: integer("subscription_id").notNull().references(() => subscriptions.id, { onDelete: "cascade" }),
+  /** null als het onderdeel later uit het pakket verwijderd is. */
+  planItemId: integer("plan_item_id").references(() => planItems.id, { onDelete: "set null" }),
+  slot: integer("slot").notNull().default(0),
+  type: serverType("type").notNull(),
+  serverId: integer("server_id").unique().references(() => servers.id, { onDelete: "set null" }),
+  templateId: integer("template_id").references(() => templates.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  variables: jsonb("variables").$type<Record<string, string>>().notNull().default({}),
+  provisionedAt: ts("provisioned_at"),
+  lastError: text("last_error"),
+  attempts: integer("attempts").notNull().default(0),
+  createdAt: createdAt(),
+}, (t) => [index("subscription_servers_sub_idx").on(t.subscriptionId), index("subscription_servers_item_idx").on(t.planItemId)]);
 
 /** Facturen. Nummer `<prefix><jaar>-<volgnummer>` via `invoice_sequences`. */
 export const invoices = pgTable("invoices", {
@@ -1452,7 +1571,15 @@ export const mailDomains = mail.table("domains", {
    */
   mtaStsMode: text("mta_sts_mode").notNull().default("testing"),
   createdAt: createdAt(),
-}, (t) => [index("mail_domains_owner_idx").on(t.ownerUserId)]);
+  /**
+   * Automatische verificatie (apps/web/server/auto-verify.ts): begin van het huidige venster (null = created_at; "Nu
+   * controleren" op een verlopen domein zet hem op nu), de volgende geplande controle (null = niet gepland: geverifieerd
+   * of verlopen na 14 dagen) en de laatste controle door de taak of de knop.
+   */
+  autoVerifySince: ts("auto_verify_since"),
+  autoVerifyNextAt: ts("auto_verify_next_at"),
+  autoVerifyLastAt: ts("auto_verify_last_at"),
+}, (t) => [index("mail_domains_owner_idx").on(t.ownerUserId), index("mail_domains_auto_verify_idx").on(t.autoVerifyNextAt)]);
 
 /**
  * Domeinbeheerders: een gebruiker die een maildomein van een ander mag beheren met deze rechten (zie

@@ -73,6 +73,8 @@ export const AUTH_HARDENING = [
   // Accounts aanmaken (Beheer › Gebruikers › Nieuwe gebruiker), uitnodigingen, tijdelijk wachtwoord, admin-rol.
   "admin.users.createAccount", "admin.users.setAdmin", "admin.users.invite", "admin.users.revokeInvite", "admin.users.temporaryPassword",
   "auth.inviteInfo", "auth.inviteTotpSetup", "auth.acceptInvite", "auth.changeRequiredPassword",
+  // Inlogmethoden koppelen (Discord aan een bestaand account, de vraag na het inloggen).
+  "account.loginMethods", "account.discordLinkUrl", "account.unlinkDiscord", "account.dismissLoginPrompt",
 ];
 
 /** Admin-beheer (opschorten, template wisselen, instellingen). */
@@ -107,7 +109,7 @@ export const CLONE_ALARMS = ["servers.cloneOptions", "servers.clone", "servers.c
 export const BILLING = [
   "billing.status", "billing.plans", "billing.subscriptions", "billing.invoices", "billing.invoice", "billing.subscribe", "billing.pay", "billing.cancel", "billing.resume",
   "admin.plans.list", "admin.plans.create", "admin.plans.update", "admin.plans.delete",
-  "admin.subscriptions.list", "admin.subscriptions.grant", "admin.subscriptions.cancel",
+  "admin.subscriptions.list", "admin.subscriptions.grant", "admin.subscriptions.cancel", "admin.subscriptions.retry",
   "admin.invoices.list", "admin.invoices.markPaid", "admin.invoices.void",
   "admin.billing.get", "admin.billing.update",
 ];
@@ -208,10 +210,18 @@ export const OWN_DNS = [
   "admin.dnsServer.setAccess", "admin.users.getDnsAccess", "admin.users.setDnsZones",
 ];
 
+/** Delen: uitnodigen per e-mail (servers en zones, sharing.ts) en leden van een zone (dns/members.ts). */
+export const SHARING = [
+  "invites.info", "invites.accept", "invites.acceptNew", "invites.list", "invites.create", "invites.resend", "invites.update", "invites.revoke",
+  "dns.members.list", "dns.members.add", "dns.members.update", "dns.members.remove", "dns.members.leave",
+];
+/** Maildomein uit een domein dat de gebruiker al heeft (mail/suggestions.ts). */
+export const MAIL_FROM_DNS = ["myMail.domainSuggestions", "mail.domainSuggestions", "myMail.domains.replaceDnsConflicts", "mail.domains.replaceDnsConflicts"];
+
 describe("dekking fase 1 + 2 + 3", () => {
   it("elke fase-1-procedure is geïmplementeerd en bestaat in het contract", () => {
     const contract = new Set(procedurePaths().map((p) => p.path));
-    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...ONBOARDING, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY, ...OBSERVABILITY, ...OWN_DNS];
+    const all = [...PHASE1, ...PHASE2, ...PHASE3, ...PHASE4, ...AUTH_HARDENING, ...ADMIN2, ...QUOTA, ...ONBOARDING, ...CONTENT, ...APPS, ...NOTIFY, ...SITE_SETTINGS, ...NODE_JOIN, ...UPDATES, ...STATS, ...NOTIFY2, ...BILLING, ...PLAYERS, ...PLAYER_ACTIVITY, ...CLONE_ALARMS, ...HOSTOPS, ...DEVACCESS, ...DEPLOY, ...INCREMENTAL_BACKUPS, ...BACKUP_SECURITY, ...PUBLISH, ...MAIL, ...DMARC, ...MAIL_FEATURES, ...MAIL_DOMAIN_ADMINS, ...SETUP, ...REALTIME_UI, ...MC_EXTRAS, ...DISASTER_RECOVERY, ...OBSERVABILITY, ...OWN_DNS, ...SHARING, ...MAIL_FROM_DNS];
     for (const p of all) expect(contract.has(p), p).toBe(true);
     expect(implementedPaths().sort()).toEqual(all.sort());
   });

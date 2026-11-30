@@ -8,12 +8,15 @@ import { dnsSecondaryEn } from "./dns-secondary-en";
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
+import { activationEn } from "./activation-en";
 import { dnsEn } from "./dns-en";
+import { mailFromDnsEn } from "./mail-from-dns-en";
 import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
 import { mailFeaturesEn } from "./mail-features-en";
 import { mailAdminsEn } from "./mail-admins-en";
 import { accountsEn } from "./accounts-en";
+import { loginLinksEn } from "./login-links-en";
 import { realtimeEn } from "./realtime-en";
 import { apiHubEn } from "./api-hub-en";
 import { backupSecurityEn } from "./backup-security-en";
@@ -21,7 +24,10 @@ import { mailSecurityEn } from "./mail-security-en";
 import { drEn } from "./dr-en";
 import { onboardingEn } from "./onboarding-en";
 import { serverWizardEn } from "./server-wizard-en";
+import { bundlesEn } from "./bundles-en";
 import { obsEn } from "./obs-en";
+import { sharingEn } from "./sharing-en";
+import { sizeUnitsEn } from "./size-units-en";
 
 export const en = {
   common: {
@@ -1106,7 +1112,7 @@ export const en = {
       savedTitle: "Backup sign-in is on",
       savedText: (name: string) => `You can now sign in as ${name} with your password.`,
       disableSure: "Turn off backup sign-in?",
-      disableSureText: "Your username and password are deleted. After that you can only sign in with Discord.",
+      disableSureText: "Your username and password are deleted. After that you sign in with Discord or a passkey.",
       disabledTitle: "Backup sign-in is off",
     },
     passkeys: {
@@ -1190,9 +1196,9 @@ export const en = {
     limits: "Limits",
     limitsText: "Defaults come from the settings. CPU: 100 = one core, 0 = unlimited. Swap: -1 = unlimited, 0 = none.",
     cpu: "CPU (%)",
-    ram: "Memory (MB)",
-    swap: "Swap (MB)",
-    disk: "Disk (MB)",
+    ram: "Memory",
+    swap: "Swap",
+    disk: "Disk",
     startOnInstall: "Start right after installation",
     createFailed: "Creation failed",
     invalid: (list: string) => `Not everything is filled in correctly: ${list}.`,
@@ -1214,6 +1220,7 @@ export const en = {
     unknown: "Unknown error.",
     messages: {
       ...mcExtrasEn.errors,
+      ...sharingEn.errors,
       ...drEn.errors,
       DEPLOY_RUNNING: "A deploy is already running for this website.",
       DEPLOY_NOT_RUNNING: "This deploy is no longer running.",
@@ -1309,6 +1316,7 @@ export const en = {
       MAIL_QUOTA_ALIASES: "The maximum number of aliases has been reached.",
       MAIL_QUOTA_STORAGE: "Not enough mail storage left. Give a mailbox less storage or lower another one first.",
       MAIL_DOMAIN_TAKEN: "This domain is already in use on this server.",
+      MAIL_NOT_ON_OWN_DNS: "This domain is not on the panel's own DNS.",
       MAIL_DOMAIN_UNVERIFIED: "Verify the domain first: add the TXT record from the DNS tab.",
       MAIL_DOMAIN_FORBIDDEN: "This domain can't be used for mail hosting.",
       PLAN_SERVER:"The limits of this server come from its plan.",
@@ -1363,9 +1371,9 @@ export const en = {
       DATABASE_EXISTS: "A database with this name already exists.",
       NO_DATABASE_HOST: "No database host has been set up yet. Ask an administrator.",
       ALREADY_SUBUSER: "This user already has access.",
-      IS_OWNER: "This user is the owner of the server.",
+      IS_OWNER: "This user is the owner; they already have all rights.",
       USER_NOT_FOUND: "User not found.",
-      USER_AMBIGUOUS: "Several users have this name; use the Discord ID.",
+      USER_AMBIGUOUS: "Several users have this name; use the username or the Discord ID.",
       USER_EXISTS: "This user already exists.",
       TOTP_ALREADY_ENABLED: "2FA is already on.",
       TOTP_NOT_ENABLED: "2FA isn't on.",
@@ -1434,8 +1442,8 @@ export const en = {
       fqdn: "Domain (FQDN)",
       daemonPort: "Daemon port",
       sftpPort: "SFTP port",
-      maxRam: "Max. memory (MB)",
-      maxDisk: "Max. disk (MB)",
+      maxRam: "Max. memory (0 = unlimited)",
+      maxDisk: "Max. disk (0 = unlimited)",
       create: "Create node",
       tokenTitle: "Node created: copy the token now",
       tokenText: "The token and install command are only shown once. Run the command on the new machine.",
@@ -1854,14 +1862,16 @@ export const en = {
       preview: "Preview",
       previewButton: "Button",
       defaultLimits: "Default limits",
-      defaultLimitsHint: "Pre-filled when you create a server.",
+      defaultLimitsHint: "Pre-filled when you create a server, by the type of its template. A template's recommended memory or disk wins when it is higher.",
+      limitsGame: "Game servers",
+      limitsWeb: "Websites",
       cpu: "CPU (%, 100 = 1 core, 0 = unlimited)",
-      ram: "Memory (MB)",
-      swap: "Swap (MB, -1 = unlimited)",
-      disk: "Disk (MB, 0 = unlimited)",
+      ram: "Memory",
+      swap: "Swap (-1 = unlimited)",
+      disk: "Disk (0 = unlimited)",
       save: "Save settings",
       saved: "Settings saved.",
-      invalid: "Check the fields: the color must look like #22c55e and the activity log retention must be 0–3650 days.",
+      invalid: "Check the fields: the color must look like #22c55e, the default limits must be whole numbers (memory at least 64 MB) and the activity log retention must be 0–3650 days.",
       motdTitle: "Sleeping server MOTD",
       motdHint: "What players see in the server list while a Minecraft server is sleeping.",
       promo: "Promo line (second line)",
@@ -2002,6 +2012,9 @@ export const en = {
     available: (n: string) => `${n} available`,
     ram: "Memory (MB)",
     disk: "Disk (MB)",
+    // inputs with a GB|MB switch: no unit in the label
+    ramInput: "Memory",
+    diskInput: "Disk",
     cpu: "CPU (%)",
     servers: "Servers",
     databases: "Databases",
@@ -2212,8 +2225,8 @@ export const en = {
     defaultName: (name: string) => `${name} (copy)`,
     limits: "Limits",
     cpu: "CPU (%)",
-    ram: "Memory (MB)",
-    disk: "Disk (MB)",
+    ram: "Memory",
+    disk: "Disk",
     quotaLeft: (ram: string, disk: string, cpu: number, servers: number) => `Left in your quota: ${ram} memory, ${disk} disk, ${cpu}% CPU, ${servers} server(s).`,
     noQuota: "You don't have a quota, so you can't create servers yourself. Ask an administrator to duplicate this server for you.",
     ports: (n: number) => `The copy gets ${n} new port(s) on the node.`,
@@ -2427,6 +2440,7 @@ export const en = {
       uptime: "Uptime check down or back up",
       error_new: "New kind of error (error overview)",
       admin_security: "New admin account or user made admin (admin, always in the inbox)",
+      domain_active: "Domain verified automatically and active",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Notifications",
@@ -2632,16 +2646,16 @@ export const en = {
       templates: "Allowed templates",
       nodes: "Nodes",
       nodesAuto: "Automatic (any node with enough capacity)",
-      ramMb: "Memory (MB)",
+      ramMb: "Memory",
       cpuPct: "CPU (%)",
-      diskMb: "Disk (MB)",
+      diskMb: "Disk",
       maxDatabases: "Databases",
       maxBackups: "Backups",
       mailTitle: "Mail hosting (0 = none)",
       mailDomains: "Mail domains",
       mailMailboxes: "Mailboxes",
       mailAliases: "Aliases",
-      mailStorageMb: "Mail storage (MB)",
+      mailStorageMb: "Mail storage",
       mailSendLimitHour: "Send limit per hour",
       mailSendLimitDay: "Send limit per day",
       mailSendLimitDefault: "default",
@@ -3214,7 +3228,7 @@ export const en = {
       descriptionPlaceholder: "For example: webshop",
       preview: "Addresses will look like",
       maxMailboxes: "Maximum mailboxes",
-      maxQuota: "Total quota (GB)",
+      maxQuota: "Total quota",
       zeroUnlimited: "0 = unlimited",
       firstMailbox: "Create a first mailbox",
       firstMailboxHint: "postmaster@ and abuse@ forward to it.",
@@ -3272,7 +3286,7 @@ export const en = {
       generate: "Generate",
       showPassword: "Show password",
       hidePassword: "Hide password",
-      quotaMb: "Storage (MB)",
+      quotaMb: "Storage",
       quotaHint: (left: string) => `Still available in this domain: ${left}`,
       createGo: "Create mailbox",
       created: (a: string) => `${a} has been created.`,
@@ -3436,7 +3450,7 @@ export const en = {
       maxDomains: "Domains",
       maxMailboxes: "Mailboxes",
       maxAliases: "Aliases",
-      maxStorageMb: "Storage (MB)",
+      maxStorageMb: "Storage",
       usePlan: "Use plan limits",
       removeCustom: "Remove setting",
     },
@@ -3477,7 +3491,9 @@ export const en = {
   rt: realtimeEn,
   bsec: backupSecurityEn,
   domainVerify: domainVerifyEn,
+  activation: activationEn,
   ownDns: dnsEn,
+  mailFromDns: mailFromDnsEn,
   mcx: mcExtrasEn,
   dmarc: dmarcEn,
   mailq: mailQuarantineEn,
@@ -3490,7 +3506,11 @@ export const en = {
   dr: drEn,
   onb: onboardingEn,
   swz: serverWizardEn,
+  bundles: bundlesEn,
   obs: obsEn,
+  loginLinks: loginLinksEn,
+  sharing: sharingEn,
+  size: sizeUnitsEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

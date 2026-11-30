@@ -20,9 +20,7 @@ let admin: TestUser, alice: TestUser, bob: TestUser;
 let gameId = 0, webId = 0;
 const WHSEC = "whsec_test_0123456789abcdef";
 
-const gamePlan = (o: Record<string, unknown> = {}) => ({
-  name: "Starter",
-  description: "Kleine server",
+const gameItem = (o: Record<string, unknown> = {}) => ({
   type: "game" as const,
   templateIds: [gameId],
   nodeIds: null,
@@ -32,6 +30,13 @@ const gamePlan = (o: Record<string, unknown> = {}) => ({
   maxDatabases: 1,
   maxBackups: 2,
   allocations: 2,
+  ...o,
+});
+const webItem = (o: Record<string, unknown> = {}) => ({ type: "web" as const, templateIds: [webId], nodeIds: null, ramMb: 128, cpuPct: 50, diskMb: 256, maxDatabases: 1, maxBackups: 1, allocations: 0, ...o });
+const gamePlan = (o: Record<string, unknown> = {}, item: Record<string, unknown> = {}) => ({
+  name: "Starter",
+  description: "Kleine server",
+  items: [gameItem(item)],
   priceCents: 500,
   currency: "EUR",
   visible: true,
@@ -107,21 +112,24 @@ describe("pakketten (admin)", () => {
   it("alleen admins; validatie van type, templates, poorten en nodes", async () => {
     await expect(alice.api.admin.plans.list()).rejects.toThrow(/NOT_ADMIN/);
     await expect(alice.api.admin.plans.create(gamePlan())).rejects.toThrow(/NOT_ADMIN/);
-    await expect(admin.api.admin.plans.create(gamePlan({ allocations: 0 }))).rejects.toThrow(/PLAN_INVALID: allocations/);
-    await expect(admin.api.admin.plans.create(gamePlan({ templateIds: [webId] }))).rejects.toThrow(/PLAN_INVALID: templateIds/);
-    await expect(admin.api.admin.plans.create(gamePlan({ templateIds: [9999] }))).rejects.toThrow(/PLAN_INVALID: templateIds/);
-    await expect(admin.api.admin.plans.create(gamePlan({ nodeIds: [9999] }))).rejects.toThrow(/PLAN_INVALID: nodeIds/);
-    await expect(admin.api.admin.plans.create(gamePlan({ type: "web", templateIds: [webId], allocations: 1 }))).rejects.toThrow(/PLAN_INVALID: allocations/);
+    await expect(admin.api.admin.plans.create(gamePlan({}, { allocations: 0 }))).rejects.toThrow(/PLAN_INVALID: items.0.allocations/);
+    await expect(admin.api.admin.plans.create(gamePlan({}, { templateIds: [webId] }))).rejects.toThrow(/PLAN_INVALID: items.0.templateIds/);
+    await expect(admin.api.admin.plans.create(gamePlan({}, { templateIds: [9999] }))).rejects.toThrow(/PLAN_INVALID: items.0.templateIds/);
+    await expect(admin.api.admin.plans.create(gamePlan({}, { nodeIds: [9999] }))).rejects.toThrow(/PLAN_INVALID: items.0.nodeIds/);
+    await expect(admin.api.admin.plans.create(gamePlan({ items: [gameItem(), webItem({ allocations: 1 })] }))).rejects.toThrow(/PLAN_INVALID: items.1.allocations/);
+    await expect(admin.api.admin.plans.create(gamePlan({ items: [gameItem({ quantity: 15 }), webItem({ quantity: 6 })] }))).rejects.toThrow(/PLAN_INVALID: items$/);
     await expect(admin.api.admin.plans.create(gamePlan({ currency: "eur" }))).rejects.toThrow();
-    await expect(admin.api.admin.plans.create(gamePlan({ ramMb: 10 }))).rejects.toThrow();
+    await expect(admin.api.admin.plans.create(gamePlan({}, { ramMb: 10 }))).rejects.toThrow();
     const p = await admin.api.admin.plans.create(gamePlan());
-    expect(p).toMatchObject({ name: "Starter", templates: [{ id: gameId, name: "Testspel" }], activeSubscriptions: 0 });
-    const web = await admin.api.admin.plans.create(gamePlan({ name: "Site", type: "web", templateIds: [webId], allocations: 0, priceCents: 0, sortOrder: 2, ramMb: 128, diskMb: 256, cpuPct: 50 }));
+    expect(p).toMatchObject({ name: "Starter", items: [{ type: "game", quantity: 1, templates: [{ id: gameId, name: "Testspel" }] }], activeSubscriptions: 0 });
+    const web = await admin.api.admin.plans.create(gamePlan({ name: "Site", items: [webItem({ maxDatabases: 0 })], priceCents: 0, sortOrder: 2 }));
     await admin.api.admin.plans.create(gamePlan({ name: "Verborgen", visible: false, sortOrder: 1 }));
-    const u = await admin.api.admin.plans.update({ ...gamePlan({ description: "Nieuw" }), id: p.id });
+    const { id: _i, activeSubscriptions: _a, ...input } = p;
+    const u = await admin.api.admin.plans.update({ ...input, description: "Nieuw", id: p.id });
     expect(u.description).toBe("Nieuw");
+    expect(u.items.map((i) => i.id)).toEqual(p.items.map((i) => i.id));
     expect((await admin.api.admin.plans.list()).map((x) => x.name)).toEqual(["Starter", "Verborgen", "Site"]);
-    expect(web.type).toBe("web");
+    expect(web.items[0]!.type).toBe("web");
   });
 });
 
@@ -151,9 +159,9 @@ describe("zonder facturatie", () => {
     const r = await alice.api.billing.subscribe({ planId: p!.id, name: "Gratis", templateId: gameId });
     expect(r.checkoutUrl).toBeNull();
     expect(r.subscription).toMatchObject({ status: "active", free: true, server: { name: "Gratis" }, plan: { id: p!.id } });
-    const srv = (await serverRow(r.serverUuid))!;
+    const srv = (await serverRow(r.serverUuid!))!;
     expect(srv).toMatchObject({ ownerId: alice.id, ramMb: 1024, cpuPct: 100, diskMb: 2048, swapMb: 0, suspendedAt: null });
-    const spec = h.daemon.servers.get(r.serverUuid)!.spec;
+    const spec = h.daemon.servers.get(r.serverUuid!)!.spec;
     expect(spec.limits).toMatchObject({ memory_mb: 1024, disk_mb: 2048, cpu_pct: 100 });
     expect(spec.allocations).toHaveLength(2);
     expect(spec.start_on_install).toBe(true);
@@ -163,7 +171,7 @@ describe("zonder facturatie", () => {
     // telt niet mee voor een quotum; eigen limieten wijzigen kan niet
     await admin.api.admin.users.setQuota({ id: alice.id, maxRamMb: 100, maxDiskMb: 100, maxCpuPct: 100, maxServers: 1, maxDatabases: 0, templateIds: null, nodeIds: null, maxPortsPerServer: 1 });
     expect((await alice.api.account.quota())!.usage).toMatchObject({ ramMb: 0, servers: 0 });
-    await expect(alice.api.servers.updateOwnLimits({ uuid: r.serverUuid, limits: { ramMb: 512, diskMb: 512, cpuPct: 50 } })).rejects.toThrow(/PLAN_SERVER/);
+    await expect(alice.api.servers.updateOwnLimits({ uuid: r.serverUuid!, limits: { ramMb: 512, diskMb: 512, cpuPct: 50 } })).rejects.toThrow(/PLAN_SERVER/);
     await admin.api.admin.users.clearQuota({ id: alice.id });
   });
 
@@ -191,13 +199,13 @@ describe("zonder facturatie", () => {
     await expect(alice.api.admin.subscriptions.grant({ userId: bob.id, planId: hidden.id, name: "x", templateId: gameId })).rejects.toThrow(/NOT_ADMIN/);
     const r = await admin.api.admin.subscriptions.grant({ userId: bob.id, planId: hidden.id, name: "Cadeau", templateId: gameId, variables: { SECRET_FLAG: "on" } });
     expect(r.subscription).toMatchObject({ free: true, status: "active", user: { id: bob.id } });
-    expect((await serverRow(r.serverUuid))!.ownerId).toBe(bob.id);
+    expect((await serverRow(r.serverUuid!))!.ownerId).toBe(bob.id);
     await expect(alice.api.billing.cancel({ id: r.subscription.id })).rejects.toThrow(/SUBSCRIPTION_NOT_FOUND/);
     await expect(bob.api.billing.cancel({ id: r.subscription.id, deleteServer: true, confirmName: "fout" })).rejects.toThrow(/NAME_MISMATCH/);
     const c = await bob.api.billing.cancel({ id: r.subscription.id, deleteServer: true, confirmName: "Cadeau" });
     expect(c).toMatchObject({ status: "canceled", server: null });
-    expect(await serverRow(r.serverUuid)).toBeUndefined();
-    expect(h.daemon.servers.has(r.serverUuid)).toBe(false);
+    expect(await serverRow(r.serverUuid!)).toBeUndefined();
+    expect(h.daemon.servers.has(r.serverUuid!)).toBe(false);
     await expect(admin.api.admin.plans.delete({ id: hidden.id })).rejects.toThrow(/PLAN_IN_USE/);
   });
 });
@@ -286,7 +294,7 @@ describe("betaalde cyclus (Stripe, nepklok)", () => {
     const [p] = await alice.api.billing.plans();
     const r = await alice.api.billing.subscribe({ planId: p!.id, name: "Betaald", templateId: gameId });
     subId = r.subscription.id;
-    uuid = r.serverUuid;
+    uuid = r.serverUuid!;
     expect(r.checkoutUrl).toBe(`https://checkout.stripe.test/c/${fake.last().id}`);
     expect(fake.last()).toMatchObject({ provider: "stripe", amount: "500", currency: "eur", auth: "Bearer sk_test_abcdefghijkl" });
     expect(r.subscription.status).toBe("pending");
@@ -426,7 +434,7 @@ describe("betaalde cyclus (Stripe, nepklok)", () => {
     expect((await billingTick()).ended).toBe(1);
     expect((await subRow(r.subscription.id)).status).toBe("canceled");
     expect((await invoicesOf(r.subscription.id))[0]!.status).toBe("void");
-    expect(await serverRow(r.serverUuid)).toBeUndefined();
+    expect(await serverRow(r.serverUuid!)).toBeUndefined();
   });
 
   it("admin: handmatig betaald en vervallen; admin-opschorting blijft staan", async () => {
@@ -440,7 +448,7 @@ describe("betaalde cyclus (Stripe, nepklok)", () => {
     await expect(admin.api.admin.invoices.void({ id: inv!.id })).rejects.toThrow(/INVOICE_NOT_OPEN/);
     expect((await subRow(r.subscription.id)).status).toBe("active");
     // Admin schort zelf op; de volgende factuur wordt betaald, maar de admin-opschorting blijft.
-    await admin.api.admin.servers.setSuspended({ uuid: r.serverUuid, suspended: true, reason: "misbruik" });
+    await admin.api.admin.servers.setSuspended({ uuid: r.serverUuid!, suspended: true, reason: "misbruik" });
     at(new Date("2027-05-01T08:00:01Z"));
     await billingTick();
     const [, inv2] = await invoicesOf(r.subscription.id);
@@ -448,11 +456,11 @@ describe("betaalde cyclus (Stripe, nepklok)", () => {
     const v = await admin.api.admin.invoices.void({ id: inv2!.id });
     expect(v.status).toBe("void");
     expect((await subRow(r.subscription.id)).status).toBe("active");
-    expect((await serverRow(r.serverUuid))!.suspendedReason).toBe("misbruik");
+    expect((await serverRow(r.serverUuid!))!.suspendedReason).toBe("misbruik");
     const subs = await admin.api.admin.subscriptions.list({ userId: bob.id, status: "active" });
     expect(subs.items.map((s) => s.id)).toContain(r.subscription.id);
     await admin.api.admin.subscriptions.cancel({ id: r.subscription.id, deleteServer: true });
-    expect(await serverRow(r.serverUuid)).toBeUndefined();
+    expect(await serverRow(r.serverUuid!)).toBeUndefined();
   });
 
   it("server door de eigenaar verwijderd: abonnement beëindigd, geen nieuwe facturen", async () => {
@@ -460,7 +468,7 @@ describe("betaalde cyclus (Stripe, nepklok)", () => {
     const [p] = await bob.api.billing.plans();
     const r = await bob.api.billing.subscribe({ planId: p!.id, name: "Weg", templateId: gameId });
     await admin.api.admin.invoices.markPaid({ id: (await invoicesOf(r.subscription.id))[0]!.id });
-    await bob.api.servers.deleteOwn({ uuid: r.serverUuid, confirmName: "Weg" });
+    await bob.api.servers.deleteOwn({ uuid: r.serverUuid!, confirmName: "Weg" });
     at(new Date("2027-07-02T08:00:00Z"));
     const t = await billingTick();
     expect(t.ended).toBeGreaterThanOrEqual(1);
@@ -493,7 +501,7 @@ describe("Mollie", () => {
     fake.molliePaid(c.id);
     expect((await mollieHook(hook.search.slice(1), c.id)).status).toBe(200);
     expect((await invoicesOf(r.subscription.id))[0]).toMatchObject({ status: "paid", provider: "mollie", providerPaymentId: c.id });
-    expect((await serverRow(r.serverUuid))!.suspendedAt).toBeNull();
+    expect((await serverRow(r.serverUuid!))!.suspendedAt).toBeNull();
   });
 
   it("provider tijdelijk stuk: subscribe lukt zonder checkout-URL, pay geeft PAYMENT_PROVIDER_ERROR", async () => {
@@ -508,7 +516,7 @@ describe("Mollie", () => {
     // gebruiker zegt een nooit betaald abonnement op: meteen weg
     const c = await alice.api.billing.cancel({ id: r.subscription.id });
     expect(c.status).toBe("canceled");
-    expect(await serverRow(r.serverUuid)).toBeUndefined();
+    expect(await serverRow(r.serverUuid!)).toBeUndefined();
   });
 
   it("webhook van een niet-ingestelde provider → 404", async () => {

@@ -70,7 +70,7 @@ describe("dns-util: waarden", () => {
     expect(validateRrset("example.test", { name: "www", type: "ALIAS", ttl: 60, values: ["a.test"] })).toMatchObject({ ok: false, error: "alias_not_apex" });
     expect(validateRrset("example.test", { name: "@", type: "NS", ttl: 60, values: ["ns.test"] })).toMatchObject({ ok: false, error: "ns_at_apex" });
     expect(validateRrset("example.test", { name: "sub", type: "NS", ttl: 3600, values: ["ns1.other.test", "ns2.other.test"] })).toEqual({ ok: true, fqdn: "sub.example.test.", contents: ["ns1.other.test.", "ns2.other.test."] });
-    expect(validateRrset("example.test", { name: "x", type: "A", ttl: 10, values: ["192.0.2.1"] })).toMatchObject({ ok: false, error: "invalid_ttl" });
+    expect(validateRrset("example.test", { name: "x", type: "A", ttl: 0, values: ["192.0.2.1"] })).toMatchObject({ ok: false, error: "invalid_ttl" });
     expect(validateRrset("example.test", { name: "x", type: "A", ttl: 60, values: ["192.0.2.1", "192.0.2.1"] })).toMatchObject({ ok: false, error: "duplicate_value", index: 1 });
     expect(validateRrset("example.test", { name: "x", type: "A", ttl: 60, values: ["192.0.2.1", "bad"] })).toMatchObject({ ok: false, error: "invalid_ipv4", index: 1 });
     expect(validateRrset("example.test", { name: "@", type: "ALIAS", ttl: 60, values: ["lb.other.test"] })).toMatchObject({ ok: true });

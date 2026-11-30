@@ -1,4 +1,5 @@
 "use client";
+import { ActivationBadge, type Activatable } from "@/app/_components/domains/activation";
 import {  Archive, ArrowLeft, AtSign, Download, History, ListTree, ShieldCheck as ShieldUser, Lock, BarChart3, ChartColumn, CheckCircle2, Fingerprint, Globe, KeyRound, MonitorSmartphone, RotateCw, ShieldAlert, SlidersHorizontal, Trash2, UserRound, Users  } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -12,6 +13,7 @@ import { Button } from "@/app/_components/ui/button";
 import { Card } from "@/app/_components/ui/card";
 import { EmptyState } from "@/app/_components/ui/empty-state";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Skeleton } from "@/app/_components/ui/skeleton";
 import { useDocumentTitle } from "@/app/_hooks/use-document-title";
@@ -174,11 +176,12 @@ function DkimPanel({ domain, onShowDns }: { domain: MailDomainDetail; onShowDns:
 }
 
 function LimitsDialog({ domain, onClose }: { domain: MailDomainDetail; onClose: () => void }) {
-  const t = useT().mail;
+  const all = useT();
+  const t = all.mail;
   const utils = trpc.useUtils();
   const [desc, setDesc] = useState(domain.description ?? "");
   const [maxMb, setMaxMb] = useState(String(domain.maxMailboxes));
-  const [maxGb, setMaxGb] = useState(String(Math.round(domain.maxQuotaMb / 1024)));
+  const [maxQuotaMb, setMaxQuotaMb] = useState(String(domain.maxQuotaMb));
   const int = (s: string) => (/^\d+$/.test(s.trim()) ? Number(s.trim()) : NaN);
   const update = trpc.mail.domains.update.useMutation({
     onSuccess: () => {
@@ -187,9 +190,9 @@ function LimitsDialog({ domain, onClose }: { domain: MailDomainDetail; onClose: 
       onClose();
     },
   });
-  const valid = Number.isFinite(int(maxMb)) && Number.isFinite(int(maxGb));
+  const valid = Number.isFinite(int(maxMb)) && Number.isFinite(int(maxQuotaMb));
   return (
-    <FormDialog open onOpenChange={(o) => !o && onClose()} title={t.detail.limitsTitle} submitLabel={t.detail.saveLimits} pending={update.isPending} error={update.error} disabled={!valid} onSubmit={() => update.mutate({ id: domain.id, description: desc.trim() || null, maxMailboxes: int(maxMb), maxQuotaMb: int(maxGb) * 1024 })}>
+    <FormDialog open onOpenChange={(o) => !o && onClose()} title={t.detail.limitsTitle} submitLabel={t.detail.saveLimits} pending={update.isPending} error={update.error} disabled={!valid} onSubmit={() => update.mutate({ id: domain.id, description: desc.trim() || null, maxMailboxes: int(maxMb), maxQuotaMb: int(maxQuotaMb) })}>
       <div className="space-y-1.5">
         <Label htmlFor="lim-desc">{t.wizard.descriptionLabel}</Label>
         <Input id="lim-desc" value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={200} />
@@ -202,7 +205,7 @@ function LimitsDialog({ domain, onClose }: { domain: MailDomainDetail; onClose: 
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="lim-q">{t.wizard.maxQuota}</Label>
-          <Input id="lim-q" inputMode="numeric" value={maxGb} onChange={(e) => setMaxGb(e.target.value)} />
+          <SizeInput id="lim-q" label={t.wizard.maxQuota} min={0} special={{ 0: all.size.unlimited }} value={maxQuotaMb} onChange={setMaxQuotaMb} />
           <p className="text-xs text-muted-foreground">{t.wizard.zeroUnlimited}</p>
         </div>
       </div>
@@ -243,7 +246,7 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
           <div className="min-w-0">
             <h1 className="truncate text-2xl font-bold tracking-tight sm:text-3xl">{d.domain}</h1>
             <div className="mt-1 flex flex-wrap items-center gap-2">
-              {d.verifiedAt ? <DnsStatusBadge status={d.dnsStatus} /> : <UnverifiedBadge />}
+              {d.verifiedAt ? <DnsStatusBadge status={d.dnsStatus} /> : <UnverifiedBadge item={d} />}
               {!d.active && <Badge variant="secondary">{t.domains.inactive}</Badge>}
               {isAdmin && d.owner && (
                 <Badge variant="outline" data-testid="domain-owner">
@@ -316,13 +319,9 @@ function DomainHeader({ d }: { d: MailDomainDetail }) {
   );
 }
 
-export function UnverifiedBadge() {
-  const t = useT().mail.verify;
-  return (
-    <Badge variant="warning" data-testid="domain-unverified">
-      <ShieldAlert /> {t.badge}
-    </Badge>
-  );
+/** Ongeverifieerd: "Nog niet actief, wacht op DNS" (of: automatische controle gestopt), zie ../domains/activation. */
+export function UnverifiedBadge({ item }: { item: Activatable }) {
+  return <ActivationBadge item={{ ...item, verifiedAt: null }} />;
 }
 
 export function MailDomainDetailView({ id }: { id: number }) {

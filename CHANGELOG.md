@@ -6,6 +6,39 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-30
+
+### Added
+
+- **Plans with several servers**: a plan is now a bundle of parts (game servers and websites, each with templates,
+  resources and a quantity) plus mail and DNS limits, e.g. "1 game server + 2 websites + 2 mail domains + 1 DNS zone".
+  Customers pick a name and template per server when ordering. If a server cannot be created, the others stay and the
+  subscription shows "partly delivered" with a retry for admins. Suspending, cancelling and deleting apply to all servers
+  of a subscription. Existing plans become one part each.
+- **Invite by e-mail**: on a game server or website, Users accepts an e-mail address. The person gets an invitation,
+  creates an account (or accepts with an existing one) and only gets access to that server. Open invitations can be
+  resent, changed or revoked.
+- **Share a DNS zone** with another user as manager, mail records only or read only (tab Sharing on the zone).
+- **Domains verify themselves**: web domains, mail domains and DNS zones are checked automatically (every minute at
+  first, then less often, for up to 14 days) and become active as soon as the DNS is right, with a notification. Until
+  then they show "Not active yet, waiting for DNS" with what to set and when the next check is.
+- **Mail from your own domains**: "Add mail domain" lists the domains you already have (own DNS zones, website
+  domains). One click on a domain on the own DNS gives a working mail domain with all records set; zones have an
+  "Enable mail" button.
+- **Linking sign-in methods**: after signing in with a password you are asked to link Discord, after signing in with
+  Discord to create a username and password (Now / Later / Don't ask again). Account, Sign-in methods lists and
+  manages Discord, password and passkeys.
+- **Default resources per server type**: separate default limits for game servers and websites (Admin, Settings).
+- **GB or MB**: every RAM, swap, disk and mail storage field has a GB/MB switch (1.5 GB = 1536 MB); the choice is
+  remembered.
+- DNS: TTL of 1 and 30 seconds.
+
+### Changed
+
+- Sign in with username and password is a button next to Discord and passkey.
+- The sign-in question is a bar above the page instead of a card over the content.
+- "Make admin" also sets the admin flag for someone who is admin only through their Discord ID.
+
 ## [0.7.4] - 2026-11-30
 
 ### Changed
@@ -234,7 +267,8 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.4...HEAD
+[Unreleased]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.4...v0.8.0
 [0.7.4]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/St3v3-B/BSSG-Panel/compare/v0.7.1...v0.7.2
