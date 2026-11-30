@@ -4,7 +4,7 @@
 set -uo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 W="$(mktemp -d -t panel-upgrade-test-XXXXXX)"
-trap 'rm -rf "$W"' EXIT
+trap '[ "${KEEP_WORK:-0}" = 1 ] || rm -rf "$W"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@panel.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@panel.test
 # No network check for the harbor-panel organisation (deploy/rebrand-migrate.sh): tests choose it themselves.
 export PANEL_REBRAND_ORG_REACHABLE=0
@@ -19,7 +19,7 @@ setup() { # creates $W/origin.git and $W/repo (a clone with upgrade.sh and a fak
   rm -rf "$W/origin.git" "$W/repo" "$W/work" "$PANEL_UPGRADE_DIR" "$W/installs"
   git init -q --bare -b main "$W/origin.git"
   git clone -q "$W/origin.git" "$W/work" 2>/dev/null
-  (cd "$W/work" && mkdir deploy && cp "$SRC/deploy/upgrade.sh" deploy/ && cat > deploy/install.sh <<'INST'
+  (cd "$W/work" && mkdir deploy && cp "$SRC/deploy/upgrade.sh" deploy/ && cp -r "$SRC/deploy/lib" deploy/ && cat > deploy/install.sh <<'INST'
 #!/usr/bin/env bash
 cd "$(dirname "$0")/.."
 echo "$(git rev-parse HEAD) $*" >> "$FAKE_INSTALLS"
@@ -204,6 +204,48 @@ done
 printf 'PANEL_DOMAIN=panel.test\nPANEL_IMAGE_REGISTRY=registry.panel.test:5000/acme\nPANEL_IMAGE_PREFIX=registry.panel.test:5000/acme/harbor-panel-\nPANEL_IMAGE_TAG=0.9.2\n' > "$RENV"
 PANEL_REBRAND_ORG_REACHABLE=1 PANEL_ENV_FILE="$RENV" "$UP" >"$W/out" 2>&1
 check "own prefix and registry stay" grep -qx "PANEL_IMAGE_PREFIX=registry.panel.test:5000/acme/harbor-panel-" "$RENV"
+
+echo "== progress: 4 numbered steps, install.sh's own steps indented under step 3, its raw output in the upgrade log"
+setup
+cat > "$W/pg-install.sh" <<'INST'
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "$0")/lib/progress.sh"
+echo "$(git -C "$(dirname "$0")/.." rev-parse HEAD) $*" >> "$FAKE_INSTALLS"
+pg_init 2 "" fake-install
+pg_step "First"
+pg_run "raw work" echo raw-output-of-install
+pg_step "Second"
+pg_finish "Fake install"
+INST
+push "cp '$W/pg-install.sh' deploy/install.sh && chmod +x deploy/install.sh" "install.sh with progress"
+"$UP" >"$W/out" 2>&1; rc=$?
+check "exit 0" test "$rc" = 0
+check "steps [1/4] .. [4/4]" test "$(grep -o '^\[[0-9]/[0-9]\]' "$W/out" | tr '\n' ' ')" = "[1/4] [2/4] [3/4] [4/4] "
+check "install.sh's steps indented under [3/4]" test "$(grep -o '^    \[[0-9]/[0-9]\] [A-Za-z]*' "$W/out" | tr '\n' '|')" = "    [1/2] First|    [2/2] Second|"
+check "no summary line of the nested install.sh" bash -c "! grep -q 'Fake install in' '$W/out'"
+check "summary of the upgrade" grep -q "^✓ Upgraded [0-9a-f]\{8\} -> [0-9a-f]\{8\} in " "$W/out"
+LOGF="$(ls "$PANEL_UPGRADE_DIR"/upgrade-*.log | tail -1)"
+check "upgrade log: the steps of both and the raw output of install.sh" \
+  bash -c "grep -q '^\[4/4\] health check' '$LOGF' && grep -q '^    \[2/2\] Second' '$LOGF' && grep -q '^raw-output-of-install$' '$LOGF'"
+check "no escape codes without a terminal" bash -c "! grep -q \$'[\\e\\r]' '$W/out' '$LOGF'"
+
+echo "== Ctrl+C during the health check: status failed (aborted), what to do"
+setup; V1="$(head_of)"
+push 'echo v2 > app.txt' "v2"
+(
+  set -m   # own process group, like a command in a terminal
+  UPGRADE_HEALTH_CMD="touch '$W/health.started'; sleep 30" "$UP" >"$W/out" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 100); do [ -f "$W/health.started" ] && break; sleep 0.1; done
+  kill -INT -- -"$pid"; wait "$pid"; echo "$?" > "$W/rc"
+)
+check "exit 130" test "$(cat "$W/rc")" = 130
+check "status failed, error says aborted in the health check" \
+  bash -c "[ '$(status state)' = failed ] && grep -q 'aborted (Ctrl+C or a signal) in step: health check' '$PANEL_UPGRADE_DIR/status.json'"
+check "message: where, and how to finish or go back" \
+  grep -q "^Aborted at step 4/4 (health check)\. The checkout is now at .* Run deploy/upgrade.sh again .* --ref $V1 --allow-diverge" "$W/out"
+check "the lock is free again" bash -c "exec 8>'$PANEL_UPGRADE_DIR/lock'; flock -n 8"
 
 echo
 [ "$FAILS" = 0 ] && echo "all ok" || { echo "$FAILS failed"; exit 1; }

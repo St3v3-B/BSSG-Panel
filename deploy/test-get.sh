@@ -51,6 +51,19 @@ cat > "$W/stubs/apt-get" <<'STUB'
 #!/bin/sh
 echo "apt-get $*" >> /tmp/stub.log
 STUB
+# Fake apt/dpkg lock (deploy/lib/progress.sh asks fuser, then pgrep for unattended-upgrade): busy while the counter in
+# /tmp/fuser-busy is above 0, each call counts down.
+cat > "$W/stubs/fuser" <<'STUB'
+#!/bin/sh
+[ -f /tmp/fuser-busy ] || exit 1
+n="$(cat /tmp/fuser-busy)"; [ "$n" -gt 0 ] || exit 1
+echo $((n - 1)) > /tmp/fuser-busy; echo "fuser busy" >> /tmp/stub.log; exit 0
+STUB
+cat > "$W/stubs/pgrep" <<'STUB'
+#!/bin/sh
+case "$*" in *unattended-upgrade*) [ -f /tmp/fuser-busy ] && [ "$(cat /tmp/fuser-busy)" -gt 0 ] && exit 0 ;; esac
+exit 1
+STUB
 chmod +x "$W/stubs/"*
 
 # ---------------------------------------------------------------- container
@@ -90,6 +103,18 @@ check "install.sh ran (dry-run)" grep -q "dry-run: everything is under" "$W/run1
 check "install.sh wrote panel.env under its dry-run root" grep -q "PANEL_DOMAIN=panel.test" <(docker exec "$C" sh -c 'cat /tmp/panel-install-*/etc/panel/panel.env')
 check "nothing written to /etc/panel" docker exec "$C" test ! -e /etc/panel
 check "no docker/systemctl run for real (only stubs, no compose up)" bash -c "! docker exec '$C' grep -q 'compose .* up' /tmp/stub.log"
+# Progress (deploy/lib/progress.sh): get.sh's 3 steps continue in install.sh's 8, without a terminal no escape codes.
+steps() { # steps <file> <N>: the step headers are exactly [1/N] .. [N/N]
+  local got want="" i
+  got="$(grep -o '^\[[0-9]*/[0-9]*\]' "$1" | tr -d '[]' | tr '\n' ' ')"
+  for ((i = 1; i <= $2; i++)); do want+="$i/$2 "; done
+  [ "$got" = "$want" ] || { echo "    steps: '$got', expected '$want'" >&2; return 1; }
+}
+check "steps [1/11] .. [11/11] (get.sh 3, install.sh 8)" steps "$W/run1" 11
+check "no escape codes or carriage returns (no terminal)" bash -c "! grep -q \$'[\\e\\r]' '$W/run1'"
+check "full output in /var/log/harbor-panel-install.log (get.sh and install.sh)" \
+  bash -c "docker exec '$C' sh -c 'grep -q \"^===== get.sh\" /var/log/harbor-panel-install.log && grep -q \"^\\[11/11\\] Starting the daemon\" /var/log/harbor-panel-install.log'"
+check "summary at the end: done in, log file" bash -c "grep -q '^✓ Dry run finished in ' '$W/run1' && grep -q 'Full output: /var/log/harbor-panel-install.log' '$W/run1'"
 [ "$FAILS" = 0 ] || { echo "--- output of the first run"; cat "$W/run1"; }
 
 echo "== second run: update the existing checkout"
@@ -101,6 +126,24 @@ check "log: updating" grep -q "updating /opt/harbor-panel" "$W/run2"
 check "fast-forwarded to v2" test "$(head_in)" = "$(head_in /srv/origin.git)" -a "$(head_in)" != "$before"
 check "install.sh ran again" grep -q "dry-run: everything is under" "$W/run2"
 check "still on branch main" test "$(docker exec "$C" git -C /opt/harbor-panel symbolic-ref --short HEAD)" = main
+
+echo "== apt locked by unattended-upgrades (fake fuser/pgrep): wait, explain, then apt-get"
+docker exec "$C" sh -c 'echo 3 > /tmp/fuser-busy; : > /tmp/stub.log'
+get "$W/runapt" HARBOR_PG_POLL=0.2 --dry-run --non-interactive; rc=$?
+check "exit 0" test "$rc" = 0
+check "explained" grep -q "Ubuntu is installing updates in the background (unattended-upgrades); waiting until apt is free" "$W/runapt"
+check "waited until free, then installed" grep -q "✓ apt is free" "$W/runapt"
+# shellcheck disable=SC2016 # $p is for sed in the container
+check "apt-get only after the lock was free" docker exec "$C" sh -c 'grep -q "fuser busy" /tmp/stub.log && grep -q "^apt-get install" /tmp/stub.log && ! sed -n "/^apt-get/,\$p" /tmp/stub.log | grep -q "fuser busy"'
+docker exec "$C" sh -c 'echo 100000 > /tmp/fuser-busy; : > /tmp/stub.log'
+get "$W/runapt2" HARBOR_PG_POLL=0.2 HARBOR_APT_WAIT=1 --dry-run --non-interactive; rc=$?
+check "still locked after HARBOR_APT_WAIT: exit 1, what to do, no apt-get" \
+  test "$rc" = 1 -a -n "$(grep "apt is still busy after 1 s" "$W/runapt2")" -a -z "$(docker exec "$C" grep apt-get /tmp/stub.log)"
+docker exec "$C" rm -f /tmp/fuser-busy
+
+echo "== remote node through get.sh: 3 + 7 steps"
+get "$W/runnode" PANEL_URL=https://panel.test NODE_TOKEN="$(printf 'a%.0s' {1..40})" NODE_DOMAIN=node2.test --node-only --dry-run --non-interactive; rc=$?
+check "exit 0, steps [1/10] .. [10/10]" steps "$W/runnode" 10
 
 echo "== checkout from before the rename (/opt/bssg-panel) is used, no second clone"
 docker exec "$C" mv /opt/harbor-panel /opt/bssg-panel
