@@ -22,6 +22,7 @@ afterEach(cleanup);
 
 const nl = { session: sessionFor("admin"), locale: "nl" as const };
 const en = { session: sessionFor("admin"), locale: "en" as const };
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 const inputs = (bodies: Array<{ path: string; input: unknown }>, p: string) => bodies.filter((b) => b.path === p).map((b) => b.input);
 
 describe("status per maildomein", () => {
@@ -97,8 +98,9 @@ describe("mailserver", () => {
     renderWithTrpc(<MailOverview />, {
       ...nl,
       patch: (m: Implementation) => {
-        m.mail.status = (() => ({ configured: true, mailHostname: "mail.panel.test", reachable: true, enabled: false, containers: [], queue: null, vmailBytes: null, lastCheck: { checkedAt: new Date(), ok: true, failedRequired: [] }, counts: { domains: 1, mailboxes: 0, aliases: 0 } })) as typeof m.mail.status;
-        m.mail.enable = (() => ({ ok: true as const, dns: { set: 14, manual: 2, conflicts: 1, domains: 1, ptr: { name: "203.0.113.10", value: "mail.panel.test" } } })) as typeof m.mail.enable;
+        const mail = m.mail as Mutable<typeof m.mail>;
+        mail.status = (() => ({ configured: true, mailHostname: "mail.panel.test", reachable: true, enabled: false, containers: [], queue: null, vmailBytes: null, lastCheck: { checkedAt: new Date(), ok: true, failedRequired: [] }, counts: { domains: 1, mailboxes: 0, aliases: 0 } })) as typeof m.mail.status;
+        mail.enable = (() => ({ ok: true as const, dns: { set: 14, manual: 2, conflicts: 1, domains: 1, ptr: { name: "203.0.113.10", value: "mail.panel.test" } } })) as typeof m.mail.enable;
       },
     });
     fireEvent.click(await screen.findByTestId("mail-toggle"));
@@ -139,7 +141,7 @@ describe("systeemcheck: antwoorden per resolver", () => {
         },
       ],
     };
-    renderWithTrpc(<MailOverview />, { ...nl, patch: (m: Implementation) => void (m.mail.checks.last = (() => report) as typeof m.mail.checks.last) });
+    renderWithTrpc(<MailOverview />, { ...nl, patch: (m: Implementation) => void ((m.mail.checks as Mutable<typeof m.mail.checks>).last = (() => report) as typeof m.mail.checks.last) });
     const box = await screen.findByTestId("mail-check-resolvers");
     expect(within(box).getByTestId("resolver-1.1.1.1").textContent).toContain("mail.panel.test");
     expect(within(box).getByTestId("resolver-host").textContent).toContain("vmi1.hoster.test");
