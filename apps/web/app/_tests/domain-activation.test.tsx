@@ -99,10 +99,12 @@ describe("domeinpagina", () => {
         patch: (m) => {
           const list = m.domains.list;
           // De taak op de server verifieert het domein: de mock geeft het daarna als actief terug.
-          m.domains.list = async (o) => {
-            const rows = (await list(o)) as Domain[];
-            return rows.map((d) => (verified ? { ...d, verifiedAt: new Date(), verification: null, sslStatus: "active", activation: { ...pending, state: "active", nextCheckAt: null, lastResult: "ok", expiresAt: null } } : d));
-          };
+          Object.assign(m.domains, {
+            list: async (o: Parameters<typeof list>[0]) => {
+              const rows = (await list(o)) as Domain[];
+              return rows.map((d) => (verified ? { ...d, verifiedAt: new Date(), verification: null, sslStatus: "active", activation: { ...pending, state: "active", nextCheckAt: null, lastResult: "ok", expiresAt: null } } : d));
+            },
+          });
         },
       },
     );
