@@ -45,7 +45,7 @@ function useAccountParams(): { discordLink: string | null; setup: string | null 
   return p;
 }
 
-const scrollToId = (id: string) => setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+const scrollToId = (id: string) => setTimeout(() => document.getElementById(id)?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 50);
 
 export default function AccountPage() {
   const t = useT();
