@@ -117,7 +117,8 @@ In both cases a secondary shows the state **waiting for the primary** (`waiting_
 ## Zones
 
 Users open **DNS** in the menu. It is shown when the DNS server is on and the user may create zones or already has a
-role on a zone (owner, subuser, mail domain admin). See [Who may create zones](#who-may-create-zones).
+role on a zone (owner, member via [sharing](#sharing-a-zone), subuser, mail domain admin). See
+[Who may create zones](#who-may-create-zones).
 
 **Add a zone.** Enter the domain (`example.com`). Ownership is proven as for [websites](websites.md#domains-and-ssl) and
 [mail](mail.md): the TXT record `_bssg-verify.<domain>` with the owner's `bssg-verify=<token>`, already covered when the
@@ -138,10 +139,38 @@ The panel shows these and sets the A/AAAA records in the zone itself.
 |---|---|
 | Owner, admin (2FA) | everything, also delete the zone, DNSSEC, default TTL, activity log |
 | Subuser with `domain.manage` on a server of the owner that has a domain in the zone | records, import, export, check |
-| Mail domain admin of the mail domain equal to the zone, with the right `dns` | only mail records: MX and TXT on `@`, `_dmarc`, `*._domainkey`, `_mta-sts`, `mta-sts`, `_smtp._tls`, autoconfig/autodiscover and the mail SRV records |
+| Member with the role **Manage** (see [Sharing a zone](#sharing-a-zone)) | records, import, export, check (role `manager`) |
+| Mail domain admin of the mail domain equal to the zone, with the right `dns`, or member with **Mail records only** | only mail records: MX and TXT on `@`, `_dmarc`, `*._domainkey`, `_mta-sts`, `mta-sts`, `_smtp._tls`, autoconfig/autodiscover and the mail SRV records |
+| Member with **Read only** | view the zone, the nameservers and the last check, export (role `viewer`, `DNS_READ_ONLY_ROLE` for anything else) |
 | Anyone else | nothing (`DNS_ZONE_NOT_FOUND`) |
 
-API keys only act as owner. Every change is in the activity log of the zone (`dns.zone.*`, `dns.record.*`).
+When several apply, the strongest counts (manager > mail > viewer). API keys only act as owner: memberships, subuser
+rights and mail domain admin rights don't count with a key. Every change is in the activity log of the zone
+(`dns.zone.*`, `dns.record.*`, `dns.member.*`).
+
+### Sharing a zone
+
+The owner (or an admin) shares a zone on its **Share** tab (`dns.members.*`, table `dns_zone_members`):
+
+- enter a **username** (or Discord ID) of an existing account, or an **e-mail address**. An e-mail address always becomes an
+  invitation (table `resource_invites`, shared with server invitations, see the
+  [user guide](user-guide.md#inviting-by-e-mail)): the recipient accepts with their account or creates one with the link.
+  An account created that way gets no DNS access of its own (`users.max_dns_zones = 0`) and no quota;
+- pick a role: **Manage** (records, import, check), **Read only** (view and export) or **Mail records only** (as for mail
+  domain admins). The role can be changed later, also on an open invitation.
+
+Rules:
+
+- Sharing is not a quota: members don't need DNS access themselves and the zone doesn't count for them. The **DNS** menu
+  item appears for them (`dns.status` → `access.hasZones`), and the zone is in their list with the role and *shared*.
+- Members can't delete the zone, change DNSSEC or the default TTL, see the activity log, or share it further (only the
+  owner and admins: `permissions.share`).
+- When the owner loses DNS access, the zone is read-only for the members too (`DNS_NOT_ALLOWED`); the owner can still stop
+  sharing, but not add members.
+- A member can leave with **Stop with this zone** (`dns.members.leave`).
+- Activity log of the zone: `dns.member.add|update|remove|leave`, and for e-mail invitations
+  `dns.member.invite_email|invite_resend|invite_update|invite_revoke|invite_accepted`.
+- Deleting the zone removes its members and open invitations.
 
 ### Who may create zones
 
@@ -170,8 +199,8 @@ date. They become **read-only**: the owner can still view, check, export and syn
 so. We chose this over deleting or fully freezing: deleting would break live domains, and a frozen zone without delete
 would leave the user stuck with a domain they want to move elsewhere. An admin can still change everything.
 
-Subusers and mail domain admins keep their rights on the zones of an owner with access; when the owner loses access, the
-same read-only rule applies to them (they never delete). API keys follow the rules of their user.
+Subusers, members and mail domain admins keep their rights on the zones of an owner with access; when the owner loses
+access, the same read-only rule applies to them (they never delete). API keys follow the rules of their user.
 
 ## Records
 
