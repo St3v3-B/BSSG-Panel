@@ -66,6 +66,25 @@ func (d *Docker) EnsureImage(ctx context.Context, ref string, progress func(stri
 	if progress != nil {
 		progress("image ophalen: " + ref)
 	}
+	err := d.pullWithProgress(ctx, ref, progress)
+	if err == nil {
+		return nil
+	}
+	// Overstap naar de organisatie harbor-panel: dezelfde tag onder de vorige naam (image_fallback.go).
+	fb := FallbackImage(ref)
+	if fb == "" {
+		return err
+	}
+	if progress != nil {
+		progress("image ophalen: " + fb + " (vorige naam)")
+	}
+	if ferr := d.pullWithProgress(ctx, fb, progress); ferr != nil {
+		return err
+	}
+	return d.cli.ImageTag(ctx, fb, ref)
+}
+
+func (d *Docker) pullWithProgress(ctx context.Context, ref string, progress func(string)) error {
 	rc, err := d.cli.ImagePull(ctx, ref, image.PullOptions{})
 	if err != nil {
 		return err

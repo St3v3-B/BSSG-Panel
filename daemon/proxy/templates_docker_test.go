@@ -66,12 +66,12 @@ func loadWebTemplate(t *testing.T, file string) webTemplate {
 	return w
 }
 
-// ensureHarborPhpImage: de PHP-templates gebruiken ghcr.io/st3v3-b/harbor-php:<versie>
+// ensureHarborPhpImage: de PHP-templates gebruiken ghcr.io/harbor-panel/harbor-php:<versie>
 // (deploy/images/php). Zolang die niet (of niet bereikbaar) op GHCR staat, bouwt
 // deploy/images/php/ensure-local.sh hem lokaal onder dezelfde naam.
 func ensureHarborPhpImage(t *testing.T, image string) {
 	t.Helper()
-	v, ok := strings.CutPrefix(image, "ghcr.io/st3v3-b/harbor-php:")
+	v, ok := strings.CutPrefix(image, "ghcr.io/harbor-panel/harbor-php:")
 	if !ok {
 		return
 	}
