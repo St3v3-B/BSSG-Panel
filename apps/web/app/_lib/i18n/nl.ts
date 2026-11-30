@@ -19,6 +19,7 @@ import { drNl } from "./dr-nl";
 import { onboardingNl } from "./onboarding-nl";
 import { serverWizardNl } from "./server-wizard-nl";
 import { obsNl } from "./obs-nl";
+import { sharingNl } from "./sharing-nl";
 
 import { webmailNl } from "./webmail-nl";
 
@@ -1214,6 +1215,7 @@ export const nl: Dict = {
     unknown: "Onbekende fout.",
     messages: {
       ...mcExtrasNl.errors,
+      ...sharingNl.errors,
       ...drNl.errors,
       DEPLOY_RUNNING: "Er loopt al een deploy voor deze website.",
       DEPLOY_NOT_RUNNING: "Deze deploy loopt niet meer.",
@@ -1363,9 +1365,9 @@ export const nl: Dict = {
       DATABASE_EXISTS: "Er bestaat al een database met deze naam.",
       NO_DATABASE_HOST: "Er is nog geen databaseserver ingesteld. Vraag een beheerder.",
       ALREADY_SUBUSER: "Deze gebruiker heeft al toegang.",
-      IS_OWNER: "Deze gebruiker is de eigenaar van de server.",
+      IS_OWNER: "Deze gebruiker is de eigenaar en heeft al alle rechten.",
       USER_NOT_FOUND: "Gebruiker niet gevonden.",
-      USER_AMBIGUOUS: "Meerdere gebruikers hebben deze naam; gebruik het Discord-ID.",
+      USER_AMBIGUOUS: "Meerdere gebruikers hebben deze naam; gebruik de gebruikersnaam of het Discord-ID.",
       USER_EXISTS: "Deze gebruiker bestaat al.",
       TOTP_ALREADY_ENABLED: "2FA staat al aan.",
       TOTP_NOT_ENABLED: "2FA staat niet aan.",
@@ -3490,5 +3492,6 @@ export const nl: Dict = {
   onb: onboardingNl,
   swz: serverWizardNl,
   obs: obsNl,
+  sharing: sharingNl,
   docTitle: { server: "Server", account: "Account", login: "Inloggen" },
 };
