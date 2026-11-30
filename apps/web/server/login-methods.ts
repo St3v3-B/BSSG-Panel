@@ -173,7 +173,8 @@ export async function linkDiscord(userId: number, p: DiscordProfile, ip: string 
     const [other] = await tx.select({ id: schema.users.id }).from(schema.users).where(and(eq(schema.users.discordId, p.discordId), ne(schema.users.id, u.id)));
     if (other) return { r: "DISCORD_ALREADY_LINKED" };
     // Een Discord-ID uit admin_discord_ids zou dit account admin maken: alleen als het dat al was.
-    if (!u.isAdmin && (await isAdminDiscordId(tx, p.discordId))) return { r: "DISCORD_ADMIN_ID" };
+    // Ook het Discord-ID van de eigenaar (uit de installatiewizard staat het niet altijd in admin_discord_ids).
+    if (!u.isAdmin && ((await isAdminDiscordId(tx, p.discordId)) || p.discordId === (await getOwnerDiscordId()))) return { r: "DISCORD_ADMIN_ID" };
     await tx
       .update(schema.users)
       .set({ discordId: p.discordId, name: u.name ?? p.name, avatarUrl: u.avatarUrl ?? p.avatarUrl })
