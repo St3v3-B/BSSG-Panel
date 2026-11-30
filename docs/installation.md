@@ -16,7 +16,8 @@ its databases, Caddy and the node daemon. You can add more machines later, see
 | Discord | Optional: a Discord application (OAuth2) for Discord sign-in. You can add it in the installation wizard or later. |
 | Memory | The panel stack itself is light. Plan the rest for your game servers (a Paper server wants 1.5 GB or more). |
 
-There is no IPv6 support yet. Remove stale AAAA records for your domains.
+There is no IPv6 support yet. Remove stale AAAA records for your domains. The installer itself downloads over IPv4
+(`HARBOR_IPV6=1` allows IPv6, see [Network](#what-you-see-during-the-installation)).
 
 ## 1. Create the Discord application (optional)
 
@@ -73,49 +74,142 @@ restarting the daemon leaves running game servers alone.
 
 ### What you see during the installation
 
-The installer works in numbered steps. Each step ends with `✓` and how long it took, or with `✗` and the reason. A step that
-takes a while without output of its own (installing Docker, waiting for apt, pulling or building images, starting the
-stack, waiting for the panel) shows a live line with the elapsed time, so the screen is never silent for more than a few
-seconds. A fresh install of a release looks like this (`get.sh` does steps 1 to 3, `install.sh` the rest):
+The installer starts with a small header (the Harbor anchor, the version, the log file) and then works in numbered steps.
+Each step ends with `✓` and how long it took, or with `✗` and the reason. A step that takes a while without output of its
+own (installing Docker, waiting for apt, pulling or building images, starting the stack, waiting for the panel) shows a
+live line with the elapsed time, so the screen is never silent for more than a few seconds. A fresh install of a release
+looks like this on a terminal (`get.sh` does steps 1 to 3, `install.sh` the rest):
 
 ```text
-Harbor Panel installer
-Full output: /var/log/harbor-panel-install.log
+      O
+   ---+---    Harbor Panel 0.9.2  beta
+      |       installer
+   \  |  /
+    '-+-'
 
-[1/11] Base packages (git, curl, openssl)
-  ✓ already installed · 0 s
-[2/11] Docker
-  Ubuntu is installing updates in the background (unattended-upgrades); waiting until apt is free.
-  ✓ apt is free · 2:14
-  ✓ installing Docker (get.docker.com, usually 1-3 minutes) · 58 s
-  ✓ starting Docker (systemctl enable --now docker) · 2 s
-  ✓ 3:16
-[3/11] Downloading Harbor Panel
-  downloading Harbor Panel to /opt/harbor-panel
-  ✓ git clone https://github.com/harbor-panel/Harbor-Panel.git · 6 s
-  version 27b2464
-  ✓ 7 s
-[4/11] Checking requirements
-  route: prebuilt release 0.9.2 (images ghcr.io/harbor-panel/harbor-panel-<name>:0.9.2, daemon from ...)
-  ✓ 1 s
-[5/11] Configuration (/etc/panel/panel.env)
-  Domain of the panel (e.g. panel.example.com): panel.example.com
-  ...
-[8/11] Images of release 0.9.2
-  ✓ harbor-panel-web:0.9.2 · 41 s
-  ✓ harbor-panel-phpmyadmin:0.9.2 · 9 s
-  ⠹ harbor-panel-caddy:0.9.2 … 0:07
+  Log      /var/log/harbor-panel-install.log
+  Network  IPv4 only (HARBOR_IPV6=1 allows IPv6)
+
+◆ Step 1/11 · Base packages (git, curl, openssl)
+  ✓ Base packages (git, curl, openssl) · already installed                    0 s
+
+◆ Step 2/11 · Docker
+    Ubuntu is installing updates in the background (unattended-upgrades); waiting
+      until apt is free.
+    ✓ apt is free                                                         2 min 14 s
+    ✓ installing Docker (get.docker.com, usually 1-3 minutes)                   58 s
+    ✓ starting Docker (systemctl enable --now docker)                            2 s
+  ✓ Docker                                                              3 min 16 s
+
+◆ Step 3/11 · Downloading Harbor Panel
+    downloading Harbor Panel to /opt/harbor-panel
+    ✓ git clone https://github.com/harbor-panel/Harbor-Panel.git                 6 s
+    version 27b2464
+  ✓ Downloading Harbor Panel                                                   7 s
+
+◆ Step 4/11 · Checking requirements
+    Route: prebuilt release 0.9.2 · signed
+    go is missing: the daemon comes from release 0.9.2 (or is built in a golang
+      container if that fails)
+  ✓ Checking requirements                                                      3 s
+
+◆ Step 5/11 · Configuration (/etc/panel/panel.env)
+    This server's public IPv4 address: 203.0.113.10
+  ✓ Panel domain · panel.example.com
+    ✓ panel.example.com points to this server (203.0.113.10)
+  ✓ Node domain · node1.example.com
+    ! node1.example.com points to 198.51.100.7, not to this server
+      (203.0.113.10). Let's Encrypt will fail until it does.
+  ? Continue with node1.example.com anyway? (y/N) › y
+  ✓ Email for Let's Encrypt · admin@example.com
+    ✓ written: /etc/panel/panel.env (mode 600)
+    ✓ 10 secrets generated (stored in /etc/panel/panel.env, mode 600)
+  ✓ Configuration (/etc/panel/panel.env)                                     36 s
+...
+◆ Step 8/11 · Images of release 0.9.2
+    Docker picks IPv4 or IPv6 for a pull itself; a pull that fails over IPv6 is
+      tried again over IPv4
+    ✓ harbor-panel-web:0.9.2 · 412 MB                                          41 s
+    ↻ harbor-panel-phpmyadmin: network error, retrying (1/3)
+    ✓ harbor-panel-phpmyadmin:0.9.2 · 187 MB                                   15 s
+    ⠹ harbor-panel-caddy:0.9.2 … 0:07
 ```
 
-The last line is the live line: on a terminal it updates in place. Without a terminal (a log, a pipe, CI) you get a plain
-`… still busy: harbor-panel-caddy:0.9.2 (0:20)` line every 20 seconds instead, and no colours or escape codes. `NO_COLOR=1`
-turns the colours off on a terminal too. At the end you get a short summary: how long it took, the panel address, the
-setup code (or the next step) and the log file.
+The last line is the live line: on a terminal it updates in place. Every question gets its own line: the prompt
+(`? Panel domain e.g. panel.example.com › `, a current value in brackets is kept with Enter), a wrong answer gets a short
+red message under it and the same question again, and once answered only `✓ Panel domain · panel.example.com` stays. The
+installer shows the public IPv4 address of the server and checks the DNS of both domains: when a domain does not point to this
+server you get a yellow warning and the choice to go on anyway (with *no* it asks the domain again). Questions never appear
+while a step or a status line is still running, and keys pressed earlier (Enter to see whether it still runs) are not taken as
+an answer. Hidden answers (the node token) are never shown or logged.
+
+At the end you get a box with the essentials:
+
+```text
+╭─ ✓ Harbor Panel is installed in 4 min 12 s ──────────────────────────────────╮
+│ Panel       https://panel.example.com                                        │
+│ Setup code  7KQ2-MX9P                                                        │
+│ Next        Open https://panel.example.com/setup and enter the setup code    │
+│             (a new code: sudo /opt/harbor-panel/deploy/install.sh            │
+│             --reset-setup-code)                                              │
+│                                                                              │
+│ Status      systemctl status panel-daemon                                    │
+│             docker ps --filter label=panel.managed=true                      │
+│ Logs        journalctl -u panel-daemon -f                                    │
+│             docker logs -f panel-web                                         │
+│ Upgrade     sudo /opt/harbor-panel/deploy/upgrade.sh                         │
+│                                                                              │
+│ Images      prebuilt ghcr.io/harbor-panel/harbor-panel-<name>:0.9.2          │
+│ Settings    /etc/panel/panel.env                                             │
+│                                                                              │
+│ Log         /var/log/harbor-panel-install.log                                │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+A failure ends with a red box instead: the error, what to do (fix the cause, run the same command again) and the log, after
+the last 20 lines of that log. `deploy/upgrade.sh` shows `Updating Harbor Panel 0.9.1 → 0.9.2` in its header and ends with a
+box with the new version, the old one and how to roll back; the join command of a remote node shows `Joining <panel> as a new
+node` and a box with the node and its commands.
+
+Everything fits in 80 columns: long lines are wrapped or shortened. **Without a terminal** (a log, a pipe, CI), with
+`NO_COLOR=1`, with `TERM=dumb` or without a UTF-8 locale the installer uses plain ASCII instead (`[5/11] Configuration`,
+`ok 3 s`, `FAIL`, `+---+` boxes, a `... still busy: harbor-panel-caddy:0.9.2 (0:20)` line every 20 seconds instead of the
+live line); without a terminal there are no colours or escape codes at all. All information is in the text, never only in a
+colour:
+
+```text
+Harbor Panel 0.9.2 (beta) - installer
+Full output: /var/log/harbor-panel-install.log
+Network: IPv4 only (HARBOR_IPV6=1 allows IPv6)
+[1/11] Base packages (git, curl, openssl)
+  ok already installed - 0 s
+...
+[8/11] Images of release 0.9.2
+  ok harbor-panel-web:0.9.2 - 412 MB - 41 s
+  retry harbor-panel-phpmyadmin: network error, retrying (1/3)
+  ok harbor-panel-phpmyadmin:0.9.2 - 187 MB - 15 s
+  ... still busy: harbor-panel-caddy:0.9.2 (0:20)
+```
 
 **All raw output** (apt, the Docker installer, image pulls and builds, compose) goes to `/var/log/harbor-panel-install.log`
-(`HARBOR_INSTALL_LOG` to change it; a dry run writes it under `--root`). A remote node joined with the join command writes
+(`HARBOR_INSTALL_LOG` to change it; a dry run writes it under `--root`), together with the questions and answers (without
+hidden ones) and the names of the generated secrets. A remote node joined with the join command writes
 `/var/log/harbor-panel-join.log`, an update `/var/lib/panel/upgrade/upgrade-<time>.log`. When a step fails, the installer
 shows the last 20 lines of that log; `tail -50 /var/log/harbor-panel-install.log` shows more.
+
+**Network (IPv4).** The installer does all its own network traffic over IPv4: `curl -4` for every download (daemon, cosign,
+`SHA256SUMS`, `get.docker.com`), `git clone --ipv4` and `git fetch --ipv4`, and `Acquire::ForceIPv4` for apt (also for the apt
+runs of the Docker installer). Exceptions: `git ls-remote` has no IPv4 option (one short check of a release tag and of the
+repository move), and the Docker installer's own downloads choose the address themselves. Docker chooses IPv4 or IPv6 for an
+image pull itself; there is no per-pull option. A pull is therefore retried up to three times on a network error (connection
+reset, timeout, TLS handshake, 5xx, `toomanyrequests`; after 2, 5 and 10 seconds), and when an attempt failed over IPv6 the
+installer (as root) blocks exactly that IPv6 address with a temporary `unreachable` route, so the next attempt uses IPv4; the
+routes are removed again when the images are done (also after Ctrl+C) and nothing is changed permanently. Definite errors
+(`manifest unknown`, `denied`) are not retried. Only an image that still cannot be pulled is built locally (the others of the
+release are used and checked against the signed `IMAGES`; the summary says `built locally: <name>`), with the reason (network,
+not published, no access); when IPv4 reaches the registry but every attempt over IPv6 failed, the installer says so and how
+to work around it. Set `HARBOR_IPV6=1` to allow IPv6 (for servers without IPv4); a machine without an IPv4 default route
+(`ip -4 route show default` empty) uses IPv4 and IPv6 by itself, and the header says so.
 
 **When a step takes long:**
 
@@ -173,7 +267,8 @@ for the images it would otherwise build and starts with `up -d --no-build`, and 
 architecture, checked against `SHA256SUMS`. Before using anything it verifies the signature of `SHA256SUMS` (cosign, keyless:
 only the release workflow of this repository on `main` can have made it) and compares the digests of the pulled images with the
 signed `IMAGES`. Each part falls back on its own and says so: a failed pull (images not published yet, package private, no network)
-builds the images locally as before (and clears the two variables again); a release without downloadable assets builds the
+is retried on network errors and then builds only the image that could not be pulled (when none could be pulled, all
+images are built locally as before and the two variables are cleared again); a release without downloadable assets builds the
 daemon. A failed **check** (bad or missing signature, checksum or digest mismatch) never uses the artifact; what happens then is
 `PANEL_VERIFY` (below): by default the installation stops for the daemon and the images are built locally. On any other checkout (a development commit, local changes) everything is built
 locally exactly as before. `--dry-run` prints the chosen route (`route: prebuilt release ...` or `route: build locally (...)`).
