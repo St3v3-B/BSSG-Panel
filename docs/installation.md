@@ -71,6 +71,71 @@ Admin account, Discord and features are not asked; the installation wizard sets 
 Running it again is safe. Existing values are kept, generated secrets are never regenerated, and
 restarting the daemon leaves running game servers alone.
 
+### What you see during the installation
+
+The installer works in numbered steps. Each step ends with `✓` and how long it took, or with `✗` and the reason. A step that
+takes a while without output of its own (installing Docker, waiting for apt, pulling or building images, starting the
+stack, waiting for the panel) shows a live line with the elapsed time, so the screen is never silent for more than a few
+seconds. A fresh install of a release looks like this (`get.sh` does steps 1 to 3, `install.sh` the rest):
+
+```text
+Harbor Panel installer
+Full output: /var/log/harbor-panel-install.log
+
+[1/11] Base packages (git, curl, openssl)
+  ✓ already installed · 0 s
+[2/11] Docker
+  Ubuntu is installing updates in the background (unattended-upgrades); waiting until apt is free.
+  ✓ apt is free · 2:14
+  ✓ installing Docker (get.docker.com, usually 1-3 minutes) · 58 s
+  ✓ starting Docker (systemctl enable --now docker) · 2 s
+  ✓ 3:16
+[3/11] Downloading Harbor Panel
+  downloading Harbor Panel to /opt/harbor-panel
+  ✓ git clone https://github.com/harbor-panel/Harbor-Panel.git · 6 s
+  version 27b2464
+  ✓ 7 s
+[4/11] Checking requirements
+  route: prebuilt release 0.9.2 (images ghcr.io/harbor-panel/harbor-panel-<name>:0.9.2, daemon from ...)
+  ✓ 1 s
+[5/11] Configuration (/etc/panel/panel.env)
+  Domain of the panel (e.g. panel.example.com): panel.example.com
+  ...
+[8/11] Images of release 0.9.2
+  ✓ harbor-panel-web:0.9.2 · 41 s
+  ✓ harbor-panel-phpmyadmin:0.9.2 · 9 s
+  ⠹ harbor-panel-caddy:0.9.2 … 0:07
+```
+
+The last line is the live line: on a terminal it updates in place. Without a terminal (a log, a pipe, CI) you get a plain
+`… still busy: harbor-panel-caddy:0.9.2 (0:20)` line every 20 seconds instead, and no colours or escape codes. `NO_COLOR=1`
+turns the colours off on a terminal too. At the end you get a short summary: how long it took, the panel address, the
+setup code (or the next step) and the log file.
+
+**All raw output** (apt, the Docker installer, image pulls and builds, compose) goes to `/var/log/harbor-panel-install.log`
+(`HARBOR_INSTALL_LOG` to change it; a dry run writes it under `--root`). A remote node joined with the join command writes
+`/var/log/harbor-panel-join.log`, an update `/var/lib/panel/upgrade/upgrade-<time>.log`. When a step fails, the installer
+shows the last 20 lines of that log; `tail -50 /var/log/harbor-panel-install.log` shows more.
+
+**When a step takes long:**
+
+- *Waiting until apt is free*: on a fresh VPS Ubuntu installs security updates in the background right after the first
+  boot (`unattended-upgrades`), and apt can only do one thing at a time. The installer waits for up to 20 minutes
+  (`HARBOR_APT_WAIT=<seconds>` to change that). Let it wait; if it gives up, check `ps aux | grep -E 'apt|dpkg|unattended'`,
+  wait or reboot, and run the command again.
+- *Installing Docker*: usually 1 to 3 minutes, longer on a slow mirror.
+- *Images*: pulling a release takes a minute or two. Building locally (a development checkout, or when the pull fails)
+  takes 5 to 15 minutes the first time; the installer says so.
+- *Waiting for the panel to answer*: the first start creates the database, up to a minute or two. After 3 minutes the
+  installer continues with a warning; see `docker logs panel-web`.
+- Follow the details live in a second terminal: `tail -f /var/log/harbor-panel-install.log`.
+
+**Ctrl+C** stops the installer cleanly: it says at which step it stopped (`Aborted at step 8/11 (Images of release
+0.9.2). Running the installer again is safe: ...`) and leaves no temporary files or half checkout behind. Run the same command
+again: existing values and secrets are kept and finished work (Docker, the checkout, pulled images) is not redone. An
+interrupted package installation is finished first (`dpkg --configure -a`). For the join command the join code is used up
+once it has been exchanged (step 2); create a new one in **Admin, Nodes** and run that command.
+
 ### Installer options
 
 ```text
