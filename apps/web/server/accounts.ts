@@ -68,7 +68,7 @@ const uniqueConstraint = (e: unknown): string => {
   return x?.constraint_name ?? x?.cause?.constraint_name ?? "";
 };
 
-export const inviteUrl = (token: string) => `${getEnv().PANEL_URL}/invite/${token}`;
+export const inviteUrl = (token: string) => `${getEnv().PANEL_PUBLIC_URL}/invite/${token}`;
 
 // ---------- hulpjes ----------
 
@@ -165,7 +165,7 @@ async function mailInvite(inviteId: number, to: string, url: string, u: { name: 
       button: { label: "Accept invitation", url },
     },
     b,
-    getEnv().PANEL_URL,
+    getEnv().PANEL_PUBLIC_URL,
   );
   try {
     await sendMail({ to, ...mail }, cfg);

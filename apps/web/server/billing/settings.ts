@@ -98,7 +98,7 @@ export const billingActive = (c: BillingConfig) => c.billingEnabled && providerC
 const hint = (v: string | null) => (v ? { set: true, hint: `…${v.slice(-4)}` } : { set: false, hint: null });
 
 export function webhookUrls() {
-  const base = getEnv().PANEL_URL;
+  const base = getEnv().PANEL_PUBLIC_URL;
   return { stripe: `${base}/api/billing/stripe`, mollie: `${base}/api/billing/mollie` };
 }
 

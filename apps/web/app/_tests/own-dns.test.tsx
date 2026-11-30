@@ -30,6 +30,12 @@ describe("eigen DNS: zones", () => {
 describe("eigen DNS: zone", () => {
   it("records met panelrecords, hint over propagatie en negative TTL, record toevoegen met validatie (EN)", async () => {
     const { bodies } = renderWithTrpc(<DnsZoneView id={1} />, { session: sessionFor("user"), locale: "en" });
+    // Records die alleen het panel zet zijn standaard verborgen; de knop toont ze.
+    const toggle = await screen.findByTestId("dns-toggle-managed");
+    expect(screen.queryByTestId("dns-rr-@-NS")).toBeNull();
+    expect(toggle.textContent).toMatch(/Show panel records \(\d+\)/);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
     const rr = await screen.findByTestId("dns-rr-@-A");
     expect(rr.textContent).toContain("192.0.2.10");
     expect(rr.textContent).toContain("Website");

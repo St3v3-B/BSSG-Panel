@@ -85,7 +85,7 @@ export async function getVapid(): Promise<Vapid> {
 
 function vapidJwt(audience: string, v: Vapid, now = Date.now()): string {
   const header = b64u(Buffer.from(JSON.stringify({ typ: "JWT", alg: "ES256" })));
-  const sub = getEnv().PANEL_URL.startsWith("https://") ? getEnv().PANEL_URL : "mailto:push@panel.invalid";
+  const sub = getEnv().PANEL_PUBLIC_URL.startsWith("https://") ? getEnv().PANEL_PUBLIC_URL : "mailto:push@panel.invalid";
   const claims = b64u(Buffer.from(JSON.stringify({ aud: audience, exp: Math.floor(now / 1000) + 12 * 3600, sub })));
   const sig = sign("sha256", Buffer.from(`${header}.${claims}`), { key: v.privateKey, dsaEncoding: "ieee-p1363" });
   return `${header}.${claims}.${b64u(sig)}`;

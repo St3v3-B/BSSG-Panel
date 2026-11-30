@@ -64,7 +64,7 @@ export async function sendVerification(userId: number, email: string): Promise<v
   await db.update(schema.emailVerifications).set({ usedAt: new Date() }).where(and(eq(schema.emailVerifications.userId, userId), isNull(schema.emailVerifications.usedAt)));
   const token = randomToken(32);
   await db.insert(schema.emailVerifications).values({ userId, email, tokenHash: sha256(token), expiresAt: new Date(Date.now() + VERIFY_TTL_MS) });
-  const url = `${getEnv().PANEL_URL}/verify-email?token=${encodeURIComponent(token)}`;
+  const url = `${getEnv().PANEL_PUBLIC_URL}/verify-email?token=${encodeURIComponent(token)}`;
   const b = await branding();
   const mail = renderMail(
     {
@@ -75,7 +75,7 @@ export async function sendVerification(userId: number, email: string): Promise<v
       button: { label: "Confirm e-mail address", url },
     },
     b,
-    getEnv().PANEL_URL,
+    getEnv().PANEL_PUBLIC_URL,
   );
   try {
     await sendMail({ to: email, ...mail }, cfg);
@@ -126,9 +126,9 @@ export const notifyAccount: Pick<Implementation["account"], "notificationSetting
     if (!cfg) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "SMTP_NOT_CONFIGURED" });
     const b = await branding();
     const mail = renderMail(
-      { subject: `Test e-mail from ${b.panelName}`, title: "Test e-mail", level: "success", paragraphs: [`E-mail notifications from ${b.panelName} reach this address.`], button: { label: "Notification settings", url: `${getEnv().PANEL_URL}/account` } },
+      { subject: `Test e-mail from ${b.panelName}`, title: "Test e-mail", level: "success", paragraphs: [`E-mail notifications from ${b.panelName} reach this address.`], button: { label: "Notification settings", url: `${getEnv().PANEL_PUBLIC_URL}/account` } },
       b,
-      getEnv().PANEL_URL,
+      getEnv().PANEL_PUBLIC_URL,
     );
     try {
       await sendMail({ to: st.address, ...mail }, cfg);
@@ -228,7 +228,7 @@ export const smtpAdmin: Implementation["admin"]["smtp"] = {
     const mail = renderMail(
       { subject: `Test e-mail from ${b.panelName}`, title: "SMTP works", level: "success", paragraphs: [`This test e-mail was sent by ${b.panelName} via ${cfg.host}:${cfg.port}.`] },
       b,
-      getEnv().PANEL_URL,
+      getEnv().PANEL_PUBLIC_URL,
     );
     try {
       await sendMail({ to: input.to, ...mail }, cfg);

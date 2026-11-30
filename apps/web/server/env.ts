@@ -74,6 +74,8 @@ const EnvSchema = z
     SFTP_PORT: port(2022),
     DAEMON_PORT: port(8080),
     PANEL_URL: optional,
+    /** Publiek adres van het panel voor links (e-mails, uitnodigingen, webhooks); standaard https://PANEL_DOMAIN. */
+    PANEL_PUBLIC_URL: optional,
     DAEMON_URL: optional,
     TEMPLATES_DIR: optional.transform((v) => v ?? "/app/templates"),
     DISCORD_BOT_TOKEN: optional,
@@ -126,6 +128,9 @@ const EnvSchema = z
   .transform((e) => ({
     ...e,
     PANEL_URL: (e.PANEL_URL ?? `https://${e.PANEL_DOMAIN}`).replace(/\/+$/, ""),
+    // PANEL_URL is hoe de daemon het panel bereikt (bij een lokale installatie http://127.0.0.1:3000); links naar
+    // buiten gebruiken altijd het publieke adres.
+    PANEL_PUBLIC_URL: (e.PANEL_PUBLIC_URL ?? publicFrom(e.PANEL_URL, e.PANEL_DOMAIN)).replace(/\/+$/, ""),
     DAEMON_URL: (e.DAEMON_URL ?? `https://${e.NODE_DOMAIN}`).replace(/\/+$/, ""),
     MARIADB_ADMIN_ADDR: e.MARIADB_ADMIN_ADDR ?? `${e.MARIADB_CONTAINER}:3306`,
     encryptionKey: Buffer.from(e.PANEL_ENCRYPTION_KEY, "base64"),
@@ -170,5 +175,17 @@ export function testLoginEnabled(): boolean {
     return e.PANEL_INSECURE_TEST_LOGIN && e.isTestDomain;
   } catch {
     return false;
+  }
+}
+
+/** PANEL_URL als die publiek is; wijst hij naar loopback (lokale installatie), dan https://PANEL_DOMAIN. */
+function publicFrom(panelUrl: string | undefined, domain: string): string {
+  if (!panelUrl) return `https://${domain}`;
+  if (domain.endsWith(".test")) return panelUrl;
+  try {
+    const h = new URL(panelUrl).hostname;
+    return ["127.0.0.1", "localhost", "[::1]", "::1"].includes(h) ? `https://${domain}` : panelUrl;
+  } catch {
+    return `https://${domain}`;
   }
 }

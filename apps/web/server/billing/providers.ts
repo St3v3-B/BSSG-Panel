@@ -183,6 +183,6 @@ export function mollieProvider(apiKey: string, webhookBase: string): BillingProv
 /** Provider uit de config, of null als die niet (volledig) is ingesteld. */
 export function providerFor(c: BillingConfig, name: BillingProviderName | null = c.provider): BillingProvider | null {
   if (name === "stripe" && c.secrets.stripeSecretKey && c.secrets.stripeWebhookSecret) return stripeProvider(c.secrets.stripeSecretKey, c.secrets.stripeWebhookSecret);
-  if (name === "mollie" && c.secrets.mollieApiKey) return mollieProvider(c.secrets.mollieApiKey, `${getEnv().PANEL_URL}/api/billing/mollie`);
+  if (name === "mollie" && c.secrets.mollieApiKey) return mollieProvider(c.secrets.mollieApiKey, `${getEnv().PANEL_PUBLIC_URL}/api/billing/mollie`);
   return null;
 }

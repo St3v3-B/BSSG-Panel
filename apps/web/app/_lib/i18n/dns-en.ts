@@ -47,6 +47,8 @@ export const dnsEn = {
     negativeHint: (ttl: number) =>
       `A resolver that looked up a name before it existed remembers "does not exist" for up to ${ttl} seconds. Still not working on your computer? Clear the local DNS cache: Windows: ipconfig /flushdns · macOS: sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder · Linux: resolvectl flush-caches.`,
     count: (n: number) => `${n} record set${n === 1 ? "" : "s"}`,
+    showManaged: (n: number) => `Show panel records (${n})`,
+    hideManaged: "Hide panel records",
     sync: "Update panel records",
   },
   editor: {

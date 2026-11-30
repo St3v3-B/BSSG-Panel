@@ -12,7 +12,7 @@ const handler = (req: Request) =>
   handleRest(req, {
     router: appRouter,
     context: isMock ? (r, h) => (r.headers.get("authorization") ? contextFor(r, h) : Promise.resolve({ session: null, ip: null, userAgent: null, resHeaders: h })) : restContext,
-    baseUrl: isMock ? undefined : getEnv().PANEL_URL,
+    baseUrl: isMock ? undefined : getEnv().PANEL_PUBLIC_URL,
   });
 
 export { handler as GET, handler as POST, handler as PUT, handler as DELETE };

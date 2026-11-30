@@ -20,14 +20,7 @@ export const REPO_URL = "https://github.com/St3v3-B/BSSG-Panel.git";
 
 /** URL waarmee een remote daemon het panel bereikt: PANEL_URL, tenzij die naar loopback wijst (lokale installatie). */
 export function publicPanelUrl(): string {
-  const env = getEnv();
-  let loopback = false;
-  try {
-    loopback = ["127.0.0.1", "localhost", "[::1]"].includes(new URL(env.PANEL_URL).hostname);
-  } catch {
-    loopback = true;
-  }
-  return loopback && !env.isTestDomain ? `https://${env.PANEL_DOMAIN}` : env.PANEL_URL;
+  return getEnv().PANEL_PUBLIC_URL;
 }
 
 /** Instructie voor de node (als root): repo klonen en deploy/install.sh --node-only draaien. */
