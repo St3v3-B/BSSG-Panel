@@ -228,8 +228,12 @@ describe("Domeindetail", () => {
     expect(within(dialog).getByTestId("strength-meter").dataset.score).toBe("1");
     expect((within(dialog).getByTestId("form-submit") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(dialog).getByTestId("password-generate"));
+    // opslag in GB (1024 MB → 1); 2,5 GB gaat als 2560 MB naar de API
+    const quota = within(dialog).getByLabelText("Opslag") as HTMLInputElement;
+    expect(quota.value).toBe("1");
+    fireEvent.change(quota, { target: { value: "2,5" } });
     fireEvent.click(within(dialog).getByTestId("form-submit"));
-    await waitFor(() => expect(inputs(bodies, "mail.mailboxes.create")[0]).toMatchObject({ domainId: 2, localPart: "sales", quotaMb: 1024 }));
+    await waitFor(() => expect(inputs(bodies, "mail.mailboxes.create")[0]).toMatchObject({ domainId: 2, localPart: "sales", quotaMb: 2560 }));
     expect(await within(dialog).findAllByText("sales@shop.panel.test is aangemaakt.")).not.toHaveLength(0);
   });
 

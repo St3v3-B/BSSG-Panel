@@ -86,7 +86,7 @@ export const mailQuarantineNl: typeof mailQuarantineEn = {
     title: "Bewaartermijn",
     text: "Geldt voor de quarantaine en de message trace. Opruimen gebeurt elk uur.",
     retentionDays: "Bewaartermijn (dagen)",
-    maxSizeMb: "Maximale omvang van de quarantaine (MB)",
+    maxSizeMb: "Maximale omvang van de quarantaine",
     save: "Opslaan",
     saved: "Opgeslagen",
   },

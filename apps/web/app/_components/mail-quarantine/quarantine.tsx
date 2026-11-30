@@ -17,6 +17,7 @@ import { Checkbox } from "@/app/_components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/app/_components/ui/dialog";
 import { EmptyState } from "@/app/_components/ui/empty-state";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Select } from "@/app/_components/ui/select";
 import { Skeleton } from "@/app/_components/ui/skeleton";
@@ -412,6 +413,7 @@ export function QuarantineSettingsCard() {
     }
   }, [s.data]);
   const save = api.quarantine.updateSettings.useMutation({ onSuccess: () => void u.quarantine.settings.invalidate() });
+  const mbOk = Number.isInteger(Number(mb)) && mb !== "" && Number(mb) >= 10 && Number(mb) <= 102400;
   if (s.error) return <QueryError error={s.error} />;
   return (
     <Card className="space-y-3 p-4 sm:p-5" data-testid="q-settings">
@@ -432,9 +434,9 @@ export function QuarantineSettingsCard() {
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="q-mb">{t.maxSizeMb}</Label>
-          <Input id="q-mb" type="number" min={10} max={102400} required value={mb} onChange={(e) => setMb(e.target.value)} className="sm:w-40" />
+          <SizeInput id="q-mb" label={t.maxSizeMb} min={10} max={102400} showBounds required value={mb} onChange={setMb} aria-invalid={(mb !== "" && !mbOk) || undefined} className="sm:w-56" />
         </div>
-        <Button type="submit" variant="outline" disabled={save.isPending || !s.data}>
+        <Button type="submit" variant="outline" disabled={save.isPending || !s.data || !mbOk}>
           {save.isPending && <Spinner />} {t.save}
         </Button>
         {save.isSuccess && (

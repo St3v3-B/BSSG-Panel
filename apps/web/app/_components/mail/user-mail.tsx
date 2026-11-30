@@ -9,6 +9,7 @@ import { Badge } from "@/app/_components/ui/badge";
 import { Button } from "@/app/_components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/app/_components/ui/card";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Skeleton } from "@/app/_components/ui/skeleton";
 import { Spinner } from "@/app/_components/ui/spinner";
@@ -110,7 +111,11 @@ function UserMailForm({ userId, o }: { userId: number; o: MailQuotaOverview }) {
   const field = (k: Field, label: string) => (
     <div className="space-y-1.5" key={k}>
       <Label htmlFor={`mq-${k}`}>{label}</Label>
-      <Input id={`mq-${k}`} inputMode="numeric" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} aria-invalid={!Number.isInteger(num(k)) || undefined} disabled={!enabled} />
+      {k === "maxStorageMb" ? (
+        <SizeInput id={`mq-${k}`} label={label} min={0} value={v[k]} onChange={(mb) => setV({ ...v, [k]: mb })} aria-invalid={!Number.isInteger(num(k)) || undefined} disabled={!enabled} />
+      ) : (
+        <Input id={`mq-${k}`} inputMode="numeric" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} aria-invalid={!Number.isInteger(num(k)) || undefined} disabled={!enabled} />
+      )}
     </div>
   );
   const source = o.source === "override" ? t.sourceOverride : o.source === "plan" ? t.sourcePlan : t.sourceNone;
