@@ -81,7 +81,7 @@ describe("Maildomein toevoegen: Jouw domeinen (klant)", () => {
       <MailScopeProvider scope="user">
         <MyDomainWizard />
       </MailScopeProvider>,
-      { ...user, patch: (m) => void (m.myMail.domainSuggestions = () => ({ canAdd: true, suggestions: [], mailDomains: [] })) },
+      { ...user, patch: (m) => void ((m.myMail as { domainSuggestions: unknown }).domainSuggestions = () => ({ canAdd: true, suggestions: [], mailDomains: [] })) },
     );
     expect(await screen.findByLabelText("Domeinnaam")).toBeTruthy();
     await new Promise((r) => setTimeout(r, 50));
@@ -120,7 +120,7 @@ describe("DNS-zonepagina", () => {
   });
 
   it("mail al actief: link naar het maildomein", async () => {
-    renderWithTrpc(<DnsZoneView id={1} />, { ...user, patch: (m) => void (m.myMail.domainSuggestions = () => ({ canAdd: true, suggestions: [], mailDomains: [{ id: 42, domain: "blokgenoten.test" }] })) });
+    renderWithTrpc(<DnsZoneView id={1} />, { ...user, patch: (m) => void ((m.myMail as { domainSuggestions: unknown }).domainSuggestions = () => ({ canAdd: true, suggestions: [], mailDomains: [{ id: 42, domain: "blokgenoten.test" }] })) });
     const a = await screen.findByTestId("zone-mail-active");
     expect(a.getAttribute("href")).toBe("/mail/domains/42");
     expect(screen.queryByTestId("zone-mail-enable")).toBeNull();
