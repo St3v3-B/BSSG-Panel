@@ -112,7 +112,29 @@ Discord ID out of the admin list. The panel refuses to remove the owner's admin 
 notification cannot be switched off; Discord, e-mail and push follow the preference "New admin account" under notifications. The
 admin created by the installation wizard carries the owner's Discord ID (so Discord sign-in opens the same account) and is also
 an admin through the `is_admin` flag on its user row. Turning off its username/password login is only allowed once Discord
-sign-in is configured. Both kinds need TOTP, verified in the current session, for the admin area.
+sign-in is configured and linked, or a passkey exists. Both kinds need TOTP, verified in the current session, for the admin area.
+
+#### Linking Discord and admin rights
+
+Users can link Discord to an existing account themselves (Account, Sign-in methods) and unlink it again. Because a Discord ID in the
+admin list (`admin_discord_ids`, including `OWNER_DISCORD_ID`) makes its account an admin, linking never grants admin rights by
+itself:
+
+- A Discord ID from the admin list can only be linked to an account that is **already an admin** through `users.is_admin` (for
+  example the admin from the installation wizard linking the owner's Discord). Any other account gets "This Discord ID has admin
+  rights" (`DISCORD_ADMIN_ID`); make that account admin first under Admin, Users, or let the person sign in with Discord directly.
+- A Discord ID that already belongs to another account is never moved or merged (`DISCORD_ALREADY_LINKED`). Pre-created accounts
+  (by Discord ID, or a subuser invitation) count as accounts too: delete the unused one first if the person wants to keep the other.
+- Unlinking is refused for the owner's Discord ID and when the admin right of that account comes only from its Discord ID
+  (`DISCORD_GRANTS_ADMIN`); otherwise unlinking would silently remove an admin. **Make admin** sets `is_admin` on the account; after
+  that remove the Discord ID from the admin list (**Admins**) and the user can unlink.
+- Unlinking, turning off the username/password login and deleting the last passkey all need another working sign-in method left.
+  An account may now exist with passkeys only (migration 0061 dropped the "Discord or username" check on `users`).
+- Blocked users cannot link. The OAuth state for linking is single-use, valid for 10 minutes and bound to the browser session and user
+  that started it (table `oauth_states`, `purpose = link`, only its SHA-256). With 2FA on, starting a link needs a TOTP code, so a
+  stolen session cookie alone is not enough to add a Discord login.
+- The activity log shows `account.discord.link.start`, `account.discord.link`, `account.discord.link.refused` (with the reason) and
+  `account.discord.unlink`; the user gets a notification on link and unlink.
 
 ### Dashboard
 

@@ -70,6 +70,25 @@ Two other ways to sign in, both set up under **Account**:
 - **Backup login** with your own username and password, off by default, for when signing in with Discord does not work. With 2FA on,
   the panel still asks for your code. On the login page choose **Sign in with username and password**.
 
+### Linking sign-in methods
+
+**Account, Sign-in methods** lists your ways to sign in: Discord, username and password, and passkeys. Keep at least two, so you
+still get in when one stops working.
+
+- **Link Discord** (only when Discord sign-in is set up on the panel): the panel sends you to Discord to confirm which Discord account
+  you link, and back to the account page. With 2FA on it first asks for your code. The link expires after 10 minutes and works once,
+  only in the browser session that started it. Does the Discord account already belong to another account on the panel? Then nothing
+  is linked or merged; sign in with that account or ask an admin.
+- **Unlink** Discord only works when a password or a passkey remains. The owner's Discord account, and a Discord ID that gives
+  you admin rights, stay linked (ask another admin).
+- **Create** a username and password: the same form and rules as the backup login (at least 12 characters).
+
+Right after signing in, the panel asks once per sign-in for the method you are missing: **Link Discord** after a sign-in with your
+username and password, or **Create a username and password** after a sign-in with Discord. **Do it now** opens the form on the account
+page, **Later** asks again at your next sign-in, and **Don't ask again** stops asking on every device (you can still do it under
+Account). The question waits until the tour is done and never shows on the setup, invitation or password-change pages. You get
+a notification (inbox, and e-mail if you chose so for "New sign-in") when Discord is linked to or unlinked from your account.
+
 ### Accepting an invitation
 
 An admin can create an account for you and send you an **invitation link** (`https://panel.example.com/invite/...`). Open it,

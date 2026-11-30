@@ -42,7 +42,7 @@ const userMe = { user: { id: 2, discordId: "100000000000000002", name: "blokgeno
 const toursDone = (m: Implementation) => {
   acc(m).tours = () => [{ tour: "user", version: tourVersion("user"), status: "completed", updatedAt: new Date() }];
 };
-const methods = (over: Partial<LoginMethods> & { discord?: Partial<LoginMethods["discord"]> }): LoginMethods => ({
+const methods = (over: Partial<Omit<LoginMethods, "discord">> & { discord?: Partial<LoginMethods["discord"]> }): LoginMethods => ({
   discord: { available: true, linked: false, discordId: null, unlinkBlockedBy: null, ...over.discord },
   password: over.password ?? { enabled: true, username: "blokgenoot" },
   passkeys: over.passkeys ?? 0,
