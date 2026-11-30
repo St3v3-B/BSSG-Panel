@@ -22,7 +22,7 @@ import {
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { TRPCError } from "@trpc/server";
-import { and, asc, eq, gt, lt } from "drizzle-orm";
+import { and, asc, eq, gt, lt, sql } from "drizzle-orm";
 import { logActivity } from "./activity";
 import { apiKeyOf, forbidApiKey } from "./apikey";
 import { secureFor } from "./context";
@@ -30,6 +30,7 @@ import { getDb, schema } from "./db";
 import { getEnv } from "./env";
 import { getLimiter } from "./lib/ratelimit";
 import { isNewLoginIp } from "./login";
+import { assertKeepsLoginMethod, lockUser } from "./login-methods";
 import { notify } from "./notify";
 import { assertNotLocked, failKeys, TOTP_WINDOW_SECONDS } from "./routers/auth";
 import { createSession, rotateSession, sessionCookie } from "./session";
@@ -349,8 +350,15 @@ export const passkeyAccount: Implementation["account"]["passkeys"] = {
   delete: async ({ input, ctx }) => {
     forbidApiKey(ctx);
     const uid = ctx.session!.userId;
-    const gone = await getDb().delete(schema.passkeys).where(and(eq(schema.passkeys.id, input.id), eq(schema.passkeys.userId, uid))).returning({ id: schema.passkeys.id, name: schema.passkeys.name });
-    if (gone.length === 0) throw notFound();
+    const gone = await getDb().transaction(async (tx) => {
+      // Onder een rij-slot op de gebruiker: de laatste inlogmethode blijft altijd over (login-methods.ts).
+      const u = await lockUser(tx, uid);
+      const rows = await tx.delete(schema.passkeys).where(and(eq(schema.passkeys.id, input.id), eq(schema.passkeys.userId, uid))).returning({ id: schema.passkeys.id, name: schema.passkeys.name });
+      if (rows.length === 0) throw notFound();
+      const [left] = await tx.select({ n: sql<number>`count(*)::int` }).from(schema.passkeys).where(eq(schema.passkeys.userId, uid));
+      await assertKeepsLoginMethod({ discord: !!u.discordId, password: !!u.loginUsername && !!u.passwordHash, passkeys: Number(left?.n ?? 0) });
+      return rows;
+    });
     await logActivity({ action: "account.passkey.delete", userId: uid, ip: ctx.ip, metadata: { passkeyId: input.id, name: gone[0]!.name }, ctx });
     return ok;
   },

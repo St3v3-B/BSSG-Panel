@@ -4,11 +4,10 @@
  * als het noodaccount; dat heeft nooit een login_username, zie de check-constraint).
  * Na de login geldt dezelfde TOTP-stap als bij Discord: met TOTP aan is de sessie `pending`.
  */
-import { discordLoginConfigured, getDiscordConfig } from "./setup/discord-config";
 import { hash, verify } from "@node-rs/argon2";
 import type { Ctx, Implementation, PasswordLoginStatus } from "@panel/api";
 import { TRPCError } from "@trpc/server";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { logActivity } from "./activity";
 import { forbidApiKey } from "./apikey";
 import { secureFor } from "./context";
@@ -16,6 +15,7 @@ import { getDb, schema } from "./db";
 import { randomToken } from "./lib/crypto";
 import { getLimiter } from "./lib/ratelimit";
 import { isNewLoginIp } from "./login";
+import { assertKeepsLoginMethod, lockUser } from "./login-methods";
 import { notify } from "./notify";
 import { checkCode, invalidCode } from "./routers/auth";
 import { createSession, sessionCookie } from "./session";
@@ -80,17 +80,22 @@ async function setCredentials(u: UserRow, username: string, password: string, se
   }
 }
 
-async function clearCredentials(u: UserRow): Promise<PasswordLoginStatus> {
+async function clearCredentials(target: UserRow): Promise<PasswordLoginStatus> {
   // Nooit het wachtwoord van het noodaccount wissen.
-  if (u.isEmergency) throw emergencyForbidden();
-  // Zonder gekoppeld Discord-ID, of zolang Discord-login niet ingesteld is, is dit de enige login.
-  if (!u.discordId || !discordLoginConfigured(await getDiscordConfig())) throw new TRPCError({ code: "FORBIDDEN", message: "LAST_LOGIN_METHOD" });
-  const [row] = await getDb()
-    .update(schema.users)
-    .set({ loginUsername: null, passwordHash: null, passwordSetAt: null, passwordSetByAdmin: false })
-    .where(eq(schema.users.id, u.id))
-    .returning();
-  return passwordLoginStatus(row!);
+  if (target.isEmergency) throw emergencyForbidden();
+  return getDb().transaction(async (tx) => {
+    // Onder een rij-slot: niet tegelijk Discord ontkoppelen of de laatste passkey verwijderen.
+    const u = await lockUser(tx, target.id);
+    const [pk] = await tx.select({ n: sql<number>`count(*)::int` }).from(schema.passkeys).where(eq(schema.passkeys.userId, u.id));
+    // Discord telt alleen als het gekoppeld én ingesteld is; anders moet er een passkey zijn.
+    await assertKeepsLoginMethod({ discord: !!u.discordId, password: false, passkeys: Number(pk?.n ?? 0) });
+    const [row] = await tx
+      .update(schema.users)
+      .set({ loginUsername: null, passwordHash: null, passwordSetAt: null, passwordSetByAdmin: false })
+      .where(eq(schema.users.id, u.id))
+      .returning();
+    return passwordLoginStatus(row!);
+  });
 }
 
 export interface PasswordLoginCtx {
