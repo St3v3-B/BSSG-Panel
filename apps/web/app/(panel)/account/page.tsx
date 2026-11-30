@@ -9,6 +9,7 @@ import { TourRestartCard } from "@/app/_components/account/tour-card";
 import { ApiLinkCard } from "@/app/_components/developers/api-link-card";
 import { PasswordLoginCard } from "@/app/_components/account/password-login-card";
 import { PasskeysCard } from "@/app/_components/account/passkeys-card";
+import { LoginMethodsCard } from "@/app/_components/account/login-methods-card";
 import { AccountWebhookCard } from "@/app/_components/notifications/webhook-card";
 import { NotificationSettingsCards } from "@/app/_components/notifications/notification-center";
 import { CopyButton } from "@/app/_components/copy-button";
@@ -27,10 +28,39 @@ import { useDocumentTitle } from "@/app/_hooks/use-document-title";
 import { errorText } from "@/app/_lib/errors";
 import { useT } from "@/app/_lib/i18n";
 
+/** `?discordLink=<uitslag>` (terug van Discord) en `?setup=discord|password` (vanuit de vraag na het inloggen). */
+function useAccountParams(): { discordLink: string | null; setup: string | null } {
+  const [p, setP] = useState<{ discordLink: string | null; setup: string | null }>({ discordLink: null, setup: null });
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const discordLink = q.get("discordLink");
+    const setup = q.get("setup");
+    if (!discordLink && !setup) return;
+    setP({ discordLink: discordLink && /^[A-Za-z_]{1,40}$/.test(discordLink) ? discordLink : null, setup });
+    // Niet opnieuw tonen na verversen.
+    try {
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.hash);
+    } catch {}
+  }, []);
+  return p;
+}
+
+const scrollToId = (id: string) => setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+
 export default function AccountPage() {
   const t = useT();
   useDocumentTitle(t.account.title);
   const account = trpc.account.get.useQuery();
+  const methods = trpc.account.loginMethods.useQuery(undefined, { enabled: !account.data?.isEmergency });
+  const params = useAccountParams();
+  // Formulier van de backup-login openen: nieuwe `key` zodat de kaart opnieuw met `autoOpen` begint.
+  const [pwOpen, setPwOpen] = useState(0);
+  useEffect(() => {
+    if (params.setup === "password") {
+      setPwOpen((n) => n + 1);
+      scrollToId("password-login");
+    } else if (params.setup === "discord" || params.discordLink) scrollToId("login-methods");
+  }, [params.setup, params.discordLink]);
   if (account.error) return <QueryError error={account.error} />;
   if (!account.data) return <Skeleton className="h-64 rounded-xl" />;
   const me = account.data;
@@ -44,10 +74,13 @@ export default function AccountPage() {
             <UserAvatar user={me.user} className="size-14 text-lg" />
             <div className="min-w-0 flex-1">
               <div className="truncate text-lg font-semibold">{displayName(me.user)}</div>
-              <div className="flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground">
-                {t.account.discordId} <code className="font-mono">{me.user.discordId}</code>
-                <CopyButton value={me.user.discordId} label={t.account.copyDiscordId} />
-              </div>
+              {/* Zonder gekoppeld Discord is user.discordId een plaatshouder: dan niet tonen. */}
+              {methods.data?.discord.discordId && (
+                <div className="flex flex-wrap items-center gap-x-1 text-sm text-muted-foreground">
+                  {t.account.discordId} <code className="font-mono">{methods.data.discord.discordId}</code>
+                  <CopyButton value={methods.data.discord.discordId} label={t.account.copyDiscordId} />
+                </div>
+              )}
             </div>
             <div className="flex flex-col items-end gap-1.5">
               {me.isOwner ? <Badge variant="warning">{t.nav.roleOwner}</Badge> : me.isAdmin ? <Badge variant="warning">{t.nav.roleAdmin}</Badge> : <Badge variant="secondary">{t.nav.roleUser}</Badge>}
@@ -55,7 +88,19 @@ export default function AccountPage() {
           </CardContent>
         </Card>
         <TotpCard enabled={me.totpEnabled} isAdmin={me.isAdmin} />
-        {!me.isEmergency && <PasswordLoginCard totpEnabled={me.totpEnabled} />}
+        {!me.isEmergency && (
+          <LoginMethodsCard
+            totpEnabled={me.totpEnabled}
+            result={params.discordLink}
+            startLink={params.setup === "discord"}
+            key={`methods-${params.setup ?? ""}`}
+            onManagePassword={(create) => {
+              if (create) setPwOpen((n) => n + 1);
+              scrollToId("password-login");
+            }}
+          />
+        )}
+        {!me.isEmergency && <PasswordLoginCard totpEnabled={me.totpEnabled} autoOpen={pwOpen > 0} key={`pw-${pwOpen}`} />}
         {!me.isEmergency && <PasskeysCard />}
         <SessionsCard />
         <ApiLinkCard />

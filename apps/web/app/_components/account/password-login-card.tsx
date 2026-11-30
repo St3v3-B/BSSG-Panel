@@ -18,16 +18,16 @@ import { formatDate } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 
 /** Backup-login (gebruikersnaam + wachtwoord) op de accountpagina. Niet voor het noodaccount. */
-export function PasswordLoginCard({ totpEnabled }: { totpEnabled: boolean }) {
+export function PasswordLoginCard({ totpEnabled, autoOpen = false }: { totpEnabled: boolean; /** Meteen het formulier openen (vanuit de vraag na het inloggen). */ autoOpen?: boolean }) {
   const t = useT();
   const p = t.account.passwordLogin;
   const status = trpc.account.passwordLogin.useQuery();
-  const [mode, setMode] = useState<null | "edit" | "disable">(null);
+  const [mode, setMode] = useState<null | "edit" | "disable">(autoOpen ? "edit" : null);
   const [notice, setNotice] = useState<null | "saved" | "disabled">(null);
   const s = status.data;
 
   return (
-    <Card data-testid="password-login-card">
+    <Card data-testid="password-login-card" id="password-login" className="scroll-mt-20">
       <CardHeader>
         <div className="flex items-center justify-between gap-3">
           <CardTitle className="flex items-center gap-2 text-base">
@@ -122,6 +122,7 @@ function PasswordLoginForm({ initialUsername, totpEnabled, onCancel, onDone }: {
   const save = trpc.account.setPasswordLogin.useMutation({
     onSuccess: (r) => {
       utils.account.passwordLogin.setData(undefined, r);
+      void utils.account.loginMethods.invalidate();
       onDone();
     },
     onError: () => setCode(""),
@@ -201,6 +202,7 @@ function DisablePasswordLogin({ onCancel, onDone }: { onCancel: () => void; onDo
   const disable = trpc.account.disablePasswordLogin.useMutation({
     onSuccess: (r) => {
       utils.account.passwordLogin.setData(undefined, r);
+      void utils.account.loginMethods.invalidate();
       onDone();
     },
   });

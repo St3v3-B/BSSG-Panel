@@ -14,6 +14,7 @@ import { mailQuarantineEn } from "./mail-quarantine-en";
 import { mailFeaturesEn } from "./mail-features-en";
 import { mailAdminsEn } from "./mail-admins-en";
 import { accountsEn } from "./accounts-en";
+import { loginLinksEn } from "./login-links-en";
 import { realtimeEn } from "./realtime-en";
 import { apiHubEn } from "./api-hub-en";
 import { backupSecurityEn } from "./backup-security-en";
@@ -1106,7 +1107,7 @@ export const en = {
       savedTitle: "Backup sign-in is on",
       savedText: (name: string) => `You can now sign in as ${name} with your password.`,
       disableSure: "Turn off backup sign-in?",
-      disableSureText: "Your username and password are deleted. After that you can only sign in with Discord.",
+      disableSureText: "Your username and password are deleted. After that you sign in with Discord or a passkey.",
       disabledTitle: "Backup sign-in is off",
     },
     passkeys: {
@@ -3491,6 +3492,7 @@ export const en = {
   onb: onboardingEn,
   swz: serverWizardEn,
   obs: obsEn,
+  loginLinks: loginLinksEn,
   docTitle: { server: "Server", account: "Account", login: "Sign in" },
 };
 

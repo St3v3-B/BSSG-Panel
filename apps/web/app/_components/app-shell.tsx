@@ -20,6 +20,7 @@ import { CommandPalette, PaletteAnnouncer } from "@/app/_components/command-pale
 import { RealtimeProvider, useLiveState } from "@/app/_lib/realtime/provider";
 import { initPwa } from "@/app/_lib/pwa";
 import { OnboardingTour } from "@/app/_components/onboarding/tour";
+import { LoginPrompt } from "@/app/_components/account/login-prompt";
 
 const COLLAPSE_KEY = "panel.sidebar.collapsed";
 const CLOSED_GROUPS_KEY = "panel.nav.closedGroups";
@@ -33,6 +34,7 @@ export function AppShell({ me, children }: { me: Me; children: ReactNode }) {
       <Shell me={me}>{children}</Shell>
       <PaletteAnnouncer />
       <OnboardingTour me={me} />
+      <LoginPrompt me={me} />
     </RealtimeProvider>
   );
 }
