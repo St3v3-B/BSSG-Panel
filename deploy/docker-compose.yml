@@ -167,7 +167,7 @@ services:
     logging: *logging
 
   # phpMyAdmin onder https://$PANEL_DOMAIN/phpmyadmin/ (Caddy -> hier), met single sign-on vanuit het panel:
-  # - de image (deploy/phpmyadmin/) bevat onze config, signon.php en het thema bssg;
+  # - de image (deploy/phpmyadmin/) bevat onze config, signon.php en het thema harbor;
   # - zit op `backend` (bereikt panel:3000 voor /api/pma/exchange, de lokale MariaDB en de tunnels van het panel
   #   naar de MariaDB van remote nodes) en op `pma` (alleen Caddy
   #   en deze container), dus Caddy hoeft niet op backend (Postgres/Redis);

@@ -189,7 +189,7 @@ describe("phpMyAdmin-image met single sign-on", () => {
     expect(html).toContain("s1_site");
     expect(html).not.toContain("s2_other");
     expect(html).not.toMatch(/mysql<|information_schema</);
-    expect(html).toContain("themes/bssg");
+    expect(html).toContain("themes/harbor");
     expect(home.headers.get("x-frame-options")).toBe("SAMEORIGIN");
     // Het thema-script staat vóór de stylesheets in de <head> (geen flits bij licht thema).
     const head = html.slice(0, html.indexOf("</head>"));
@@ -228,18 +228,18 @@ describe("phpMyAdmin-image met single sign-on", () => {
     expect(await (await get("/panel-return.js")).text()).toContain("postMessage");
   });
 
-  it("het thema bssg wordt geserveerd met het panellogo", async () => {
-    const css = await (await get("/themes/bssg/css/theme.css")).text();
+  it("het thema harbor wordt geserveerd met het panellogo", async () => {
+    const css = await (await get("/themes/harbor/css/theme.css")).text();
     expect(css).toContain("--pb-primary");
     expect(css).toContain("html.panel-light");
     expect(css).toContain("html.panel-embed");
     for (const img of ["logo_left.png", "logo_right.png"]) {
-      const r = await get("/themes/bssg/img/" + img);
+      const r = await get("/themes/harbor/img/" + img);
       expect(r.status).toBe(200);
       expect(r.headers.get("content-type")).toBe("image/png");
     }
     // Eenvoudige check dat het logo niet het standaard phpMyAdmin-logo is (die is 165 px breed).
-    const logo = Buffer.from(await (await get("/themes/bssg/img/logo_left.png")).arrayBuffer());
+    const logo = Buffer.from(await (await get("/themes/harbor/img/logo_left.png")).arrayBuffer());
     expect(logo.readUInt32BE(16)).toBe(56);
   });
 

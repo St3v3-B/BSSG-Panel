@@ -1,5 +1,5 @@
 /*
- * Koppeling met het panel (zie themes/bssg/README.md), geladen in de <head> van elke phpMyAdmin-pagina.
+ * Koppeling met het panel (zie themes/harbor/README.md), geladen in de <head> van elke phpMyAdmin-pagina.
  * - Thema: precies de keuze van het panel (localStorage "panel_theme", zelfde origin): "light" of anders donker.
  *   Wisselt live mee zodra de gebruiker in het panel van thema wisselt (storage-event).
  * - Accentkleur: de kleur uit de instellingen van het panel (localStorage "panel_accent", #rrggbb), anders paars.

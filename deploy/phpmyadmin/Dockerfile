@@ -1,21 +1,21 @@
 # phpMyAdmin voor het panel: de officiele image (versie gepind) met onze configuratie, het single-sign-on-script
-# en het thema "bssg" (gebaseerd op het ingebouwde Bootstrap-thema, zie themes/bssg/README.md).
+# en het thema "harbor" (gebaseerd op het ingebouwde Bootstrap-thema, zie themes/harbor/README.md).
 # Alles zit in de image, zodat een upgrade van het panel ook dit onderdeel bijwerkt.
 FROM phpmyadmin:5.2.3-apache
 
 # Thema: kopie van het Bootstrap-thema met onze css en afbeeldingen eroverheen.
-COPY themes/bssg /tmp/bssg
+COPY themes/harbor /tmp/harbor
 RUN set -eu; \
     cd /var/www/html/themes; \
-    cp -r bootstrap bssg; \
-    cp -r /tmp/bssg/img/. bssg/img/; \
-    cp /tmp/bssg/theme.json bssg/theme.json; \
-    cat /tmp/bssg/css/overrides.css >> bssg/css/theme.css; \
-    cat /tmp/bssg/css/overrides.css >> bssg/css/theme.rtl.css; \
-    rm -f bssg/css/theme.css.map bssg/css/theme.rtl.css.map; \
-    rm -rf /tmp/bssg; \
-    chown -R root:root bssg; \
-    chmod -R a+rX bssg
+    cp -r bootstrap harbor; \
+    cp -r /tmp/harbor/img/. harbor/img/; \
+    cp /tmp/harbor/theme.json harbor/theme.json; \
+    cat /tmp/harbor/css/overrides.css >> harbor/css/theme.css; \
+    cat /tmp/harbor/css/overrides.css >> harbor/css/theme.rtl.css; \
+    rm -f harbor/css/theme.css.map harbor/css/theme.rtl.css.map; \
+    rm -rf /tmp/harbor; \
+    chown -R root:root harbor; \
+    chmod -R a+rX harbor
 
 # De entrypoint schrijft anders zelf een willekeurig blowfish-geheim naar /etc/phpmyadmin; dat lukt niet zonder
 # DAC_OVERRIDE (de map is van www-data). Ons geheim komt uit PMA_BLOWFISH_SECRET (config.user.inc.php).

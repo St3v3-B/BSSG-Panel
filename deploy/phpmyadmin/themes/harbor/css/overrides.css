@@ -1,6 +1,6 @@
 
 /* ==========================================================================
-   BSSG Panel: thema bovenop het Bootstrap-thema van phpMyAdmin 5.2.
+   Harbor Panel: thema bovenop het Bootstrap-thema van phpMyAdmin 5.2.
    Dit bestand wordt bij het bouwen van de image achter theme.css geplakt
    (zie deploy/phpmyadmin/Dockerfile). Kleuren komen uit de tokens van het
    panel (apps/web/app/globals.css): donker is standaard, licht als het

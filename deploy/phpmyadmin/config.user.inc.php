@@ -74,8 +74,8 @@ $cfg['LoginCookieValidity'] = 3600;
 $cfg['LoginCookieStore'] = 0;
 $cfg['ExecTimeLimit'] = 300;
 
-// Thema (zie themes/bssg) en rust in de interface.
-$cfg['ThemeDefault'] = 'bssg';
+// Thema (zie themes/harbor) en rust in de interface.
+$cfg['ThemeDefault'] = 'harbor';
 $cfg['ThemeManager'] = false;
 $cfg['VersionCheck'] = false;
 $cfg['SendErrorReports'] = 'never';
