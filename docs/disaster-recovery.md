@@ -103,7 +103,7 @@ you copied from the panel.
    Or from a file you copied to the machine:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | sudo bash -s -- --restore /root/panel-backup-….tar.zst.age
+   sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh)" get.sh --restore /root/panel-backup-….tar.zst.age
    ```
 
    `get.sh` installs Docker and the checkout, then asks for the recovery key (it is not shown while you type), downloads the backup,

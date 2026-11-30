@@ -500,6 +500,15 @@ fresh_clone() {
   release_checkout
 }
 
+# 0 when this process is in the foreground process group of its terminal (or that cannot be determined).
+tty_foreground() {
+  local pg tp
+  pg="$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')"
+  tp="$(ps -o tpgid= -p $$ 2>/dev/null | tr -d ' ')"
+  [ -z "$pg" ] || [ -z "$tp" ] || [ "$tp" = "-1" ] || [ "$pg" = "$tp" ]
+}
+GET_SH_URL="https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh"
+
 main() {
   if [ -z "${PANEL_DIR:-}" ]; then
     PANEL_DIR=/opt/harbor-panel
@@ -585,6 +594,13 @@ main() {
   if [ "$interactive" = 1 ] && [ ! -t 0 ]; then
     if { : </dev/tty; } 2>/dev/null; then exec </dev/tty
     else die "no terminal for the installer's questions: add --non-interactive and the values as variables (see docs/installation.md)"; fi
+    # `curl … | sudo bash` with sudo-rs (Ubuntu 25.10+) runs us outside the terminal's foreground process group: the
+    # first question would stop the installer without a word (SIGTTIN). Say so instead of hanging.
+    if ! tty_foreground; then
+      die "this terminal does not let the installer ask questions (curl | sudo bash with a newer sudo). Run it like this instead:
+    sudo bash -c \"\$(curl -fsSL $GET_SH_URL)\"
+  or, without questions: curl -fsSL $GET_SH_URL | sudo PANEL_DOMAIN=… NODE_DOMAIN=… ACME_EMAIL=… bash -s -- --non-interactive"
+    fi
   fi
 
   # A release from before the progress output (install.sh without pg_init) prints its own lines.

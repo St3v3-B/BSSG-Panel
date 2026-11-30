@@ -13,7 +13,7 @@
 Docker containers with real isolation, automatic HTTPS, encrypted backups and one-command disaster recovery.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | sudo bash
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh)"
 ```
 
 > [!NOTE]
@@ -261,7 +261,7 @@ orange **Admin** workspace for nodes, users, templates, mail and system settings
 **1. Install**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | sudo bash
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh)"
 ```
 
 The script installs what is missing (git, curl, openssl, Docker with Compose), puts the latest release in `/opt/harbor-panel`, asks for your
@@ -321,7 +321,7 @@ image and a Trivy scan before publishing), runs a health check and **rolls back 
 3. **Machine gone?** On a fresh server run the restore command the panel showed you, enter the key, and everything comes back:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | sudo bash -s -- --restore <file-or-location>
+   sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh)" get.sh --restore <file-or-location>
    ```
 
 Game and website files come back from their own server backups; the restore lists the latest one for each server.

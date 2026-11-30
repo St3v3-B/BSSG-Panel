@@ -38,7 +38,7 @@ application, invite it with the `applications.commands` scope and keep the bot t
 One command on the server:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | sudo bash
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh)"
 ```
 
 `get.sh` checks for root, Linux and systemd, installs missing git, curl and openssl, installs Docker through
@@ -285,7 +285,7 @@ Set up panel backups right after the installation: **Admin, Backups, Disaster re
 machine, then turn on the schedule to a backup location. If the machine breaks, one command on a new machine brings the panel back:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | sudo bash -s -- --restore <path-or-URL-of-the-panel-backup>
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh)" get.sh --restore <path-or-URL-of-the-panel-backup>
 ```
 
 A panel backup holds the database, `panel.env`, daemon state, customer databases, certificates and mail, but not the files of game
