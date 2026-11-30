@@ -6,6 +6,14 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-11-30
+
+### Fixed
+
+- Cancelling a panel backup or a server backup while the upload hangs (for example on an S3 server that does not answer)
+  now stops within a second; before, the job stayed "uploading" and the server could stay busy for up to 1.5 minutes. An
+  interrupted multipart upload is aborted and no partial object is left under the backup's name.
+
 ## [0.9.4] - 2026-11-30
 
 ### Added
@@ -371,7 +379,8 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.4...HEAD
+[Unreleased]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.5...HEAD
+[0.9.5]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.1...v0.9.2
