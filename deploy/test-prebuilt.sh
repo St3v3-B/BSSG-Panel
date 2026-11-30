@@ -45,7 +45,41 @@ out=""; while [ \$# -gt 0 ]; do [ "\$1" = -o ] && out="\$2"; shift; done
 printf '#!/bin/sh\necho built-locally\n' > "\$out"
 EOF
 chmod +x "$W/bin/go"
+# curl of install.sh: everything over IPv4 (-4). The wrapper notes every call without it in $W/curl.bad and refuses it.
+REAL_CURL="$(command -v curl)"
+cat > "$W/bin/curl" <<EOF
+#!/bin/sh
+if [ "\${CURL_MUST_V4:-0}" = 1 ]; then
+  case " \$* " in *" -4 "*) ;; *) echo "curl \$*" >> "$W/curl.bad"; exit 7 ;; esac
+fi
+exec "$REAL_CURL" "\$@"
+EOF
+chmod +x "$W/bin/curl"
+# Fake docker for the pull tests (PANEL_TEST_PULL=1): "compose ... pull --quiet <svc>" fails as FAKE_PULL_<SVC> says
+# (reset-once: connection reset over IPv6 on the first pull, missing: manifest unknown, reset-always), image inspect
+# answers with a size; everything else goes to the real docker (compose config).
+REAL_DOCKER="$(command -v docker)"
+mkdir -p "$W/fakedocker"
+cat > "$W/fakedocker/docker" <<EOF
+#!/usr/bin/env bash
+case " \$* " in
+  *" pull --quiet "*)
+    svc="\${*: -1}"; echo "pull \$svc" >> "$W/pulls.log"
+    var="FAKE_PULL_\${svc^^}"; mode="\${!var:-ok}"; n=\$(grep -c "^pull \$svc\$" "$W/pulls.log")
+    err='failed to copy: read tcp [2a02:db8::5]:59826->[2606:50c0:8000::154]:443: read: connection reset by peer'
+    case "\$mode" in
+      reset-once) [ "\$n" -gt 1 ] || { echo "\$err" >&2; exit 1; } ;;
+      reset-always) echo "\$err" >&2; exit 1 ;;
+      missing) echo "Error response from daemon: manifest unknown" >&2; exit 1 ;;
+    esac
+    exit 0 ;;
+  " image inspect "*) [ "\$3" = -f ] && echo 123456789; exit 0 ;;
+esac
+exec "$REAL_DOCKER" "\$@"
+EOF
+chmod +x "$W/fakedocker/docker"
 export PATH="$W/bin:$PATH"
+export HARBOR_NET4=1 HARBOR_NET_WHY=
 
 # cosign of the pinned version (same checksum as install.sh), for signing the fake releases and as PANEL_COSIGN.
 case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; *) ARCH=amd64 ;; esac
@@ -116,7 +150,7 @@ inst() { # inst <name> [VAR=value...] -- [install.sh args]: dry-run into $W/<nam
   [ "${1:-}" = -- ] && shift
   rm -f "$W/go.log"
   env -u PANEL_PREBUILT -u PANEL_IMAGE_REGISTRY -u PANEL_VERIFY -u PANEL_COSIGN -u PANEL_COSIGN_BASE_URL -u PANEL_VERIFY_TEST_KEY \
-    -u PANEL_TEST_IMAGE_DIGESTS "${vars[@]}" bash "$INSTALL" --dry-run --non-interactive --root "$W/$name" "$@" > "$W/$name.log" 2>&1
+    -u PANEL_TEST_IMAGE_DIGESTS CURL_MUST_V4=1 "${vars[@]}" bash "$INSTALL" --dry-run --non-interactive --root "$W/$name" "$@" > "$W/$name.log" 2>&1
 }
 envv() { sed -n "s/^$2=//p" "$W/$1/etc/panel/panel.env" | tail -1; }
 sig() { [ "$SIGN" = 1 ] || { echo "  SKIP $1 (no cosign)"; return 1; }; }
@@ -133,7 +167,7 @@ check "pull of the own images only" grep -q "docker compose ... pull panel phpmy
 check "up -d --no-build" grep -q "docker compose .* up -d --no-build$" "$W/rel.log"
 check "no up --build" hasnt "up -d --build" "$W/rel.log"
 check "compose config OK with the release images" has "docker compose config: OK" "$W/rel.log"
-check "summary names the images" has "images:  prebuilt ghcr.io/harbor-panel/harbor-panel-<name>:$V" "$W/rel.log"
+check "summary names the images" grep -q "^| Images  *prebuilt ghcr.io/harbor-panel/harbor-panel-<name>:$V" "$W/rel.log"
 if sig "signature checks of the release"; then
   check "verification defaults: daemon require, images warn" has "signature check (PANEL_VERIFY): daemon require, images warn" "$W/rel.log"
   check "signature of SHA256SUMS verified" has "signature of SHA256SUMS OK (test key)" "$W/rel.log"
@@ -249,6 +283,45 @@ check "warning" has "could not pull the prebuilt images ghcr.io/harbor-panel/har
 check "up -d --build" grep -q "docker compose .* up -d --build$" "$W/pull.log"
 check "panel.env back to local images" test -z "$(envv pull PANEL_IMAGE_PREFIX)$(envv pull PANEL_IMAGE_TAG)"
 check "daemon still from the release" has "checksum OK" "$W/pull.log"
+
+echo "== pulls with retries, and a local build only for the image that cannot be pulled (fake docker)"
+PULLVARS=("${PANEL_VARS[@]}" PATH="$W/fakedocker:$PATH" PANEL_TEST_PULL=1 HARBOR_PULL_BACKOFF="0 0 0" HARBOR_IP_CMD=true)
+: > "$W/pulls.log"
+inst pullreset "${PULLVARS[@]}" FAKE_PULL_PHPMYADMIN=reset-once; rc=$?
+check "connection reset once: exit 0, retried and pulled" \
+  test "$rc:$(grep -c '^pull phpmyadmin$' "$W/pulls.log")" = "0:2" -a -n "$(grep 'retry harbor-panel-phpmyadmin: network error, retrying (1/3)' "$W/pullreset.log")"
+check "connection reset once: the size per image, nothing built, up --no-build" \
+  bash -c "grep -q '^  ok harbor-panel-web:$V - 123 MB - ' '$W/pullreset.log' && ! grep -q 'build ' '$W/pullreset.log' && grep -q 'up -d --no-build$' '$W/pullreset.log'"
+check "connection reset once: panel.env keeps the release images" test "$(envv pullreset PANEL_IMAGE_TAG)" = "$V"
+: > "$W/pulls.log"
+if [ "$SIGN" = 1 ]; then
+  for n in "${IMGS[@]}"; do echo "$n $(digest "$n")"; done > "$W/digests.good"
+  sed "s/^caddy .*/caddy $(digest evil)/" "$W/digests.good" > "$W/digests.bad"
+  DIG=(PANEL_TEST_IMAGE_DIGESTS="$W/digests.bad")
+else DIG=(); fi
+inst pullmiss "${PULLVARS[@]}" FAKE_PULL_CADDY=missing "${DIG[@]}"; rc=$?
+check "caddy not published: only caddy is built, the others are pulled" \
+  bash -c "[ $rc = 0 ] && grep -q '^\[dry-run\] docker compose ... build caddy (pull failed: not published for this release)$' '$W/pullmiss.log' \
+    && ! grep -q 'build panel\|build phpmyadmin' '$W/pullmiss.log' && [ \"\$(grep -c '^pull caddy$' '$W/pulls.log')\" = 1 ]"
+check "caddy not published: a clear reason, panel.env keeps the release images, up --no-build" \
+  bash -c "grep -q 'warning: could not pull caddy (not published for this release): building only that locally; the other images of release $V are used' '$W/pullmiss.log' \
+    && [ \"$(envv pullmiss PANEL_IMAGE_TAG)\" = '$V' ] && grep -q 'up -d --no-build$' '$W/pullmiss.log'"
+check "caddy not published: summary marks it built locally" \
+  bash -c "grep -q '^| Images  *prebuilt .*(built' '$W/pullmiss.log' && grep -q 'locally: caddy) *|$' '$W/pullmiss.log'"
+if sig "digest check with an image built locally"; then
+  # digests.bad has a wrong digest only for caddy: built locally, so not compared; the pulled ones match.
+  check "digest check: pulled images checked, the locally built one skipped and named" \
+    has "images of release $V match the signed IMAGES (digest); built locally (not checked): caddy" "$W/pullmiss.log"
+fi
+inst pullv6 "${PULLVARS[@]}" FAKE_PULL_PHPMYADMIN=reset-always PANEL_TEST_V4_REACH=1; rc=$?
+check "always reset over IPv6 while IPv4 reaches the registry: built locally, the IPv6 tip" \
+  bash -c "[ $rc = 0 ] && grep -q 'retrying (3/3)' '$W/pullv6.log' && grep -q 'every pull of harbor-panel-phpmyadmin went over IPv6 (2606:50c0:8000::154) and failed, while IPv4 reaches ghcr.io' '$W/pullv6.log' \
+    && grep -q 'build phpmyadmin (pull failed: network error)' '$W/pullv6.log'"
+inst pullall "${PULLVARS[@]}" FAKE_PULL_PANEL=missing FAKE_PULL_PHPMYADMIN=missing FAKE_PULL_CADDY=missing; rc=$?
+check "nothing could be pulled: everything built as before, with the reason" \
+  bash -c "[ $rc = 0 ] && grep -q 'could not pull the prebuilt images ghcr.io/harbor-panel/harbor-panel-\*:$V (not published for this release): building them locally instead' '$W/pullall.log' && grep -q 'up -d --build$' '$W/pullall.log'"
+check "every curl of install.sh went over IPv4 (-4)" test ! -e "$W/curl.bad"
+[ ! -e "$W/curl.bad" ] || cat "$W/curl.bad" >&2
 
 echo "== PANEL_PREBUILT=0"
 inst off "${PANEL_VARS[@]}" PANEL_PREBUILT=0
