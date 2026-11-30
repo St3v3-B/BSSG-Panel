@@ -99,6 +99,8 @@ export function mockSession(role: MockRole = (process.env.MOCK_ROLE as MockRole)
 const ok = { ok: true as const };
 // ---- domeinverificatie ----
 const MOCK_VERIFY_VALUE = "bssg-verify=mock-token-0123456789ab";
+/** Automatische verificatie: net toegevoegd, gecontroleerd, volgende controle over een minuut. */
+const mockPending = (now = new Date()): s.DomainActivation => ({ state: "pending", since: now, lastCheckAt: now, nextCheckAt: new Date(now.getTime() + 60_000), lastResult: "missing", expiresAt: new Date(now.getTime() + 14 * 86_400_000) });
 const mockVerification = (hostname: string): s.DomainVerification => ({
   name: `_bssg-verify.${hostname.replace(/^\*\./, "").split(".").slice(-2).join(".")}`,
   value: MOCK_VERIFY_VALUE,
@@ -854,7 +856,7 @@ export function createMock(): Implementation {
       list: ({ input }) => db.domains.filter((x) => x.serverUuid === input.uuid),
       add: ({ input }) => {
         // Domeinverificatie: een nieuw domein is ongeverifieerd (de mock doet alsof de gebruiker geen admin is).
-        const dom: s.Domain = { id: id(), serverUuid: input.uuid, hostname: input.hostname, protocol: input.protocol, targetPort: input.targetPort, redirectTo: input.redirectTo, wildcard: input.wildcard, dnsProviderId: input.dnsProviderId, sslStatus: "pending", dnsStatus: "unchecked", lastCheckedAt: null, verifiedAt: null, verification: mockVerification(input.hostname), readOnly: false };
+        const dom: s.Domain = { id: id(), serverUuid: input.uuid, hostname: input.hostname, protocol: input.protocol, targetPort: input.targetPort, redirectTo: input.redirectTo, wildcard: input.wildcard, dnsProviderId: input.dnsProviderId, sslStatus: "pending", dnsStatus: "unchecked", lastCheckedAt: null, verifiedAt: null, verification: mockVerification(input.hostname), readOnly: false, activation: mockPending() };
         db.domains.push(dom);
         return dom;
       },
@@ -871,7 +873,7 @@ export function createMock(): Implementation {
       // ---- domeinverificatie: de mock vindt het record altijd ----
       verify: ({ input }) => {
         const dom = db.domains.find((x) => x.id === input.id) ?? notFound("domain");
-        if (dom.verifiedAt === null) Object.assign(dom, { verifiedAt: new Date(), verification: null, sslStatus: "issuing" });
+        if (dom.verifiedAt === null) Object.assign(dom, { verifiedAt: new Date(), verification: null, sslStatus: "issuing", activation: { ...mockPending(), state: "active", nextCheckAt: null, lastResult: "ok", expiresAt: null } });
         return dom;
       },
       verificationValue: () => ({ value: MOCK_VERIFY_VALUE }),

@@ -10,6 +10,7 @@ import { Spinner } from "@/app/_components/ui/spinner";
 import { errorText } from "@/app/_lib/errors";
 import { formatDate } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
+import { ActivationInfo } from "./activation";
 
 /** Eigendomsbewijs van een ongeverifieerd domein: het TXT-record, de laatste controle en "Controleer nu". */
 export function DomainVerificationPanel({ uuid, domain }: { uuid: string; domain: Domain }) {
@@ -18,9 +19,13 @@ export function DomainVerificationPanel({ uuid, domain }: { uuid: string; domain
   const me = trpc.auth.me.useQuery();
   const fullAdmin = !!me.data?.isAdmin && !!me.data.totpVerified;
   const verify = trpc.domains.verify.useMutation({ onSettled: () => void utils.domains.list.invalidate({ uuid }) });
+  const mc = domain.protocol === "minecraft";
+  // Waar het domein naartoe moet wijzen (A of CNAME), naast het TXT-record.
+  const target = trpc.domains.target.useQuery({ uuid }, { enabled: !!domain.verification && !mc, staleTime: 60_000 });
   const v = domain.verification;
   if (!v) return null;
   const st = verify.data?.verification ?? v;
+  const current = verify.data ?? domain;
   return (
     <Alert variant="warning" data-testid="domain-verification">
       <ShieldQuestion />
@@ -38,11 +43,17 @@ export function DomainVerificationPanel({ uuid, domain }: { uuid: string; domain
               {v.value} <CopyButton value={v.value} label={t.domainVerify.copyValue} />
             </span>
           </div>
+          {!mc && (
+            <p className="text-xs" data-testid="verify-point">
+              {target.data ? t.activation.pointWeb(target.data.ip) : t.activation.pointWebGeneric}
+            </p>
+          )}
           <p className="text-xs">{t.domainVerify.hint}</p>
           <p className="text-xs" data-testid="verify-status">
             <Badge variant={st.status === "wrong" ? "destructive" : "outline"}>{t.domainVerify.status[st.status]}</Badge>{" "}
             {st.actual.length > 0 && <code className="font-mono">{st.actual.join(", ")}</code>} {st.checkedAt && t.domainVerify.checked(formatDate(st.checkedAt))}
           </p>
+          <ActivationInfo item={current} />
         </AlertDescription>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" onClick={() => verify.mutate({ id: domain.id })} disabled={verify.isPending}>

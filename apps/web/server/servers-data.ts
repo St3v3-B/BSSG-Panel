@@ -41,7 +41,7 @@ export async function fetchServers(where: SQL | undefined, opts: { orderBy?: "na
     ? await db.select().from(schema.allocations).where(inArray(schema.allocations.serverId, ids)).orderBy(asc(schema.allocations.port))
     : [];
   const doms = ids.length
-    ? await db.select({ serverId: schema.domains.serverId, hostname: schema.domains.hostname }).from(schema.domains).where(inArray(schema.domains.serverId, ids)).orderBy(asc(schema.domains.id))
+    ? await db.select({ serverId: schema.domains.serverId, hostname: schema.domains.hostname, verifiedAt: schema.domains.verifiedAt, protocol: schema.domains.protocol }).from(schema.domains).where(inArray(schema.domains.serverId, ids)).orderBy(asc(schema.domains.id))
     : [];
   const defaultImagePolicy = (await getImageUpdateSettings()).defaultPolicy;
   // Eén keer groeperen (niet per server de hele lijst filteren: dat is kwadratisch bij honderden servers).
@@ -49,11 +49,15 @@ export async function fetchServers(where: SQL | undefined, opts: { orderBy?: "na
   for (const a of allocs) if (a.serverId !== null) (allocsBy.get(a.serverId) ?? allocsBy.set(a.serverId, []).get(a.serverId)!).push(a);
   const domsBy = new Map<number, string[]>();
   for (const d of doms) if (d.serverId !== null) (domsBy.get(d.serverId) ?? domsBy.set(d.serverId, []).get(d.serverId)!).push(d.hostname);
+  // HTTP-domeinen die nog op hun verificatie wachten (indicator op "Mijn servers").
+  const pendingBy = new Map<number, string[]>();
+  for (const d of doms) if (d.serverId !== null && !d.verifiedAt && d.protocol !== "minecraft") (pendingBy.get(d.serverId) ?? pendingBy.set(d.serverId, []).get(d.serverId)!).push(d.hostname);
   return rows.map((r) => ({
     ...r,
     defaultImagePolicy,
     allocations: (allocsBy.get(r.server.id) ?? []).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.port - b.port),
     domains: domsBy.get(r.server.id) ?? [],
+    pendingDomains: pendingBy.get(r.server.id) ?? [],
   }));
 }
 
@@ -105,6 +109,7 @@ export function toSummary(b: ServerBundle, viewerId: number, status?: ServerStat
     imageUpdate: imageInfo(b),
     lastSeenAt: lastSeenAt ?? null,
     maintenance: maintenanceOut(b.node.maintenance),
+    pendingDomains: b.pendingDomains,
   };
 }
 

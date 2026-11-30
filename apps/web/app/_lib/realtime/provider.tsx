@@ -59,6 +59,19 @@ export function applyRealtimeEvent(utils: Utils, qc: QueryClient, e: RealtimeEve
       void utils.servers.list.invalidate();
       void utils.admin.servers.list.invalidate();
       break;
+    case "domain.changed":
+      // Automatische verificatie (of gestopt na 14 dagen): de lijsten met dit domein verversen.
+      if (e.kind === "web") {
+        if (e.uuid) void utils.domains.list.invalidate({ uuid: e.uuid });
+        void utils.servers.list.invalidate();
+      } else if (e.kind === "mail") {
+        void utils.myMail.domains.invalidate();
+        void utils.mail.domains.invalidate();
+      } else {
+        void utils.dns.zones.list.invalidate();
+        void utils.dns.zones.get.invalidate({ id: e.id });
+      }
+      break;
     case "hello":
       break;
   }

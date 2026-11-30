@@ -1,6 +1,6 @@
 "use client";
 import { hostNodes } from "@/app/_lib/nodes";
-import { Ban, CheckCircle2, LayoutGrid, List, Play, Plus, RotateCw, Search, Square, XCircle } from "lucide-react";
+import { Ban, CheckCircle2, Clock, LayoutGrid, List, Play, Plus, RotateCw, Search, Square, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { PowerAction, ServerSummary } from "@panel/api";
@@ -315,6 +315,13 @@ export function AdminServersList() {
                         </span>
                       ) : (
                         <span className="text-muted-foreground">–</span>
+                      )}
+                      {(s.pendingDomains?.length ?? 0) > 0 && (
+                        <div className="mt-1">
+                          <Badge variant="warning" title={s.pendingDomains!.join(", ")} data-testid="pending-domains-badge">
+                            <Clock /> {t.activation.pendingDomains(s.pendingDomains!.length)}
+                          </Badge>
+                        </div>
                       )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground">

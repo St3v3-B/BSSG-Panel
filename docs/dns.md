@@ -128,6 +128,15 @@ answer the TXT lookup itself. So verify at the old DNS provider **before** you s
 by someone else gives way to whoever proves it (like domains); a verified zone of another user above or below the name
 blocks it (`DNS_ZONE_TAKEN`). The panel and node domains are reserved for admins.
 
+**Verification happens by itself.** As for [websites](websites.md#domains-and-ssl), the panel checks unverified zones
+on its own (`apps/web/server/auto-verify.ts`): every minute for 15 minutes, every 5 minutes up to 24 hours, then hourly, and
+it stops after 14 days (**Check now** starts again). The lookup goes through the public resolvers, so the TXT record must be
+at the **old** provider: an unverified zone is still not on our nameservers, and if you already switched the nameservers the
+record can not be found until you switch back or an admin verifies the zone. As soon as it is right, the zone goes to
+PowerDNS with its panel records, `dns.zone.verify` is logged with `auto: true` and the owner gets the notification
+**Domain active**. Zones of an owner without access to own DNS (read-only) are not verified automatically. The zone list and
+the zone page show **Not active yet, waiting for DNS** until then and update by themselves.
+
 **Point the domain here.** The zone page (**Nameservers & DNSSEC**) lists the nameservers to set at the registrar: the
 primary plus the enabled secondaries. If a nameserver host name lies inside this zone (`ns1.example.com` for
 `example.com`), the registrar also needs **glue**: register `ns1.example.com` as an own nameserver with its IP address.

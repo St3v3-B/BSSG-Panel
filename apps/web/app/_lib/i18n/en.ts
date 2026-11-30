@@ -8,6 +8,7 @@ import { dnsSecondaryEn } from "./dns-secondary-en";
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
+import { activationEn } from "./activation-en";
 import { dnsEn } from "./dns-en";
 import { mailFromDnsEn } from "./mail-from-dns-en";
 import { dmarcEn } from "./dmarc-en";
@@ -2434,6 +2435,7 @@ export const en = {
       uptime: "Uptime check down or back up",
       error_new: "New kind of error (error overview)",
       admin_security: "New admin account or user made admin (admin, always in the inbox)",
+      domain_active: "Domain verified automatically and active",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Notifications",
@@ -3484,6 +3486,7 @@ export const en = {
   rt: realtimeEn,
   bsec: backupSecurityEn,
   domainVerify: domainVerifyEn,
+  activation: activationEn,
   ownDns: dnsEn,
   mailFromDns: mailFromDnsEn,
   mcx: mcExtrasEn,

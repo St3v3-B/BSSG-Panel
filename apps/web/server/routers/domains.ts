@@ -12,10 +12,11 @@ import { getDb, schema } from "../db";
 import { getEnv } from "../env";
 import { decrypt } from "../lib/crypto";
 import { CloudflareError, setARecord, setSrvRecord, zoneFor } from "../lib/cloudflare";
-import { checkDomain, checkMinecraftDomain, dns } from "../lib/dns";
+import { checkDomain, checkMinecraftDomain, type DnsLookup } from "../lib/dns";
 import { zonesOrThrow } from "./dns-providers";
 import { domainsChanged, httpEntry, httpIp, nodeIp, sslStatuses } from "../relay";
-import { isFullAdmin, requireServer, type ServerAccess } from "../servers-data";
+import { fetchServerByUuid, isFullAdmin, requireServer, type ServerAccess, type ServerBundle } from "../servers-data";
+import { activationOf, nextCheckAt, scheduleAfterCheck, scheduleVerified, sinceOf } from "../auto-verify";
 import { checkOwnership, coveredForOwner, domainVerifyValue, pendingUnder, verificationOf } from "../domain-verify";
 import { ownDnsChallenge } from "../dns/acme";
 import { dnsTouch, zoneForHostname } from "../dns/zones";
@@ -39,6 +40,7 @@ const toDomain = (d: DomainRow, serverUuid: string, ownerId: number) => ({
   verifiedAt: d.verifiedAt,
   verification: verificationOf(d, ownerId),
   readOnly: d.readOnly,
+  activation: activationOf(d, (d.verifyCheck as { status?: "ok" | "missing" | "wrong" } | null)?.status),
 });
 
 export { toDomain };
@@ -256,41 +258,8 @@ export const domains: Implementation["domains"] = {
     const ownerId = a.bundle.server.ownerId;
     if (input.force && !isFullAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "ADMIN_ONLY" });
     if (d.verifiedAt) return toDomain(d, a.bundle.server.uuid, ownerId);
-    const db = getDb();
-    // Bewijs: admin (force), een geverifieerde bovenliggende naam van dezelfde eigenaar, of het TXT-record.
-    const covered = input.force || (await coveredForOwner(ownerId, d.hostname));
-    const c = covered ? { status: "ok" as const, actual: [], checkedAt: new Date().toISOString() } : await checkOwnership(d.hostname, ownerId);
-    if (c.status !== "ok") {
-      const [row] = await db.update(schema.domains).set({ verifyCheck: c }).where(eq(schema.domains.id, d.id)).returning();
-      await logActivity({ action: "server.domain.verify", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { hostname: d.hostname, status: c.status }, ip: ctx.ip, ctx });
-      return toDomain(row!, a.bundle.server.uuid, ownerId);
-    }
-    // Dit domein plus de ongeverifieerde hostnamen eronder op dezelfde server (www, subdomeinen). Hostnamen op andere
-    // servers van de eigenaar zijn daarna gedekt (coveredForOwner) en slagen bij hun eigen verify zonder record.
-    const rows = (await pendingUnder(ownerId, d.hostname)).filter((r) => r.d.serverId === d.serverId);
-    const done: string[] = [];
-    let routed = false;
-    for (const { d: r } of rows) {
-      const [upd] = await db.update(schema.domains).set({ verifiedAt: new Date(), verifyCheck: c }).where(and(eq(schema.domains.id, r.id), isNull(schema.domains.verifiedAt))).returning();
-      if (!upd) continue;
-      if (!isMc(upd)) {
-        // Nu pas de route (en dus het certificaat). Mislukt het, dan terug naar ongeverifieerd zodat verify opnieuw kan.
-        try {
-          const res = await daemonFor(a.bundle.node).putRoute(await routeFor(upd, a.bundle.server.uuid));
-          if (res?.ssl_status) await db.update(schema.domains).set({ sslStatus: res.ssl_status as SslStatus }).where(eq(schema.domains.id, upd.id));
-          routed = true;
-        } catch (e) {
-          await db.update(schema.domains).set({ verifiedAt: null }).where(eq(schema.domains.id, upd.id));
-          if (upd.id === d.id) throw toTrpcError(e);
-          continue;
-        }
-      }
-      done.push(upd.hostname);
-    }
-    if (routed) await domainsChanged(a.bundle.node);
-    await logActivity({ action: "server.domain.verify", userId: ctx.session!.userId, serverId: a.bundle.server.id, metadata: { hostname: d.hostname, status: "ok", forced: input.force, covered, verified: done }, ip: ctx.ip, ctx });
-    await dnsTouch(d.hostname);
-    const [cur] = await db.select().from(schema.domains).where(eq(schema.domains.id, d.id));
+    await verifyWebDomain(d, a.bundle, { force: input.force, userId: ctx.session!.userId, ctx });
+    const [cur] = await getDb().select().from(schema.domains).where(eq(schema.domains.id, d.id));
     return toDomain(cur!, a.bundle.server.uuid, ownerId);
   },
 
@@ -299,6 +268,92 @@ export const domains: Implementation["domains"] = {
     return { value: domainVerifyValue(a.bundle.server.ownerId) };
   },
 };
+
+export interface WebVerifyOpts {
+  /** Admin: zonder bewijs. */
+  force?: boolean;
+  /** Wie het deed (null = de automatische taak). */
+  userId: number | null;
+  ctx?: Ctx;
+  /** Door de taak (./auto-verify.ts): geen log bij een mislukte controle, fouten gooien als gewone Error. */
+  auto?: boolean;
+  lookup?: DnsLookup;
+  now?: Date;
+}
+
+/**
+ * Wat "Nu controleren" doet, ook voor de automatische taak: bewijs zoeken (admin-force, een geverifieerde bovenliggende
+ * naam van dezelfde eigenaar, of het TXT-record), dan dit domein en de ongeverifieerde hostnamen eronder op dezelfde
+ * server verifiëren (alleen rijen met `verified_at is null`, dus idempotent als knop en taak tegelijk lopen), routes
+ * (certificaat), relay, eigen DNS en het activiteitenlog. `verified` = deze aanroep heeft dit domein geverifieerd.
+ */
+export async function verifyWebDomain(d: DomainRow, bundle: ServerBundle, o: WebVerifyOpts): Promise<{ verified: boolean; status: "ok" | "missing" | "wrong" }> {
+  const ownerId = bundle.server.ownerId;
+  const now = o.now ?? new Date();
+  const db = getDb();
+  const covered = !!o.force || (await coveredForOwner(ownerId, d.hostname));
+  const c = covered ? { status: "ok" as const, actual: [], checkedAt: now.toISOString() } : await checkOwnership(d.hostname, ownerId, o.lookup);
+  if (c.status !== "ok") {
+    await db
+      .update(schema.domains)
+      .set({ verifyCheck: c, ...scheduleAfterCheck(d, now, !o.auto) })
+      .where(and(eq(schema.domains.id, d.id), isNull(schema.domains.verifiedAt)));
+    if (!o.auto) await logActivity({ action: "server.domain.verify", userId: o.userId, serverId: bundle.server.id, metadata: { hostname: d.hostname, status: c.status }, ip: o.ctx?.ip ?? null, ctx: o.ctx });
+    return { verified: false, status: c.status };
+  }
+  // Dit domein plus de ongeverifieerde hostnamen eronder op dezelfde server (www, subdomeinen). Hostnamen op andere
+  // servers van de eigenaar zijn daarna gedekt (coveredForOwner) en slagen bij hun eigen controle zonder record.
+  const rows = (await pendingUnder(ownerId, d.hostname)).filter((r) => r.d.serverId === d.serverId);
+  const done: string[] = [];
+  let routed = false;
+  for (const { d: r } of rows) {
+    const [upd] = await db
+      .update(schema.domains)
+      .set({ verifiedAt: now, verifyCheck: c, ...scheduleVerified(now) })
+      .where(and(eq(schema.domains.id, r.id), isNull(schema.domains.verifiedAt)))
+      .returning();
+    if (!upd) continue;
+    if (!isMc(upd)) {
+      // Nu pas de route (en dus het certificaat). Mislukt het, dan terug naar ongeverifieerd zodat verify opnieuw kan.
+      try {
+        const res = await daemonFor(bundle.node).putRoute(await routeFor(upd, bundle.server.uuid));
+        if (res?.ssl_status) await db.update(schema.domains).set({ sslStatus: res.ssl_status as SslStatus }).where(eq(schema.domains.id, upd.id));
+        routed = true;
+      } catch (e) {
+        await db.update(schema.domains).set({ verifiedAt: null, autoVerifyNextAt: nextCheckAt(sinceOf(upd), now) }).where(eq(schema.domains.id, upd.id));
+        if (upd.id === d.id) throw o.auto ? e : toTrpcError(e);
+        continue;
+      }
+    }
+    done.push(upd.hostname);
+  }
+  if (routed) await domainsChanged(bundle.node);
+  if (!done.length) return { verified: false, status: "ok" }; // een andere aanroep was eerder
+  await logActivity({
+    action: "server.domain.verify",
+    userId: o.userId,
+    serverId: bundle.server.id,
+    metadata: { hostname: d.hostname, status: "ok", forced: !!o.force, covered, verified: done, ...(o.auto ? { auto: true } : {}) },
+    ip: o.ctx?.ip ?? null,
+    ctx: o.ctx,
+  });
+  await dnsTouch(d.hostname);
+  return { verified: done.includes(d.hostname), status: "ok" };
+}
+
+/** Automatische taak: één webdomein controleren zoals de knop. */
+export async function autoVerifyWebDomain(id: number, o: { now: Date; lookup?: DnsLookup }): Promise<{ verified: boolean; uuid: string | null }> {
+  const [r] = await getDb()
+    .select({ d: schema.domains, uuid: schema.servers.uuid })
+    .from(schema.domains)
+    .innerJoin(schema.servers, eq(schema.servers.id, schema.domains.serverId))
+    .where(eq(schema.domains.id, id));
+  if (!r || r.d.verifiedAt) return { verified: false, uuid: r?.uuid ?? null };
+  const bundle = await fetchServerByUuid(r.uuid);
+  if (!bundle) return { verified: false, uuid: null };
+  const res = await verifyWebDomain(r.d, bundle, { userId: null, auto: true, lookup: o.lookup, now: o.now });
+  return { verified: res.verified, uuid: r.uuid };
+}
 
 /** Bij het verwijderen van een server: alle routes weg (best effort). */
 export async function removeServerRoutes(serverId: number, node: NodeRef): Promise<void> {
@@ -366,7 +421,7 @@ export async function addDomain(
   const res = route && verified ? await call(() => daemonFor(a.bundle.node).putRoute(route)) : null;
   const [row] = await getDb()
     .insert(schema.domains)
-    .values({ serverId: a.bundle.server.id, ...fields, sslStatus: (res?.ssl_status as SslStatus) ?? "pending", verifiedAt: verified ? new Date() : null, verifyCheck: check })
+    .values({ serverId: a.bundle.server.id, ...fields, sslStatus: (res?.ssl_status as SslStatus) ?? "pending", verifiedAt: verified ? new Date() : null, verifyCheck: check, autoVerifyLastAt: check ? new Date() : null })
     .returning();
   // Loopt de node via een relay, dan moet die de nieuwe hostnaam doorsturen (en het certificaat halen).
   if (!mc && verified) await domainsChanged(a.bundle.node);

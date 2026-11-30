@@ -147,6 +147,7 @@ function useJustOk(data: MailDnsRecords | undefined) {
 export function VerificationCard({ domainId, v, auto = true }: { domainId: number; v: MailVerification; auto?: boolean }) {
   const t = useT().mail.verify;
   const d = useT().mail.dns;
+  const ta = useT().activation;
   const { u, isAdmin, invalidateSummary } = useMailScope();
   const my = trpc.myMail.domains.verify.useMutation({
     onSuccess: (r) => {
@@ -185,6 +186,9 @@ export function VerificationCard({ domainId, v, auto = true }: { domainId: numbe
             <StatusPill status={v.status} animate={false} />
           </div>
           <p className="text-sm text-muted-foreground">{isAdmin ? t.adminText : t.text}</p>
+          <p className="text-xs text-muted-foreground" data-testid="activation-info">
+            {ta.auto}
+          </p>
         </div>
       </div>
       <dl className="relative mt-4 space-y-2.5">

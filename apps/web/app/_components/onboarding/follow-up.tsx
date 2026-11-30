@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/app/_components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/app/_components/ui/card";
 import { DomainVerificationPanel } from "@/app/_components/domains/domain-verification";
+import { ActivationBadge, activationPoll } from "@/app/_components/domains/activation";
 import { errorInfo, errorText } from "@/app/_lib/errors";
 import { useT } from "@/app/_lib/i18n";
 import { loadFollowUp, saveFollowUp, type FollowUp } from "./wizard-state";
@@ -36,7 +37,8 @@ export function WizardFollowUp({ server, status }: { server: ServerDetail; statu
   const manage = trpc.players.manage.useMutation();
   const power = trpc.servers.power.useMutation();
   const installApp = trpc.apps.install.useMutation();
-  const domains = trpc.domains.list.useQuery({ uuid: server.uuid }, { enabled: !!f?.domain && !f.domain.error });
+  // Ververst zolang het domein op DNS wacht: de server verifieert het vanzelf (badge springt om naar Actief).
+  const domains = trpc.domains.list.useQuery({ uuid: server.uuid }, { enabled: !!f?.domain && !f.domain.error, refetchInterval: (q) => activationPoll(q.state.data) });
 
   const update = useCallback(
     (patch: Partial<FollowUp>) =>
@@ -167,6 +169,7 @@ export function WizardFollowUp({ server, status }: { server: ServerDetail; statu
                 )}
                 {task === "domain" && (
                   <>
+                    {added && <ActivationBadge item={added} sslStatus={added.sslStatus} short />}
                     {f.domain?.error && <span className="basis-full pl-6 text-xs text-destructive">{f.domain.error}</span>}
                     <Link href={`/servers/${server.uuid}/domains`} className="basis-full pl-6 text-xs text-primary underline-offset-4 hover:underline">
                       {t.domainOpen}

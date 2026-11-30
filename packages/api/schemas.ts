@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { DnsZoneCheck } from "./dns-schemas";
+import { DomainActivation } from "./activation-schemas";
 import { MailBackupVerification } from "./backup-verify-schemas";
 import { NodeMaintenance } from "./hostops-schemas";
 import { PublicUptimeCheck } from "./observability-schemas";
@@ -358,6 +359,8 @@ export const ServerSummary = z.object({
   lastSeenAt: z.date().nullable().optional(),
   /** De node van deze server is in onderhoud (banner voor de eigenaar); null = niet. */
   maintenance: NodeMaintenance.nullable().optional(),
+  /** HTTP-domeinen van deze server die nog niet actief zijn (wachten op DNS of verlopen); indicator op "Mijn servers". */
+  pendingDomains: z.array(z.string()).optional(),
 });
 export type ServerSummary = z.infer<typeof ServerSummary>;
 
@@ -588,6 +591,8 @@ export const Domain = z.object({
   verification: DomainVerification.nullable().optional(),
   /** Alleen-lezen route: Caddy laat alleen GET en HEAD door (405 voor de rest). Gezet voor de BlueMap-kaart. */
   readOnly: z.boolean().default(false),
+  /** Automatische verificatie (zie ./activation-schemas.ts). Ontbreekt bij oude clients/mock: afleiden uit verifiedAt. */
+  activation: DomainActivation.optional(),
 });
 export type Domain = z.infer<typeof Domain>;
 
@@ -1950,6 +1955,8 @@ export const NotificationEvent = z.enum([
   "error_new",
   /** Admin: er is een nieuw admin-account aangemaakt of een gebruiker is admin gemaakt (in de inbox altijd aan). */
   "admin_security",
+  /** Een eigen domein (website, mail of DNS-zone) is vanzelf geverifieerd en nu actief. */
+  "domain_active",
 ]);
 export type NotificationEvent = z.infer<typeof NotificationEvent>;
 export const ADMIN_NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["node_offline", "image_update", "panel_update", "mail_security", "error_new", "admin_security"];
@@ -1988,6 +1995,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   uptime: { panel: true, discord: true, email: true, push: true },
   error_new: { panel: true, discord: true, email: false, push: false },
   admin_security: { panel: true, discord: true, email: true, push: true },
+  domain_active: { panel: true, discord: false, email: true, push: false },
 };
 
 export const EmailAddress = z.string().trim().toLowerCase().max(254).pipe(z.email());
@@ -2443,6 +2451,7 @@ export * from "./mail-admins-schemas";
 export * from "./setup-schemas";
 export * from "./dr-schemas";
 export * from "./dns-schemas";
+export * from "./activation-schemas";
 
 // ---------- Minecraft: BlueMap ----------
 

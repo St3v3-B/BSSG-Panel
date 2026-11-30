@@ -5,6 +5,7 @@ import { dnsSecondaryNl } from "./dns-secondary-nl";
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
+import { activationNl } from "./activation-nl";
 import { dnsNl } from "./dns-nl";
 import { mailFromDnsNl } from "./mail-from-dns-nl";
 import { dmarcNl } from "./dmarc-nl";
@@ -2433,6 +2434,7 @@ export const nl: Dict = {
       uptime: "Uptime-check onbereikbaar of weer bereikbaar",
       error_new: "Nieuwe soort fout (foutenoverzicht)",
       admin_security: "Nieuw admin-account of gebruiker admin gemaakt (admin, altijd in de inbox)",
+      domain_active: "Domein vanzelf geverifieerd en actief",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Meldingen",
@@ -3483,6 +3485,7 @@ export const nl: Dict = {
   rt: realtimeNl,
   bsec: backupSecurityNl,
   domainVerify: domainVerifyNl,
+  activation: activationNl,
   ownDns: dnsNl,
   mailFromDns: mailFromDnsNl,
   mcx: mcExtrasNl,

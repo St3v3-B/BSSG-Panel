@@ -30,6 +30,7 @@
  * `DNS_ZONE_LIMIT` als de eigenaar zijn limiet heeft bereikt.
  */
 import { z } from "zod";
+import { DomainActivation } from "./activation-schemas";
 import { DNS_MAX_TTL, DNS_MIN_TTL, DNS_RECORD_TYPES, isZoneName, normZone } from "./dns-util";
 
 const Id = z.number().int().positive();
@@ -124,6 +125,8 @@ export const DnsZone = z.object({
   readOnly: z.boolean().default(false),
   /** De rol komt (ook) uit Delen: de aanroeper is lid en kan zichzelf verwijderen (`dns.members.leave`). */
   shared: z.boolean().default(false),
+  /** Automatische verificatie (zie ./activation-schemas.ts); de zone staat pas op de eigen nameservers na `active`. */
+  activation: DomainActivation.optional(),
 });
 export type DnsZone = z.infer<typeof DnsZone>;
 

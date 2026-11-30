@@ -1,4 +1,5 @@
 "use client";
+import { SiteDomainsStatus } from "@/app/_components/domains/activation";
 import { AlertTriangle, Check, CircleDashed, ExternalLink, Loader2, PackagePlus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { AppJob, AppSummary } from "@panel/api";
@@ -257,6 +258,7 @@ function JobView({ uuid, jobId, onClose }: { uuid: string; jobId: number; onClos
           </Alert>
         )}
         {j.status === "succeeded" && j.result && <JobResult result={j.result} password={password.current} />}
+        {j.status === "succeeded" && <SiteDomainsStatus uuid={uuid} />}
         {j.status !== "running" && (
           <Button variant="outline" onClick={onClose}>
             {t.apps.another}

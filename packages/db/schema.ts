@@ -524,7 +524,15 @@ export const domains = pgTable("domains", {
   verifyCheck: jsonb("verify_check"),
   /** Alleen-lezen route (Caddy: alleen GET/HEAD), bv. de BlueMap-kaart. */
   readOnly: boolean("read_only").notNull().default(false),
-}, (t) => [index("domains_server_idx").on(t.serverId)]);
+  /**
+   * Automatische verificatie (apps/web/server/auto-verify.ts): begin van het huidige venster (null = created_at; "Nu
+   * controleren" op een verlopen domein zet hem op nu), de volgende geplande controle (null = niet gepland: geverifieerd
+   * of verlopen na 14 dagen) en de laatste controle door de taak of de knop.
+   */
+  autoVerifySince: ts("auto_verify_since"),
+  autoVerifyNextAt: ts("auto_verify_next_at"),
+  autoVerifyLastAt: ts("auto_verify_last_at"),
+}, (t) => [index("domains_server_idx").on(t.serverId), index("domains_auto_verify_idx").on(t.autoVerifyNextAt)]);
 
 // ---------- eigen DNS (PowerDNS, zie docs/dns.md) ----------
 
@@ -552,7 +560,15 @@ export const dnsZones = pgTable("dns_zones", {
   syncedAt: ts("synced_at"),
   syncError: text("sync_error"),
   createdAt: createdAt(),
-}, (t) => [index("dns_zones_owner_idx").on(t.ownerUserId)]);
+  /**
+   * Automatische verificatie (apps/web/server/auto-verify.ts): begin van het huidige venster (null = created_at; "Nu
+   * controleren" op een verlopen domein zet hem op nu), de volgende geplande controle (null = niet gepland: geverifieerd
+   * of verlopen na 14 dagen) en de laatste controle door de taak of de knop.
+   */
+  autoVerifySince: ts("auto_verify_since"),
+  autoVerifyNextAt: ts("auto_verify_next_at"),
+  autoVerifyLastAt: ts("auto_verify_last_at"),
+}, (t) => [index("dns_zones_owner_idx").on(t.ownerUserId), index("dns_zones_auto_verify_idx").on(t.autoVerifyNextAt)]);
 
 /**
  * Delen van een zone (tabblad Delen): een gebruiker krijgt een rol op een zone van een ander. `role`: manage (records,
@@ -1518,7 +1534,15 @@ export const mailDomains = mail.table("domains", {
    */
   mtaStsMode: text("mta_sts_mode").notNull().default("testing"),
   createdAt: createdAt(),
-}, (t) => [index("mail_domains_owner_idx").on(t.ownerUserId)]);
+  /**
+   * Automatische verificatie (apps/web/server/auto-verify.ts): begin van het huidige venster (null = created_at; "Nu
+   * controleren" op een verlopen domein zet hem op nu), de volgende geplande controle (null = niet gepland: geverifieerd
+   * of verlopen na 14 dagen) en de laatste controle door de taak of de knop.
+   */
+  autoVerifySince: ts("auto_verify_since"),
+  autoVerifyNextAt: ts("auto_verify_next_at"),
+  autoVerifyLastAt: ts("auto_verify_last_at"),
+}, (t) => [index("mail_domains_owner_idx").on(t.ownerUserId), index("mail_domains_auto_verify_idx").on(t.autoVerifyNextAt)]);
 
 /**
  * Domeinbeheerders: een gebruiker die een maildomein van een ander mag beheren met deze rechten (zie
