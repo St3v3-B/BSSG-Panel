@@ -2,7 +2,9 @@
 # Daarna, voor precies die commit:
 #   - daemon-binaries panel-daemon-linux-{amd64,arm64} (statisch, -X main.commit=<sha> zoals install.sh);
 #   - de zelfgebouwde images (panel, phpMyAdmin, Caddy, mail) naar ghcr.io/<owner>/harbor-panel-<naam>:<versie> en
-#     :latest, multi-arch (linux/amd64 + linux/arm64, elk op een eigen runner, daarna één manifest-lijst).
+#     :latest, multi-arch (linux/amd64 + linux/arm64, elk op een eigen runner, daarna één manifest-lijst). <owner> is
+#     harbor-panel (vanaf 0.9.2; t/m 0.9.1 st3v3-b, zie de guard hieronder en docs/development.md, "Move to the
+#     harbor-panel organisation").
 # Veilige releases (docs/development.md, "Verifying a release"; SECURITY.md):
 #   - per image en architectuur een SBOM (syft, SPDX-JSON) als cosign-attestation én als release-asset;
 #   - Trivy op elk image: SARIF naar GitHub code scanning, en de release stopt bij een CRITICAL kwetsbaarheid waarvoor
@@ -48,9 +50,6 @@ jobs:
       - name: Only from main
         run: |
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::run the release workflow from main (signatures are only accepted from release.yml@refs/heads/main)"; exit 1; }
-          # install.sh accepts the old repository (BSSG-Panel) only for releases up to 0.8.x: a newer release must be signed
-          # by Harbor-Panel, so rename the repository on GitHub first (deploy/rebrand-migrate.sh, docs/development.md).
-          [ "${GITHUB_REPOSITORY#*/}" != BSSG-Panel ] || { echo "::error::rename the repository to Harbor-Panel before releasing (install.sh only accepts BSSG-Panel signatures up to 0.8.x)"; exit 1; }
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -67,6 +66,15 @@ jobs:
             [ -n "$v" ] || { echo "no MAJOR.MINOR.PATCH line in VERSION.md"; exit 1; }
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          # Which repository may sign this version (install.sh, release_signer_identities in deploy/rebrand-migrate.sh):
+          # BSSG-Panel only up to 0.8.x, St3v3-B/Harbor-Panel only up to 0.9.1 (images under ghcr.io/st3v3-b), later only
+          # harbor-panel/Harbor-Panel (images under ghcr.io/harbor-panel). So after the transfer no release can come from
+          # St3v3-B any more, and 0.9.2 and later need the transfer first. Forks release under their own name.
+          le() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
+          [ "${GITHUB_REPOSITORY#*/}" != BSSG-Panel ] || { echo "::error::rename the repository to Harbor-Panel before releasing (install.sh only accepts BSSG-Panel signatures up to 0.8.x)"; exit 1; }
+          if [ "${GITHUB_REPOSITORY_OWNER,,}" = st3v3-b ] && ! le "$v" 0.9.1; then
+            echo "::error::$v must be released from harbor-panel/Harbor-Panel: install.sh only accepts St3v3-B/Harbor-Panel signatures up to 0.9.1 (transfer the repository first, docs/development.md)"; exit 1
+          fi
           if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then echo "exists=1" >> "$GITHUB_OUTPUT"; else echo "exists=0" >> "$GITHUB_OUTPUT"; fi
       - name: Tag and release
         if: github.event_name == 'push' && steps.v.outputs.exists == '0'
@@ -340,22 +348,43 @@ jobs:
         env:
           REF: ${{ steps.m.outputs.ref }}
         run: cosign sign --yes --recursive "$REF"
-      # TODO: verwijderen na 1.0. Overgang BSSG Panel -> Harbor Panel: dezelfde manifest-lijst (zelfde digest) ook onder de
-      # oude naam ghcr.io/<owner>/bssg-panel-<naam>, voor installaties die die prefix nog gebruiken. IMAGES noemt alleen de
-      # nieuwe namen; install.sh vergelijkt de digest, dus beide namen kloppen ermee. Weghalen = deze stap schrappen.
-      - name: Legacy image names (bssg-panel-*, same digest)
+      # TODO: verwijderen na 1.0. Overgangen BSSG Panel -> Harbor Panel -> organisatie harbor-panel: dezelfde manifest-lijst
+      # (zelfde digest) ook onder de oude namen ghcr.io/st3v3-b/bssg-panel-<naam> en (vanuit de organisatie)
+      # ghcr.io/st3v3-b/harbor-panel-<naam>, voor installaties die die prefix nog gebruiken. IMAGES noemt alleen de nieuwe
+      # namen; install.sh vergelijkt de digest, dus elke naam klopt ermee. Best effort (continue-on-error): na de overdracht
+      # heeft de GITHUB_TOKEN van de organisatie waarschijnlijk geen schrijfrecht op packages in de user-namespace st3v3-b.
+      # Optioneel secret LEGACY_GHCR_TOKEN (PAT van St3v3-B met write:packages) om ze toch bij te werken. Weghalen = deze
+      # stap schrappen.
+      - name: Legacy image names (st3v3-b/bssg-panel-*, st3v3-b/harbor-panel-*, same digest; best effort)
+        continue-on-error: true
         env:
           V: ${{ needs.release.outputs.version }}
           LATEST: ${{ needs.release.outputs.latest }}
           NAME: ${{ matrix.name }}
           REF: ${{ steps.m.outputs.ref }}
+          LEGACY_TOKEN: ${{ secrets.LEGACY_GHCR_TOKEN }}
         run: |
-          legacy="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/bssg-panel-$NAME"
-          tags=(-t "$legacy:$V"); [ "$LATEST" = 1 ] && tags+=(-t "$legacy:latest")
-          docker buildx imagetools create "${tags[@]}" "$REF"
-          got="$(docker buildx imagetools inspect "$legacy:$V" --format '{{json .Manifest}}' | jq -r .digest)"
-          [ "$got" = "${REF##*@}" ] || { echo "legacy $legacy:$V has digest $got, expected ${REF##*@}"; exit 1; }
-          cosign sign --yes --recursive "$legacy@$got"
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          legacies=()
+          case "$owner" in
+            st3v3-b) legacies=("ghcr.io/st3v3-b/bssg-panel-$NAME") ;;
+            harbor-panel) legacies=("ghcr.io/st3v3-b/harbor-panel-$NAME" "ghcr.io/st3v3-b/bssg-panel-$NAME") ;;
+          esac
+          [ "${#legacies[@]}" -gt 0 ] || { echo "no legacy names for owner $owner"; exit 0; }
+          if [ -n "$LEGACY_TOKEN" ]; then echo "$LEGACY_TOKEN" | docker login ghcr.io -u st3v3-b --password-stdin; fi
+          failed=0
+          for legacy in "${legacies[@]}"; do
+            tags=(-t "$legacy:$V"); [ "$LATEST" = 1 ] && tags+=(-t "$legacy:latest")
+            if docker buildx imagetools create "${tags[@]}" "$REF" \
+              && got="$(docker buildx imagetools inspect "$legacy:$V" --format '{{json .Manifest}}' | jq -r .digest)" \
+              && [ "$got" = "${REF##*@}" ] && cosign sign --yes --recursive "$legacy@$got"; then
+              echo "legacy $legacy:$V = ${REF##*@}"
+            else
+              echo "::warning::could not publish the legacy name $legacy:$V (no write access to that namespace?); installations still on that prefix keep their current images until install.sh moves them"
+              failed=1
+            fi
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@v7
         with:
           name: release-image-${{ matrix.name }}

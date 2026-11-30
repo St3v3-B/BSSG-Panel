@@ -8,12 +8,12 @@ description: >-
   From the site, the database is reachable as `panel-mariadb:3306`. Common PHP settings (memory, uploads, timezone, ...) are in the panel;
   other custom PHP settings go in `php/*.ini`, custom nginx rules (inside the server block) in `nginx/*.conf`; restart afterwards.
 type: web
-version: 10
+version: 11
 image_version_env: PHP_VERSION
-# ghcr.io/st3v3-b/harbor-php (deploy/images/php): serversideup/php (officiële PHP-build met
+# ghcr.io/harbor-panel/harbor-php (deploy/images/php): serversideup/php (officiële PHP-build met
 # nginx erbij) met mysqli, gd, intl en exif al gebouwd in /usr/local/lib/php/panel-ext. We
 # gebruiken alleen de binaries; hun s6-entrypoint niet (dat wil als root schrijven op de rootfs).
-image: ghcr.io/st3v3-b/harbor-php:8.3
+image: ghcr.io/harbor-panel/harbor-php:8.3
 # De daemon draait dit als uid 1000 met een read-only rootfs; alleen /home/container en
 # /tmp (tmpfs) zijn schrijfbaar. Alle config wordt bij elke start in /tmp gezet. Zonder de
 # ingebouwde extensies (oude image serversideup/php) gebruikt de startup wat de installatie
@@ -183,7 +183,7 @@ variables:
     default: /home/container/.php/icu
     user_editable: false
 install:
-  image: ghcr.io/st3v3-b/harbor-php:8.3
+  image: ghcr.io/harbor-panel/harbor-php:8.3
   script: |
     #!/bin/sh
     # Zet de mappen en standaardbestanden klaar. mysqli, gd, intl en exif zitten in de image

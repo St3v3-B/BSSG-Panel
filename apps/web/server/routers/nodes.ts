@@ -16,7 +16,7 @@ import { npmStatus, pokeNpm, setNpm, testNpm } from "../npm";
 type NodeRow = typeof schema.nodes.$inferSelect;
 const ok = { ok: true as const };
 
-export const REPO_URL = "https://github.com/St3v3-B/Harbor-Panel.git";
+export const REPO_URL = "https://github.com/harbor-panel/Harbor-Panel.git";
 
 /** URL waarmee een remote daemon het panel bereikt: PANEL_URL, tenzij die naar loopback wijst (lokale installatie). */
 export function publicPanelUrl(): string {

@@ -36,7 +36,7 @@ The older way still works. **New token** on the node page shows a new node token
 checkout:
 
 ```bash
-git clone --depth 1 https://github.com/St3v3-B/Harbor-Panel.git /opt/panel-node
+git clone --depth 1 https://github.com/harbor-panel/Harbor-Panel.git /opt/panel-node
 PANEL_URL='https://panel.example.com' NODE_DOMAIN='node2.example.com' NODE_TOKEN='<token>' \
 ACME_EMAIL='you@example.com' DAEMON_PORT='8080' SFTP_PORT='2022' \
   /opt/panel-node/deploy/install.sh --node-only --non-interactive

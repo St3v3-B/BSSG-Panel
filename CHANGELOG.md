@@ -6,6 +6,27 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+### Changed
+
+- **New home: the GitHub organisation `harbor-panel`.** The repository is now
+  [`harbor-panel/Harbor-Panel`](https://github.com/harbor-panel/Harbor-Panel) and the one-line installer is
+  `curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | sudo bash`. From 0.9.2 releases come
+  from the organisation (signature identity
+  `https://github.com/harbor-panel/Harbor-Panel/.github/workflows/release.yml@refs/heads/main`, images
+  `ghcr.io/harbor-panel/harbor-panel-<name>` and `ghcr.io/harbor-panel/harbor-php`). Existing installations move over without
+  manual steps: `install.sh` still accepts `St3v3-B/Harbor-Panel` signatures for releases up to 0.9.1 (and `St3v3-B/BSSG-Panel`
+  up to 0.8.x), takes the image registry that belongs to the release, moves the checkout's git remote once the new repository
+  answers, and the update check falls back to the old address until the move is done. A custom registry, image prefix or
+  fork remote stays. See [docs/development.md](docs/development.md#move-to-the-harbor-panel-organisation).
+- PHP web templates (version 11) use `ghcr.io/harbor-panel/harbor-php`; until that image exists the daemon pulls the same tag
+  under `ghcr.io/st3v3-b/harbor-php`.
+
+### Upgrade notes
+
+- After the transfer: run `php-images.yml` once in the organisation and make the new packages (`harbor-php`, after release
+  0.9.2 the `harbor-panel-*` packages) public. The old packages under `ghcr.io/st3v3-b` stay and should stay public; they are
+  updated only best effort from now on (optional secret `LEGACY_GHCR_TOKEN`).
+
 ## [0.9.0] - 2026-11-30
 
 ### Changed
@@ -294,17 +315,17 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.9.0...HEAD
-[0.9.0]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.8.1...v0.9.0
-[0.8.1]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.8.0...v0.8.1
-[0.8.0]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.7.4...v0.8.0
-[0.7.4]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.7.3...v0.7.4
-[0.7.3]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.7.2...v0.7.3
-[0.7.2]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.7.1...v0.7.2
-[0.7.1]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.7.0...v0.7.1
-[0.7.0]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.4.0...v0.5.0
-[0.4.0]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/St3v3-B/Harbor-Panel/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/St3v3-B/Harbor-Panel/releases/tag/v0.2.0
+[Unreleased]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.8.1...v0.9.0
+[0.8.1]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.8.0...v0.8.1
+[0.8.0]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.7.4...v0.8.0
+[0.7.4]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.7.3...v0.7.4
+[0.7.3]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.7.2...v0.7.3
+[0.7.2]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.7.1...v0.7.2
+[0.7.1]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/harbor-panel/Harbor-Panel/releases/tag/v0.2.0

@@ -1103,7 +1103,7 @@ export function createMock(): Implementation {
           logTail: "",
           canUpgrade: true,
           error: null,
-          githubRepo: "St3v3-B/Harbor-Panel",
+          githubRepo: "harbor-panel/Harbor-Panel",
           currentVersion: "0.1.504",
           latestVersion: "0.1.506",
           behind: 2,

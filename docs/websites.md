@@ -86,7 +86,7 @@ every nameserver, DNSSEC), and wildcard certificates work without Cloudflare (DN
 
 ## PHP image
 
-The PHP templates run on `ghcr.io/st3v3-b/harbor-php:<version>` (8.2, 8.3, 8.4; amd64 and arm64), built from
+The PHP templates run on `ghcr.io/harbor-panel/harbor-php:<version>` (8.2, 8.3, 8.4; amd64 and arm64), built from
 `deploy/images/php/Dockerfile`: the official PHP build with nginx from `serversideup/php:<version>-fpm-nginx-alpine`, plus mysqli, gd
 (freetype, jpeg, webp), intl (full ICU data) and exif prebuilt in `/usr/local/lib/php/panel-ext/`. The extensions are not enabled by
 the image itself: the template's startup loads them for each start, minus what is switched off under PHP settings. Installing a PHP

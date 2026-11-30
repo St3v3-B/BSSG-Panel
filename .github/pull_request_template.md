@@ -4,7 +4,7 @@
 
 ## Checklist
 
-See [CONTRIBUTING.md](https://github.com/St3v3-B/Harbor-Panel/blob/main/CONTRIBUTING.md) and the [Code of Conduct](https://github.com/St3v3-B/Harbor-Panel/blob/main/CODE_OF_CONDUCT.md).
+See [CONTRIBUTING.md](https://github.com/harbor-panel/Harbor-Panel/blob/main/CONTRIBUTING.md) and the [Code of Conduct](https://github.com/harbor-panel/Harbor-Panel/blob/main/CODE_OF_CONDUCT.md).
 
 - [ ] `make check` is green (and `deploy/test.sh` if `deploy/` or templates changed)
 - [ ] Tests added or updated

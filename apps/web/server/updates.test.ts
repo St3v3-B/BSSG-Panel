@@ -8,7 +8,7 @@ const h = useHarness();
 let admin: TestUser, player: TestUser;
 
 const sha = (c: string) => c.repeat(40);
-const ORIGIN = "git@github.com:St3v3-B/Harbor-Panel.git";
+const ORIGIN = "git@github.com:harbor-panel/Harbor-Panel.git";
 let upgradeRunning = false;
 let started: unknown[] = [];
 let ghCalls: string[] = [];
@@ -82,12 +82,12 @@ describe("admin.updates", () => {
     process.env.PANEL_COMMIT_DATE = "2026-11-26T10:00:00+01:00";
     process.env.PANEL_COMMIT_MESSAGE = "current";
     const s = await admin.api.admin.updates.status({});
-    expect(s).toMatchObject({ enabled: true, canUpgrade: true, daemonVersion: "9.9", githubRepo: "St3v3-B/Harbor-Panel", error: null, logTail: "line1\nline2" });
+    expect(s).toMatchObject({ enabled: true, canUpgrade: true, daemonVersion: "9.9", githubRepo: "harbor-panel/Harbor-Panel", error: null, logTail: "line1\nline2" });
     expect(s.current).toEqual({ sha: sha("c"), date: "2026-11-26T10:00:00+01:00", message: "current" });
     expect(s.available.map((a) => [a.message, a.ci])).toEqual([["second", "pending"], ["first", "success"]]);
     expect(s.upgrade).toMatchObject({ state: "success", to: sha("b") });
     expect(ghCalls).toHaveLength(2);
-    expect(ghCalls[0]).toContain("/repos/St3v3-B/Harbor-Panel/commits/");
+    expect(ghCalls[0]).toContain("/repos/harbor-panel/Harbor-Panel/commits/");
     await admin.api.admin.updates.status({ refresh: false });
     expect(ghCalls.length).toBe(2); // second call served from the cache
   });
@@ -203,7 +203,8 @@ describe("helpers", () => {
   it("githubRepo: uit https/ssh-remote, env wint", () => {
     expect(githubRepo("https://github.com/St3v3-B/Harbor-Panel.git")).toBe("St3v3-B/Harbor-Panel");
     expect(githubRepo("git@github-harbor-panel:St3v3-B/Harbor-Panel.git")).toBe("St3v3-B/Harbor-Panel");
-    expect(githubRepo(ORIGIN)).toBe("St3v3-B/Harbor-Panel");
+    expect(githubRepo(ORIGIN)).toBe("harbor-panel/Harbor-Panel");
+    expect(githubRepo("https://github.com/harbor-panel/Harbor-Panel")).toBe("harbor-panel/Harbor-Panel");
     expect(githubRepo("https://gitlab.com/a/b")).toBeNull();
     process.env.PANEL_GITHUB_REPO = "foo/bar";
     expect(githubRepo(ORIGIN)).toBe("foo/bar");
@@ -269,5 +270,60 @@ describe("nieuwe versie pas aanbieden als de release klaar is", () => {
     } finally {
       delete process.env.PANEL_VERSION;
     }
+  });
+
+  // Tussen release 0.9.1 en de overdracht bestaat harbor-panel/Harbor-Panel nog niet (404): dan de vorige plek.
+  it("organisatie-repo nog niet daar (404): St3v3-B/Harbor-Panel; beide 404: geen update en geen fout", async () => {
+    const prev = h.daemon.override!;
+    h.daemon.override = (r) => {
+      const o = prev(r);
+      if (o && r.path.startsWith("/api/panel-upgrade/status")) return { ...o, body: { ...(o.body as object), current_version: "0.9.1", latest_version: "0.9.2", behind: 1 } };
+      return o;
+    };
+    process.env.PANEL_VERSION = "0.9.1";
+    const assets = [{ name: "SHA256SUMS" }, { name: "SHA256SUMS.sigstore.json" }];
+    let oldExists = true;
+    const calls: string[] = [];
+    githubTransport.fetch = (async (url: RequestInfo | URL) => {
+      const u = String(url);
+      calls.push(u);
+      if (u.includes("/repos/harbor-panel/Harbor-Panel/")) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+      if (!oldExists) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+      if (u.includes("/repos/St3v3-B/Harbor-Panel/releases/tags/v0.9.2")) return new Response(JSON.stringify({ tag_name: "v0.9.2", assets }), { status: 200 });
+      const m = /commits\/([0-9a-f]+)\/check-runs/.exec(u);
+      if (m) return new Response(JSON.stringify({ check_runs: ghRuns[m[1]!] ?? [] }), { status: 200 });
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+    try {
+      let st = await admin.api.admin.updates.status({ refresh: false });
+      expect(st).toMatchObject({ githubRepo: "harbor-panel/Harbor-Panel", currentVersion: "0.9.1", latestVersion: "0.9.2", upToDate: false, error: null });
+      expect(st.available.map((a) => a.ci)).toEqual(["pending", "success"]);
+      expect(calls.some((u) => u.includes("/repos/St3v3-B/Harbor-Panel/releases/tags/v0.9.2"))).toBe(true);
+      resetCiCache();
+      resetSummaryCache();
+      oldExists = false;
+      st = await admin.api.admin.updates.status({ refresh: false });
+      expect(st).toMatchObject({ latestVersion: "0.9.1", behind: 0, upToDate: true, error: null });
+      expect(st.available.map((a) => a.ci)).toEqual(["unknown", "unknown"]);
+    } finally {
+      delete process.env.PANEL_VERSION;
+    }
+  });
+
+  it("geen terugval voor andere repo's (fork): 404 blijft 404", async () => {
+    const { githubApi } = await import("./updates");
+    const calls: string[] = [];
+    githubTransport.fetch = (async (url: RequestInfo | URL) => {
+      calls.push(String(url));
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+    expect((await githubApi("someone/Harbor-Panel", "releases/tags/v1.0.0")).status).toBe(404);
+    expect(calls).toEqual(["https://api.github.com/repos/someone/Harbor-Panel/releases/tags/v1.0.0"]);
+    calls.length = 0;
+    expect((await githubApi("harbor-panel/Harbor-Panel", "releases/tags/v1.0.0")).status).toBe(404);
+    expect(calls).toEqual([
+      "https://api.github.com/repos/harbor-panel/Harbor-Panel/releases/tags/v1.0.0",
+      "https://api.github.com/repos/St3v3-B/Harbor-Panel/releases/tags/v1.0.0",
+    ]);
   });
 });

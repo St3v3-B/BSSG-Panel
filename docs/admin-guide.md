@@ -21,7 +21,7 @@ Examples use `panel.example.com`, `node1.example.com` and `node2.example.com`.
 The short version, on a dedicated Linux machine with Docker, systemd and free ports 80, 443 and 2022:
 
 ```bash
-git clone https://github.com/St3v3-B/Harbor-Panel.git
+git clone https://github.com/harbor-panel/Harbor-Panel.git
 cd Harbor-Panel
 sudo deploy/install.sh
 ```

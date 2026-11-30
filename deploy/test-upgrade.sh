@@ -6,6 +6,8 @@ SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 W="$(mktemp -d -t panel-upgrade-test-XXXXXX)"
 trap 'rm -rf "$W"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@panel.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@panel.test
+# No network check for the harbor-panel organisation (deploy/rebrand-migrate.sh): tests choose it themselves.
+export PANEL_REBRAND_ORG_REACHABLE=0
 export PANEL_ENV_FILE="$W/none.env" PANEL_UPGRADE_DIR="$W/upg" UPGRADE_KEEP_LOGS=3
 FAILS=0
 ok()   { printf '  ok   %s\n' "$*"; }
@@ -155,29 +157,53 @@ push 'echo later > later.txt' "after the release"
 check "upgrade goes to the merge commit on main" test "$rc" = 0 -a "$(head_of)" = "$M"
 check "work merged before the release is included" test -f "$W/repo/other.txt" -a ! -f "$W/repo/later.txt"
 
-echo "== rename to Harbor Panel: origin exactly the old GitHub URL, old image prefix in panel.env"
+echo "== rename to Harbor Panel and move to the organisation: origin exactly an old GitHub URL, old image names in panel.env"
 setup
 push "cp '$SRC/deploy/rebrand-migrate.sh' deploy/" "rebrand-migrate.sh"
 git -C "$W/repo" pull -q --ff-only origin main
-OLD_URL=https://github.com/St3v3-B/BSSG-Panel.git NEW_URL=https://github.com/St3v3-B/Harbor-Panel.git
+OLD_URL=https://github.com/St3v3-B/BSSG-Panel.git USER_URL=https://github.com/St3v3-B/Harbor-Panel.git ORG_URL=https://github.com/harbor-panel/Harbor-Panel.git
 git -C "$W/repo" remote set-url origin "$OLD_URL"
-# Both GitHub URLs point to the local origin (as GitHub redirects the old one); remote.origin.url keeps the literal value.
-git -C "$W/repo" config "url.$W/origin.git.insteadOf" "$OLD_URL"
-git -C "$W/repo" config --add "url.$W/origin.git.insteadOf" "$NEW_URL"
+# All GitHub URLs point to the local origin (as GitHub redirects the old ones); remote.origin.url keeps the literal value.
+for u in "$OLD_URL" "$USER_URL" "$ORG_URL"; do git -C "$W/repo" config --add "url.$W/origin.git.insteadOf" "$u"; done
 RENV="$W/rebrand.env"
-printf 'PANEL_DOMAIN=panel.test\nPANEL_IMAGE_PREFIX=ghcr.io/st3v3-b/bssg-panel-\nPANEL_IMAGE_TAG=0.9.0\n' > "$RENV"
+printf 'PANEL_DOMAIN=panel.test\nPANEL_IMAGE_REGISTRY=ghcr.io/st3v3-b\nPANEL_IMAGE_PREFIX=ghcr.io/st3v3-b/bssg-panel-\nPANEL_IMAGE_TAG=0.9.2\n' > "$RENV"
 push 'echo v2 > app.txt' "v2"; V2="$(git -C "$W/work" rev-parse HEAD)"
-PANEL_ENV_FILE="$RENV" "$UP" --dry-run >"$W/out" 2>&1
-check "dry-run: says what it would change" grep -q "would set the git remote origin of $W/repo to $NEW_URL" "$W/out"
+PANEL_REBRAND_ORG_REACHABLE=1 PANEL_ENV_FILE="$RENV" "$UP" --dry-run >"$W/out" 2>&1
+check "dry-run: says what it would change" grep -q "would set the git remote origin of $W/repo to $ORG_URL" "$W/out"
 check "dry-run: remote and panel.env unchanged" test "$(git -C "$W/repo" config --get remote.origin.url) $(sed -n 's/^PANEL_IMAGE_PREFIX=//p' "$RENV")" = "$OLD_URL ghcr.io/st3v3-b/bssg-panel-"
-PANEL_ENV_FILE="$RENV" "$UP" >"$W/out" 2>&1; rc=$?
+# The real reachability check (git ls-remote through the checkout, where the organisation URL leads to the local origin).
+env -u PANEL_REBRAND_ORG_REACHABLE PANEL_ENV_FILE="$RENV" "$UP" >"$W/out" 2>&1; rc=$?
 check "upgrade exit 0, at v2" test "$rc" = 0 -a "$(head_of)" = "$V2"
-check "origin is now the new URL" test "$(git -C "$W/repo" config --get remote.origin.url)" = "$NEW_URL"
-check "PANEL_IMAGE_PREFIX is now the new default" grep -qx "PANEL_IMAGE_PREFIX=ghcr.io/st3v3-b/harbor-panel-" "$RENV"
-git -C "$W/repo" remote set-url origin "https://github.com/someone/BSSG-Panel.git"
-git -C "$W/repo" config --add "url.$W/origin.git.insteadOf" "https://github.com/someone/BSSG-Panel.git"
-PANEL_ENV_FILE="$RENV" "$UP" >"$W/out" 2>&1; rc=$?
-check "another remote (fork) stays" test "$rc" = 0 -a "$(git -C "$W/repo" config --get remote.origin.url)" = "https://github.com/someone/BSSG-Panel.git"
+check "BSSG-Panel origin is now the organisation's URL" test "$(git -C "$W/repo" config --get remote.origin.url)" = "$ORG_URL"
+check "PANEL_IMAGE_PREFIX/REGISTRY (bssg-panel-, tag 0.9.2) -> organisation" \
+  test "$(sed -n 's/^PANEL_IMAGE_PREFIX=//p' "$RENV") $(sed -n 's/^PANEL_IMAGE_REGISTRY=//p' "$RENV")" = "ghcr.io/harbor-panel/harbor-panel- ghcr.io/harbor-panel"
+
+echo "== 0.9.1 before the transfer: the organisation does not answer, St3v3-B/Harbor-Panel stays and fetching keeps working"
+git -C "$W/repo" remote set-url origin "$USER_URL"
+printf 'PANEL_DOMAIN=panel.test\nPANEL_IMAGE_REGISTRY=ghcr.io/st3v3-b\nPANEL_IMAGE_PREFIX=ghcr.io/st3v3-b/harbor-panel-\nPANEL_IMAGE_TAG=0.9.1\n' > "$RENV"
+push 'echo v3 > app.txt' "v3"; V3="$(git -C "$W/work" rev-parse HEAD)"
+PANEL_REBRAND_ORG_REACHABLE=0 PANEL_ENV_FILE="$RENV" "$UP" >"$W/out" 2>&1; rc=$?
+check "upgrade exit 0, at v3" test "$rc" = 0 -a "$(head_of)" = "$V3"
+check "origin stays St3v3-B/Harbor-Panel" test "$(git -C "$W/repo" config --get remote.origin.url)" = "$USER_URL"
+check "tag 0.9.1: prefix and registry stay (those images only exist under st3v3-b)" \
+  test "$(sed -n 's/^PANEL_IMAGE_PREFIX=//p' "$RENV") $(sed -n 's/^PANEL_IMAGE_REGISTRY=//p' "$RENV")" = "ghcr.io/st3v3-b/harbor-panel- ghcr.io/st3v3-b"
+echo "== after the transfer: St3v3-B/Harbor-Panel -> organisation, panel.env of 0.9.2"
+printf 'PANEL_DOMAIN=panel.test\nPANEL_IMAGE_REGISTRY=ghcr.io/st3v3-b\nPANEL_IMAGE_PREFIX=ghcr.io/st3v3-b/harbor-panel-\nPANEL_IMAGE_TAG=0.9.2\n' > "$RENV"
+push 'echo v4 > app.txt' "v4"; V4="$(git -C "$W/work" rev-parse HEAD)"
+PANEL_REBRAND_ORG_REACHABLE=1 PANEL_ENV_FILE="$RENV" "$UP" >"$W/out" 2>&1; rc=$?
+check "upgrade exit 0, at v4" test "$rc" = 0 -a "$(head_of)" = "$V4"
+check "St3v3-B/Harbor-Panel origin is now the organisation's URL" test "$(git -C "$W/repo" config --get remote.origin.url)" = "$ORG_URL"
+check "PANEL_IMAGE_PREFIX/REGISTRY (st3v3-b/harbor-panel-, tag 0.9.2) -> organisation" \
+  test "$(sed -n 's/^PANEL_IMAGE_PREFIX=//p' "$RENV") $(sed -n 's/^PANEL_IMAGE_REGISTRY=//p' "$RENV")" = "ghcr.io/harbor-panel/harbor-panel- ghcr.io/harbor-panel"
+for fork in https://github.com/someone/BSSG-Panel.git https://github.com/someone/Harbor-Panel.git; do
+  git -C "$W/repo" remote set-url origin "$fork"
+  git -C "$W/repo" config --add "url.$W/origin.git.insteadOf" "$fork"
+  PANEL_REBRAND_ORG_REACHABLE=1 PANEL_ENV_FILE="$RENV" "$UP" >"$W/out" 2>&1; rc=$?
+  check "another remote ($fork) stays" test "$rc" = 0 -a "$(git -C "$W/repo" config --get remote.origin.url)" = "$fork"
+done
+printf 'PANEL_DOMAIN=panel.test\nPANEL_IMAGE_REGISTRY=registry.panel.test:5000/acme\nPANEL_IMAGE_PREFIX=registry.panel.test:5000/acme/harbor-panel-\nPANEL_IMAGE_TAG=0.9.2\n' > "$RENV"
+PANEL_REBRAND_ORG_REACHABLE=1 PANEL_ENV_FILE="$RENV" "$UP" >"$W/out" 2>&1
+check "own prefix and registry stay" grep -qx "PANEL_IMAGE_PREFIX=registry.panel.test:5000/acme/harbor-panel-" "$RENV"
 
 echo
 [ "$FAILS" = 0 ] && echo "all ok" || { echo "$FAILS failed"; exit 1; }

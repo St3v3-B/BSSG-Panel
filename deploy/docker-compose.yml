@@ -25,7 +25,7 @@ x-mail-labels: &mail-labels
 
 # Images: without PANEL_IMAGE_PREFIX/PANEL_IMAGE_TAG (a development checkout, PANEL_PREBUILT=0, or a failed pull) compose
 # builds them locally as panel-<name>:local from the build: sections. On a release checkout install.sh sets both in
-# panel.env (e.g. ghcr.io/st3v3-b/harbor-panel- and 0.3.0), pulls the images CI built for that release
+# panel.env (e.g. ghcr.io/harbor-panel/harbor-panel- and 0.9.2), pulls the images CI built for that release
 # (.github/workflows/release.yml) and starts with --no-build; build: stays as the fallback. See docs/installation.md.
 
 # Own DNS (compose profile "dns", off by default; docs/dns.md): same labels, panel.role=dns. The daemon only starts and

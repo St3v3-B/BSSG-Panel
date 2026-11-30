@@ -108,7 +108,8 @@ Usage: install.sh [options]
                       hosts before anyone can log in; imported once into Admin > Nodes (NPM_URL/NPM_EMAIL/NPM_PASSWORD)
   -h, --help          this help
 Prebuilt: on a checkout that is exactly a release (tag v<VERSION.md> on HEAD, no local changes) the images
-  (PANEL_IMAGE_REGISTRY, default ghcr.io/st3v3-b) and the daemon of that release are downloaded instead of built;
+  (PANEL_IMAGE_REGISTRY, default ghcr.io/harbor-panel; releases up to 0.9.1 come from ghcr.io/st3v3-b) and the daemon
+  of that release are downloaded instead of built;
   whatever fails is built locally. PANEL_PREBUILT=0 always builds. --dry-run prints the chosen route.
   Signatures (cosign, keyless): PANEL_VERIFY=require|warn|off; empty = require for the daemon (a failed check stops),
   warn for the images (a failed check builds them locally). Unverified release artifacts are never used, except with off.
@@ -193,20 +194,24 @@ export_version() {
 }
 export_version
 
-# Rename to Harbor Panel (deploy/rebrand-migrate.sh): signer identities of releases, and the git remote of this checkout
-# goes to the new repository URL when it is exactly the old one (dry-run: only printed). Also reached on the first update
-# from 0.8.x, where the old upgrade.sh moves the checkout and then runs this (new) install.sh.
+# Rename to Harbor Panel and move to the harbor-panel organisation (deploy/rebrand-migrate.sh): signer identities, image
+# registry and download URL per release, and the git remote of this checkout goes to the new repository URL when it is
+# exactly an old one (the organisation's only once that repository answers; dry-run: only printed). Also reached on the
+# first update from an older release, where the old upgrade.sh moves the checkout and then runs this (new) install.sh.
 # shellcheck source=/deploy/rebrand-migrate.sh
 source "$DEPLOY/rebrand-migrate.sh"
 if [ "$DRY_RUN" = 1 ]; then rebrand_migrate_remote "$REPO" 1 || true
 else rebrand_migrate_remote "$REPO" 0 || warn "could not update the git remote of $REPO to github.com/$HARBOR_GITHUB_REPO (GitHub redirects the old URL)"; fi
 
 # ---------------------------------------------------------------- prebuilt release or local build
-RELEASE_BASE_URL="${PANEL_RELEASE_BASE_URL:-https://github.com/St3v3-B/Harbor-Panel/releases/download}"
+# Per release (release_download_base): up to 0.9.1 St3v3-B/Harbor-Panel (GitHub redirects it after the transfer), later
+# harbor-panel/Harbor-Panel. Set again by choose_route for the release it picks.
+RELEASE_BASE_URL="${PANEL_RELEASE_BASE_URL:-$(release_download_base "$PANEL_VERSION")}"
 ROUTE=build      # build | prebuilt
 ROUTE_WHY=""     # why build (for the log)
 RELEASE=""       # version of the prebuilt release
 IMAGE_PREFIX=""  # <registry>/harbor-panel-
+IMAGE_REGISTRY="" # registry of the prebuilt release (release_image_registry: a default registry follows the release)
 git_() { git -C "$REPO" -c safe.directory="$REPO" "$@"; }
 
 # 0 when HEAD is exactly release v$PANEL_VERSION (tag v<version> points to HEAD, no local changes); otherwise prints why.
@@ -236,7 +241,12 @@ choose_route() {
   choose_verify
   ROUTE=build
   if [ "$pre" = 0 ]; then ROUTE_WHY="PANEL_PREBUILT=0"
-  elif ROUTE_WHY="$(release_check)"; then ROUTE=prebuilt RELEASE="$PANEL_VERSION" IMAGE_PREFIX="${reg%/}/harbor-panel-"
+  elif ROUTE_WHY="$(release_check)"; then
+    ROUTE=prebuilt RELEASE="$PANEL_VERSION"
+    # ghcr.io/st3v3-b and ghcr.io/harbor-panel are both "the default": releases up to 0.9.1 exist only under st3v3-b,
+    # later ones only under harbor-panel. A custom registry (mirror) stays.
+    IMAGE_REGISTRY="$(release_image_registry "${reg%/}" "$RELEASE")" IMAGE_PREFIX="${IMAGE_REGISTRY%/}/harbor-panel-"
+    RELEASE_BASE_URL="${PANEL_RELEASE_BASE_URL:-$(release_download_base "$RELEASE")}"
   fi
   if [ "$ROUTE" = prebuilt ]; then
     log "route: prebuilt release $RELEASE (images ${IMAGE_PREFIX}<name>:$RELEASE, daemon from $RELEASE_BASE_URL/v$RELEASE)"
@@ -248,7 +258,7 @@ choose_route() {
 
 # Image settings for compose in panel.env: empty = locally built panel-<name>:local.
 apply_route() {
-  if [ "$ROUTE" = prebuilt ]; then VAL[PANEL_IMAGE_PREFIX]="$IMAGE_PREFIX" VAL[PANEL_IMAGE_TAG]="$RELEASE"
+  if [ "$ROUTE" = prebuilt ]; then VAL[PANEL_IMAGE_PREFIX]="$IMAGE_PREFIX" VAL[PANEL_IMAGE_TAG]="$RELEASE" VAL[PANEL_IMAGE_REGISTRY]="$IMAGE_REGISTRY"
   else VAL[PANEL_IMAGE_PREFIX]="" VAL[PANEL_IMAGE_TAG]=""; fi
 }
 
@@ -331,8 +341,8 @@ verify_release() {
   elif ! get_cosign; then
     REL_STATE=failed REL_WHY="cannot check the signature: $COSIGN_WHY"
   else
-    # Keyless: each allowed identity in turn (exact, see release_signer_identities: Harbor-Panel, plus BSSG-Panel for
-    # releases up to 0.8.x); the first that verifies wins.
+    # Keyless: each allowed identity in turn (exact, see release_signer_identities: harbor-panel/Harbor-Panel, plus
+    # St3v3-B/Harbor-Panel up to 0.9.1 and St3v3-B/BSSG-Panel up to 0.8.x); the first that verifies wins.
     local ids=() id signer=""
     if [ -n "${PANEL_VERIFY_TEST_KEY:-}" ]; then ids=(test-key)
     else mapfile -t ids < <(release_signer_identities "$RELEASE"); fi
@@ -583,9 +593,11 @@ read_existing() {
     [ -n "${OLD[$key]+x}" ] || OLD_ORDER+=("$key")
     OLD[$key]="$val"
   done < "$ENV_FILE"
-  # Rename to Harbor Panel: the old default image prefix becomes the new one (a custom prefix stays). install.sh writes
-  # the prefix from the chosen route anyway (apply_route); this keeps every other reader of OLD consistent.
+  # Rename and move: an old default image prefix/registry becomes the default of the release in PANEL_IMAGE_TAG (a custom
+  # one stays). install.sh writes them from the chosen route anyway (apply_route); this keeps every other reader of OLD
+  # consistent.
   if [ -n "${OLD[PANEL_IMAGE_PREFIX]:-}" ]; then OLD[PANEL_IMAGE_PREFIX]="$(migrated_image_prefix "${OLD[PANEL_IMAGE_PREFIX]}" "${OLD[PANEL_IMAGE_TAG]:-}")"; fi
+  if [ -n "${OLD[PANEL_IMAGE_REGISTRY]:-}" ]; then OLD[PANEL_IMAGE_REGISTRY]="$(migrated_image_registry "${OLD[PANEL_IMAGE_REGISTRY]}" "${OLD[PANEL_IMAGE_TAG]:-}")"; fi
 }
 
 # Standaard uit panel.env.example.
@@ -658,7 +670,7 @@ validate() {
     PANEL_VERIFY)
       [ -z "$v" ] || [ "$v" = require ] || [ "$v" = warn ] || [ "$v" = off ] || { echo "empty (require for the daemon, warn for the images), require, warn or off"; return 1; } ;;
     PANEL_IMAGE_REGISTRY)
-      [[ "$v" =~ ^[a-z0-9.-]+(:[0-9]{1,5})?(/[a-z0-9._-]+)*$ ]] || { echo "a registry with namespace, e.g. ghcr.io/st3v3-b (lowercase)"; return 1; } ;;
+      [[ "$v" =~ ^[a-z0-9.-]+(:[0-9]{1,5})?(/[a-z0-9._-]+)*$ ]] || { echo "a registry with namespace, e.g. ghcr.io/harbor-panel (lowercase)"; return 1; } ;;
     PANEL_IMAGE_PREFIX)
       [ -z "$v" ] || [[ "$v" =~ ^[a-z0-9.-]+(:[0-9]{1,5})?(/[a-z0-9._-]+)*/[a-z0-9._-]*$ ]] || { echo "set by install.sh (registry/namespace/name prefix)"; return 1; } ;;
     PANEL_IMAGE_TAG)

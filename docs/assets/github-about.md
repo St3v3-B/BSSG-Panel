@@ -11,7 +11,7 @@ Self-hosted control panel for Minecraft and Steam game servers, websites and mai
 ## Website
 
 ```
-https://github.com/St3v3-B/Harbor-Panel/releases/latest
+https://github.com/harbor-panel/Harbor-Panel/releases/latest
 ```
 
 (Replace with a docs or demo site once there is one.)
@@ -25,12 +25,12 @@ minecraft minecraft-server game-server-panel game-server-hosting hosting-panel c
 ## Commands
 
 ```bash
-gh repo edit St3v3-B/Harbor-Panel \
+gh repo edit harbor-panel/Harbor-Panel \
   --description "Self-hosted control panel for Minecraft and Steam game servers, websites and mail on your own hardware. Docker isolation, automatic HTTPS, encrypted and restore-tested backups to S3/SFTP/SMB, one-command disaster recovery, multi-node, live updates, PWA and a REST API. Next.js + Go + Caddy." \
-  --homepage "https://github.com/St3v3-B/Harbor-Panel/releases/latest"
+  --homepage "https://github.com/harbor-panel/Harbor-Panel/releases/latest"
 
 # replace the topics (none are set yet)
-gh repo edit St3v3-B/Harbor-Panel \
+gh repo edit harbor-panel/Harbor-Panel \
   --add-topic minecraft,minecraft-server,game-server-panel,game-server-hosting,hosting-panel,control-panel,self-hosted \
   --add-topic pterodactyl-alternative,web-hosting,mailserver,docker,caddy,nextjs,golang,typescript,trpc \
   --add-topic velocity,papermc,disaster-recovery,multi-node

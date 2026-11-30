@@ -27,9 +27,24 @@ type Images interface {
 }
 
 func (d *Docker) PullImage(ctx context.Context, ref string) (string, error) {
+	err := d.pullOnly(ctx, ref)
+	if err != nil {
+		// Overstap naar de organisatie harbor-panel: dezelfde tag onder de vorige naam (image_fallback.go).
+		fb := FallbackImage(ref)
+		if fb == "" || d.pullOnly(ctx, fb) != nil {
+			return "", err
+		}
+		if err := d.cli.ImageTag(ctx, fb, ref); err != nil {
+			return "", err
+		}
+	}
+	return d.ImageID(ctx, ref)
+}
+
+func (d *Docker) pullOnly(ctx context.Context, ref string) error {
 	rc, err := d.cli.ImagePull(ctx, ref, image.PullOptions{})
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer rc.Close()
 	dec := json.NewDecoder(rc)
@@ -41,13 +56,13 @@ func (d *Docker) PullImage(ctx context.Context, ref string) (string, error) {
 			if errors.Is(err, io.EOF) {
 				break
 			}
-			return "", err
+			return err
 		}
 		if m.Error != "" {
-			return "", errors.New(m.Error)
+			return errors.New(m.Error)
 		}
 	}
-	return d.ImageID(ctx, ref)
+	return nil
 }
 
 func (d *Docker) ImageID(ctx context.Context, ref string) (string, error) {

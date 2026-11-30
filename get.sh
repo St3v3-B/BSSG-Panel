@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Harbor Panel installeren met één commando:
 #
-#   curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | sudo bash
 #
 # Opties na `bash -s --` gaan door naar deploy/install.sh, bv. een remote node:
 #   curl -fsSL .../get.sh | sudo bash -s -- --node-only --panel-url https://panel.example.com \
@@ -23,8 +23,9 @@
 # te bouwen (zie docs/installation.md). PANEL_REF=main = de nieuwste commit van main (wordt lokaal gebouwd).
 #
 # Omgeving: PANEL_DIR (standaard /opt/harbor-panel; een bestaande checkout van vóór de naamswijziging in /opt/bssg-panel
-# wordt gewoon verder gebruikt), PANEL_GIT_URL (standaard de GitHub-repo), PANEL_REF (branch; leeg = nieuwste release op
-# main), INSTALL_DOCKER (1/0, standaard 1).
+# wordt gewoon verder gebruikt), PANEL_GIT_URL (standaard de GitHub-repo harbor-panel/Harbor-Panel; zolang die nog niet
+# bestaat, vóór de overdracht vanaf St3v3-B, St3v3-B/Harbor-Panel), PANEL_REF (branch; leeg = nieuwste release op main),
+# INSTALL_DOCKER (1/0, standaard 1). Alleen voor tests: PANEL_REBRAND_ORG_REACHABLE=1|0 (zie deploy/rebrand-migrate.sh).
 set -euo pipefail
 
 LEGACY_PANEL_DIR=/opt/bssg-panel # standaard t/m 0.8.x (BSSG Panel)
@@ -32,7 +33,13 @@ if [ -z "${PANEL_DIR:-}" ]; then
   PANEL_DIR=/opt/harbor-panel
   if [ ! -e "$PANEL_DIR" ] && [ -d "$LEGACY_PANEL_DIR/.git" ]; then PANEL_DIR="$LEGACY_PANEL_DIR"; fi
 fi
-PANEL_GIT_URL="${PANEL_GIT_URL:-https://github.com/St3v3-B/Harbor-Panel.git}"
+# Repo-URL's (deploy/rebrand-migrate.sh): de organisatie (vanaf 0.9.2), St3v3-B/Harbor-Panel (0.9.0-0.9.1, na de
+# overdracht doorgestuurd) en St3v3-B/BSSG-Panel (t/m 0.8.x).
+ORG_GIT_URL=https://github.com/harbor-panel/Harbor-Panel.git
+USER_GIT_URL=https://github.com/St3v3-B/Harbor-Panel.git
+LEGACY_GIT_URL=https://github.com/St3v3-B/BSSG-Panel.git
+GIT_URL_SET=0; [ -z "${PANEL_GIT_URL:-}" ] || GIT_URL_SET=1
+PANEL_GIT_URL="${PANEL_GIT_URL:-$ORG_GIT_URL}"
 RELEASE_ONLY=0; [ -n "${PANEL_REF:-}" ] || RELEASE_ONLY=1
 PANEL_REF="${PANEL_REF:-main}"
 INSTALL_DOCKER="${INSTALL_DOCKER:-1}"
@@ -43,7 +50,7 @@ log() { printf '%s==>%s %s\n' "$B" "$N" "$*"; }
 die() { printf '%serror:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
 
 [ "$(uname -s)" = Linux ] || die "Harbor Panel runs on Linux (Debian/Ubuntu recommended)"
-[ "$(id -u)" = 0 ] || die "run as root: curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash"
+[ "$(id -u)" = 0 ] || die "run as root: curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh | sudo bash"
 command -v systemctl >/dev/null || die "systemd is required"
 
 pkg_install() {
@@ -69,6 +76,13 @@ if ! command -v docker >/dev/null; then
   systemctl enable --now docker >/dev/null 2>&1 || true
 fi
 docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is missing (docker compose)"
+
+# Does the repository of the organisation exist yet (anonymous, short)? Before the transfer it does not; then the clone and
+# the remote use St3v3-B/Harbor-Panel, which GitHub redirects after the transfer.
+org_reachable() {
+  case "${PANEL_REBRAND_ORG_REACHABLE:-}" in 1) return 0 ;; 0) return 1 ;; esac
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/true timeout 20 git -c credential.helper= ls-remote --exit-code "$ORG_GIT_URL" HEAD >/dev/null 2>&1
+}
 
 # Al geïnstalleerd en geen opties: upgraden in de checkout waaruit het panel geïnstalleerd is (upgrade.sh haalt zelf
 # origin/main op, test de gezondheid en rolt terug bij een fout).
@@ -98,12 +112,18 @@ if [ -d "$PANEL_DIR/.git" ]; then
   if ! git -C "$PANEL_DIR" diff --quiet || ! git -C "$PANEL_DIR" diff --cached --quiet; then
     die "$PANEL_DIR has local changes; commit or remove them first"
   fi
-  # Naamswijziging (BSSG Panel -> Harbor Panel): een origin die precies de oude repo-URL is gaat naar de nieuwe. GitHub
-  # stuurt de oude ook door; elke andere remote (fork, mirror) blijft staan. Zie deploy/rebrand-migrate.sh.
-  if [ "$(git -C "$PANEL_DIR" config --get remote.origin.url 2>/dev/null || true)" = "https://github.com/St3v3-B/BSSG-Panel.git" ]; then
-    log "repository renamed: origin -> https://github.com/St3v3-B/Harbor-Panel.git"
-    git -C "$PANEL_DIR" remote set-url origin https://github.com/St3v3-B/Harbor-Panel.git
-  fi
+  # Naamswijziging en overdracht (deploy/rebrand-migrate.sh): een origin die precies een oude repo-URL is gaat naar die
+  # van de organisatie, zodra die bestaat (anders BSSG-Panel naar St3v3-B/Harbor-Panel). GitHub stuurt de oude ook door;
+  # elke andere remote (fork, mirror) blijft staan.
+  cur="$(git -C "$PANEL_DIR" config --get remote.origin.url 2>/dev/null || true)"
+  case "$cur" in
+    "$LEGACY_GIT_URL"|"$USER_GIT_URL")
+      new="$USER_GIT_URL"; if org_reachable; then new="$ORG_GIT_URL"; fi
+      if [ "$new" != "$cur" ]; then
+        log "repository moved: origin -> $new"
+        git -C "$PANEL_DIR" remote set-url origin "$new"
+      fi ;;
+  esac
   git -C "$PANEL_DIR" fetch -q origin "$PANEL_REF"
   git -C "$PANEL_DIR" checkout -q "$PANEL_REF" 2>/dev/null || git -C "$PANEL_DIR" checkout -q -b "$PANEL_REF" FETCH_HEAD
   git -C "$PANEL_DIR" merge -q --ff-only FETCH_HEAD || die "$PANEL_DIR cannot be fast-forwarded to $PANEL_REF"
@@ -112,6 +132,7 @@ if [ -d "$PANEL_DIR/.git" ]; then
 elif [ -e "$PANEL_DIR" ] && [ -n "$(ls -A "$PANEL_DIR" 2>/dev/null)" ]; then
   die "$PANEL_DIR exists and is not a git checkout; choose another PANEL_DIR"
 else
+  if [ "$GIT_URL_SET" = 0 ] && ! org_reachable; then PANEL_GIT_URL="$USER_GIT_URL"; fi
   log "downloading Harbor Panel to $PANEL_DIR"
   git clone -q --branch "$PANEL_REF" "$PANEL_GIT_URL" "$PANEL_DIR"
   release_checkout
