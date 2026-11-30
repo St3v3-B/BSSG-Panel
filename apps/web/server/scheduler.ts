@@ -33,6 +33,7 @@ import { cleanupErrors } from "./observability/errors";
 import { cleanupMonitoring, sampleMonitoring } from "./observability/monitoring";
 import { schedulerStats } from "./observability/registry";
 import { cleanupUptimeChecks, uptimeTick } from "./observability/uptime";
+import { autoVerifyTick } from "./auto-verify";
 
 type ScheduleRow = typeof schema.schedules.$inferSelect;
 export const TICK_MS = 15_000;
@@ -161,6 +162,8 @@ export async function tick(now: Date = new Date()): Promise<number> {
   if (!process.env.VITEST) await uptimeTick(now).catch((e) => console.error("[scheduler] uptime:", e));
   if (!process.env.VITEST) await sampleMonitoring(now.getTime()).catch((e) => console.error("[scheduler] monitoring:", e));
   if (!process.env.VITEST) await dnsTick(now).catch((e) => console.error("[scheduler] dns:", e));
+  // Domeinen, maildomeinen en zones die op hun TXT-record wachten (hooguit eens per minuut; zie ./auto-verify.ts).
+  if (!process.env.VITEST) await autoVerifyTick(now).catch((e) => console.error("[scheduler] auto-verify:", e));
   if (!process.env.VITEST) {
     // Meldingen die nog (opnieuw) verstuurd moeten worden.
     await deliverDue().catch((e) => console.error("[scheduler] outbox:", e));

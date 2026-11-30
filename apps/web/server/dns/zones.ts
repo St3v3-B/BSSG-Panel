@@ -8,6 +8,7 @@ import { TRPCError } from "@trpc/server";
 import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { getDb, schema } from "../db";
 import { domainVerifyValue } from "../domain-verify";
+import { activationOf } from "../auto-verify";
 import { httpIp, nodeIp } from "../relay";
 import { canEditRecord, permissionsOf, zoneReadOnly, type ZoneRow } from "./access";
 import { applyZoneAcl, catalogZone, ensureCatalogZone, listNameservers, toApiNameserver } from "./nameservers";
@@ -308,6 +309,7 @@ export function toZone(z: ZoneRow, role: DnsZoneRole, ownerName: string | null, 
     lastCheckStatus: lc?.status ?? null,
     createdAt: z.createdAt,
     readOnly,
+    activation: activationOf(z, (z.verifyCheck as { status?: "ok" | "missing" | "wrong" } | null)?.status),
   };
 }
 

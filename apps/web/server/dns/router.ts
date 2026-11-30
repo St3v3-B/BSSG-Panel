@@ -4,12 +4,14 @@
 import type { Ctx, DnsServerStatus, Implementation } from "@panel/api";
 import { absName, normZone, validateRrset } from "@panel/api";
 import { TRPCError } from "@trpc/server";
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { logActivity } from "../activity";
 import { activityPage } from "../activity-query";
 import { DaemonClient, DaemonHttpError, toTrpcError } from "../daemon";
 import { getDb, schema } from "../db";
 import { checkOwnership, coveredForOwner } from "../domain-verify";
+import { scheduleAfterCheck, scheduleVerified, SYSTEM_CTX } from "../auto-verify";
+import type { DnsLookup } from "../lib/dns";
 import { getEnv } from "../env";
 import { nameserverOrder } from "../dns-nameservers";
 import { isFullAdmin } from "../servers-data";
@@ -59,6 +61,51 @@ async function detailOf(ctx: Ctx, id: number) {
   const role = await zoneRole(ctx, z);
   if (!role) throw new TRPCError({ code: "NOT_FOUND", message: "DNS_ZONE_NOT_FOUND" });
   return zoneDetail(z, role);
+}
+
+/**
+ * Wat "Nu controleren" doet, ook voor de automatische taak (../auto-verify.ts): het TXT-record via de publieke resolvers
+ * (de zone staat dan nog niet op de eigen nameservers, dus het record staat bij de oude provider), of gedekt door een
+ * geverifieerde naam van dezelfde eigenaar. Klopt het, dan verified_at (alleen als hij nog null is: idempotent), de zone
+ * naar PowerDNS en de panelrecords. `true` = deze aanroep heeft hem geverifieerd.
+ */
+export async function verifyZoneRow(z: ZoneRow, o: { force?: boolean; ctx: Ctx; auto?: boolean; lookup?: DnsLookup; now?: Date }): Promise<boolean> {
+  const now = o.now ?? new Date();
+  const covered = !!o.force || (await coveredForOwner(z.ownerUserId, z.name));
+  const c = covered ? { status: "ok" as const, actual: [], checkedAt: now.toISOString() } : await checkOwnership(z.name, z.ownerUserId, o.lookup);
+  const db = getDb();
+  if (c.status !== "ok") {
+    await db
+      .update(schema.dnsZones)
+      .set({ verifyCheck: c, ...scheduleAfterCheck(z, now, !o.auto) })
+      .where(and(eq(schema.dnsZones.id, z.id), isNull(schema.dnsZones.verifiedAt)));
+    if (!o.auto) await log(o.ctx, z, "zone.verify", { status: c.status });
+    return false;
+  }
+  const [upd] = await db
+    .update(schema.dnsZones)
+    .set({ verifiedAt: now, verifyCheck: c, ...scheduleVerified(now) })
+    .where(and(eq(schema.dnsZones.id, z.id), isNull(schema.dnsZones.verifiedAt)))
+    .returning();
+  if (!upd) return false; // een andere aanroep was eerder
+  await activateAndSync(upd);
+  await log(o.ctx, z, "zone.verify", { status: "ok", forced: !!o.force, covered, ...(o.auto ? { auto: true } : {}) });
+  return true;
+}
+
+/**
+ * Automatische taak: één zone controleren zoals de knop. Alleen als eigen DNS aan staat en de eigenaar nog toegang heeft
+ * (een alleen-lezen zone mag ook de knop niet verifiëren); anders gewoon volgens schema later opnieuw.
+ */
+export async function autoVerifyZone(id: number, o: { now: Date; lookup?: DnsLookup }): Promise<boolean> {
+  const [z] = await getDb().select().from(schema.dnsZones).where(eq(schema.dnsZones.id, id));
+  if (!z || z.verifiedAt) return false;
+  const access = (await dnsAccessFor([z.ownerUserId])).get(z.ownerUserId);
+  if (!(await isDnsEnabled()) || !access?.access.allowed) {
+    await getDb().update(schema.dnsZones).set(scheduleAfterCheck(z, o.now, false)).where(eq(schema.dnsZones.id, z.id));
+    return false;
+  }
+  return verifyZoneRow(z, { ctx: SYSTEM_CTX, auto: true, lookup: o.lookup, now: o.now });
 }
 
 const recordError = (code: string) => new TRPCError({ code: "BAD_REQUEST", message: `DNS_RECORD_INVALID: ${code}` });
@@ -140,17 +187,7 @@ export const dnsRouter: Implementation["dns"] = {
       const { z } = await requireZone(ctx, input.id, "manage");
       if (input.force && !isFullAdmin(ctx)) throw new TRPCError({ code: "FORBIDDEN", message: "ADMIN_ONLY" });
       if (z.verifiedAt) return detailOf(ctx, z.id);
-      const covered = input.force || (await coveredForOwner(z.ownerUserId, z.name));
-      const c = covered ? { status: "ok" as const, actual: [], checkedAt: new Date().toISOString() } : await checkOwnership(z.name, z.ownerUserId);
-      const db = getDb();
-      if (c.status !== "ok") {
-        await db.update(schema.dnsZones).set({ verifyCheck: c }).where(eq(schema.dnsZones.id, z.id));
-        await log(ctx, z, "zone.verify", { status: c.status });
-        return detailOf(ctx, z.id);
-      }
-      const [upd] = await db.update(schema.dnsZones).set({ verifiedAt: new Date(), verifyCheck: c }).where(eq(schema.dnsZones.id, z.id)).returning();
-      await activateAndSync(upd!);
-      await log(ctx, z, "zone.verify", { status: "ok", forced: input.force, covered });
+      await verifyZoneRow(z, { force: input.force, ctx });
       return detailOf(ctx, z.id);
     },
 

@@ -123,7 +123,9 @@ export type NotifyEvent =
   /** Admin: een nieuwe soort fout in het foutenoverzicht (of een opgeloste die terugkomt). */
   | { kind: "error_new"; groupId: number; source: string; errorKind: string; cause: string; count: number; reopened: boolean }
   /** Admin: nieuw admin-account (Beheer › Gebruikers) of een bestaande gebruiker admin gemaakt; `by` = de admin die het deed. */
-  | { kind: "admin_created"; userId: number; name: string; username: string | null; by: string; promoted: boolean };
+  | { kind: "admin_created"; userId: number; name: string; username: string | null; by: string; promoted: boolean }
+  /** Een eigen domein is vanzelf geverifieerd (./auto-verify.ts): webdomein, maildomein of zone op de eigen DNS. */
+  | { kind: "domain_active"; hostname: string; domainKind: "web" | "mail" | "dns"; refId: number };
 
 export interface Target {
   /** Voor de titel en de link; null bij node- en accountgebeurtenissen. */
@@ -174,7 +176,7 @@ export function adminPrefKeyOf(e: NotifyEvent): NotificationEvent | null {
 }
 
 /** Persoonlijk: nooit naar server- of admin-webhooks. */
-const isPersonal = (e: NotifyEvent) => e.kind === "login_new_ip" || e.kind === "mail_access";
+const isPersonal = (e: NotifyEvent) => e.kind === "login_new_ip" || e.kind === "mail_access" || e.kind === "domain_active";
 /**
  * Te veel ruis voor gedeelde kanalen (alleen wie het zelf aanzet). `error_new` gaat alleen naar admins persoonlijk
  * (inbox, eigen webhook, e-mail, push): de fout zelf (crash, mislukte backup, …) ging al naar de gedeelde webhooks.
@@ -217,6 +219,8 @@ export const COALESCE_MS: Record<NotifyEvent["kind"], number> = {
   error_new: 3_600_000,
   // Elk nieuw admin-account is een eigen bericht (dedupKey per gebruiker).
   admin_created: 1_000,
+  // Per domein (dedupKey); gebeurt één keer per verificatie.
+  domain_active: 60_000,
 };
 
 // ---------- opmaak (kanaalonafhankelijk) ----------
@@ -504,6 +508,18 @@ export function buildMessage(e: NotifyEvent, server: Target["server"], opts: { r
     f.push({ name: "Did you not expect this?", value: "Check the activity log and remove the admin right under Admin › Users." });
     link = e.userId ? `/admin/users/${e.userId}` : "/admin/users";
   }
+  if (e.kind === "domain_active") {
+    title = "Domain active";
+    level = "success";
+    const host = clip(e.hostname, 200);
+    describe = (b, c) =>
+      e.domainKind === "mail"
+        ? `The mail domain ${c(host)} is verified and now active.`
+        : e.domainKind === "dns"
+          ? `The DNS zone ${c(host)} is verified and is now served by our name servers.`
+          : `The domain ${c(host)}${server ? ` of ${b(sname)}` : ""} is verified and now active. The certificate is requested automatically.`;
+    link = e.domainKind === "mail" ? `/mail/domains/${e.refId}` : e.domainKind === "dns" ? `/dns/${e.refId}` : server ? `/servers/${server.uuid}/domains` : null;
+  }
   if (opts.repeats && opts.repeats > 0) f.push({ name: "Repeats", value: `${opts.repeats} more since the previous message (merged)`, inline: true });
   return { title, level, describe, fields: f, link };
 }
@@ -724,6 +740,8 @@ function dedupKey(e: NotifyEvent, t: Target): string {
                         ? String(e.groupId)
                         : e.kind === "admin_created"
                           ? String(e.userId)
+                        : e.kind === "domain_active"
+                          ? `${e.domainKind}:${e.refId}`
                         : (t.server?.uuid ?? "-");
   return `${e.kind}:${id}`;
 }

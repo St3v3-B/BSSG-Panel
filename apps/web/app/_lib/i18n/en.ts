@@ -2427,6 +2427,7 @@ export const en = {
       uptime: "Uptime check down or back up",
       error_new: "New kind of error (error overview)",
       admin_security: "New admin account or user made admin (admin, always in the inbox)",
+      domain_active: "Domain verified automatically and active",
     },
     channels: { panel: "Panel", discord: "Discord", email: "E-mail", push: "Push" },
     prefsTitle: "Notifications",
