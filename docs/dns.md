@@ -207,7 +207,19 @@ When a domain uses own DNS, the panel sets the records it needs and keeps them u
 | Domain verification | `_bssg-verify.<zone>` with the owner's value |
 | Certificates | CAA `0 issue "letsencrypt.org"` and `0 issuewild "letsencrypt.org"` |
 
-Only domains and mail domains of the zone owner count (and admin mail domains without an owner).
+Only domains of the zone owner count. Mail domains count when they belong to the zone owner, to a user with the
+**manager** role on the zone (subuser with `domain.manage`, see [Zones](#zones)), or to the panel (admin mail domains
+without an owner).
+
+**Enable mail for this domain.** On an active zone the owner (or a manager) with mail hosting gets the button **Enable
+mail for this domain** on the zone page. It adds the zone as a mail domain (`myMail.domains.create`); because the zone
+is verified, the mail domain is active right away (no TXT step) and the panel sets the mail records above. If your own
+MX, SPF or DMARC conflicts, you choose first: replace them (`myMail.domains.replaceDnsConflicts`) or keep them (the
+conflict is listed). When mail is already active the button is a link to the mail domain. The same list ("Your domains")
+is on the mail page when adding a mail domain; see [mail.md](mail.md#domein-uit-je-eigen-dns).
+
+A verified zone also proves ownership of every name under it for the same owner (`coveredForOwner`): websites, mail
+domains and sub-zones under it need no TXT record.
 
 **Own records stay.** The panel stores which values are its own (`dns_managed_records`), so an RRset can hold both (an
 extra TXT next to the panel's SPF, an extra CAA next to Let's Encrypt). Rules:
