@@ -17,7 +17,10 @@ describe("eigen DNS: zones", () => {
     const { bodies } = renderWithTrpc(<DnsZonesView />, { session: sessionFor("user"), locale: "nl" });
     expect(await screen.findByTestId("dns-zone-blokgenoten.test")).toBeTruthy();
     expect(screen.getByTestId("dns-nameservers").textContent).toContain("ns1.panel.test");
-    const input = screen.getByLabelText("Domein");
+    // "Zone toevoegen" is een eigen knop bovenaan; het formulier staat in een dialoog.
+    expect(screen.queryByLabelText("Domein")).toBeNull();
+    fireEvent.click(screen.getByTestId("dns-add-zone"));
+    const input = await screen.findByLabelText("Domein");
     fireEvent.change(input, { target: { value: "geen domein" } });
     expect((screen.getByTestId("dns-new-submit") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(input, { target: { value: "nieuw.test" } });
