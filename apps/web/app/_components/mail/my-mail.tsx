@@ -11,7 +11,7 @@ import type { LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import type { MailDomainDetail, MailQuotaOverview } from "@panel/api";
+import type { MailDomainDetail, MailDomainSuggestion, MailQuotaOverview } from "@panel/api";
 import { MailDomainName } from "@panel/api/schemas";
 import { trpc } from "@/lib/trpc";
 import { PageHeader } from "@/app/_components/page-header";
@@ -31,6 +31,7 @@ import { useT } from "@/app/_lib/i18n";
 import { cn } from "@/lib/utils";
 import { ConnectionInfo } from "./connection-info";
 import { DnsRecords } from "./dns-records";
+import { MailReadyCard, MyDomainSuggestions } from "./domain-suggestions";
 import { MailDomainList, Stepper, type Step } from "./domains";
 import { QuotaBar } from "./primitives";
 
@@ -193,6 +194,8 @@ export function MyDomainWizard() {
   const [description, setDescription] = useState("");
   const [touched, setTouched] = useState(false);
   const [created, setCreated] = useState<MailDomainDetail | null>(null);
+  // Gekozen uit "Jouw domeinen" (domain-suggestions.tsx): op eigen DNS daarna "Mail is klaar".
+  const [picked, setPicked] = useState<{ s: MailDomainSuggestion; replaced: boolean } | null>(null);
   const create = trpc.myMail.domains.create.useMutation({
     onSuccess: (d) => {
       setCreated(d);
@@ -210,6 +213,15 @@ export function MyDomainWizard() {
       <Card className="p-4 sm:p-5">
         <Stepper step={step} labels={[w.steps.domain, w.steps.verify, w.steps.dns]} />
       </Card>
+
+      {step === 0 && (
+        <MyDomainSuggestions
+          onCreated={(d, s, replaced) => {
+            setPicked({ s, replaced });
+            setCreated(d);
+          }}
+        />
+      )}
 
       {step === 0 && (
         <Card className="animate-rise p-5 sm:p-6">
@@ -273,7 +285,8 @@ export function MyDomainWizard() {
 
       {step >= 1 && created && (
         <div className="animate-rise space-y-4">
-          {step === 2 && (
+          {step === 2 && picked?.s.ownDns && <MailReadyCard domain={created.domain} domainId={created.id} conflicts={picked.s.conflicts.length > 0 && !picked.replaced} />}
+          {step === 2 && !picked?.s.ownDns && (
             <Card className="relative overflow-hidden p-5 sm:p-6" data-testid="my-wiz-verified">
               <span aria-hidden className="pointer-events-none absolute -right-12 -top-16 size-56 rounded-full bg-success/15 blur-3xl" />
               <div className="relative flex items-start gap-4">

@@ -9,6 +9,7 @@ import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
 import { dnsEn } from "./dns-en";
+import { mailFromDnsEn } from "./mail-from-dns-en";
 import { dmarcEn } from "./dmarc-en";
 import { mailQuarantineEn } from "./mail-quarantine-en";
 import { mailFeaturesEn } from "./mail-features-en";
@@ -1309,6 +1310,7 @@ export const en = {
       MAIL_QUOTA_ALIASES: "The maximum number of aliases has been reached.",
       MAIL_QUOTA_STORAGE: "Not enough mail storage left. Give a mailbox less storage or lower another one first.",
       MAIL_DOMAIN_TAKEN: "This domain is already in use on this server.",
+      MAIL_NOT_ON_OWN_DNS: "This domain is not on the panel's own DNS.",
       MAIL_DOMAIN_UNVERIFIED: "Verify the domain first: add the TXT record from the DNS tab.",
       MAIL_DOMAIN_FORBIDDEN: "This domain can't be used for mail hosting.",
       PLAN_SERVER:"The limits of this server come from its plan.",
@@ -3478,6 +3480,7 @@ export const en = {
   bsec: backupSecurityEn,
   domainVerify: domainVerifyEn,
   ownDns: dnsEn,
+  mailFromDns: mailFromDnsEn,
   mcx: mcExtrasEn,
   dmarc: dmarcEn,
   mailq: mailQuarantineEn,
