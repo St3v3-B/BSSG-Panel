@@ -26,6 +26,7 @@ import { securityAdmin, securityCustomer } from "./security";
 import { assertDomainAllowed, assertOwnerRoom, countsAsAlias, judgeVerification, newVerifyToken, ownerHasMailSql, ownerUsage, quotaOverview, SYSTEM_LOCAL_PARTS, UNVERIFIED_TTL_MS, verifyName, verifyValue } from "./quota";
 import { accessMap, ADMIN, ADMIN_ACCESS, assertNeed, customerScope, logMail, mailDomainAccess, visibleDomains, type Need, type Scope } from "./access";
 import { domainActivity, domainAdminsAdmin, domainAdminsCustomer, myMailAccess } from "./domain-admins";
+import { adminSuggestions, mailCoveredFor, replaceDnsConflicts, userSuggestions } from "./suggestions";
 
 type DomainRow = typeof schema.mailDomains.$inferSelect;
 type MailboxRow = typeof schema.mailMailboxes.$inferSelect;
@@ -1065,8 +1066,12 @@ export const mail: Omit<Implementation["mail"], "dmarc" | "tlsrpt" | "imports" |
       await domainRow(input.id);
       return domainActivity(input.id, input.cursor, input.limit);
     },
+
+    // Maildomein uit een domein dat al in het panel staat: ./suggestions.ts.
+    replaceDnsConflicts: ({ input, ctx }) => replaceDnsConflicts(ctx, ADMIN, input.id, (d) => dnsView(d)),
   },
 
+  domainSuggestions: ({ input }) => adminSuggestions(input.userId),
   domainAdmins: domainAdminsAdmin,
   mailboxes: adminShared.mailboxes,
   aliases: adminShared.aliases,
@@ -1160,6 +1165,8 @@ export const myMail: Omit<Implementation["myMail"], "dmarc" | "tlsrpt" | "import
       if (!scope.ownMail) err("FORBIDDEN", "MAIL_NOT_ENABLED");
       const domain = input.domain;
       assertDomainAllowed(domain);
+      // Al bewezen (eigen zone, webdomein of maildomein, of een zone met de rol beheren): meteen actief, geen TXT-stap.
+      const covered = await mailCoveredFor(ctx, userId, domain);
       const key = generateDkimKey();
       let row: DomainRow;
       try {
@@ -1167,7 +1174,7 @@ export const myMail: Omit<Implementation["myMail"], "dmarc" | "tlsrpt" | "import
           await assertOwnerRoom(tx, userId, { domains: 1 });
           const [taken] = await tx.select({ id: schema.mailDomains.id }).from(schema.mailDomains).where(eq(schema.mailDomains.domain, domain));
           if (taken) err("CONFLICT", "MAIL_DOMAIN_TAKEN");
-          const [d] = await tx.insert(schema.mailDomains).values({ domain, description: input.description, ownerUserId: userId, verifyToken: newVerifyToken(), verifiedAt: null }).returning();
+          const [d] = await tx.insert(schema.mailDomains).values({ domain, description: input.description, ownerUserId: userId, verifyToken: newVerifyToken(), verifiedAt: covered ? new Date() : null }).returning();
           // De sleutel staat klaar; hij gaat pas na de verificatie naar de daemon.
           await tx.insert(schema.mailDkimKeys).values({ domainId: d!.id, selector: "dkim", privateKeyEnc: encrypt(key.privateKeyPem), publicKey: key.publicKey, active: true });
           return d!;
@@ -1176,7 +1183,8 @@ export const myMail: Omit<Implementation["myMail"], "dmarc" | "tlsrpt" | "import
         if (isUnique(e)) err("CONFLICT", "MAIL_DOMAIN_TAKEN");
         throw e;
       }
-      await log(ctx, "domain.create", { id: row.id, domain }, scope, row.id, "owner");
+      const dkimPushed = covered ? await pushActiveDkim(row) : false;
+      await log(ctx, "domain.create", { id: row.id, domain, ...(covered ? { verified: true, covered: true, dkimPushed } : {}) }, scope, row.id, "owner");
       return domainDetail(row);
     },
 
@@ -1193,8 +1201,14 @@ export const myMail: Omit<Implementation["myMail"], "dmarc" | "tlsrpt" | "import
       await domainRow(input.id, getDb(), false, await customerScope(ctx), "admins");
       return domainActivity(input.id, input.cursor, input.limit);
     },
+
+    replaceDnsConflicts: async ({ input, ctx }) => {
+      const scope = await customerScope(ctx);
+      return replaceDnsConflicts(ctx, scope, input.id, (d) => dnsView(d, scope));
+    },
   },
 
+  domainSuggestions: ({ ctx }) => userSuggestions(ctx),
   mailboxes: customerShared.mailboxes,
   aliases: customerShared.aliases,
   lists: customerShared.lists,
