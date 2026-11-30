@@ -224,7 +224,9 @@ check "exit 0" test "$rc" = 0
 check "steps [1/4] .. [4/4]" test "$(grep -o '^\[[0-9]/[0-9]\]' "$W/out" | tr '\n' ' ')" = "[1/4] [2/4] [3/4] [4/4] "
 check "install.sh's steps indented under [3/4]" test "$(grep -o '^    \[[0-9]/[0-9]\] [A-Za-z]*' "$W/out" | tr '\n' '|')" = "    [1/2] First|    [2/2] Second|"
 check "no summary line of the nested install.sh" bash -c "! grep -q 'Fake install in' '$W/out'"
-check "summary of the upgrade" grep -q "^✓ Upgraded [0-9a-f]\{8\} -> [0-9a-f]\{8\} in " "$W/out"
+check "end box of the upgrade: new version, the old one, how to roll back" \
+  bash -c "grep -q '^+- ok Harbor Panel is updated to [0-9a-f.]* in ' '$W/out' && grep -q '^| Was  *[0-9a-f]\{8\}' '$W/out' && grep -q -- '--allow-diverge' '$W/out'"
+check "header: Updating Harbor Panel <from> -> <to>" grep -q "^Harbor Panel.* - Updating Harbor Panel [0-9a-f.]* -> [0-9a-f.]*" "$W/out"
 LOGF="$(ls "$PANEL_UPGRADE_DIR"/upgrade-*.log | tail -1)"
 check "upgrade log: the steps of both and the raw output of install.sh" \
   bash -c "grep -q '^\[4/4\] health check' '$LOGF' && grep -q '^    \[2/2\] Second' '$LOGF' && grep -q '^raw-output-of-install$' '$LOGF'"

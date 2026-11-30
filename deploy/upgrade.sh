@@ -83,7 +83,7 @@ STATUS="$UPGRADE_DIR/status.json"
 KEEP="${UPGRADE_KEEP_LOGS:-10}"
 
 say()  { pg_say "[$(date -u +%H:%M:%S)] $*"; }
-die()  { printf '%serror:%s %s\n' "$PG_R" "$PG_RST" "$*" >&2; exit 1; }
+die()  { pg_die "$*"; }
 git_() { git -C "$REPO" -c safe.directory="$REPO" "$@"; }
 
 [ -d "$REPO/.git" ] || die "$REPO is not a git checkout (PANEL_REPO_DIR in $ENV_FILE)"
@@ -122,7 +122,7 @@ nstep() { S_STEP="$1"; pg_step "$1"; write_status; }
 
 # ---------------------------------------------------------------- git
 current_sha() { git_ rev-parse HEAD; }
-fetch() { say "git fetch origin"; git_ fetch --quiet --tags origin; }
+fetch() { say "git fetch origin"; git_ fetch "${PG_GIT4[@]}" --quiet --tags origin; }
 
 # Version in VERSION.md at <rev>: the first line that is only MAJOR.MINOR.PATCH (an optional leading v); empty = none.
 version_at() { git_ show "$1:VERSION.md" 2>/dev/null | sed -n 's/^[[:space:]]*v\{0,1\}\([0-9]\{1,\}\.[0-9]\{1,\}\.[0-9]\{1,\}\)[[:space:]]*$/\1/p' | head -1 || true; }
@@ -160,9 +160,9 @@ health_builtin() {
   instance="$(envval PANEL_INSTANCE)"; instance="${instance:-main}"
   while :; do
     err=""
-    curl -fsS -m 10 -o /dev/null "http://127.0.0.1:3000/api/trpc/auth.branding" 2>/dev/null || err="panel: /api/trpc/auth.branding does not answer 200"
+    curl -4 -fsS -m 10 -o /dev/null "http://127.0.0.1:3000/api/trpc/auth.branding" 2>/dev/null || err="panel: /api/trpc/auth.branding does not answer 200"
     if [ -z "$err" ]; then
-      curl -fsS -m 10 -o /dev/null -H "Authorization: Bearer $token" "http://127.0.0.1:$port/api/system" 2>/dev/null \
+      curl -4 -fsS -m 10 -o /dev/null -H "Authorization: Bearer $token" "http://127.0.0.1:$port/api/system" 2>/dev/null \
         || err="daemon: /api/system does not answer 200"
     fi
     if [ -z "$err" ]; then
@@ -227,14 +227,27 @@ fi
 if [ "$DRY_RUN" = 0 ]; then
   pg_init 4 "" upgrade.sh
   PG_ABORT_HINT="Nothing was changed yet; running deploy/upgrade.sh again is safe."
-  S_STEP="fetch"; pg_step "Fetching updates (git fetch origin)"   # status.json only exists after the lock
+  # The header names both versions: fetch first (with a status line), then the header and the step that did it.
+  S_STEP="fetch"
+  pg_spin_start "fetching updates (git fetch origin)"
+  git_ fetch "${PG_GIT4[@]}" --quiet --tags origin || { pg_spin_stop; die "git fetch origin failed (network? see git -C $REPO fetch origin)"; }
+  pg_spin_stop
+else
+  fetch
 fi
-fetch
 TARGET="$(resolve_target)"
+cv="$(version_at HEAD)" tv="$(version_at "$TARGET")"
 # Never go back to an older version: the latest release can be an ancestor of what is installed.
 if [ "$REF" = "origin/main" ]; then
-  cv="$(version_at HEAD)" tv="$(version_at "$TARGET")"
-  if [ -n "$tv" ] && [ -n "$cv" ] && ! version_gt "$tv" "$cv"; then TARGET="$CUR"; fi
+  if [ -n "$tv" ] && [ -n "$cv" ] && ! version_gt "$tv" "$cv"; then TARGET="$CUR" tv="$cv"; fi
+fi
+# "0.9.1 (1a2b3c4d)" for the header and the end box.
+vname() { if [ -n "$1" ]; then printf '%s (%s)' "$1" "$(short "$2")"; else short "$2"; fi; }
+if [ "$DRY_RUN" = 0 ]; then
+  if [ "$CUR" = "$TARGET" ]; then pg_header "Updating Harbor Panel: checking for updates" "$cv" "$(git_ show HEAD:STAGE 2>/dev/null | sed -n 's/^[[:space:]]*\([a-z][a-z0-9.-]\{0,15\}\)[[:space:]]*$/\1/p' | head -1 || true)"
+  else pg_header "Updating Harbor Panel ${cv:-$(short "$CUR")} $PG_ARR ${tv:-$(short "$TARGET")}" "$tv" "$(git_ show "$TARGET:STAGE" 2>/dev/null | sed -n 's/^[[:space:]]*\([a-z][a-z0-9.-]\{0,15\}\)[[:space:]]*$/\1/p' | head -1 || true)"; fi
+  pg_step "Fetching updates (git fetch origin)"
+  [ "$CUR" = "$TARGET" ] || pg_say "$(vname "$cv" "$CUR") $PG_ARR $(vname "$tv" "$TARGET")"
 fi
 if on_branch && [ "$ALLOW_DIVERGE" = 0 ] && ! git_ merge-base --is-ancestor "$CUR" "$TARGET"; then
   die "the current commit $(short "$CUR") is not an ancestor of $(short "$TARGET") (local commits?); use --allow-diverge to override"
@@ -304,7 +317,13 @@ if [ -z "$fail" ]; then
   step "done"
   S_STATE=success S_FINISHED="$(now)" S_ERROR=""; write_status
   say "upgrade finished: now at $(short "$TARGET")"
-  pg_finish "Upgraded $(short "$CUR") -> $(short "$TARGET")"
+  PANEL_DOMAIN_="$(envval PANEL_DOMAIN)"
+  pg_finish "Harbor Panel is updated to ${tv:-$(short "$TARGET")}" \
+    "${PG_D}Version${PG_RST}     ${PG_B}$(vname "$tv" "$TARGET")${PG_RST}" \
+    "${PG_D}Was${PG_RST}         $(vname "$cv" "$CUR")" \
+    ${PANEL_DOMAIN_:+"${PG_D}Panel${PG_RST}       https://$PANEL_DOMAIN_"} \
+    "" "${PG_D}Status${PG_RST}      systemctl status panel-daemon" \
+    "${PG_D}Roll back${PG_RST}   sudo $REPO/deploy/upgrade.sh --ref $CUR --allow-diverge"
   prune; exit 0
 fi
 

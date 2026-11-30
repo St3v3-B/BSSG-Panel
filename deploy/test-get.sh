@@ -64,6 +64,24 @@ cat > "$W/stubs/pgrep" <<'STUB'
 case "$*" in *unattended-upgrade*) [ -f /tmp/fuser-busy ] && [ "$(cat /tmp/fuser-busy)" -gt 0 ] && exit 0 ;; esac
 exit 1
 STUB
+# Fake git: clone and fetch must go over IPv4 (--ipv4); with FAKE_NO_V4=1 (no IPv4 route) they must not ask for it.
+# Violations go to /tmp/git.bad and fail; everything else runs the real git.
+cat > "$W/stubs/git" <<'STUB'
+#!/bin/sh
+sub=""; v4=0
+for a in "$@"; do case "$a" in clone|fetch) [ -n "$sub" ] || sub="$a" ;; --ipv4) v4=1 ;; esac; done
+if [ -n "$sub" ]; then
+  if [ "${FAKE_NO_V4:-0}" = 1 ] && [ "$v4" = 1 ]; then echo "git --ipv4 without IPv4: $*" >> /tmp/git.bad; exit 1; fi
+  if [ "${FAKE_NO_V4:-0}" != 1 ] && [ "$v4" = 0 ]; then echo "git $sub without --ipv4: $*" >> /tmp/git.bad; exit 1; fi
+fi
+exec /usr/bin/git "$@"
+STUB
+# Fake ip: an IPv4 default route unless FAKE_NO_V4=1.
+cat > "$W/stubs/ip" <<'STUB'
+#!/bin/sh
+case "$*" in "-4 route show default") [ "${FAKE_NO_V4:-0}" = 1 ] || echo "default via 192.0.2.1 dev eth0" ;; esac
+exit 0
+STUB
 chmod +x "$W/stubs/"*
 
 # ---------------------------------------------------------------- container
@@ -114,7 +132,11 @@ check "steps [1/11] .. [11/11] (get.sh 3, install.sh 8)" steps "$W/run1" 11
 check "no escape codes or carriage returns (no terminal)" bash -c "! grep -q \$'[\\e\\r]' '$W/run1'"
 check "full output in /var/log/harbor-panel-install.log (get.sh and install.sh)" \
   bash -c "docker exec '$C' sh -c 'grep -q \"^===== get.sh\" /var/log/harbor-panel-install.log && grep -q \"^\\[11/11\\] Starting the daemon\" /var/log/harbor-panel-install.log'"
-check "summary at the end: done in, log file" bash -c "grep -q '^✓ Dry run finished in ' '$W/run1' && grep -q 'Full output: /var/log/harbor-panel-install.log' '$W/run1'"
+check "header once (get.sh), end box: done in, log file" \
+  bash -c "[ \"\$(grep -c '^Harbor Panel' '$W/run1')\" = 1 ] && grep -q '^Full output: /var/log/harbor-panel-install.log$' '$W/run1' \
+    && grep -q '^+- ok Dry run finished in ' '$W/run1' && grep -q '^| Log  */var/log/harbor-panel-install.log  *|$' '$W/run1'"
+check "IPv4: git clone with --ipv4 (fake git), the header says so" \
+  bash -c "! docker exec '$C' test -e /tmp/git.bad && grep -q '^Network: IPv4 only' '$W/run1'"
 [ "$FAILS" = 0 ] || { echo "--- output of the first run"; cat "$W/run1"; }
 
 echo "== second run: update the existing checkout"
@@ -127,12 +149,18 @@ check "fast-forwarded to v2" test "$(head_in)" = "$(head_in /srv/origin.git)" -a
 check "install.sh ran again" grep -q "dry-run: everything is under" "$W/run2"
 check "still on branch main" test "$(docker exec "$C" git -C /opt/harbor-panel symbolic-ref --short HEAD)" = main
 
+echo "== no IPv4 route on the machine: dual-stack (git without --ipv4), with a note"
+get "$W/run2v6" FAKE_NO_V4=1 --dry-run --non-interactive; rc=$?
+check "exit 0, header: IPv4 and IPv6 (no IPv4 default route)" test "$rc" = 0 -a -n "$(grep '^Network: IPv4 and IPv6 (no IPv4 default route)$' "$W/run2v6")"
+check "git fetch without --ipv4 (fake git refuses it here)" bash -c "! docker exec '$C' test -e /tmp/git.bad"
+[ "$FAILS" = 0 ] || { echo "--- output"; cat "$W/run2v6"; docker exec "$C" cat /tmp/git.bad 2>/dev/null; }
+
 echo "== apt locked by unattended-upgrades (fake fuser/pgrep): wait, explain, then apt-get"
 docker exec "$C" sh -c 'echo 3 > /tmp/fuser-busy; : > /tmp/stub.log'
 get "$W/runapt" HARBOR_PG_POLL=0.2 --dry-run --non-interactive; rc=$?
 check "exit 0" test "$rc" = 0
 check "explained" grep -q "Ubuntu is installing updates in the background (unattended-upgrades); waiting until apt is free" "$W/runapt"
-check "waited until free, then installed" grep -q "✓ apt is free" "$W/runapt"
+check "waited until free, then installed" grep -q "ok apt is free" "$W/runapt"
 # shellcheck disable=SC2016 # $p is for sed in the container
 check "apt-get only after the lock was free" docker exec "$C" sh -c 'grep -q "fuser busy" /tmp/stub.log && grep -q "^apt-get install" /tmp/stub.log && ! sed -n "/^apt-get/,\$p" /tmp/stub.log | grep -q "fuser busy"'
 docker exec "$C" sh -c 'echo 100000 > /tmp/fuser-busy; : > /tmp/stub.log'

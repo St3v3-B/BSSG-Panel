@@ -37,12 +37,17 @@ set -euo pipefail
 # shellcheck shell=bash
 # Functions are called through traps and pg_run/pg_wait (indirectly); PG_RC/PG_ABORTED are read by cleanup commands.
 # shellcheck disable=SC2329,SC2034
-# Progress output for the installer scripts: get.sh, deploy/install.sh, deploy/upgrade.sh and deploy/join/join.sh.
+# Output of the installer scripts: get.sh, deploy/install.sh, deploy/upgrade.sh and deploy/join/join.sh.
 #
-# Numbered steps ("[3/11] Docker" ... "✓ 42 s"), a live status line for long work without output of its own (a spinner
-# with the elapsed time on a terminal, a plain "… still busy" line every 20 s otherwise), waiting for the apt/dpkg lock,
-# one log file with all raw output, a clear message on Ctrl+C and the last lines of the log on a failure. Colours only on
-# a terminal and never with NO_COLOR.
+# A header (anchor, name, version), numbered steps ("◆ Step 3/11 · Docker" ... "✓ Docker  42 s"), a live status line for
+# long work without output of its own (a spinner with the elapsed time on a terminal, a plain "... still busy" line every
+# 20 s otherwise), questions ("? Panel domain › "), image pulls with retries, waiting for the apt/dpkg lock, one log file
+# with all raw output, a clear message on Ctrl+C, an end box and, on a failure, an error box and the last lines of the log.
+#
+# Three looks, decided once at the outer level:
+#   fancy  a terminal with colour and a UTF-8 locale: ✓ ✗ ◆ ⠋ ─ │ ╭ ╮ ╰ ╯, colours, long lines wrapped to <= 80 columns;
+#   plain  everything else (no terminal, NO_COLOR, TERM=dumb, no UTF-8 locale): ASCII only ("[3/11] Docker", "ok 42 s",
+#          "FAIL", "+---+" boxes), colours only on a terminal without NO_COLOR, no escape codes without a terminal.
 #
 # get.sh and deploy/join/join.sh are served on their own (curl | bash, /join), so they carry a verbatim copy of this
 # file between the "BEGIN/END deploy/lib/progress.sh" markers: deploy/lib/embed-progress.sh copies it there and
@@ -50,45 +55,110 @@ set -euo pipefail
 #
 # Use:
 #   pg_init <steps> [log file] [name]   once; <steps> = the number of pg_step calls of this route (0 = no numbers)
+#   pg_header <subtitle> [version] [stage]  the anchor + "Harbor Panel <version> <stage>" + the log file (outer level only)
 #   pg_step "Title"                     starts the next step (closes the previous one with ✓ and its duration)
 #   pg_ok [note] / pg_skip [why]        closes the current step: ✓ / skipped
-#   pg_say "text"                       a line under the current step
+#   pg_say "text"                       a detail line under the current step (wrapped, dimmed on a terminal)
+#   pg_log "text"                       a line for the log file only
+#   pg_warn "text" / pg_die "text"      a warning (stderr) / an error that ends the script (the error box shows it)
 #   pg_run "label" cmd ...              runs cmd with its output into the log only, with the live status line;
-#                                       prints "✓ label · 12 s" or "✗ label: exit 2 · 3 s" and returns cmd's status
+#                                       prints "✓ label · 12 s" or "✗ label · exit 2" and returns cmd's status. A
+#                                       function can set PG_NOTE (e.g. a size) to show it next to the label.
+#   pg_pull "label" <image> cmd ...     pg_run for a docker pull: retried on network errors (backoff HARBOR_PULL_BACKOFF,
+#                                       default "2 5 10"), sets PG_PULL_WHY (network|missing|denied|other) and PG_PULL_V6
 #   pg_busy "label" cmd ...             runs cmd in this shell (it may set variables) with the live status line and
 #                                       shows its output afterwards
 #   pg_wait "label" <seconds> cmd ...   repeats cmd until it succeeds (status line meanwhile); 1 after <seconds>
 #   pg_spin_start "label" / pg_spin_stop  only the status line, around anything else (also inside $(...))
+#   pg_ask VAR "Label" [-e example] [-d default] [-h hint] [-s] [-v validator]
+#                                       one question (see "Questions" below); pg_confirm "question" [y|n]
+#   pg_ask_begin / pg_ask_end           around a group of questions (pg_ask does it itself for one)
+#   pg_box ok|err|warn|info "title" [line ...]  a box of at most 80 columns
 #   pg_apt "label" <apt-get args>       apt-get after waiting for the apt/dpkg lock (unattended-upgrades) and repairing an
 #                                       interrupted dpkg run; pg_apt_wait only waits
 #   pg_cleanup_add cmd ...              runs cmd at exit (also after Ctrl+C), e.g. removing a temporary file; it can
 #                                       read PG_RC (exit status) and PG_ABORTED (1 after Ctrl+C or a signal)
-#   pg_finish "Installed"               "✓ Installed in 6:42" + the log file (at the outer level only)
-# A failing command still stops the script as before (set -e, die); the exit handler then marks the step with ✗ and
-# shows the last lines of the log. Prompts: `read -p ... 2>&6` (fd 6 is the terminal side; see below).
+#   pg_finish "Installed" [line ...]    the end box: "✓ Installed in 6 min 42 s", the lines, the log file (outer level)
+# A failing command still stops the script as before (set -e, die); the exit handler then marks the step with ✗, shows
+# the error box (what failed, what to do, the log) and the last lines of the log.
+#
+# Questions: never while a status line or a heartbeat runs, and never before the lines printed before them are on the
+# screen. Ordinary output goes through the log pipe (a separate process, so it lags behind), questions straight to the
+# terminal (fd 6); pg_ask_begin therefore stops the status line, waits until every log pipe has written out what it got
+# (pg__sync: a marker line answered through a fifo), pauses every status line and heartbeat (also those of a parent
+# script: the pause file HARBOR_PG_STATE/pause) and throws away keys typed before the question (typeahead). Prompt,
+# validation message ("✗ not a valid domain", under the question) and the answer ("✓ Panel domain · panel.example.com")
+# go to the terminal and, without secrets, to the log.
+#
+# Network: everything goes over IPv4 (PG_CURL=(curl -4), PG_GIT4=(--ipv4) for git clone/fetch, Acquire::ForceIPv4 for
+# apt) unless HARBOR_IPV6=1 or the machine has no IPv4 default route (then dual-stack, with a note in the header).
+# Docker chooses the address of a pull itself: pg_pull blocks an IPv6 address that failed with a temporary unreachable
+# route (ip -6 route, removed again at the end, HARBOR_IP_CMD for tests) and tries again over IPv4.
 #
 # Between scripts (environment, set by this file): HARBOR_PG_LOG (the log file that is already being written: a child
-# appends to it instead of starting its own), HARBOR_PG_TTY/HARBOR_PG_COLOR (decided once, at the outer level, where
-# stdout is still the terminal), HARBOR_PG_T0 (start time), HARBOR_PG_DEPTH (nested script: its steps are indented),
-# HARBOR_PG_OFFSET/HARBOR_PG_TOTAL (get.sh continues its numbering in install.sh/upgrade.sh). fd 6 is the terminal side
-# (status line, heartbeat, prompts), inherited by children.
-# Settings: NO_COLOR, HARBOR_APT_WAIT (seconds to wait for apt, default 1200). Only for tests: HARBOR_PG_FORCE_TTY=1,
-# HARBOR_PG_HEARTBEAT (seconds, default 20), HARBOR_PG_POLL (seconds between checks, default 2), HARBOR_DPKG_UPDATES.
+# appends to it instead of starting its own), HARBOR_PG_LOGGING (a log pipe exists: pg_log/pg__sync markers reach it),
+# HARBOR_PG_TTY/HARBOR_PG_COLOR/HARBOR_PG_FANCY/HARBOR_PG_COLS (decided once, at the outer level, where stdout is still
+# the terminal), HARBOR_PG_STATE (a directory: the pause flag, the error and step of a failed child), HARBOR_PG_T0 (start
+# time), HARBOR_PG_HEADER (header printed), HARBOR_PG_DEPTH (nested script: its steps are indented),
+# HARBOR_PG_OFFSET/HARBOR_PG_TOTAL (get.sh continues its numbering in install.sh/upgrade.sh), HARBOR_NET4/HARBOR_NET_WHY.
+# fd 6 is the terminal side (status line, heartbeat, questions), inherited by children.
+# Settings: NO_COLOR, HARBOR_IPV6=1, HARBOR_APT_WAIT (seconds to wait for apt, default 1200). Only for tests:
+# HARBOR_PG_FORCE_TTY=1, HARBOR_PG_COLS, HARBOR_PG_HEARTBEAT (seconds, default 20), HARBOR_PG_POLL (seconds between
+# checks, default 2), HARBOR_DPKG_UPDATES, HARBOR_PULL_BACKOFF, HARBOR_IP_CMD.
 
 PG_INIT=0 PG_TOTAL=0 PG_I=0 PG_OFFSET=0 PG_TITLE="" PG_OPEN=0 PG_T0=0 PG_STEP_T0=0 PG_LOG="" PG_NAME=installer
-PG_TTY=0 PG_DEPTH=0 PG_INDENT="" PG_SPIN_PID="" PG_ABORTED=0 PG_IN_CHILD=0 PG_TAIL=1 PG_BUSY_TMP="" PG_SAVED_OUT="" PG_SAVED_ERR=""
+PG_TTY=0 PG_FANCY=0 PG_DEPTH=0 PG_INDENT="" PG_SPIN_PID="" PG_ABORTED=0 PG_IN_CHILD=0 PG_TAIL=1 PG_BUSY_TMP=""
+PG_SAVED_OUT="" PG_SAVED_ERR="" PG_W=80 PG_COLS=80 PG_NOTE="" PG_OWN_STATE=0 PG_ASKING=0 PG_ASK_FD=0 PG_ASK_NONE=0 PG_FLUSHED=0
 PG_ABORT_HINT="Running it again is safe: it continues where it can."
-PG_B="" PG_G="" PG_R="" PG_Y="" PG_D="" PG_RST=""
-PG_CLEANUP=() PG_LOGGERS=() PG_NORMAL_OUT="" PG_NORMAL_ERR=""
+PG_B="" PG_G="" PG_R="" PG_Y="" PG_D="" PG_C="" PG_RST=""
+PG_CLEANUP=() PG_LOGGERS=() PG_NORMAL_OUT="" PG_NORMAL_ERR="" PG_V6_BLOCKED=()
+PG_PULL_WHY="" PG_PULL_V6=0 PG_PULL_V6ADDR=""
+
+# Glyphs: ASCII until pg_init decides on the fancy look.
+pg__glyphs() {
+  if [ "$PG_FANCY" = 1 ]; then
+    PG_OKS="✓" PG_XS="✗" PG_STEPS="◆" PG_DOT="·" PG_ELL="…" PG_ARR="→" PG_PR="›" PG_WARNS="!" PG_RETRY="↻" PG_SKIPS="–"
+    PG_H="─" PG_V="│" PG_TL="╭" PG_TR="╮" PG_BL="╰" PG_BR="╯" PG_BULLET="•"
+    PG_FRAMES=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+  else
+    PG_OKS="ok" PG_XS="FAIL" PG_STEPS="==>" PG_DOT="-" PG_ELL="..." PG_ARR="->" PG_PR=">" PG_WARNS="!" PG_RETRY="retry" PG_SKIPS="-"
+    PG_H="-" PG_V="|" PG_TL="+" PG_TR="+" PG_BL="+" PG_BR="+" PG_BULLET="*"
+    PG_FRAMES=('|' '/' '-' "\\")
+  fi
+}
+pg__glyphs
 
 pg__now() { printf '%(%s)T' -1; }
-# Duration for a finished step: "42 s", "1:23", "1:02:03".
+# Duration: "42 s", "4 min 12 s", "1 h 2 min".
 pg_dur() {
   local s="$1"
   if [ "$s" -lt 60 ]; then printf '%d s' "$s"
-  elif [ "$s" -lt 3600 ]; then printf '%d:%02d' $((s / 60)) $((s % 60))
-  else printf '%d:%02d:%02d' $((s / 3600)) $((s % 3600 / 60)) $((s % 60)); fi
+  elif [ "$s" -lt 3600 ]; then
+    if [ $((s % 60)) = 0 ]; then printf '%d min' $((s / 60)); else printf '%d min %d s' $((s / 60)) $((s % 60)); fi
+  else printf '%d h %d min' $((s / 3600)) $((s % 3600 / 60)); fi
 }
+
+# ---------------------------------------------------------------- network: IPv4 unless HARBOR_IPV6=1 or no IPv4 route
+pg__net_init() {
+  if [ -z "${HARBOR_NET4:-}" ]; then
+    HARBOR_NET4=1 HARBOR_NET_WHY=""
+    if [ "${HARBOR_IPV6:-0}" = 1 ]; then HARBOR_NET4=0 HARBOR_NET_WHY="HARBOR_IPV6=1"
+    elif command -v "${HARBOR_IP_CMD:-ip}" >/dev/null 2>&1 && [ -z "$("${HARBOR_IP_CMD:-ip}" -4 route show default 2>/dev/null)" ]; then
+      HARBOR_NET4=0 HARBOR_NET_WHY="no IPv4 default route"
+    fi
+    export HARBOR_NET4 HARBOR_NET_WHY
+  fi
+  if [ "$HARBOR_NET4" = 1 ]; then PG_CURL=(curl -4) PG_GIT4=(--ipv4) PG_APT4=(-o Acquire::ForceIPv4=true)
+  else PG_CURL=(curl) PG_GIT4=() PG_APT4=(); fi
+}
+pg__net_init
+# "IPv4 only" / "IPv4 and IPv6 (why)", for the header.
+pg_net_summary() {
+  if [ "$HARBOR_NET4" = 1 ]; then printf 'IPv4 only (HARBOR_IPV6=1 allows IPv6)'
+  else printf 'IPv4 and IPv6 (%s)' "$HARBOR_NET_WHY"; fi
+}
+
+pg__utf8() { local l="${LC_ALL:-${LC_CTYPE:-${LANG:-}}}"; shopt -s nocasematch; [[ "$l" == *utf-8* || "$l" == *utf8* ]]; local rc=$?; shopt -u nocasematch; return "$rc"; }
 
 pg_init() { # <steps> [log file] [name]
   PG_NAME="${3:-installer}"
@@ -97,20 +167,32 @@ pg_init() { # <steps> [log file] [name]
   unset HARBOR_PG_OFFSET HARBOR_PG_TOTAL
   PG_DEPTH="${HARBOR_PG_DEPTH:-0}"
   unset HARBOR_PG_DEPTH
-  PG_INDENT=""; local d; for ((d = 0; d < PG_DEPTH; d++)); do PG_INDENT+="    "; done
+  PG_INDENT=""; local d c; for ((d = 0; d < PG_DEPTH; d++)); do PG_INDENT+="    "; done
   PG_T0="${HARBOR_PG_T0:-$(pg__now)}"; export HARBOR_PG_T0="$PG_T0"
   # Terminal or not: decided once at the outer level (a child's stdout is the log pipe).
   if [ -z "${HARBOR_PG_TTY:-}" ] || ! { : >&6; } 2>/dev/null; then
     HARBOR_PG_TTY=0
     if [ "${HARBOR_PG_FORCE_TTY:-0}" = 1 ] || [ -t 1 ]; then HARBOR_PG_TTY=1; fi
-    HARBOR_PG_COLOR=0
+    HARBOR_PG_COLOR=0 HARBOR_PG_FANCY=0
     if [ "$HARBOR_PG_TTY" = 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then HARBOR_PG_COLOR=1; fi
+    if [ "$HARBOR_PG_COLOR" = 1 ] && pg__utf8; then HARBOR_PG_FANCY=1; fi
+    c="${HARBOR_PG_COLS:-}"
+    if [ -z "$c" ] && [ "$HARBOR_PG_TTY" = 1 ]; then c="$({ stty size </dev/tty; } 2>/dev/null | awk '{print $2}')" || c=""; fi
+    [[ "$c" =~ ^[0-9]+$ ]] && [ "$c" -ge 20 ] || c=80
+    HARBOR_PG_COLS="$c"
     exec 6>&1
-    export HARBOR_PG_TTY HARBOR_PG_COLOR
+    export HARBOR_PG_TTY HARBOR_PG_COLOR HARBOR_PG_FANCY HARBOR_PG_COLS
   fi
-  PG_TTY="$HARBOR_PG_TTY"
+  PG_TTY="$HARBOR_PG_TTY" PG_FANCY="${HARBOR_PG_FANCY:-0}" PG_COLS="${HARBOR_PG_COLS:-80}"
+  PG_W="$PG_COLS"; [ "$PG_W" -le 80 ] || PG_W=80
+  pg__glyphs
   if [ "${HARBOR_PG_COLOR:-0}" = 1 ]; then
-    PG_B=$'\033[1m' PG_G=$'\033[32m' PG_R=$'\033[31m' PG_Y=$'\033[33m' PG_D=$'\033[2m' PG_RST=$'\033[0m'
+    PG_B=$'\033[1m' PG_G=$'\033[32m' PG_R=$'\033[31m' PG_Y=$'\033[33m' PG_D=$'\033[2m' PG_C=$'\033[36m' PG_RST=$'\033[0m'
+  fi
+  # Shared state of this run: the pause flag of the status lines and the error of a failed child.
+  if [ -z "${HARBOR_PG_STATE:-}" ] || [ ! -d "$HARBOR_PG_STATE" ]; then
+    HARBOR_PG_STATE="$(mktemp -d "${TMPDIR:-/tmp}/harbor-pg.XXXXXX" 2>/dev/null)" || HARBOR_PG_STATE=""
+    export HARBOR_PG_STATE; PG_OWN_STATE=1
   fi
   PG_INIT=1
   if [ -n "${HARBOR_PG_LOG:-}" ]; then PG_LOG="$HARBOR_PG_LOG"
@@ -125,11 +207,22 @@ pg_init() { # <steps> [log file] [name]
 }
 
 # Copies one stream line by line to where it went before and, without colour codes, to the log. Ignores Ctrl+C, so the
-# "aborted" message still reaches the log; ends when every writer has closed the pipe.
-pg__logger() { # <log file>
+# "aborted" message still reaches the log; ends when every writer has closed the pipe. <up> = 1: its output goes into
+# another log pipe (upgrade.sh started by get.sh), which answers the sync markers and also gets the log-only lines.
+pg__logger() { # <log file> <up 0|1>
   trap '' INT TERM HUP
-  local l re=$'\e''\[[0-9;?]*[A-Za-z]'
+  local l f re=$'\e''\[[0-9;?]*[A-Za-z]'
   while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in
+      $'\036PGSYNC '*)
+        if [ "$2" = 1 ]; then printf '%s\n' "$l"
+        else f="${l#*PGSYNC }"; [ -p "$f" ] && printf 'x\n' > "$f" 2>/dev/null; fi
+        continue ;;
+      $'\037'*)
+        l="${l#$'\037'}"; printf '%s\n' "$l" >> "$1"
+        [ "$2" != 1 ] || printf '\037%s\n' "$l"
+        continue ;;
+    esac
     printf '%s\n' "$l"
     while [[ "$l" =~ $re ]]; do l="${l/"${BASH_REMATCH[0]}"/}"; done
     printf '%s\n' "${l//$'\r'/}" >> "$1"
@@ -139,50 +232,215 @@ pg__logger() { # <log file>
 # Starts writing all output (stdout and stderr) to <log file> as well. Also when a parent already logs elsewhere
 # (upgrade.sh started by get.sh): both logs then get this script's output.
 pg_log_start() { # <log file>
-  local f="$1"
+  local f="$1" up=0
   [ "${#PG_LOGGERS[@]}" = 0 ] || return 0
   mkdir -p "$(dirname "$f")" 2>/dev/null || true
   if ! { : >> "$f"; } 2>/dev/null; then pg_say "${PG_Y}note:${PG_RST} cannot write $f; no log file"; return 0; fi
   chmod 600 "$f" 2>/dev/null || true
   printf '\n===== %s, %s (%s) =====\n' "$PG_NAME" "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$(uname -n 2>/dev/null)" >> "$f"
-  PG_LOG="$f"; export HARBOR_PG_LOG="$f"
+  [ "${HARBOR_PG_LOGGING:-0}" = 1 ] && up=1
+  PG_LOG="$f"; export HARBOR_PG_LOG="$f" HARBOR_PG_LOGGING=1
   exec {PG_SAVED_OUT}>&1 {PG_SAVED_ERR}>&2
-  exec > >(pg__logger "$f"); PG_LOGGERS+=("$!")
-  exec 2> >(pg__logger "$f" >&2); PG_LOGGERS+=("$!")
+  exec > >(pg__logger "$f" "$up"); PG_LOGGERS+=("$!")
+  exec 2> >(pg__logger "$f" "$up" >&2); PG_LOGGERS+=("$!")
   if [ -n "$PG_NORMAL_OUT" ]; then exec {PG_NORMAL_OUT}>&- {PG_NORMAL_ERR}>&-; exec {PG_NORMAL_OUT}>&1 {PG_NORMAL_ERR}>&2; fi
 }
 
+# A line for the log file only (in order with the other output when a log pipe exists).
+pg_log() {
+  if [ "${HARBOR_PG_LOGGING:-0}" = 1 ] && [ -n "$PG_LOG" ]; then printf '\037%s\n' "$*"
+  elif [ -n "$PG_LOG" ]; then printf '%s\n' "$*" >> "$PG_LOG" 2>/dev/null || true; fi
+  return 0
+}
+# Waits until every log pipe has written out what it got so far (at most 3 s): then a line written straight to the
+# terminal (fd 6) really comes after them.
+pg__sync() {
+  [ "${HARBOR_PG_LOGGING:-0}" = 1 ] || return 0
+  local f fd n=0 a
+  f="${HARBOR_PG_STATE:-${TMPDIR:-/tmp}}/sync.$$.$RANDOM"
+  if ! mkfifo -m 600 "$f" 2>/dev/null; then sleep 0.3; return 0; fi
+  exec {fd}<>"$f"
+  printf '\036PGSYNC %s\n' "$f"
+  printf '\036PGSYNC %s\n' "$f" >&2
+  while [ "$n" -lt 2 ] && read -r -t 3 -u "$fd" a; do n=$((n + 1)); done
+  exec {fd}<&-
+  rm -f "$f"
+  return 0
+}
+
+# ---------------------------------------------------------------- text helpers
+PG_VLEN=0
+pg__vlen() { local s="$1" re=$'\e''\[[0-9;?]*[A-Za-z]'; while [[ "$s" =~ $re ]]; do s="${s/"${BASH_REMATCH[0]}"/}"; done; PG_VLEN=${#s}; }
+# Prints <text> wrapped to <width> columns: the first line after <prefix>, the others after <cont>. Escape codes count
+# as zero width; a word longer than a line is cut. PG_WRAP_N = the number of lines. <style> wraps each line (colour).
+PG_WRAP_N=0
+pg__wrap() { # <prefix> <cont> <width> <style> <text>
+  local p="$1" cont="$2" w="$3" st="$4" text="$5" line="" lw=0 word wl pw avail first=1 end=""
+  [ -z "$st" ] || end="$PG_RST"
+  PG_WRAP_N=0
+  pg__vlen "$p"; pw=$PG_VLEN
+  # Fits: as it is (keeps runs of spaces, e.g. aligned columns).
+  pg__vlen "$text"
+  if [ $((pw + PG_VLEN)) -le "$w" ]; then printf '%s%s%s%s
+' "$p" "$st" "$text" "$end"; PG_WRAP_N=1; return 0; fi
+  avail=$((w - pw)); [ "$avail" -ge 10 ] || avail=10
+  local -a words
+  read -ra words <<<"$text"
+  [ "${#words[@]}" -gt 0 ] || { printf '%s\n' "$p"; PG_WRAP_N=1; return 0; }
+  for word in "${words[@]}"; do
+    pg__vlen "$word"; wl=$PG_VLEN
+    while [ "$wl" -gt "$avail" ] && [ "$lw" = 0 ]; do
+      printf '%s%s%s%s\n' "$p" "$st" "${word:0:$avail}" "$end"; PG_WRAP_N=$((PG_WRAP_N + 1))
+      word="${word:$avail}"; wl=$((wl - avail))
+      if [ "$first" = 1 ]; then first=0; p="$cont"; pg__vlen "$p"; avail=$((w - PG_VLEN)); [ "$avail" -ge 10 ] || avail=10; fi
+    done
+    # A word longer than a whole line (a path, a URL): fill this line with its start.
+    if [ "$lw" -gt 0 ] && [ "$wl" -gt "$avail" ] && [ $((avail - lw - 1)) -ge 8 ]; then
+      local sp=$((avail - lw - 1))
+      printf '%s%s%s %s%s\n' "$p" "$st" "$line" "${word:0:$sp}" "$end"; PG_WRAP_N=$((PG_WRAP_N + 1)); line="" lw=0
+      word="${word:$sp}"; wl=$((wl - sp))
+      if [ "$first" = 1 ]; then first=0; p="$cont"; pg__vlen "$p"; avail=$((w - PG_VLEN)); [ "$avail" -ge 10 ] || avail=10; fi
+      while [ "$wl" -gt "$avail" ]; do
+        printf '%s%s%s%s\n' "$p" "$st" "${word:0:$avail}" "$end"; PG_WRAP_N=$((PG_WRAP_N + 1))
+        word="${word:$avail}"; wl=$((wl - avail))
+      done
+    fi
+    if [ "$lw" -gt 0 ] && [ $((lw + 1 + wl)) -gt "$avail" ]; then
+      printf '%s%s%s%s\n' "$p" "$st" "$line" "$end"; PG_WRAP_N=$((PG_WRAP_N + 1)); line="" lw=0
+      if [ "$first" = 1 ]; then first=0; p="$cont"; pg__vlen "$p"; avail=$((w - PG_VLEN)); [ "$avail" -ge 10 ] || avail=10; fi
+      while [ "$wl" -gt "$avail" ]; do
+        printf '%s%s%s%s\n' "$p" "$st" "${word:0:$avail}" "$end"; PG_WRAP_N=$((PG_WRAP_N + 1))
+        word="${word:$avail}"; wl=$((wl - avail))
+      done
+    fi
+    if [ "$lw" = 0 ]; then line="$word" lw=$wl; else line+=" $word"; lw=$((lw + 1 + wl)); fi
+  done
+  [ "$lw" = 0 ] || { printf '%s%s%s%s\n' "$p" "$st" "$line" "$end"; PG_WRAP_N=$((PG_WRAP_N + 1)); }
+  return 0
+}
+# Cuts <text> (no escape codes) to <n> characters with "…".
+pg__cut() { local t="$1" n="$2"; if [ "${#t}" -le "$n" ]; then printf '%s' "$t"; else printf '%s%s' "${t:0:$((n - ${#PG_ELL}))}" "$PG_ELL"; fi; }
+# <left> and <right> on one line of PG_W columns, <right> right-aligned (fancy); plain: "<left> - <right>".
+pg__lr() { # <left> <right>
+  local l="$1" r="$2" pad
+  if [ "$PG_FANCY" != 1 ]; then printf '%s%s\n' "$l" "${r:+ $PG_DOT $r}"; return; fi
+  pg__vlen "$l"; pad=$PG_VLEN; pg__vlen "$r"; pad=$((PG_W - pad - PG_VLEN))
+  [ "$pad" -ge 2 ] || pad=2
+  printf '%s%*s%s%s%s\n' "$l" "$pad" "" "$PG_D" "$r" "$PG_RST"
+}
+
 pg__line() { printf '%s%s\n' "$PG_INDENT" "$*"; }
-pg_say() { pg__line "  $*"; }
+pg_say() {
+  if [ "$PG_FANCY" = 1 ]; then pg__wrap "$PG_INDENT    " "$PG_INDENT      " "$PG_W" "$PG_D" "$*"
+  else pg__line "  $*"; fi
+}
+pg_warn() {
+  if [ "$PG_FANCY" = 1 ]; then pg__wrap "$PG_INDENT    ${PG_Y}${PG_B}${PG_WARNS}${PG_RST} " "$PG_INDENT      " "$PG_W" "$PG_Y" "$*" >&2
+  else printf '%swarning:%s %s\n' "$PG_Y" "$PG_RST" "$*" >&2; fi
+}
+# The error that ends the script: plain "error: ..."; fancy: kept for the error box (and the log).
+pg_die() {
+  if [ -n "${HARBOR_PG_STATE:-}" ] && [ "$PG_INIT" = 1 ]; then
+    printf '%s\n' "$*" > "$HARBOR_PG_STATE/error" 2>/dev/null || true
+    pg_where > "$HARBOR_PG_STATE/where" 2>/dev/null || true
+  fi
+  if [ "$PG_FANCY" = 1 ] && [ -n "${HARBOR_PG_STATE:-}" ]; then pg_log "error: $*"
+  else printf '%serror:%s %s\n' "$PG_R" "$PG_RST" "$*" >&2; fi
+  exit 1
+}
+
+# ---------------------------------------------------------------- header and steps
+# The anchor of the Harbor logo, 5 lines.
+PG_LOGO=('      O' '   ---+---' '      |' '   \  |  /' "    '-+-'")
+pg_header() { # <subtitle> [version] [stage]
+  [ "$PG_DEPTH" = 0 ] && [ "${HARBOR_PG_HEADER:-0}" != 1 ] || return 0
+  export HARBOR_PG_HEADER=1
+  local sub="$1" ver="${2:-}" stage="${3:-}" i right
+  if [ "$PG_FANCY" = 1 ]; then
+    printf '\n'
+    for i in 0 1 2 3 4; do
+      right=""
+      case "$i" in
+        1) right="${PG_B}Harbor Panel${PG_RST}${ver:+ ${PG_C}$ver${PG_RST}}${stage:+  ${PG_Y}$stage${PG_RST}}" ;;
+        2) right="$sub" ;;
+      esac
+      printf '%s%-14s%s%s\n' "$PG_C" "${PG_LOGO[$i]}" "$PG_RST" "$right"
+    done
+    printf '\n'
+    [ -z "$PG_LOG" ] || pg__wrap "  Log      " "           " "$PG_W" "$PG_D" "$PG_LOG"
+    pg__wrap "  Network  " "           " "$PG_W" "$PG_D" "$(pg_net_summary)"
+  else
+    printf '%sHarbor Panel%s%s%s - %s\n' "$PG_B" "${ver:+ $ver}" "${stage:+ ($stage)}" "$PG_RST" "$sub"
+    [ -z "$PG_LOG" ] || printf 'Full output: %s\n' "$PG_LOG"
+    printf 'Network: %s\n' "$(pg_net_summary)"
+  fi
+  return 0
+}
 
 pg_step() { # <title>
   pg_ok ""
   PG_I=$((PG_I + 1)); PG_TITLE="$1"; PG_STEP_T0="$(pg__now)"; PG_OPEN=1
-  if [ "$PG_TOTAL" -gt 0 ]; then pg__line "${PG_B}[$((PG_OFFSET + PG_I))/$PG_TOTAL]${PG_RST} ${PG_B}$1${PG_RST}"
+  if [ "$PG_FANCY" = 1 ]; then
+    local head t
+    if [ "$PG_TOTAL" -gt 0 ]; then head="Step $((PG_OFFSET + PG_I))/$PG_TOTAL $PG_DOT "; else head=""; fi
+    pg__vlen "$PG_INDENT$head"; t="$(pg__cut "$1" $((PG_W - PG_VLEN - 2)))"
+    printf '\n%s%s%s%s %s%s%s%s\n' "$PG_INDENT" "$PG_C" "$PG_STEPS" "$PG_RST" "$PG_D" "$head" "$PG_RST" "$PG_B$t$PG_RST"
+  elif [ "$PG_TOTAL" -gt 0 ]; then pg__line "${PG_B}[$((PG_OFFSET + PG_I))/$PG_TOTAL]${PG_RST} ${PG_B}$1${PG_RST}"
   else pg__line "${PG_B}==> $1${PG_RST}"; fi
 }
 pg_ok() { # [note]
   [ "$PG_OPEN" = 1 ] || return 0
   PG_OPEN=0
-  pg__line "  ${PG_G}✓${PG_RST} ${1:+$1 · }$(pg_dur $(($(pg__now) - PG_STEP_T0)))"
+  local d; d="$(pg_dur $(($(pg__now) - PG_STEP_T0)))"
+  if [ "$PG_FANCY" = 1 ]; then
+    local room=$((PG_W - ${#PG_INDENT} - 8 - ${#d})) t n="${1:-}"
+    [ ${#n} -le $((room / 2)) ] || n="$(pg__cut "$n" $((room / 2)))"
+    local extra=0; [ -z "$n" ] || extra=$((${#n} + 3))
+    t="$(pg__cut "$PG_TITLE" $((room - extra)))"
+    pg__lr "$PG_INDENT  ${PG_G}${PG_OKS}${PG_RST} $t${n:+ ${PG_D}$PG_DOT $n${PG_RST}}" "$d"
+  else pg__line "  ${PG_G}${PG_OKS}${PG_RST} ${1:+$1 $PG_DOT }$d"; fi
 }
 pg_skip() { # [why]
   [ "$PG_OPEN" = 1 ] || return 0
   PG_OPEN=0
-  pg__line "  ${PG_D}– skipped${1:+ ($1)}${PG_RST}"
+  if [ "$PG_FANCY" = 1 ]; then pg__line "  ${PG_D}${PG_SKIPS} $PG_TITLE $PG_DOT skipped${1:+ ($1)}${PG_RST}"
+  else pg__line "  ${PG_D}- skipped${1:+ ($1)}${PG_RST}"; fi
 }
 pg_fail() { # <reason>
   [ "$PG_OPEN" = 1 ] || return 0
   PG_OPEN=0
-  pg__line "  ${PG_R}✗${PG_RST} ${1:-failed} · $(pg_dur $(($(pg__now) - PG_STEP_T0)))"
+  local d; d="$(pg_dur $(($(pg__now) - PG_STEP_T0)))"
+  if [ "$PG_FANCY" = 1 ]; then
+    local room=$((PG_W - ${#PG_INDENT} - 8 - ${#d})) n="${1:-failed}"
+    [ ${#n} -le $((room / 2)) ] || n="$(pg__cut "$n" $((room / 2)))"
+    pg__lr "$PG_INDENT  ${PG_R}${PG_XS} $(pg__cut "$PG_TITLE" $((room - ${#n} - 3)))${PG_RST} ${PG_D}$PG_DOT${PG_RST} ${PG_R}$n${PG_RST}" "$d"
+  else pg__line "  ${PG_R}${PG_XS}${PG_RST} ${1:-failed} $PG_DOT $d"; fi
 }
-# "[3/11] Docker" for messages: the step that is running now.
+# "step 3/11 (Docker)" for messages: the step that is running now.
 pg_where() { if [ "$PG_TOTAL" -gt 0 ] && [ "$PG_I" -gt 0 ]; then printf 'step %d/%d (%s)' $((PG_OFFSET + PG_I)) "$PG_TOTAL" "$PG_TITLE"; elif [ -n "$PG_TITLE" ]; then printf '%s' "$PG_TITLE"; fi; }
 
+# A result line of an item (pg_run, pg_pull): ok|fail|retry <label> [note] [duration].
+pg__item() {
+  local kind="$1" label="$2" note="${3:-}" d="${4:-}" sym col
+  case "$kind" in ok) sym="$PG_OKS" col="$PG_G" ;; fail) sym="$PG_XS" col="$PG_R" ;; *) sym="$PG_RETRY" col="$PG_Y" ;; esac
+  if [ "$PG_FANCY" = 1 ]; then
+    local room=$((PG_W - ${#PG_INDENT} - 10 - ${#d} - ${#note}))
+    [ "$room" -ge 16 ] || room=16
+    label="$(pg__cut "$label" "$room")"
+    if [ "$kind" = ok ]; then pg__lr "$PG_INDENT    ${col}${sym}${PG_RST} $label${note:+ ${PG_D}$PG_DOT $note${PG_RST}}" "$d"
+    elif [ "$kind" = fail ]; then pg__lr "$PG_INDENT    ${col}${sym} $label${PG_RST}${note:+ ${PG_D}$PG_DOT${PG_RST} ${PG_R}$note${PG_RST}}" "$d"
+    else pg__wrap "$PG_INDENT    ${col}${sym}${PG_RST} " "$PG_INDENT      " "$PG_W" "" "$label: $note"; fi
+  else
+    if [ "$kind" = retry ]; then pg__line "  ${col}${sym}${PG_RST} $label: $note"
+    elif [ "$kind" = fail ]; then pg__line "  ${col}${sym}${PG_RST} $label${note:+: $note}${d:+ $PG_DOT $d}"
+    else pg__line "  ${col}${sym}${PG_RST} $label${note:+ $PG_DOT $note}${d:+ $PG_DOT $d}"; fi
+  fi
+}
+
 # ---------------------------------------------------------------- live status line
+pg__paused() { [ -n "${HARBOR_PG_STATE:-}" ] && [ -e "$HARBOR_PG_STATE/pause" ]; }
 pg__spinner() { # <label>
-  local label="$1" t0 el i=0 next hb="${HARBOR_PG_HEARTBEAT:-20}" c sfd=""   # c: the clock, always m:ss ("0:35")
-  local frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏)
+  local label="$1" t0 el i=0 next hb="${HARBOR_PG_HEARTBEAT:-20}" c sfd="" shown=0   # c: the clock, always m:ss ("0:35")
   # Sleep without an external `sleep`: a killed spinner must not leave a process behind that holds the script's file
   # descriptors (upgrade.sh's flock, the log pipes). `read -t` on a pipe nobody writes to.
   exec {sfd}<> <(:) 2>/dev/null || sfd=""
@@ -191,17 +449,24 @@ pg__spinner() { # <label>
   if [ "$PG_TTY" = 1 ]; then
     pg__nap 0.3
     while :; do
+      # A question is on the screen (pg_ask_begin): no status line, also not the clearing of one.
+      if pg__paused; then shown=0; pg__nap 0.2; continue; fi
       el=$(($(pg__now) - t0)); printf -v c '%d:%02d' $((el / 60)) $((el % 60))
-      printf '\r%s  %s%s%s %s … %s\033[K' "$PG_INDENT" "$PG_Y" "${frames[i % 10]}" "$PG_RST" "$label" "$c" >&6
-      i=$((i + 1)); pg__nap 0.12
+      if [ "$PG_FANCY" = 1 ]; then
+        printf '\r%s    %s%s%s %s %s %s%s%s\033[K' "$PG_INDENT" "$PG_C" "${PG_FRAMES[i % 10]}" "$PG_RST" "$label" "$PG_ELL" "$PG_D" "$c" "$PG_RST" >&6
+      else
+        printf '\r%s  %s%s%s %s %s %s\033[K' "$PG_INDENT" "$PG_Y" "${PG_FRAMES[i % ${#PG_FRAMES[@]}]}" "$PG_RST" "$label" "$PG_ELL" "$c" >&6
+      fi
+      shown=1; i=$((i + 1)); pg__nap 0.12
     done
   else
     while :; do
       pg__nap 1
       el=$(($(pg__now) - t0))
+      if pg__paused; then next=$((el + hb)); continue; fi
       if [ "$el" -ge "$next" ]; then
         printf -v c '%d:%02d' $((el / 60)) $((el % 60))
-        printf '%s  … still busy: %s (%s)\n' "$PG_INDENT" "$label" "$c" >&6
+        printf '%s  ... still busy: %s (%s)\n' "$PG_INDENT" "$label" "$c" >&6
         next=$((next + hb))
       fi
     done
@@ -210,8 +475,9 @@ pg__spinner() { # <label>
 pg_spin_start() { # <label>
   pg_spin_stop
   [ "$PG_INIT" = 1 ] || return 0
-  local label="$1"
-  [ "${#label}" -le 70 ] || label="${label:0:67}..."
+  local label="$1" max=$((PG_W - 24))
+  [ "$max" -ge 20 ] || max=20
+  label="$(pg__cut "$label" "$max")"
   ( trap - INT TERM HUP EXIT; pg__spinner "$label" ) </dev/null >/dev/null 2>&1 &
   PG_SPIN_PID=$!
 }
@@ -220,25 +486,106 @@ pg_spin_stop() {
   kill "$PG_SPIN_PID" 2>/dev/null || true
   wait "$PG_SPIN_PID" 2>/dev/null || true
   PG_SPIN_PID=""
-  if [ "$PG_TTY" = 1 ]; then printf '\r\033[K' >&6; fi
+  if [ "$PG_TTY" = 1 ] && ! pg__paused; then printf '\r\033[K' >&6; fi
   return 0
 }
 
 pg_run() { # <label> <cmd ...>
   local label="$1" t0 rc=0 out tmp=""; shift
-  t0="$(pg__now)"
+  t0="$(pg__now)"; PG_NOTE=""
   if [ -n "$PG_LOG" ]; then out="$PG_LOG"; printf -- '--- %s: %s\n' "$label" "$*" >> "$out"
   else tmp="$(mktemp)"; out="$tmp"; fi
   pg_spin_start "$label"
   "$@" >> "$out" 2>&1 </dev/null || rc=$?
   pg_spin_stop
-  if [ "$rc" = 0 ]; then pg_say "${PG_G}✓${PG_RST} $label · $(pg_dur $(($(pg__now) - t0)))"
+  if [ "$rc" = 0 ]; then pg__item ok "$label" "$PG_NOTE" "$(pg_dur $(($(pg__now) - t0)))"
   else
-    pg_say "${PG_R}✗${PG_RST} $label: exit $rc · $(pg_dur $(($(pg__now) - t0)))"
+    pg__item fail "$label" "exit $rc" "$(pg_dur $(($(pg__now) - t0)))"
     if [ -n "$tmp" ]; then tail -n 20 "$tmp" | sed "s/^/$PG_INDENT    | /" >&2; fi
   fi
+  PG_NOTE=""
   [ -z "$tmp" ] || rm -f "$tmp"
   return "$rc"
+}
+
+# ---------------------------------------------------------------- docker pulls: retries, reasons, IPv6
+# Kind of a failed pull from its output: network (temporary: retried), missing (not published), denied (no access) or
+# other (unknown: retried as well).
+pg__pull_class() { # <output file>
+  if grep -Eqi 'toomanyrequests|too many requests' "$1"; then echo network
+  elif grep -Eqi 'manifest unknown|manifest for .* not found|name unknown|not found: manifest|no such manifest|repository does not exist' "$1"; then echo missing
+  elif grep -Eqi 'denied|unauthorized|forbidden|authentication required' "$1"; then echo denied
+  elif grep -Eqi 'connection reset|timeout|timed out|tls handshake|unexpected eof|i/o timeout|connection refused|no route to host|network is unreachable|temporary failure|server misbehaving|broken pipe|eof|status: 5[0-9][0-9]|50[0-9] |bad gateway|service unavailable|gateway time' "$1"; then echo network
+  else echo other; fi
+}
+pg_pull_reason() { # <kind> -> text
+  case "$1" in
+    network) printf 'network error' ;; missing) printf 'not published for this release' ;;
+    denied) printf 'no access (package not public?)' ;; *) printf 'pull failed' ;;
+  esac
+}
+# Bytes -> "184 MB".
+pg__hsize() { awk -v b="$1" 'BEGIN { if (b >= 1e9) printf "%.1f GB", b / 1e9; else if (b >= 1e6) printf "%d MB", b / 1e6; else printf "%d kB", b / 1e3 }'; }
+# Blocks IPv6 addresses that failed with a temporary unreachable route, so Docker tries the IPv4 address of the same
+# registry next. Only with IPv4 forced, as root; removed again by pg_unblock_v6 (also at exit).
+pg__block_v6() { # <address ...>
+  [ "$HARBOR_NET4" = 1 ] || return 1
+  local a ipc="${HARBOR_IP_CMD:-ip}" done=0
+  command -v "$ipc" >/dev/null 2>&1 || return 1
+  [ "${#PG_V6_BLOCKED[@]}" -gt 0 ] || pg_cleanup_add pg_unblock_v6
+  for a in "$@"; do
+    [[ "$a" =~ ^[0-9a-fA-F:]+$ ]] || continue
+    [[ " ${PG_V6_BLOCKED[*]} " == *" $a "* ]] && { done=1; continue; }
+    if "$ipc" -6 route add unreachable "$a/128" >/dev/null 2>&1; then PG_V6_BLOCKED+=("$a"); done=1; fi
+  done
+  [ "$done" = 1 ]
+}
+pg_unblock_v6() {
+  local a ipc="${HARBOR_IP_CMD:-ip}"
+  for a in "${PG_V6_BLOCKED[@]}"; do "$ipc" -6 route del unreachable "$a/128" >/dev/null 2>&1 || true; done
+  PG_V6_BLOCKED=()
+  return 0
+}
+pg_pull() { # <label> <image> <cmd ...>
+  local label="$1" img="$2" t0 rc tmp why="" n=0 max v6=1 addrs size note
+  shift 2
+  local -a delays
+  read -ra delays <<<"${HARBOR_PULL_BACKOFF:-2 5 10}"; max=${#delays[@]}
+  PG_PULL_WHY="" PG_PULL_V6=0 PG_PULL_V6ADDR=""
+  tmp="$(mktemp)"; t0="$(pg__now)"
+  while :; do
+    rc=0
+    [ -z "$PG_LOG" ] || printf -- '--- %s: %s\n' "$label" "$*" >> "$PG_LOG"
+    pg_spin_start "$label"
+    "$@" > "$tmp" 2>&1 </dev/null || rc=$?
+    pg_spin_stop
+    [ -z "$PG_LOG" ] || cat "$tmp" >> "$PG_LOG"
+    if [ "$rc" = 0 ]; then
+      size="$(docker image inspect -f '{{.Size}}' "$img" 2>/dev/null || true)"; note=""
+      [[ "$size" =~ ^[0-9]+$ ]] && note="$(pg__hsize "$size")"
+      pg__item ok "$label" "$note" "$(pg_dur $(($(pg__now) - t0)))"
+      rm -f "$tmp"; return 0
+    fi
+    why="$(pg__pull_class "$tmp")"
+    # The remote IPv6 address(es) of the failed connection ("dial tcp [..]:443", "->[..]:443"), not the local one.
+    addrs="$(grep -oE '(->|dial tcp )\[[0-9a-fA-F:]+\]:[0-9]+' "$tmp" | sed 's/^.*\[//; s/\]:.*//' | sort -u | tr '\n' ' ')"
+    if [ -n "$addrs" ]; then PG_PULL_V6ADDR="$addrs"; else v6=0; fi
+    [ "$why" != missing ] && [ "$why" != denied ] && [ "$n" -lt "$max" ] || break
+    n=$((n + 1))
+    pg__item retry "${label%%:*}" "$(pg_pull_reason "$why"), retrying ($n/$max)"
+    if [ -n "$addrs" ] && [ "$v6" = 1 ]; then
+      # shellcheck disable=SC2086 # several addresses
+      if pg__block_v6 $addrs; then
+        pg_say "the attempt went over IPv6 ($addrs); that address is blocked temporarily so Docker uses IPv4"
+      fi
+    fi
+    sleep "${delays[$((n - 1))]}"
+  done
+  PG_PULL_WHY="$why"
+  [ "$v6" = 1 ] && [ -n "$PG_PULL_V6ADDR" ] && PG_PULL_V6=1
+  pg__item fail "$label" "$(pg_pull_reason "$why")" "$(pg_dur $(($(pg__now) - t0)))"
+  rm -f "$tmp"
+  return 1
 }
 
 pg_busy() { # <label> <cmd ...>
@@ -264,6 +611,152 @@ pg_wait() { # <label> <seconds> <cmd ...>
   return "$rc"
 }
 
+# ---------------------------------------------------------------- questions
+# Input of the questions: stdin when it is a terminal (get.sh switched it to /dev/tty), else /dev/tty when PG_ASK_TTY=1
+# (join.sh: stdin is the script), else stdin (tests, answers from a pipe).
+pg__ask_tty() { [ -t "$PG_ASK_FD" ]; }
+pg_ask_begin() {
+  [ "$PG_ASKING" = 1 ] && return 0
+  pg_spin_stop
+  pg__sync
+  [ -z "${HARBOR_PG_STATE:-}" ] || : > "$HARBOR_PG_STATE/pause"
+  PG_ASKING=1 PG_ASK_FD=0 PG_ASK_NONE=0
+  if [ ! -t 0 ] && [ "${PG_ASK_TTY:-0}" = 1 ]; then
+    # stdin is the script itself (curl | bash): never read it; no terminal = no answers.
+    if { : </dev/tty; } 2>/dev/null; then exec {PG_ASK_FD}</dev/tty; else PG_ASK_NONE=1; fi
+  fi
+  # Keys pressed before the first question (Enter to see whether it still runs) are no answer to it.
+  if [ "$PG_FLUSHED" = 0 ] && pg__ask_tty; then
+    local junk; while IFS= read -r -s -t 0.05 -u "$PG_ASK_FD" junk; do :; done
+    PG_FLUSHED=1
+  fi
+  return 0
+}
+pg_ask_end() {
+  [ "$PG_ASKING" = 1 ] || return 0
+  [ -z "${HARBOR_PG_STATE:-}" ] || rm -f "$HARBOR_PG_STATE/pause"
+  [ "$PG_ASK_FD" = 0 ] || exec {PG_ASK_FD}<&-
+  PG_ASKING=0 PG_ASK_FD=0 PG_ASK_NONE=0
+  return 0
+}
+# A line during the questions: on the terminal and in the log. <style>: dim|warn|ok|err.
+pg_ask_say() { # <style> <text>
+  local st="$1" t="$2" p c="" log
+  case "$st" in
+    warn) p="$PG_INDENT    ${PG_Y}${PG_B}${PG_WARNS}${PG_RST} " c="$PG_Y" log="  ! $t" ;;
+    ok) p="$PG_INDENT    ${PG_G}${PG_OKS}${PG_RST} " c="$PG_D" log="  ok $t" ;;
+    err) p="$PG_INDENT    ${PG_R}${PG_XS}${PG_RST} " c="$PG_R" log="  ! $t" ;;
+    *) p="$PG_INDENT    " c="$PG_D" log="  $t" ;;
+  esac
+  if [ "$PG_FANCY" = 1 ]; then pg__wrap "$p" "$PG_INDENT      " "$PG_W" "$c" "$t" >&6
+  else
+    case "$st" in warn|err) printf '%s  %s! %s\n' "$PG_INDENT" "" "$t" >&6 ;; ok) printf '%s  ok %s\n' "$PG_INDENT" "$t" >&6 ;; *) printf '%s  %s\n' "$PG_INDENT" "$t" >&6 ;; esac
+    PG_WRAP_N=1
+  fi
+  pg_log "$log"
+}
+# Rows the terminal used for <visible length> characters plus the Enter.
+pg__rows() { local n="$1"; [ "$n" -gt 0 ] || n=1; echo $(((n + PG_COLS - 1) / PG_COLS)); }
+pg_ask() { # VAR "Label" [-e example] [-d default] [-h hint] [-s] [-v validator] [-k "shown default"]
+  local var="$1" label="$2"; shift 2
+  local ex="" def="" hint="" secret=0 vfn="" shown="" began=0 rows=0 prompt input value err tty=0
+  while [ $# -gt 0 ]; do
+    case "$1" in -e) ex="$2"; shift ;; -d) def="$2"; shift ;; -h) hint="$2"; shift ;; -s) secret=1 ;; -v) vfn="$2"; shift ;; -k) shown="$2"; shift ;; esac
+    shift
+  done
+  [ "$PG_ASKING" = 1 ] || { pg_ask_begin; began=1; }
+  if [ "$PG_ASK_NONE" = 1 ]; then [ "$began" = 0 ] || pg_ask_end; return 1; fi
+  pg__ask_tty && tty=1
+  [ -n "$shown" ] || shown="$def"
+  [ "$secret" = 1 ] && [ -n "$def" ] && shown="keep current"
+  if [ -n "$hint" ]; then pg_ask_say dim "$hint"; rows=$((rows + PG_WRAP_N)); fi
+  if [ "$PG_FANCY" = 1 ]; then
+    prompt="$PG_INDENT  ${PG_C}${PG_B}?${PG_RST} ${PG_B}$label${PG_RST}"
+    if [ -n "$shown" ]; then prompt+=" ${PG_D}(${PG_RST}$shown${PG_D})${PG_RST}"; elif [ -n "$ex" ]; then prompt+=" ${PG_D}e.g. $ex${PG_RST}"; fi
+    prompt+=" ${PG_D}${PG_PR}${PG_RST} "
+  else
+    prompt="$PG_INDENT  ? $label"
+    if [ -n "$shown" ]; then prompt+=" [$shown]"; elif [ -n "$ex" ]; then prompt+=" (e.g. $ex)"; fi
+    prompt+=" $PG_PR "
+  fi
+  while :; do
+    printf '%s' "$prompt" >&6
+    if [ "$secret" = 1 ]; then
+      IFS= read -r -s -u "$PG_ASK_FD" input || { printf '\n' >&6; [ "$began" = 0 ] || pg_ask_end; return 1; }
+      printf '\n' >&6
+      pg__vlen "$prompt"; rows=$((rows + $(pg__rows "$PG_VLEN")))
+    else
+      IFS= read -r -u "$PG_ASK_FD" input || { printf '\n' >&6; [ "$began" = 0 ] || pg_ask_end; return 1; }
+      [ "$tty" = 1 ] || printf '\n' >&6
+      pg__vlen "$prompt"; rows=$((rows + $(pg__rows $((PG_VLEN + ${#input})))))
+    fi
+    value="${input:-$def}"
+    err=""
+    if [ -n "$vfn" ]; then err="$("$vfn" "$value")" || { [ -n "$err" ] || err="not valid"; }
+    elif [ -z "$value" ]; then err="an answer is needed"; fi
+    if [ -n "$err" ]; then
+      pg_log "  ? $label > $([ "$secret" = 1 ] && echo '(hidden)' || printf '%s' "$input")"
+      pg_ask_say err "$err"; rows=$((rows + PG_WRAP_N))
+      continue
+    fi
+    break
+  done
+  # The question, its hint and earlier wrong answers make room for one line with the answer.
+  if [ "$PG_FANCY" = 1 ] && [ "$tty" = 1 ] && [ "$PG_TTY" = 1 ]; then printf '\033[%dA\r\033[J' "$rows" >&6; fi
+  local disp="$value"
+  if [ "$secret" = 1 ]; then if [ -z "$input" ] && [ -n "$def" ]; then disp="(kept)"; else disp="(hidden, ${#value} characters)"; fi; fi
+  if [ "$PG_FANCY" = 1 ]; then printf '%s  %s%s%s %s %s%s%s %s\n' "$PG_INDENT" "$PG_G" "$PG_OKS" "$PG_RST" "$label" "$PG_D" "$PG_DOT" "$PG_RST" "$disp" >&6
+  else printf '%s  ok %s: %s\n' "$PG_INDENT" "$label" "$disp" >&6; fi
+  pg_log "  ok $label: $disp"
+  printf -v "$var" '%s' "$value"
+  [ "$began" = 0 ] || pg_ask_end
+  return 0
+}
+# Yes/no question; <default> y or n (Enter). 0 = yes. No terminal and no answer: the default.
+pg_confirm() { # <question> [y|n]
+  local q="$1" def="${2:-n}" a began=0 hint
+  [ "$PG_ASKING" = 1 ] || { pg_ask_begin; began=1; }
+  if [ "$PG_ASK_NONE" = 1 ]; then [ "$began" = 0 ] || pg_ask_end; return 1; fi
+  if [ "$def" = y ]; then hint="Y/n"; else hint="y/N"; fi
+  if [ "$PG_FANCY" = 1 ]; then printf '%s  %s%s?%s %s %s(%s)%s %s%s%s ' "$PG_INDENT" "$PG_C" "$PG_B" "$PG_RST" "$q" "$PG_D" "$hint" "$PG_RST" "$PG_D" "$PG_PR" "$PG_RST" >&6
+  else printf '%s  ? %s (%s) %s ' "$PG_INDENT" "$q" "$hint" "$PG_PR" >&6; fi
+  IFS= read -r -u "$PG_ASK_FD" a || a=""
+  pg__ask_tty || printf '\n' >&6
+  a="${a:-$def}"
+  pg_log "  ? $q ($hint) > $a"
+  [ "$began" = 0 ] || pg_ask_end
+  [[ "$a" =~ ^[Yy] ]]
+}
+
+# ---------------------------------------------------------------- boxes
+# pg_box <ok|err|warn|info> <title> [line ...]: lines are wrapped to the box (at most PG_W columns); "" = empty line.
+pg_box() {
+  local kind="$1" title="$2" col inner line l top i
+  shift 2
+  case "$kind" in ok) col="$PG_G" ;; err) col="$PG_R" ;; warn) col="$PG_Y" ;; *) col="$PG_C" ;; esac
+  inner=$((PG_W - 4 - ${#PG_INDENT}))
+  pg__vlen "$title"; l=$PG_VLEN
+  top="$PG_TL$PG_H $title "; for ((i = l + 4; i < inner + 3; i++)); do top+="$PG_H"; done
+  if [ "$PG_FANCY" = 1 ]; then
+    top="$PG_TL$PG_H ${PG_RST}${PG_B}$title${PG_RST}${col} "
+    for ((i = l + 4; i < inner + 3; i++)); do top+="$PG_H"; done
+  fi
+  printf '\n%s%s%s%s%s\n' "$PG_INDENT" "$col" "$top" "$PG_TR" "$PG_RST"
+  local key re='^([^ ]+( [^ ]+)?  +)([^ ].*)$' kp
+  for line in "$@"; do
+    # "Key     value": a wrapped value keeps the column of the value.
+    if [[ "$line" =~ $re ]]; then key="${BASH_REMATCH[1]}" line="${BASH_REMATCH[3]}"; pg__vlen "$key"; printf -v kp '%*s' "$PG_VLEN" ""
+    elif [[ "$line" =~ ^(\ +)([^ ].*)$ ]]; then key="${BASH_REMATCH[1]}" kp="${BASH_REMATCH[1]}" line="${BASH_REMATCH[2]}"
+    else key="" kp="  "; fi
+    while IFS= read -r l; do
+      pg__vlen "$l"
+      printf '%s%s%s%s %s%*s %s%s%s\n' "$PG_INDENT" "$col" "$PG_V" "$PG_RST" "$l" $((inner - PG_VLEN)) "" "$col" "$PG_V" "$PG_RST"
+    done < <(pg__wrap "$key" "$kp" "$inner" "" "$line")
+  done
+  local bot="$PG_BL"; for ((i = 0; i < inner + 2; i++)); do bot+="$PG_H"; done
+  printf '%s%s%s%s%s\n' "$PG_INDENT" "$col" "$bot" "$PG_BR" "$PG_RST"
+}
+
 # ---------------------------------------------------------------- apt/dpkg lock
 PG_APT_LOCKS=(/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock)
 # 0 while another process holds the apt/dpkg lock: fuser, else lsof, else a running apt/dpkg/unattended-upgrade process.
@@ -285,10 +778,10 @@ pg_apt_wait() {
   if pg__unattended; then pg_say "Ubuntu is installing updates in the background (unattended-upgrades); waiting until apt is free."
   else pg_say "Another package manager (apt or dpkg) is running; waiting until apt is free."; fi
   if pg_wait "waiting until apt is free" "$max" pg__apt_free; then
-    pg_say "${PG_G}✓${PG_RST} apt is free · $(pg_dur $(($(pg__now) - t0)))"
+    pg__item ok "apt is free" "" "$(pg_dur $(($(pg__now) - t0)))"
     return 0
   fi
-  pg_say "${PG_R}✗${PG_RST} apt is still busy after $(pg_dur "$max")."
+  pg__item fail "apt is still busy after $(pg_dur "$max")"
   pg_say "Let the updates finish (see: ps aux | grep -E 'apt|dpkg|unattended'), or reboot the machine, then run this again."
   pg_say "To wait longer: HARBOR_APT_WAIT=<seconds> (default 1200)."
   return 1
@@ -305,7 +798,7 @@ pg_apt() { # <label> <apt-get command> [args ...]
   local label="$1" cmd="$2"; shift 2
   pg_apt_wait || return 1
   pg_apt_repair || return 1
-  pg_run "$label" env DEBIAN_FRONTEND=noninteractive apt-get "$cmd" -o "DPkg::Lock::Timeout=${HARBOR_APT_WAIT:-1200}" "$@"
+  pg_run "$label" env DEBIAN_FRONTEND=noninteractive apt-get "$cmd" -o "DPkg::Lock::Timeout=${HARBOR_APT_WAIT:-1200}" "${PG_APT4[@]}" "$@"
 }
 
 # ---------------------------------------------------------------- children, end, Ctrl+C, failures
@@ -333,17 +826,21 @@ pg_nested() { # <cmd ...>
   return "$rc"
 }
 
-pg_finish() { # <what, e.g. "Harbor Panel is installed">
+# The end box: "✓ <what> in 4 min 12 s", the lines, the log file. Nested (depth > 0): the lines as details only.
+pg_finish() { # <what, e.g. "Harbor Panel is installed"> [line ...]
   pg_ok ""
-  [ "$PG_DEPTH" = 0 ] || return 0
-  printf '\n%s%s✓ %s in %s.%s\n' "$PG_INDENT" "$PG_G$PG_B" "$1" "$(pg_dur $(($(pg__now) - PG_T0)))" "$PG_RST"
-  [ -z "$PG_LOG" ] || pg__line "  Full output: $PG_LOG"
+  local what="$1"; shift
+  if [ "$PG_DEPTH" != 0 ]; then local l; for l in "$@"; do [ -z "$l" ] || pg_say "$l"; done; return 0; fi
+  local head; head="$what in $(pg_dur $(($(pg__now) - PG_T0)))"
+  local lines=("$@"); [ -z "$PG_LOG" ] || lines+=("" "${PG_D}Log${PG_RST}         $PG_LOG")
+  pg_box ok "${PG_G}${PG_OKS}${PG_RST}${PG_B} $head" "${lines[@]}"
 }
 
 pg__on_signal() { # <name> <exit status>
   trap '' INT TERM HUP
   PG_ABORTED=1
   pg_spin_stop
+  pg_ask_end
   if [ "$PG_IN_CHILD" = 1 ]; then exit "$2"; fi   # the child script has said where it stopped
   local where at=" at"; where="$(pg_where)"
   [ "$PG_OPEN" = 1 ] || at=" after"   # between steps (or in a child without steps)
@@ -360,29 +857,52 @@ pg__on_exit() {
   set +e
   if [ -n "$PG_NORMAL_OUT" ]; then exec 1>&"$PG_NORMAL_OUT" 2>&"$PG_NORMAL_ERR"; exec {PG_NORMAL_OUT}>&- {PG_NORMAL_ERR}>&-; fi
   pg_spin_stop
+  pg_ask_end
   # Output of a pg_busy command that ended the script (die): show it.
   if [ -n "$PG_BUSY_TMP" ]; then cat "$PG_BUSY_TMP" 2>/dev/null; rm -f "$PG_BUSY_TMP"; PG_BUSY_TMP=""; fi
-  if [ "$rc" != 0 ] && [ "$PG_ABORTED" = 0 ]; then pg_fail "failed (exit $rc)"; fi
+  if [ "$rc" != 0 ] && [ "$PG_ABORTED" = 0 ]; then pg_fail "exit $rc"; fi
   for c in "${PG_CLEANUP[@]}"; do eval "$c" || true; done
-  [ "${#PG_LOGGERS[@]}" -gt 0 ] || return 0
-  # Back to the original stdout/stderr, then let the loggers finish the log.
-  exec 1>&"$PG_SAVED_OUT" 2>&"$PG_SAVED_ERR"
-  for i in $(seq 1 100); do
-    kill -0 "${PG_LOGGERS[0]}" 2>/dev/null || kill -0 "${PG_LOGGERS[1]}" 2>/dev/null || break
-    sleep 0.05
-  done
-  if [ "$rc" != 0 ] && [ "$PG_ABORTED" = 0 ] && [ "$PG_TAIL" = 1 ] && [ -s "$PG_LOG" ]; then
-    # This run's part of the log. With raw command output in it, its last lines say more than the error message;
-    # without (a wrong value, a refused check), the message above is all there is.
-    local run
-    run="$(awk '/^===== /{n=NR} END{print n+0}' "$PG_LOG")"
-    if tail -n +"$((run + 1))" "$PG_LOG" | grep -q '^--- '; then
-      printf '\n%sLast 20 lines of %s:%s\n' "$PG_B" "$PG_LOG" "$PG_RST" >&2
-      tail -n +"$((run + 1))" "$PG_LOG" | tail -n 20 | sed 's/^/  | /' >&2
-      printf 'See the last lines: tail -50 %s\n' "$PG_LOG" >&2
-    else
-      printf 'Full output: %s\n' "$PG_LOG" >&2
+  # The error box (fancy, outer script) comes last: what failed (also in a child), what to do, the log.
+  local box=0 err="" where="" lines=()
+  if [ "$rc" != 0 ] && [ "$PG_ABORTED" = 0 ] && [ "$PG_OWN_STATE" = 1 ] && [ "$PG_FANCY" = 1 ] && [ -n "${HARBOR_PG_STATE:-}" ]; then
+    box=1
+    err="$(cat "$HARBOR_PG_STATE/error" 2>/dev/null)"; where="$(cat "$HARBOR_PG_STATE/where" 2>/dev/null)"
+    [ -n "$where" ] || where="$(pg_where)"
+    [ -z "$err" ] || lines+=("${PG_R}$err${PG_RST}" "")
+    lines+=("${PG_B}What to do:${PG_RST} fix the cause above, then run the same command again. $PG_ABORT_HINT")
+    [ -z "$PG_LOG" ] || lines+=("" "${PG_D}Log${PG_RST}         $PG_LOG" "${PG_D}Last lines${PG_RST}  tail -50 $PG_LOG")
+  fi
+  if [ "$PG_OWN_STATE" = 1 ] && [ -n "${HARBOR_PG_STATE:-}" ]; then rm -rf "$HARBOR_PG_STATE"; fi
+  if [ "${#PG_LOGGERS[@]}" -gt 0 ]; then
+    # Back to the original stdout/stderr, then let the loggers finish the log.
+    exec 1>&"$PG_SAVED_OUT" 2>&"$PG_SAVED_ERR"
+    for i in $(seq 1 100); do
+      kill -0 "${PG_LOGGERS[0]}" 2>/dev/null || kill -0 "${PG_LOGGERS[1]}" 2>/dev/null || break
+      sleep 0.05
+    done
+    if [ "$rc" != 0 ] && [ "$PG_ABORTED" = 0 ] && [ "$PG_TAIL" = 1 ] && [ -s "$PG_LOG" ]; then
+      # This run's part of the log. With raw command output in it, its last lines say more than the error message;
+      # without (a wrong value, a refused check), the message above is all there is.
+      local run l
+      run="$(awk '/^===== /{n=NR} END{print n+0}' "$PG_LOG")"
+      if tail -n +"$((run + 1))" "$PG_LOG" | grep -q '^--- '; then
+        if [ "$PG_FANCY" = 1 ]; then
+          printf '\n%sLast 20 lines of the log:%s\n' "$PG_B" "$PG_RST" >&2
+          tail -n +"$((run + 1))" "$PG_LOG" | tail -n 20 | while IFS= read -r l; do printf '  %s| %s%s\n' "$PG_D" "$(pg__cut "$l" $((PG_W - 4)))" "$PG_RST"; done >&2
+        else
+          printf '\n%sLast 20 lines of %s:%s\n' "$PG_B" "$PG_LOG" "$PG_RST" >&2
+          tail -n +"$((run + 1))" "$PG_LOG" | tail -n 20 | sed 's/^/  | /' >&2
+          printf 'See the last lines: tail -50 %s\n' "$PG_LOG" >&2
+        fi
+      elif [ "$box" = 0 ]; then
+        printf 'Full output: %s\n' "$PG_LOG" >&2
+      fi
     fi
+  fi
+  if [ "$box" = 1 ]; then
+    pg_box err "${PG_R}${PG_XS}${PG_RST}${PG_B} Failed${where:+ at $where}" "${lines[@]}"
+    # The log gets it too (the log pipes are closed by now).
+    [ -z "$PG_LOG" ] || pg_box err "$PG_XS Failed${where:+ at $where}" "${lines[@]}" | sed $'s/\e\\[[0-9;]*m//g' >> "$PG_LOG" 2>/dev/null
   fi
   return 0
 }
@@ -442,14 +962,14 @@ while [ $# -gt 0 ]; do
 done
 
 log()  { pg_say "$*"; }
-warn() { printf 'warning: %s\n' "$*" >&2; }
+warn() { pg_warn "$*"; }
 TOKEN=""
 progress() { # progress <state> [message]; never fatal
   [ -n "$TOKEN" ] || return 0
-  curl -fsS -m 10 -X POST "$PANEL_URL/api/join/progress" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  "${PG_CURL[@]}" -fsS -m 10 -X POST "$PANEL_URL/api/join/progress" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d "{\"state\":\"$1\",\"message\":\"$(printf '%s' "${2:-}" | tr -d '"\\\n' | cut -c1-300)\"}" >/dev/null 2>&1 || true
 }
-die() { printf '%serror:%s %s\n' "$PG_R" "$PG_RST" "$*" >&2; progress failed "$*"; exit 1; }
+die() { progress failed "$*"; pg_die "$*"; }
 
 # Met een join-code is --http-mode een keuze voor de join (direct of npm), geen omzetting van een geïnstalleerde node.
 JOIN_MODE=""
@@ -470,6 +990,10 @@ fi
 # Progress and the log file: 9 steps for a join, none for --uninstall and --http-mode/--full-node.
 JOIN_STEPS=0; [ "$UNINSTALL" = 1 ] || [ -n "$SET_MODE" ] || JOIN_STEPS=9
 pg_init "$JOIN_STEPS" "${HARBOR_JOIN_LOG:-$ROOT/var/log/harbor-panel-join.log}" join.sh
+if [ "$JOIN_STEPS" -gt 0 ]; then
+  PANEL_HOST="${PANEL_URL#*://}"
+  pg_header "Joining $PANEL_HOST as a new node"
+fi
 PG_ABORT_HINT="Running the join command again is safe (the join code is still unused)."
 # Ctrl+C after the code was exchanged: tell the panel, so Admin > Nodes does not wait for nothing.
 on_abort() { [ "$PG_ABORTED" = 1 ] && progress failed "aborted on the node (Ctrl+C) at $(pg_where)"; return 0; }
@@ -478,22 +1002,19 @@ pg_cleanup_add on_abort
 run() { if [ "$DRY_RUN" = 1 ]; then printf '[dry-run]'; printf ' %q' "$@"; printf '\n'; else "$@"; fi; }
 fetch_verified() { # fetch_verified <url> <dest> <sha256-url>
   local want got
-  want="$(curl -fsS -m 30 "$3" | awk '{print $1}')" || die "could not fetch $3"
+  want="$("${PG_CURL[@]}" -fsS -m 30 "$3" | awk '{print $1}')" || die "could not fetch $3"
   [[ "$want" =~ ^[0-9a-f]{64}$ ]] || die "the panel served an invalid checksum ($3)"
-  curl -fsS -m 600 -o "$2" "$1" || die "download of $1 failed"
+  "${PG_CURL[@]}" -fsS -m 600 -o "$2" "$1" || die "download of $1 failed"
   got="$(sha256sum "$2" | awk '{print $1}')"
   [ "$got" = "$want" ] || { rm -f "$2"; die "sha256 mismatch for $1"; }
 }
 
-# Questions: from the terminal (stdin is the script when piped from curl). --yes answers yes.
+# Questions: from the terminal (stdin is the script when piped from curl; pg_confirm never reads it). --yes answers
+# yes; no terminal answers no.
+PG_ASK_TTY=1
 confirm() {
   [ "$YES" = 1 ] && return 0
-  if [ -r /dev/tty ] && [ -w /dev/tty ]; then
-    local a; read -r -p "$1 [y/N] " a </dev/tty >/dev/tty 2>&1 || return 1
-    [[ "$a" =~ ^[Yy] ]]
-  else
-    return 1
-  fi
+  pg_confirm "$1" n
 }
 
 INSTALL_DIR="$ROOT/opt/panel-node"
@@ -557,12 +1078,13 @@ node_up() { # node_up <profile>: pull + up --no-build when panel.env names a pre
       printf '[dry-run] COMPOSE_PROFILES=%s docker compose --env-file %q -f %q up -d --no-build\n' "$1" "$ENV_FILE" "$INSTALL_DIR/docker-compose.node.yml"
       return 0
     fi
-    if pg_run "harbor-panel-caddy:$tag" node_compose "$1" pull --quiet caddy && docker image inspect "${prefix}caddy:$tag" >/dev/null 2>&1; then
-      pg_run "mariadb:11" node_compose "$1" pull --quiet mariadb || true
+    [ "$HARBOR_NET4" = 1 ] && log "Docker picks IPv4 or IPv6 for a pull itself; a pull that fails over IPv6 is tried again over IPv4"
+    if pg_pull "harbor-panel-caddy:$tag" "${prefix}caddy:$tag" node_compose "$1" pull --quiet caddy && docker image inspect "${prefix}caddy:$tag" >/dev/null 2>&1; then
+      pg_pull "mariadb:11" mariadb:11 node_compose "$1" pull --quiet mariadb || true
       pg_run "starting the containers (docker compose up -d --no-build)" node_compose "$1" up -d --no-build || die "docker compose up failed"
       return
     fi
-    warn "could not pull ${prefix}caddy:$tag (not published yet, package not public, or no network): building Caddy locally"
+    warn "could not pull ${prefix}caddy:$tag ($(pg_pull_reason "${PG_PULL_WHY:-missing}")): building Caddy locally"
     sed -i '/^PANEL_IMAGE_PREFIX=/d; /^PANEL_IMAGE_TAG=/d' "$ENV_FILE"
   fi
   if [ "$DRY_RUN" = 1 ]; then
@@ -572,7 +1094,7 @@ node_up() { # node_up <profile>: pull + up --no-build when panel.env names a pre
       log "building Caddy locally: this takes 2-5 minutes"
       pg_run "building caddy" node_compose "$1" build caddy || die "docker compose build caddy failed"
     fi
-    pg_run "mariadb:11" node_compose "$1" pull --quiet mariadb || true
+    pg_pull "mariadb:11" mariadb:11 node_compose "$1" pull --quiet mariadb || true
     pg_run "starting the containers (docker compose up -d --build)" node_compose "$1" up -d --build || die "docker compose up failed"
   fi
 }
@@ -681,7 +1203,7 @@ pg_step "Join code"
 jget() { grep -o "\"$1\":\(\"[^\"]*\"\|[0-9a-z]*\)" <<<"$2" | head -1 | sed 's/^[^:]*://; s/^"//; s/"$//' || true; }
 log "exchanging the join code with $PANEL_URL"
 PG_ABORT_HINT="The join code is used up now: create a new one in Admin > Nodes and run that join command; that is safe (settings and the MariaDB password on this machine are kept)."
-RESP="$(curl -fsS -m 30 -X POST "$PANEL_URL/api/join/exchange" -H 'Content-Type: application/json' -d "{\"code\":\"$CODE\",\"ip\":\"$IP\"}")" \
+RESP="$("${PG_CURL[@]}" -fsS -m 30 -X POST "$PANEL_URL/api/join/exchange" -H 'Content-Type: application/json' -d "{\"code\":\"$CODE\",\"ip\":\"$IP\"}")" \
   || die "the panel did not accept the join code (invalid, expired or already used: create a new one in Admin > Nodes)"
 TOKEN="$(jget node_token "$RESP")"
 NODE_DOMAIN="$(jget node_domain "$RESP")"
@@ -724,17 +1246,25 @@ log "node domain: $NODE_DOMAIN (domains: $SUPPORTS, public port $PUBLIC_PORT, DN
 [ "$HTTP_MODE" = relay ] && log "HTTP(S) via a relay node: no ports 80/443 needed here; $NODE_DOMAIN must point to $DNS_IP (the relay node)"
 [ "$HTTP_MODE" = npm ] && log "behind Nginx Proxy Manager: NPM keeps ports 80/443; the panel creates the proxy hosts once the NPM login is set in Admin > Nodes"
 
+pg_ok "as node $NODE_DOMAIN"
+
 # ------------------------------------------------------------------ Docker
 pg_step "Docker"
 progress docker "checking Docker"
 docker_ok() { command -v docker >/dev/null && docker compose version >/dev/null 2>&1 && { [ "$DRY_RUN" = 1 ] || docker info >/dev/null 2>&1; }; }
 # get.docker.com downloaded first (a failed download is not run half), then run; it uses apt itself.
 docker_install() {
-  local f rc=0
-  f="$(mktemp)"
-  curl -fsSL -m 120 -o "$f" https://get.docker.com || { rm -f "$f"; return 1; }
-  sh "$f" || rc=$?
-  rm -f "$f"
+  local f a rc=0
+  f="$(mktemp)"; a="$(mktemp)"
+  "${PG_CURL[@]}" -fsSL -m 120 -o "$f" https://get.docker.com || { rm -f "$f" "$a"; return 1; }
+  if [ "$HARBOR_NET4" = 1 ]; then
+    # apt of get.docker.com over IPv4 as well (a temporary APT_CONFIG; /etc/apt/apt.conf stays included).
+    { [ ! -f /etc/apt/apt.conf ] || echo '#include "/etc/apt/apt.conf";'; echo 'Acquire::ForceIPv4 "true";'; } > "$a"
+    APT_CONFIG="$a" sh "$f" || rc=$?
+  else
+    sh "$f" || rc=$?
+  fi
+  rm -f "$f" "$a"
   return "$rc"
 }
 if ! docker_ok; then
@@ -879,7 +1409,7 @@ URL_HOST="$NODE_DOMAIN"; [ "$PUBLIC_PORT" = 443 ] || URL_HOST="$NODE_DOMAIN:$PUB
 pg_step "Certificate (https://$URL_HOST)"
 progress certificate "waiting for the certificate of $URL_HOST"
 # The daemon answers (401 without token) over valid https (via the relay node in relay mode).
-cert_ok() { [ "$(curl -s -o /dev/null -m 8 -w '%{http_code}' "https://$URL_HOST/api/system" || true)" = 401 ]; }
+cert_ok() { [ "$("${PG_CURL[@]}" -s -o /dev/null -m 8 -w '%{http_code}' "https://$URL_HOST/api/system" || true)" = 401 ]; }
 if [ "$SKIP_WAIT" = 1 ] || [ "$DRY_RUN" = 1 ]; then
   log "(not waiting for the certificate)"
   pg_skip "not waiting"
@@ -887,25 +1417,28 @@ elif ! pg_wait "waiting for the certificate and the daemon (at most 10 minutes)"
   warn "https://$URL_HOST did not answer yet; the panel keeps waiting (certificate or firewall?)"
 fi
 progress ready "installed"
-pg_finish "$([ "$DNS_ONLY" = 1 ] && echo "DNS-only node installed" || echo "Node installed")"
-
-cat <<EOT
-$([ "$DNS_ONLY" = 1 ] && echo "  The daemon and Knot DNS only; the panel never places servers here.")
-  domain:   https://$URL_HOST
-  env:      $ENV_FILE
-  unit:     $UNIT_DST
-  daemon:   $BIN_DST
-  compose:  $INSTALL_DIR/docker-compose.node.yml
-$([ "$DNS_ONLY" = 1 ] && printf 'Open %s/tcp (the daemon), 53/udp and 53/tcp. To make it a full node later: curl -fsSL %s/join | sudo bash -s -- --full-node' "$PUBLIC_PORT" "$P_URL" || echo "Open the game ports of this node (the allocation range from the panel) in your firewall.")$([ "$HTTP_MODE" = relay ] && printf '\nHTTP(S) runs through the relay node: ports 80/443 of this machine are not used. Game ports and SFTP (%s) stay here.' "$SFTP_PORT")$([ "$HTTP_MODE" = npm ] && printf '\nBehind Nginx Proxy Manager: Caddy listens on %s without TLS. Set the NPM login in the panel (Admin > Nodes > this node > Nginx Proxy Manager).' "$(sed -n 's/^NPM_CADDY_ADDR=//p' "$ENV_FILE")")
-Follow the progress in the panel: Admin > Nodes.
-EOT
+note() { if [ "$PG_FANCY" = 1 ]; then pg__wrap "  " "  " "$PG_W" "" "$*"; else printf '%s\n' "$*"; fi; }
+DONE_LINES=("${PG_D}Node${PG_RST}        ${PG_B}https://$URL_HOST${PG_RST}"
+            "${PG_D}Panel${PG_RST}       $P_URL"
+            "${PG_D}Next${PG_RST}        Follow the progress in the panel: Admin > Nodes"
+            "" "${PG_D}Status${PG_RST}      systemctl status panel-daemon"
+            "${PG_D}Logs${PG_RST}        journalctl -u panel-daemon -f"
+            "${PG_D}Settings${PG_RST}    $ENV_FILE")
+pg_finish "$([ "$DNS_ONLY" = 1 ] && echo "DNS-only node installed" || echo "Node installed")" "${DONE_LINES[@]}"
+printf '\n'
+note "Files: unit $UNIT_DST, daemon $BIN_DST, compose $INSTALL_DIR/docker-compose.node.yml"
+if [ "$DNS_ONLY" = 1 ]; then
+  note "The daemon and Knot DNS only; the panel never places servers here."
+  note "Open $PUBLIC_PORT/tcp (the daemon), 53/udp and 53/tcp. To make it a full node later: curl -fsSL $P_URL/join | sudo bash -s -- --full-node"
+else
+  note "Open the game ports of this node (the allocation range from the panel) in your firewall."
+fi
+[ "$HTTP_MODE" = relay ] && note "HTTP(S) runs through the relay node: ports 80/443 of this machine are not used. Game ports and SFTP ($SFTP_PORT) stay here."
+[ "$HTTP_MODE" = npm ] && note "Behind Nginx Proxy Manager: Caddy listens on $(sed -n 's/^NPM_CADDY_ADDR=//p' "$ENV_FILE") without TLS. Set the NPM login in the panel (Admin > Nodes > this node > Nginx Proxy Manager)."
 if [ "$DNS_SEC" = 1 ]; then
-  cat <<EOT
-Secondary nameserver: the daemon enrolls this node with the panel and starts Knot DNS on port 53 (UDP and TCP).
-  Firewall: allow 53/udp and 53/tcp from anywhere (resolvers all over the internet ask this server), also in the
-  firewall of your provider. Outgoing TCP 53 to the panel machine is needed for the zone transfers.
-  The panel checks port 53 from outside and shows the glue records: Admin > Nodes > this node > DNS.
-EOT
+  note "Secondary nameserver: the daemon enrolls this node with the panel and starts Knot DNS on port 53 (UDP and TCP)."
+  note "Firewall: allow 53/udp and 53/tcp from anywhere (resolvers all over the internet ask this server), also in the firewall of your provider. Outgoing TCP 53 to the panel machine is needed for the zone transfers."
+  note "The panel checks port 53 from outside and shows the glue records: Admin > Nodes > this node > DNS."
 fi
 [ "$DRY_RUN" = 1 ] && echo "(dry-run: everything is under $ROOT)"
 exit 0

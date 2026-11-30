@@ -163,8 +163,8 @@ if [ "$DNS_ONLY" = 1 ]; then
 fi
 
 log()  { pg_say "$*"; }
-warn() { printf '%swarning:%s %s\n' "$PG_Y" "$PG_RST" "$*" >&2; }
-die()  { printf '%serror:%s %s\n' "$PG_R" "$PG_RST" "$*" >&2; exit 1; }
+warn() { pg_warn "$*"; }
+die()  { pg_die "$*"; }
 
 if [ "$DRY_RUN" = 1 ]; then
   [ -n "$ROOT" ] || ROOT="$(mktemp -d -t panel-install-XXXXXX)"
@@ -233,6 +233,7 @@ release_check() {
   sha="$(git_ rev-parse -q --verify "refs/tags/$tag^{commit}" 2>/dev/null || true)"
   if [ -z "$sha" ] && git_ remote get-url origin >/dev/null 2>&1; then
     # Tag not fetched (yet): ask origin, read-only and briefly. For an annotated tag the peeled (^{}) line wins.
+    # git ls-remote has no --ipv4 (clone and fetch have): this one may go over IPv6 (docs/installation.md).
     sha="$(GIT_TERMINAL_PROMPT=0 timeout 20 git -C "$REPO" -c safe.directory="$REPO" ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" 2>/dev/null \
       | awk '$2 ~ /\^\{\}$/ {p=$1} $2 !~ /\^\{\}$/ && t == "" {t=$1} END {print (p != "" ? p : t)}' || true)"
   fi
@@ -257,7 +258,13 @@ choose_route() {
     IMAGE_REGISTRY="$(release_image_registry "${reg%/}" "$RELEASE")" IMAGE_PREFIX="${IMAGE_REGISTRY%/}/harbor-panel-"
     RELEASE_BASE_URL="${PANEL_RELEASE_BASE_URL:-$(release_download_base "$RELEASE")}"
   fi
-  if [ "$ROUTE" = prebuilt ]; then
+  if [ "$ROUTE" = prebuilt ] && [ "$PG_FANCY" = 1 ]; then
+    # On a terminal one short line; the details in the log.
+    local signed="signed"; [ "$VERIFY_DAEMON" = off ] && [ "$VERIFY_IMAGES" = off ] && signed="signatures not checked (PANEL_VERIFY=off)"
+    log "Route: prebuilt release $RELEASE $PG_DOT $signed"
+    pg_log "  route: prebuilt release $RELEASE (images ${IMAGE_PREFIX}<name>:$RELEASE, daemon from $RELEASE_BASE_URL/v$RELEASE)"
+    pg_log "  signature check (PANEL_VERIFY): daemon $VERIFY_DAEMON, images $VERIFY_IMAGES"
+  elif [ "$ROUTE" = prebuilt ]; then
     log "route: prebuilt release $RELEASE (images ${IMAGE_PREFIX}<name>:$RELEASE, daemon from $RELEASE_BASE_URL/v$RELEASE)"
     log "signature check (PANEL_VERIFY): daemon $VERIFY_DAEMON, images $VERIFY_IMAGES"
   else
@@ -325,7 +332,7 @@ get_cosign() {
   if ! mkdir -p "$dir" || ! chmod 700 "$dir"; then COSIGN_WHY="cannot create $dir"; return 1; fi
   tmp="$(mktemp "$dir/.cosign.XXXXXX")"
   log "downloading cosign $COSIGN_VERSION ($COSIGN_BASE_URL, pinned checksum) to check the signatures"
-  if ! curl -fsSL -m 600 -o "$tmp" "$COSIGN_BASE_URL/$COSIGN_VERSION/cosign-linux-$arch" 2>/dev/null; then
+  if ! "${PG_CURL[@]}" -fsSL -m 600 -o "$tmp" "$COSIGN_BASE_URL/$COSIGN_VERSION/cosign-linux-$arch" 2>/dev/null; then
     rm -f "$tmp"; COSIGN_WHY="could not download cosign $COSIGN_VERSION from $COSIGN_BASE_URL"; return 1
   fi
   got="$(sha256_of "$tmp")"
@@ -340,12 +347,12 @@ verify_release() {
   command -v curl >/dev/null || { REL_STATE=unavailable REL_WHY="curl is missing"; return 0; }
   command -v sha256sum >/dev/null || { REL_STATE=unavailable REL_WHY="sha256sum is missing"; return 0; }
   d="$(mktemp -d -t panel-release-XXXXXX)"
-  if ! curl -fsSL -m 30 -o "$d/SHA256SUMS" "$url/SHA256SUMS" 2>/dev/null; then
+  if ! "${PG_CURL[@]}" -fsSL -m 30 -o "$d/SHA256SUMS" "$url/SHA256SUMS" 2>/dev/null; then
     rm -rf "$d"; REL_STATE=unavailable REL_WHY="could not download $url/SHA256SUMS"; return 0
   fi
   if [ "$VERIFY_DAEMON" = off ] && [ "$VERIFY_IMAGES" = off ]; then
     REL_STATE=unsigned REL_WHY="PANEL_VERIFY=off"
-  elif ! curl -fsSL -m 30 -o "$d/SHA256SUMS.sigstore.json" "$url/SHA256SUMS.sigstore.json" 2>/dev/null; then
+  elif ! "${PG_CURL[@]}" -fsSL -m 30 -o "$d/SHA256SUMS.sigstore.json" "$url/SHA256SUMS.sigstore.json" 2>/dev/null; then
     REL_STATE=failed REL_WHY="release v$RELEASE has no signature ($url/SHA256SUMS.sigstore.json is missing)"
   elif ! get_cosign; then
     REL_STATE=failed REL_WHY="cannot check the signature: $COSIGN_WHY"
@@ -373,7 +380,7 @@ verify_release() {
   # IMAGES: "<name> <registry>/harbor-panel-<name>@sha256:<digest>" per line, itself listed in SHA256SUMS.
   want="$(awk '$2 == "IMAGES" || $2 == "*IMAGES" {print $1; exit}' <<<"$REL_SUMS")"
   if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then REL_IMAGES_WHY="SHA256SUMS of release v$RELEASE lists no IMAGES"
-  elif ! curl -fsSL -m 30 -o "$d/IMAGES" "$url/IMAGES" 2>/dev/null; then REL_IMAGES_WHY="could not download $url/IMAGES"
+  elif ! "${PG_CURL[@]}" -fsSL -m 30 -o "$d/IMAGES" "$url/IMAGES" 2>/dev/null; then REL_IMAGES_WHY="could not download $url/IMAGES"
   elif [ "$(sha256_of "$d/IMAGES")" != "$want" ]; then REL_IMAGES_WHY="IMAGES of release v$RELEASE does not match SHA256SUMS"
   else REL_IMAGES="$(cat "$d/IMAGES")"; fi
   rm -rf "$d"
@@ -391,7 +398,7 @@ download_daemon() {
   esac
   want="$(awk -v f="panel-daemon-linux-$arch" '$2 == f || $2 == "*" f {print $1; exit}' <<<"$REL_SUMS")"
   [[ "$want" =~ ^[0-9a-f]{64}$ ]] || { echo "no checksum for panel-daemon-linux-$arch in SHA256SUMS"; return 1; }
-  curl -fsSL -m 600 -o "$dst" "$url/panel-daemon-linux-$arch" 2>/dev/null || { echo "could not download $url/panel-daemon-linux-$arch"; return 1; }
+  "${PG_CURL[@]}" -fsSL -m 600 -o "$dst" "$url/panel-daemon-linux-$arch" 2>/dev/null || { echo "could not download $url/panel-daemon-linux-$arch"; return 1; }
   got="$(sha256_of "$dst")"
   if [ "$got" != "$want" ]; then
     : > "$dst"
@@ -422,6 +429,8 @@ verify_images() {
   [ -n "$REL_IMAGES" ] || { echo "$REL_IMAGES_WHY"; return 1; }
   read -ra svcs <<<"$(own_services | tr '\n' ' ')"
   for s in "${svcs[@]}"; do
+    # Built here because its pull failed: nothing to compare (route_summary and the log say "built locally").
+    [[ " ${LOCAL_SVCS[*]} " == *" $s "* ]] && continue
     [ "$s" = panel ] && s=web
     want="$(awk -v n="$s" '$1 == n {print $2; exit}' <<<"$REL_IMAGES")"; want="${want##*@}"
     [[ "$want" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "IMAGES of release v$RELEASE has no digest for $s"; return 1; }
@@ -447,22 +456,61 @@ own_services() {
   return 0
 }
 
-# Pulls the prebuilt images one by one (a line with ✓ per image; the raw output goes to the log) and checks that they are
-# really there (compose does not fail on every pull error of a service with build:). 0 = all present.
+# Pulls the prebuilt images one by one (a line with ✓ and the size per image; the raw output goes to the log), each with
+# retries on network errors (pg_pull), and checks that they are really there (compose does not fail on every pull error
+# of a service with build:). A service whose image cannot be pulled goes into LOCAL_SVCS (built here under the release
+# name, see build_local) with its reason in LOCAL_WHY. 0 = at least one image pulled (or nothing to pull).
+# Dry-run prints the pull; only for tests: PANEL_TEST_PULL_FAIL=1 (pretends every pull failed), PANEL_TEST_PULL=1 (runs the
+# pulls through `docker` on PATH, a fake one).
+LOCAL_SVCS=() LOCAL_WHY=()
 pull_images() {
-  local svcs=() s img
+  local svcs=() s img pulled=0
+  LOCAL_SVCS=() LOCAL_WHY=()
   read -ra svcs <<<"$(own_services | tr '\n' ' ')"
   [ "${#svcs[@]}" -gt 0 ] || return 0
-  if [ "$DRY_RUN" = 1 ]; then
+  if [ "$DRY_RUN" = 1 ] && [ "${PANEL_TEST_PULL:-0}" != 1 ]; then
     printf '[dry-run] PANEL_IMAGE_PREFIX=%q PANEL_IMAGE_TAG=%q docker compose ... pull %s\n' "$IMAGE_PREFIX" "$RELEASE" "${svcs[*]}"
-    if [ "${PANEL_TEST_PULL_FAIL:-0}" = 1 ]; then echo "[dry-run] PANEL_TEST_PULL_FAIL=1: pretending the pull failed"; return 1; fi
+    if [ "${PANEL_TEST_PULL_FAIL:-0}" = 1 ]; then
+      echo "[dry-run] PANEL_TEST_PULL_FAIL=1: pretending the pull failed"
+      LOCAL_SVCS=("${svcs[@]}"); for s in "${svcs[@]}"; do LOCAL_WHY+=(network); done
+      return 1
+    fi
     return 0
   fi
+  [ "$HARBOR_NET4" = 1 ] && log "Docker picks IPv4 or IPv6 for a pull itself; a pull that fails over IPv6 is tried again over IPv4"
   for s in "${svcs[@]}"; do
     img="$s"; [ "$s" = panel ] && img=web
-    pg_run "harbor-panel-$img:$RELEASE" compose pull --quiet "$s" || return 1
-    docker image inspect "$IMAGE_PREFIX$img:$RELEASE" >/dev/null 2>&1 || { log "$IMAGE_PREFIX$img:$RELEASE is missing after the pull"; return 1; }
+    if pg_pull "harbor-panel-$img:$RELEASE" "$IMAGE_PREFIX$img:$RELEASE" compose pull --quiet "$s" \
+       && docker image inspect "$IMAGE_PREFIX$img:$RELEASE" >/dev/null 2>&1; then
+      pulled=1
+    else
+      [ -n "$PG_PULL_WHY" ] || { PG_PULL_WHY=missing; log "$IMAGE_PREFIX$img:$RELEASE is missing after the pull"; }
+      LOCAL_SVCS+=("$s") LOCAL_WHY+=("$PG_PULL_WHY")
+      ipv6_hint "harbor-panel-$img"
+    fi
   done
+  [ "$pulled" = 1 ]
+}
+
+# After a pull that failed over IPv6 every time: does IPv4 reach the registry? Then say so, with a tip.
+registry_v4_ok() { # <host>
+  case "${PANEL_TEST_V4_REACH:-}" in 1) return 0 ;; 0) return 1 ;; esac
+  local code
+  code="$(curl -4 -sS -m 5 -o /dev/null -w '%{http_code}' "https://$1/v2/" 2>/dev/null || true)"
+  [ -n "$code" ] && [ "$code" != 000 ]
+}
+ipv6_hint() { # <image name>
+  [ "$PG_PULL_WHY" = network ] && [ "$PG_PULL_V6" = 1 ] || return 0
+  local host="${IMAGE_REGISTRY%%/*}"
+  registry_v4_ok "$host" || return 0
+  warn "every pull of $1 went over IPv6 (${PG_PULL_V6ADDR% }) and failed, while IPv4 reaches $host: the IPv6 route of this machine to the registry looks broken. Tip: check it with 'curl -6 -sI https://$host/v2/'; or turn IPv6 off for a moment (sysctl -w net.ipv6.conf.all.disable_ipv6=1), run the installer again and turn it back on (=0)."
+}
+
+# The reason of a pull that failed, for a warning: "network error", "not published for this release", ...
+local_why_text() { # <kind ...>
+  local k out="" seen=" "
+  for k in "$@"; do [[ "$seen" == *" $k "* ]] && continue; seen+="$k "; out+="${out:+, }$(pg_pull_reason "$k")"; done
+  printf '%s' "$out"
 }
 
 # Build route: the own images one by one, each with its status line (the raw build output goes to the log).
@@ -479,9 +527,19 @@ build_images() {
     pg_run "building $s" compose build "$s" || die "docker compose build $s failed"
   done
 }
+# Prebuilt route, some pulls failed: only those images are built here, under the name of the release image (compose
+# builds to the image: name), so `up --no-build` finds them. The pulled images are used as they are.
+build_local() {
+  local i s
+  for i in "${!LOCAL_SVCS[@]}"; do
+    s="${LOCAL_SVCS[$i]}"
+    if [ "$DRY_RUN" = 1 ]; then printf '[dry-run] docker compose ... build %s (pull failed: %s)\n' "$s" "$(pg_pull_reason "${LOCAL_WHY[$i]}")"; continue; fi
+    pg_run "building $s locally (pull failed: $(pg_pull_reason "${LOCAL_WHY[$i]}"))" compose build "$s" || die "docker compose build $s failed"
+  done
+}
 
-# Images of the other services (postgres, redis, mariadb, ...): one line each. A failed pull only warns; docker compose up
-# tries again.
+# Images of the other services (postgres, redis, mariadb, ...): one line each, retried on network errors. A failed pull
+# only warns; docker compose up tries again.
 pull_other_images() {
   local own s others=()
   own=" $(own_services | tr '\n' ' ') "
@@ -491,47 +549,57 @@ pull_other_images() {
   [ "${#others[@]}" -gt 0 ] || return 0
   if [ "$DRY_RUN" = 1 ]; then printf '[dry-run] docker compose pull --quiet %s (the other images)\n' "${others[*]}"; return 0; fi
   for s in "${others[@]}"; do
-    pg_run "$s" compose pull --quiet "$s" || warn "could not pull the image of $s now; docker compose up tries again"
+    pg_pull "$s" "" compose pull --quiet "$s" || warn "could not pull the image of $s now ($(pg_pull_reason "$PG_PULL_WHY")); docker compose up tries again"
   done
 }
 
-# Pull or check failed: back to locally built images (panel.env rewritten, so later compose calls agree).
+# Pull or check failed for all images: back to locally built images (panel.env rewritten, so later compose calls agree).
 # $1 = "pull" or the reason the check failed.
 fallback_to_build() {
   if [ "${1:-}" = pull ]; then
-    warn "could not pull the prebuilt images ${IMAGE_PREFIX}*:$RELEASE (not published yet, package not public, or no network): building them locally instead"
-    ROUTE_WHY="pull failed"
+    warn "could not pull the prebuilt images ${IMAGE_PREFIX}*:$RELEASE ($(local_why_text "${LOCAL_WHY[@]}")): building them locally instead"
+    ROUTE_WHY="pull failed: $(local_why_text "${LOCAL_WHY[@]}")"
   else
     warn "the prebuilt images ${IMAGE_PREFIX}*:$RELEASE failed verification: $1. NOT using them (PANEL_VERIFY=$VERIFY_IMAGES); building them locally instead"
     ROUTE_WHY="verification failed"
   fi
+  LOCAL_SVCS=() LOCAL_WHY=()
   ROUTE=build
   apply_route
   if [ "$NODE_ONLY" = 1 ]; then write_node_env; else write_env; fi
 }
 
 route_summary() {
-  if [ "$ROUTE" = prebuilt ]; then echo "prebuilt ${IMAGE_PREFIX}<name>:$RELEASE"; else echo "built locally (${ROUTE_WHY})"; fi
+  if [ "$ROUTE" = prebuilt ]; then
+    printf 'prebuilt %s<name>:%s' "$IMAGE_PREFIX" "$RELEASE"
+    [ "${#LOCAL_SVCS[@]}" = 0 ] || printf ' (built locally: %s)' "${LOCAL_SVCS[*]}"
+    echo
+  else echo "built locally (${ROUTE_WHY})"; fi
 }
 
-# The images for the stack: prebuilt = pull + signature check (fallback: build), build = build here. Then the images of
-# the other services. Prints the commands in dry-run.
+# The images for the stack: prebuilt = pull (with retries) + signature check of the pulled images; an image that cannot
+# be pulled is built here (only that one; when none could be pulled, all are built as before). Build route = build here.
+# Then the images of the other services. Prints the commands in dry-run.
 prepare_images() {
   if [ "$ROUTE" = prebuilt ]; then
     local why
     if ! pull_images; then fallback_to_build pull
     else
+      if [ "${#LOCAL_SVCS[@]}" -gt 0 ]; then
+        warn "could not pull ${LOCAL_SVCS[*]} ($(local_why_text "${LOCAL_WHY[@]}")): building only that locally; the other images of release $RELEASE are used"
+      fi
       pg_busy "checking the image signatures" verify_release
       if why="$(verify_images)"; then
         if [ "$VERIFY_IMAGES" = off ]; then warn "image signatures not checked (PANEL_VERIFY=off)"
         elif [ "$DRY_RUN" = 1 ] && [ -z "${PANEL_TEST_IMAGE_DIGESTS:-}" ]; then
           printf '[dry-run] IMAGES of release %s signed and complete; compare the digests of the pulled images with it\n' "$RELEASE"
-        else log "images of release $RELEASE match the signed IMAGES (digest)"; fi
+        else log "images of release $RELEASE match the signed IMAGES (digest)${LOCAL_SVCS[*]:+; built locally (not checked): ${LOCAL_SVCS[*]}}"; fi
       elif [ "$VERIFY_IMAGES" = require ]; then
         die "the prebuilt images of release $RELEASE failed verification: $why. They are not started (PANEL_VERIFY=require); PANEL_VERIFY=warn builds them locally instead."
       else
         fallback_to_build "$why"
       fi
+      [ "$ROUTE" = prebuilt ] && build_local
     fi
   fi
   [ "$ROUTE" = build ] && build_images
@@ -658,7 +726,7 @@ validate() {
   local key="$1" v="$2"
   case "$key" in
     PANEL_DOMAIN|NODE_DOMAIN)
-      [[ "$v" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || { echo "not a valid domain (lowercase)"; return 1; } ;;
+      [[ "$v" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || { echo "not a valid domain (lowercase letters, digits, dots and dashes, e.g. panel.example.com)"; return 1; } ;;
     ACME_EMAIL)
       [[ "$v" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] || { echo "not a valid email address"; return 1; } ;;
     # Discord is optional: empty = set it up in the installation wizard (https://$PANEL_DOMAIN/setup).
@@ -727,33 +795,95 @@ validate() {
   safe_value "$v" || { echo "no spaces, quotes, \\, \$ of backticks"; return 1; }
 }
 
-# ask KEY "vraag" [geheim]
+# ask KEY "Label" [example] [hint] [secret]: environment > existing value (the default, Enter keeps it) > the question.
+# The question itself: pg_ask (deploy/lib/progress.sh), validated with validate KEY; wrong answers are asked again.
+ASK_KEY=""
+ask_check() {
+  [ -n "$1" ] || { echo "an answer is needed"; return 1; }
+  validate "$ASK_KEY" "$1" || return 1
+  if [ "$ASK_KEY" = NODE_DOMAIN ] && [ "$NODE_ONLY" = 0 ] && [ "$1" = "${VAL[PANEL_DOMAIN]:-}" ]; then
+    echo "must differ from the panel domain (each gets its own certificate)"; return 1
+  fi
+}
 ask() {
-  local key="$1" question="$2" secret="${3:-}" current="" input err
+  local key="$1" label="$2" ex="${3:-}" hint="${4:-}" secret="${5:-}" current="" err v=""
   if [ -n "${!key+x}" ] && [ -n "${!key}" ]; then current="${!key}"
   elif [ -n "${OLD[$key]+x}" ]; then current="${OLD[$key]}"; fi
   case "$current" in *example.nl) current="" ;; esac
 
   if [ "$NON_INTERACTIVE" = 1 ]; then
     [ -n "$current" ] || die "$key is missing (set it in the environment)"
-    err=$(validate "$key" "$current") || die "$key: $err"
+    ASK_KEY="$key"
+    err=$(ask_check "$current") || die "$key: $err"
     VAL[$key]="$current"; return
   fi
-  # The prompt goes straight to the terminal side (fd 6, deploy/lib/progress.sh): stderr is copied to the log line by
-  # line, so a prompt without a newline would not show up yet.
+  ASK_KEY="$key"
+  local args=(-v ask_check)
+  [ -z "$ex" ] || args+=(-e "$ex")
+  [ -z "$hint" ] || args+=(-h "$hint")
+  [ -z "$current" ] || args+=(-d "$current")
+  [ -z "$secret" ] || args+=(-s)
+  pg_ask v "$label" "${args[@]}" || die "no answer for \"$label\" (end of input); run with --non-interactive and $key=... instead"
+  VAL[$key]="$v"
+}
+
+# ---------------------------------------------------------------- public IP and DNS of the domains
+PUBLIC_IP=""
+# The public IPv4 address of this machine: HARBOR_PUBLIC_IP, else asked from outside (not in a dry-run).
+detect_public_ip() {
+  if [ -n "${HARBOR_PUBLIC_IP:-}" ]; then printf '%s' "$HARBOR_PUBLIC_IP"; return 0; fi
+  [ "$DRY_RUN" = 0 ] || return 0
+  local u ip
+  for u in https://api.ipify.org https://ipv4.icanhazip.com; do
+    ip="$(curl -4 -fsS -m 5 "$u" 2>/dev/null | tr -d '[:space:]')" || continue
+    [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && { printf '%s' "$ip"; return 0; }
+  done
+  return 0
+}
+# IPv4 addresses a name resolves to (getent: /etc/hosts and DNS, like the rest of the system).
+resolve_v4() { getent ahostsv4 "$1" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ' | sed 's/ $//'; }
+# Does <domain> point to this server? 0 = yes, or the user goes on anyway; 1 = ask the domain again.
+dns_check() { # <domain>
+  local d="$1" ips
+  [ -n "$PUBLIC_IP" ] || return 0
+  ips="$(resolve_v4 "$d")"
+  if [[ " $ips " == *" $PUBLIC_IP "* ]]; then
+    if [ "$NON_INTERACTIVE" = 0 ]; then pg_ask_say ok "$d points to this server ($PUBLIC_IP)"; else log "$d points to this server ($PUBLIC_IP)"; fi
+    return 0
+  fi
+  local msg def
+  if [ -z "$ips" ]; then
+    msg="$d does not resolve yet: create an A record $d -> $PUBLIC_IP. Let's Encrypt will fail until it does." def=y
+  else
+    msg="$d points to ${ips// /, }, not to this server ($PUBLIC_IP). Let's Encrypt will fail until it does." def=n
+  fi
+  if [ "$NON_INTERACTIVE" = 1 ]; then warn "$msg"; return 0; fi
+  pg_ask_say warn "$msg"
+  pg_confirm "Continue with $d anyway?" "$def"
+}
+# ask for a domain, then check its DNS; "no" asks the domain again.
+ask_domain() { # KEY "Label" example hint
   while :; do
-    if [ -n "$secret" ] && [ -n "$current" ]; then
-      read -r -s -p "  $question [keep existing value]: " input 2>&6; echo
-    elif [ -n "$secret" ]; then
-      read -r -s -p "  $question: " input 2>&6; echo
-    else
-      read -r -p "  $question${current:+ [$current]}: " input 2>&6
-    fi
-    input="${input:-$current}"
-    if err=$(validate "$key" "$input") && [ -n "$input" ]; then VAL[$key]="$input"; return; fi
-    echo "  ${err:-must not be empty}"
+    ask "$@"
+    dns_check "${VAL[$1]}" && return 0
+    [ "$NON_INTERACTIVE" = 0 ] || return 0
+    printf -v "$1" %s "${VAL[$1]}"   # asked again with this answer as the default
   done
 }
+# Start of the questions: the public IP, then (interactive) the questions on their own lines.
+begin_questions() {
+  pg_spin_start "finding the public IP address of this server"
+  PUBLIC_IP="$(detect_public_ip)"
+  pg_spin_stop
+  if [ "$NON_INTERACTIVE" = 1 ]; then
+    [ -z "$PUBLIC_IP" ] || log "public IPv4 address of this server: $PUBLIC_IP"
+    return 0
+  fi
+  pg_ask_begin
+  if [ -n "$PUBLIC_IP" ]; then pg_ask_say dim "This server's public IPv4 address: $PUBLIC_IP"
+  else pg_ask_say dim "The public IP address of this server is unknown; DNS is not checked."; fi
+}
+end_questions() { pg_ask_end; }
 
 # Waarde die de installatiewizard ook kan zetten (Discord, eigenaar): omgeving > bestaand > leeg. Interactief wordt er
 # niet naar gevraagd; de wizard (https://$PANEL_DOMAIN/setup) of Admin > Settings stelt het in.
@@ -780,9 +910,17 @@ keep_or_generate() {
   local key="$1" gen="$2" v err
   if [ -n "${!key+x}" ] && [ -n "${!key}" ]; then v="${!key}"
   elif [ -n "${OLD[$key]:-}" ]; then v="${OLD[$key]}"
-  else v="$($gen)"; log "$key generated"; fi
+  else v="$($gen)"; GENERATED+=("$key"); fi
   err=$(validate "$key" "$v") || die "$key: $err"
   VAL[$key]="$v"
+}
+# Secrets generated in this run: one line after writing panel.env instead of one per secret (the names in the log).
+GENERATED=()
+report_secrets() {
+  [ "${#GENERATED[@]}" -gt 0 ] || return 0
+  local n="${#GENERATED[@]}" w=secrets; [ "$n" = 1 ] && w=secret
+  pg__item ok "$n $w generated (stored in $ENV_FILE, mode 600)"
+  pg_log "  generated: ${GENERATED[*]}"
 }
 
 gen_encryption_key() { random_b64; }
@@ -791,11 +929,12 @@ gen_pg_password() { random_hex 24; }
 gen_pma_secret() { random_hex 32; }
 
 collect_values() {
-  log "values for panel.env"
-  ask PANEL_DOMAIN "Domain of the panel (e.g. panel.example.com)"
-  ask NODE_DOMAIN "Domain of this node/daemon (e.g. node1.example.com)"
-  [ "${VAL[PANEL_DOMAIN]}" != "${VAL[NODE_DOMAIN]}" ] || die "PANEL_DOMAIN en NODE_DOMAIN must differ"
-  ask ACME_EMAIL "Email address for Let's Encrypt"
+  begin_questions
+  local ipt="this server"; [ -z "$PUBLIC_IP" ] || ipt="this server's IP $PUBLIC_IP"
+  ask_domain PANEL_DOMAIN "Panel domain" panel.example.com "The address of the panel in the browser; its DNS A record must point to $ipt."
+  ask_domain NODE_DOMAIN "Node domain" node1.example.com "The address of the daemon on this server (files, consoles, SFTP); also an A record to $ipt."
+  ask ACME_EMAIL "Email for Let's Encrypt" admin@example.com "Only for notices about the certificates."
+  end_questions
   # Admin account and Discord: the installation wizard sets them up (values from the environment still work).
   wizard_value OWNER_DISCORD_ID
   wizard_value DISCORD_CLIENT_ID
@@ -811,7 +950,7 @@ collect_values() {
   # Postgres-wachtwoord: bij een nieuwe installatie willekeurig, met een passende DATABASE_URL.
   # Bij een bestaande installatie blijft het zoals het was (Postgres gebruikt het alleen bij init).
   if [ -z "${POSTGRES_PASSWORD:-}" ] && [ -z "${OLD[POSTGRES_PASSWORD]+x}" ]; then
-    POSTGRES_PASSWORD="$(gen_pg_password)"; log "POSTGRES_PASSWORD generated"
+    POSTGRES_PASSWORD="$(gen_pg_password)"; GENERATED+=(POSTGRES_PASSWORD)
     if docker volume inspect panel-postgres-data >/dev/null 2>&1; then
       warn "volume panel-postgres-data already exists: the new password only applies to an empty database"
     fi
@@ -880,7 +1019,6 @@ collect_values() {
 }
 
 write_env() {
-  log "writing: $ENV_FILE"
   local dir tmp line key known=" "
   dir="$(dirname "$ENV_FILE")"
   mkdir -p "$dir"
@@ -907,9 +1045,10 @@ write_env() {
     done
   } > "$tmp"
   if [ -f "$ENV_FILE" ] && cmp -s <(grep -v '^# /etc/panel' "$tmp") <(grep -v '^# /etc/panel' "$ENV_FILE"); then
-    rm -f "$tmp"; chmod 600 "$ENV_FILE"; log "panel.env unchanged"
+    rm -f "$tmp"; chmod 600 "$ENV_FILE"; log "panel.env unchanged ($ENV_FILE)"
   else
     mv -f "$tmp" "$ENV_FILE"
+    pg__item ok "written: $ENV_FILE (mode 600)"
   fi
   [ "$DRY_RUN" = 1 ] || chown root:root "$ENV_FILE" "$dir"
 }
@@ -1034,46 +1173,56 @@ check_ports() {
   done
 }
 
-summary() {
-  if [ "$DRY_RUN" = 1 ]; then pg_finish "Dry run finished"; else pg_finish "Harbor Panel is installed"; fi
-  [ "$PG_DEPTH" = 0 ] || printf '\nDone.\n'
-  cat <<EOF
-  panel:   https://${VAL[PANEL_DOMAIN]}
-  env:     $ENV_FILE
-  unit:    $UNIT_DST
-  daemon:  $BIN_DST
-  images:  $(route_summary)
-  compose: PANEL_ENV_FILE=$ENV_FILE docker compose --env-file $ENV_FILE -f $COMPOSE_FILE ps
-  MariaDB: container ${VAL[MARIADB_CONTAINER]} (internal only; root password in $ENV_FILE, never sent to the panel)
+# A note under the end box: wrapped to the screen on a terminal, as it is otherwise.
+note() { if [ "$PG_FANCY" = 1 ]; then pg__wrap "$PG_INDENT  " "$PG_INDENT  " "$PG_W" "" "$*"; else printf '%s%s\n' "$PG_INDENT" "$*"; fi; }
+# Useful commands in the end box (status, logs, upgrade).
+box_commands() { # <lines array name>
+  local -n _l="$1"
+  _l+=("" "${PG_D}Status${PG_RST}      systemctl status panel-daemon"
+       "            docker ps --filter label=panel.managed=true"
+       "${PG_D}Logs${PG_RST}        journalctl -u panel-daemon -f")
+  [ -z "${2:-}" ] || _l+=("            docker logs -f $2")
+  _l+=(
+       "${PG_D}Upgrade${PG_RST}     sudo $REPO/deploy/upgrade.sh")
+}
 
-DNS: A records for ${VAL[PANEL_DOMAIN]} and ${VAL[NODE_DOMAIN]} pointing to ${VAL[NODE_PUBLIC_IP]:-the public IP of this machine}.
-Discord redirect URI: https://${VAL[PANEL_DOMAIN]}/api/auth/discord/callback
-EOF
-  if [ "${VAL[HTTP_MODE]:-direct}" = npm ]; then
-    printf '%s\n' "Behind Nginx Proxy Manager: Caddy listens without TLS on ${VAL[NPM_CADDY_ADDR]} (docker-compose.npm.yml)." \
-      "$(if [ -n "${VAL[NPM_URL]:-}" ]; then echo "The daemon creates the proxy hosts for ${VAL[PANEL_DOMAIN]} and ${VAL[NODE_DOMAIN]} in NPM (${VAL[NPM_URL]}) and requests their certificates."; else echo "Set NPM_URL, NPM_EMAIL and NPM_PASSWORD (or run again with --npm-url/--npm-email/--npm-password) so the panel can create its proxy hosts in NPM."; fi)" \
-      "Afterwards the settings are in Admin > Nodes > ${VAL[NODE_DOMAIN]} > Nginx Proxy Manager."
+summary() {
+  local url="https://${VAL[PANEL_DOMAIN]}" lines=() code=""
+  [ "$SKIP_START" = 1 ] || code="$(setup_code)"
+  lines+=("${PG_D}Panel${PG_RST}       ${PG_B}$url${PG_RST}")
+  if [ "$SKIP_START" = 1 ]; then :
+  elif [ "$DRY_RUN" = 1 ]; then
+    lines+=("${PG_D}Next${PG_RST}        Installation wizard: $url/setup (the setup code is printed here after a real installation)")
+  elif [ -n "$code" ]; then
+    lines+=("${PG_D}Setup code${PG_RST}  ${PG_B}${PG_C}$code${PG_RST}"
+            "${PG_D}Next${PG_RST}        Open $url/setup and enter the setup code"
+            "            ${PG_D}(a new code: sudo $REPO/deploy/install.sh --reset-setup-code)${PG_RST}")
+  else
+    lines+=("${PG_D}Next${PG_RST}        Open $url and sign in")
   fi
-  show_setup_code
-  [ "$DRY_RUN" = 1 ] && echo "(dry-run: everything is under $ROOT)"
+  box_commands lines panel-web
+  lines+=("" "${PG_D}Images${PG_RST}      $(route_summary)" "${PG_D}Settings${PG_RST}    $ENV_FILE")
+  if [ "$DRY_RUN" = 1 ]; then pg_finish "Dry run finished" "${lines[@]}"; else pg_finish "Harbor Panel is installed" "${lines[@]}"; fi
+  printf '\n'
+  note "DNS: A records for ${VAL[PANEL_DOMAIN]} and ${VAL[NODE_DOMAIN]} pointing to ${PUBLIC_IP:-${VAL[NODE_PUBLIC_IP]:-the public IP of this machine}}."
+  note "Discord redirect URI: $url/api/auth/discord/callback"
+  note "Files: unit $UNIT_DST, daemon $BIN_DST; MariaDB container ${VAL[MARIADB_CONTAINER]} (internal only; root password in $ENV_FILE, never sent to the panel)."
+  if [ "${VAL[HTTP_MODE]:-direct}" = npm ]; then
+    note "Behind Nginx Proxy Manager: Caddy listens without TLS on ${VAL[NPM_CADDY_ADDR]} (docker-compose.npm.yml)."
+    if [ -n "${VAL[NPM_URL]:-}" ]; then note "The daemon creates the proxy hosts for ${VAL[PANEL_DOMAIN]} and ${VAL[NODE_DOMAIN]} in NPM (${VAL[NPM_URL]}) and requests their certificates."
+    else note "Set NPM_URL, NPM_EMAIL and NPM_PASSWORD (or run again with --npm-url/--npm-email/--npm-password) so the panel can create its proxy hosts in NPM."; fi
+    note "Afterwards the settings are in Admin > Nodes > ${VAL[NODE_DOMAIN]} > Nginx Proxy Manager."
+  fi
+  [ "$DRY_RUN" = 1 ] && note "(dry-run: everything is under $ROOT)"
   return 0
 }
 
 # Setup code of the installation wizard: the panel CLI makes a new one while the wizard is not finished (the
 # previous one, also in the panel log, stops working). Prints nothing when the panel is already set up.
 SETUP_CLI=(node apps/web/setup-cli.mjs code --if-setup)
-show_setup_code() {
-  local url="https://${VAL[PANEL_DOMAIN]:-${OLD[PANEL_DOMAIN]:-\$PANEL_DOMAIN}}/setup" code=""
-  if [ "$SKIP_START" = 1 ]; then return 0; fi
-  if [ "$DRY_RUN" = 1 ]; then
-    printf '[dry-run] docker exec panel-web %s\n' "${SETUP_CLI[*]}"
-    printf '\nInstallation wizard: %s (the setup code is printed here after a real installation)\n' "$url"
-    return 0
-  fi
-  code="$(docker exec panel-web "${SETUP_CLI[@]}" 2>/dev/null || true)"
-  if [ -z "$code" ]; then printf '\nNext: open %s and sign in.\n' "${url%/setup}"; return 0; fi
-  printf '\n%sFinish the installation in your browser:%s\n  %s\n  setup code: %s%s%s\n' "$PG_B" "$PG_RST" "$url" "$PG_B" "$code" "$PG_RST"
-  printf '  (a new code: sudo deploy/install.sh --reset-setup-code)\n'
+setup_code() {
+  if [ "$DRY_RUN" = 1 ]; then printf '[dry-run] docker exec panel-web %s\n' "${SETUP_CLI[*]}" >&2; return 0; fi
+  docker exec panel-web "${SETUP_CLI[@]}" 2>/dev/null || true
 }
 
 reset_setup_code() {
@@ -1092,6 +1241,7 @@ reset_setup_code() {
 # Steps of the full panel: 8 (get.sh counts on that number: install_steps there).
 main() {
   pg_init 8 "$INSTALL_LOG" install.sh
+  pg_header "installer" "$PANEL_VERSION" "$PANEL_STAGE"
   pg_step "Checking requirements"
   check_requirements
   read_existing
@@ -1102,6 +1252,7 @@ main() {
   apply_route
   check_ports
   write_env
+  report_secrets
   pg_step "Daemon (panel-daemon)"
   install_daemon
   pg_step "systemd unit"
@@ -1118,11 +1269,13 @@ NODE_KEYS=(PANEL_URL NODE_DOMAIN NODE_TOKEN ACME_EMAIL DAEMON_PORT SFTP_PORT DAE
   PANEL_PREBUILT PANEL_VERIFY PANEL_IMAGE_REGISTRY PANEL_IMAGE_PREFIX PANEL_IMAGE_TAG)
 
 collect_node_values() {
-  log "values for the node (panel.env without panel secrets)"
-  ask PANEL_URL "URL of the panel (e.g. https://panel.example.com)"
-  ask NODE_DOMAIN "Domain of this node (e.g. node2.example.com)"
-  ask NODE_TOKEN "Node token (from the panel: Admin > Nodes)" secret
-  ask ACME_EMAIL "Email address for Let's Encrypt"
+  begin_questions
+  local ipt="this server"; [ -z "$PUBLIC_IP" ] || ipt="this server's IP $PUBLIC_IP"
+  ask PANEL_URL "Panel URL" https://panel.example.com "The address of the panel this node joins (no path)."
+  ask_domain NODE_DOMAIN "Node domain" node2.example.com "The address of this node; its DNS A record must point to $ipt (or to the relay node)."
+  ask NODE_TOKEN "Node token" "" "From the panel: Admin > Nodes > Add node. Not shown while typing." secret
+  ask ACME_EMAIL "Email for Let's Encrypt" admin@example.com "Only for notices about the certificates."
+  end_questions
   local key
   for key in DAEMON_PORT SFTP_PORT DAEMON_SOCKET DATA_DIR CADDY_ADMIN_URL CADDY_TLS_ADDR CADDY_CONTAINER HTTP_MODE NPM_CADDY_ADDR PANEL_INSTANCE DOCKER_EXTRA_LABELS MARIADB_CONTAINER \
              PANEL_PREBUILT PANEL_VERIFY PANEL_IMAGE_REGISTRY PANEL_IMAGE_PREFIX PANEL_IMAGE_TAG; do
@@ -1164,7 +1317,6 @@ collect_node_values() {
 }
 
 write_node_env() {
-  log "writing: $ENV_FILE"
   local dir tmp key
   dir="$(dirname "$ENV_FILE")"
   mkdir -p "$dir"; chmod 700 "$dir"
@@ -1181,9 +1333,10 @@ write_node_env() {
     done
   } > "$tmp"
   if [ -f "$ENV_FILE" ] && cmp -s <(grep -v '^# /etc/panel' "$tmp") <(grep -v '^# /etc/panel' "$ENV_FILE"); then
-    rm -f "$tmp"; chmod 600 "$ENV_FILE"; log "panel.env unchanged"
+    rm -f "$tmp"; chmod 600 "$ENV_FILE"; log "panel.env unchanged ($ENV_FILE)"
   else
     mv -f "$tmp" "$ENV_FILE"
+    pg__item ok "written: $ENV_FILE (mode 600)"
   fi
   [ "$DRY_RUN" = 1 ] || chown root:root "$ENV_FILE" "$dir"
 }
@@ -1229,30 +1382,33 @@ start_node() {
 }
 
 node_summary() {
-  if [ "$DRY_RUN" = 1 ]; then pg_finish "Dry run finished"; else pg_finish "Node installed"; fi
-  [ "$PG_DEPTH" = 0 ] || printf '\nNode installed.\n'
-  cat <<EOT
-  env:     $ENV_FILE
-  unit:    $UNIT_DST
-  daemon:  $BIN_DST
-  images:  $(route_summary)
-  compose: PANEL_ENV_FILE=$ENV_FILE docker compose --env-file $ENV_FILE -f $COMPOSE_FILE ps
-
-$(if [ "${VAL[NODE_ROLE]}" = dns ]; then
-  printf 'DNS-only node: the daemon (NODE_ROLE=dns) and Knot DNS only. The panel never places servers or sites here.\nDNS: an A record for %s pointing to this machine. Open 53/udp, 53/tcp and %s/tcp (the daemon, https for the panel).\nIn the panel the node must be a DNS-only node with port %s (Admin > Nodes > Add node > Only DNS).\nTo make it a full node later: run install.sh --node-only again without --dns-only.' "${VAL[NODE_DOMAIN]}" "${VAL[DAEMON_TLS_PORT]}" "${VAL[DAEMON_TLS_PORT]}"
-elif [ "${VAL[HTTP_MODE]}" = npm ]; then
-  printf 'Behind Nginx Proxy Manager: Caddy listens without TLS on %s. Set NPM (URL, user, password) in the panel: Admin > Nodes > this node.\nDNS: an A record for %s pointing to this machine (NPM). Open %s (SFTP) and the game ports.' "${VAL[NPM_CADDY_ADDR]}" "${VAL[NODE_DOMAIN]}" "${VAL[SFTP_PORT]}"
-elif [ "${VAL[HTTP_MODE]}" = relay ]; then
-  printf 'HTTP(S) via a relay node (set in the panel: Admin > Nodes > HTTP(S) entry): %s must point to the relay node.\nPorts 80/443 are not used here; open %s (SFTP) and the game ports.' "${VAL[NODE_DOMAIN]}" "${VAL[SFTP_PORT]}"
-else
-  printf 'DNS: an A record for %s pointing to this machine. Open ports 80, 443 and %s (SFTP).' "${VAL[NODE_DOMAIN]}" "${VAL[SFTP_PORT]}"
-fi)
-Then check Admin > Nodes in the panel: the node should be online.
-$(if [ "${VAL[DNS_SECONDARY]}" = 1 ]; then
-  printf 'Secondary nameserver: the daemon enrolls this node with the panel and starts Knot DNS (deploy/dns.sh) on port 53.\nFirewall: allow 53/udp and 53/tcp from anywhere (also at your provider); the zone transfers go out over TCP 53 to the panel machine.\nGlue records and the port check: Admin > Nodes > this node > DNS.'
-fi)
-EOT
-  [ "$DRY_RUN" = 1 ] && echo "(dry-run: everything is under $ROOT)"
+  local lines=("${PG_D}Node${PG_RST}        ${PG_B}${VAL[NODE_DOMAIN]}${PG_RST} ${PG_D}(panel ${VAL[PANEL_URL]})${PG_RST}"
+               "${PG_D}Next${PG_RST}        Check Admin > Nodes in the panel: the node should be online")
+  box_commands lines
+  lines+=("" "${PG_D}Images${PG_RST}      $(route_summary)" "${PG_D}Settings${PG_RST}    $ENV_FILE")
+  if [ "$DRY_RUN" = 1 ]; then pg_finish "Dry run finished" "${lines[@]}"; else pg_finish "Node installed" "${lines[@]}"; fi
+  printf '\n'
+  note "Files: unit $UNIT_DST, daemon $BIN_DST; compose: PANEL_ENV_FILE=$ENV_FILE docker compose --env-file $ENV_FILE -f $COMPOSE_FILE ps"
+  if [ "${VAL[NODE_ROLE]}" = dns ]; then
+    note "DNS-only node: the daemon (NODE_ROLE=dns) and Knot DNS only. The panel never places servers or sites here."
+    note "DNS: an A record for ${VAL[NODE_DOMAIN]} pointing to this machine. Open 53/udp, 53/tcp and ${VAL[DAEMON_TLS_PORT]}/tcp (the daemon, https for the panel)."
+    note "In the panel the node must be a DNS-only node with port ${VAL[DAEMON_TLS_PORT]} (Admin > Nodes > Add node > Only DNS)."
+    note "To make it a full node later: run install.sh --node-only again without --dns-only."
+  elif [ "${VAL[HTTP_MODE]}" = npm ]; then
+    note "Behind Nginx Proxy Manager: Caddy listens without TLS on ${VAL[NPM_CADDY_ADDR]}. Set NPM (URL, user, password) in the panel: Admin > Nodes > this node."
+    note "DNS: an A record for ${VAL[NODE_DOMAIN]} pointing to this machine (NPM). Open ${VAL[SFTP_PORT]} (SFTP) and the game ports."
+  elif [ "${VAL[HTTP_MODE]}" = relay ]; then
+    note "HTTP(S) via a relay node (set in the panel: Admin > Nodes > HTTP(S) entry): ${VAL[NODE_DOMAIN]} must point to the relay node."
+    note "Ports 80/443 are not used here; open ${VAL[SFTP_PORT]} (SFTP) and the game ports."
+  else
+    note "DNS: an A record for ${VAL[NODE_DOMAIN]} pointing to this machine. Open ports 80, 443 and ${VAL[SFTP_PORT]} (SFTP)."
+  fi
+  if [ "${VAL[DNS_SECONDARY]}" = 1 ]; then
+    note "Secondary nameserver: the daemon enrolls this node with the panel and starts Knot DNS (deploy/dns.sh) on port 53."
+    note "Firewall: allow 53/udp and 53/tcp from anywhere (also at your provider); the zone transfers go out over TCP 53 to the panel machine."
+    note "Glue records and the port check: Admin > Nodes > this node > DNS."
+  fi
+  [ "$DRY_RUN" = 1 ] && note "(dry-run: everything is under $ROOT)"
   return 0
 }
 
@@ -1260,6 +1416,7 @@ EOT
 node_main() {
   if [ "$DNS_ONLY" = 1 ]; then pg_init 5 "$INSTALL_LOG" "install.sh --node-only --dns-only"
   else pg_init 7 "$INSTALL_LOG" "install.sh --node-only"; fi
+  pg_header "node installer" "$PANEL_VERSION" "$PANEL_STAGE"
   pg_step "Checking requirements"
   check_requirements
   read_existing

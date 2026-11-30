@@ -139,6 +139,7 @@ migrated_remote_url() {
 
 # rebrand_org_reachable <repo>: 0 als de repo van de organisatie bestaat (anoniem en kort git ls-remote, vanuit de
 # checkout zodat diens url.*.insteadOf geldt). Tests: PANEL_REBRAND_ORG_REACHABLE=1|0.
+# git ls-remote kent geen --ipv4 (clone en fetch wel): deze ene korte controle mag over IPv6 gaan (docs/installation.md).
 rebrand_org_reachable() {
   case "${PANEL_REBRAND_ORG_REACHABLE:-}" in 1) return 0 ;; 0) return 1 ;; esac
   GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/true timeout 20 git -C "$1" -c safe.directory="$1" -c credential.helper= \
