@@ -166,7 +166,7 @@ export function createMock(): Implementation {
     terminalDisabled: new Set<string>(),
     phpSettings: new Map<string, s.PhpSettings>(),
     admins: ["100000000000000001"],
-    settings: { panelName: "Blokgenoten Panel", logoUrl: null, accentColor: "#22c55e", defaultLimits: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, defaultLimitsByType: { game: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, web: { cpuPct: 50, ramMb: 512, swapMb: 0, diskMb: 5_120 } }, imageUpdates: { defaultPolicy: "notify", windowStart: "04:00", windowEnd: "05:00" }, sleepMotd: { promo: "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lBSSG Panel", showLogoIcon: true, seedLogoIcon: true }, activityRetentionDays: 90, terminalEnabled: true } as s.Settings,
+    settings: { panelName: "Blokgenoten Panel", logoUrl: null, accentColor: "#22c55e", defaultLimits: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, defaultLimitsByType: { game: { cpuPct: 200, ramMb: 4096, swapMb: 0, diskMb: 20_000 }, web: { cpuPct: 50, ramMb: 512, swapMb: 0, diskMb: 5_120 } }, imageUpdates: { defaultPolicy: "notify", windowStart: "04:00", windowEnd: "05:00" }, sleepMotd: { promo: "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lHarbor Panel", showLogoIcon: true, seedLogoIcon: true }, activityRetentionDays: 90, terminalEnabled: true } as s.Settings,
     totpEnabled: new Map<number, boolean>([[1, true]]),
     /** Backup-login per gebruiker (standaard uit). */
     passwordLogins: new Map<number, { username: string; updatedAt: Date; setByAdmin: boolean }>(),
@@ -1100,7 +1100,7 @@ export function createMock(): Implementation {
           logTail: "",
           canUpgrade: true,
           error: null,
-          githubRepo: "St3v3-B/BSSG-Panel",
+          githubRepo: "St3v3-B/Harbor-Panel",
           currentVersion: "0.1.504",
           latestVersion: "0.1.506",
           behind: 2,

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# BSSG Panel installeren met één commando:
+# Harbor Panel installeren met één commando:
 #
-#   curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash
 #
 # Opties na `bash -s --` gaan door naar deploy/install.sh, bv. een remote node:
 #   curl -fsSL .../get.sh | sudo bash -s -- --node-only --panel-url https://panel.example.com \
@@ -27,7 +27,7 @@
 set -euo pipefail
 
 PANEL_DIR="${PANEL_DIR:-/opt/bssg-panel}"
-PANEL_GIT_URL="${PANEL_GIT_URL:-https://github.com/St3v3-B/BSSG-Panel.git}"
+PANEL_GIT_URL="${PANEL_GIT_URL:-https://github.com/St3v3-B/Harbor-Panel.git}"
 RELEASE_ONLY=0; [ -n "${PANEL_REF:-}" ] || RELEASE_ONLY=1
 PANEL_REF="${PANEL_REF:-main}"
 INSTALL_DOCKER="${INSTALL_DOCKER:-1}"
@@ -37,8 +37,8 @@ if [ -t 1 ]; then B=$'\033[1m' R=$'\033[31m' N=$'\033[0m'; else B="" R="" N=""; 
 log() { printf '%s==>%s %s\n' "$B" "$N" "$*"; }
 die() { printf '%serror:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
 
-[ "$(uname -s)" = Linux ] || die "BSSG Panel runs on Linux (Debian/Ubuntu recommended)"
-[ "$(id -u)" = 0 ] || die "run as root: curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash"
+[ "$(uname -s)" = Linux ] || die "Harbor Panel runs on Linux (Debian/Ubuntu recommended)"
+[ "$(id -u)" = 0 ] || die "run as root: curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash"
 command -v systemctl >/dev/null || die "systemd is required"
 
 pkg_install() {
@@ -70,8 +70,8 @@ docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is miss
 if [ -f "$ENV_FILE" ] && [ $# -eq 0 ]; then
   repo="$(sed -n 's/^PANEL_REPO_DIR=//p' "$ENV_FILE" | tail -1)"
   [ -n "$repo" ] && [ -d "$repo/.git" ] || repo="$PANEL_DIR"
-  [ -x "$repo/deploy/upgrade.sh" ] || die "BSSG Panel is installed ($ENV_FILE) but its checkout was not found; set PANEL_DIR"
-  log "BSSG Panel is already installed: upgrading $repo"
+  [ -x "$repo/deploy/upgrade.sh" ] || die "Harbor Panel is installed ($ENV_FILE) but its checkout was not found; set PANEL_DIR"
+  log "Harbor Panel is already installed: upgrading $repo"
   exec "$repo/deploy/upgrade.sh"
 fi
 
@@ -101,7 +101,7 @@ if [ -d "$PANEL_DIR/.git" ]; then
 elif [ -e "$PANEL_DIR" ] && [ -n "$(ls -A "$PANEL_DIR" 2>/dev/null)" ]; then
   die "$PANEL_DIR exists and is not a git checkout; choose another PANEL_DIR"
 else
-  log "downloading BSSG Panel to $PANEL_DIR"
+  log "downloading Harbor Panel to $PANEL_DIR"
   git clone -q --branch "$PANEL_REF" "$PANEL_GIT_URL" "$PANEL_DIR"
   release_checkout
 fi

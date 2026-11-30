@@ -21,7 +21,7 @@
 #
 # Kant-en-klaar (release) of zelf bouwen: staat de checkout precies op een release (tag v<versie uit VERSION.md>
 # wijst naar HEAD, geen lokale wijzigingen aan getrackte bestanden) en is PANEL_PREBUILT niet 0, dan haalt het script
-# de images <PANEL_IMAGE_REGISTRY>/bssg-panel-<naam>:<versie> (docker compose pull, daarna up --no-build) en de
+# de images <PANEL_IMAGE_REGISTRY>/harbor-panel-<naam>:<versie> (docker compose pull, daarna up --no-build) en de
 # daemon-binary van de GitHub-release (gecontroleerd met SHA256SUMS, waarvan de cosign-handtekening van de
 # release-workflow wordt geverifieerd; de images tegen de ondertekende digests in IMAGES, zie PANEL_VERIFY). Mislukt een
 # download of pull, dan valt alleen dat onderdeel terug op zelf bouwen (met een waarschuwing). Anders: alles lokaal bouwen zoals voorheen. --dry-run toont de
@@ -192,11 +192,11 @@ export_version() {
 export_version
 
 # ---------------------------------------------------------------- prebuilt release or local build
-RELEASE_BASE_URL="${PANEL_RELEASE_BASE_URL:-https://github.com/St3v3-B/BSSG-Panel/releases/download}"
+RELEASE_BASE_URL="${PANEL_RELEASE_BASE_URL:-https://github.com/St3v3-B/Harbor-Panel/releases/download}"
 ROUTE=build      # build | prebuilt
 ROUTE_WHY=""     # why build (for the log)
 RELEASE=""       # version of the prebuilt release
-IMAGE_PREFIX=""  # <registry>/bssg-panel-
+IMAGE_PREFIX=""  # <registry>/harbor-panel-
 git_() { git -C "$REPO" -c safe.directory="$REPO" "$@"; }
 
 # 0 when HEAD is exactly release v$PANEL_VERSION (tag v<version> points to HEAD, no local changes); otherwise prints why.
@@ -226,7 +226,7 @@ choose_route() {
   choose_verify
   ROUTE=build
   if [ "$pre" = 0 ]; then ROUTE_WHY="PANEL_PREBUILT=0"
-  elif ROUTE_WHY="$(release_check)"; then ROUTE=prebuilt RELEASE="$PANEL_VERSION" IMAGE_PREFIX="${reg%/}/bssg-panel-"
+  elif ROUTE_WHY="$(release_check)"; then ROUTE=prebuilt RELEASE="$PANEL_VERSION" IMAGE_PREFIX="${reg%/}/harbor-panel-"
   fi
   if [ "$ROUTE" = prebuilt ]; then
     log "route: prebuilt release $RELEASE (images ${IMAGE_PREFIX}<name>:$RELEASE, daemon from $RELEASE_BASE_URL/v$RELEASE)"
@@ -255,7 +255,7 @@ COSIGN_VERSION=v3.1.4
 COSIGN_SHA256_AMD64=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
 COSIGN_SHA256_ARM64=ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2
 COSIGN_BASE_URL="${PANEL_COSIGN_BASE_URL:-https://github.com/sigstore/cosign/releases/download}"
-SIGNER_IDENTITY="https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main"
+SIGNER_IDENTITY="https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main"
 SIGNER_ISSUER="https://token.actions.githubusercontent.com"
 VERIFY_DAEMON=require
 VERIFY_IMAGES=warn
@@ -332,7 +332,7 @@ verify_release() {
     fi
   fi
   REL_SUMS="$(cat "$d/SHA256SUMS")"
-  # IMAGES: "<name> <registry>/bssg-panel-<name>@sha256:<digest>" per line, itself listed in SHA256SUMS.
+  # IMAGES: "<name> <registry>/harbor-panel-<name>@sha256:<digest>" per line, itself listed in SHA256SUMS.
   want="$(awk '$2 == "IMAGES" || $2 == "*IMAGES" {print $1; exit}' <<<"$REL_SUMS")"
   if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then REL_IMAGES_WHY="SHA256SUMS of release v$RELEASE lists no IMAGES"
   elif ! curl -fsSL -m 30 -o "$d/IMAGES" "$url/IMAGES" 2>/dev/null; then REL_IMAGES_WHY="could not download $url/IMAGES"
@@ -366,7 +366,7 @@ download_daemon() {
 # Digest (sha256:...) under which image $1:$2 was pulled (RepoDigests); empty when unknown. Only for tests and only with
 # --dry-run: PANEL_TEST_IMAGE_DIGESTS (a file with "<name> sha256:<digest>" lines) stands in for the pulled images.
 local_digest() {
-  local repo="$1" tag="$2" name="${1##*bssg-panel-}"
+  local repo="$1" tag="$2" name="${1##*harbor-panel-}"
   if [ "$DRY_RUN" = 1 ]; then
     [ -n "${PANEL_TEST_IMAGE_DIGESTS:-}" ] && awk -v n="$name" '$1 == n {print $2; exit}' "$PANEL_TEST_IMAGE_DIGESTS"
     return 0

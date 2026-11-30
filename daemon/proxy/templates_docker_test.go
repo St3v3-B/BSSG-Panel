@@ -66,12 +66,12 @@ func loadWebTemplate(t *testing.T, file string) webTemplate {
 	return w
 }
 
-// ensureBssgPhpImage: de PHP-templates gebruiken ghcr.io/st3v3-b/bssg-php:<versie>
+// ensureBssgPhpImage: de PHP-templates gebruiken ghcr.io/st3v3-b/harbor-php:<versie>
 // (deploy/images/php). Zolang die niet (of niet bereikbaar) op GHCR staat, bouwt
 // deploy/images/php/ensure-local.sh hem lokaal onder dezelfde naam.
 func ensureBssgPhpImage(t *testing.T, image string) {
 	t.Helper()
-	v, ok := strings.CutPrefix(image, "ghcr.io/st3v3-b/bssg-php:")
+	v, ok := strings.CutPrefix(image, "ghcr.io/st3v3-b/harbor-php:")
 	if !ok {
 		return
 	}

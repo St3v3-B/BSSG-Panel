@@ -94,7 +94,7 @@ you copied from the panel.
 2. **Restore with one command** (as root). From a backup location, with the restore command from the panel, for example:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh \
+   curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh \
      | sudo DR_PASSWORD='…' DR_SFTP_HOST_KEY='ssh-ed25519 AAAA…' bash -s -- \
        --restore 'sftp://backup@nas.example.com:2222//srv/dr/panel-backups/panel-backup-20261129-033000-42.tar.zst.age' \
        --sha256 3f1c… --md5 9e10…
@@ -103,7 +103,7 @@ you copied from the panel.
    Or from a file you copied to the machine:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash -s -- --restore /root/panel-backup-….tar.zst.age
+   curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash -s -- --restore /root/panel-backup-….tar.zst.age
    ```
 
    `get.sh` installs Docker and the checkout, then asks for the recovery key (it is not shown while you type), downloads the backup,

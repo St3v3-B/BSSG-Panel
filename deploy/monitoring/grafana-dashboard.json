@@ -22,11 +22,11 @@
       "version": "1.0.0"
     }
   ],
-  "title": "BSSG Panel",
+  "title": "Harbor Panel",
   "uid": "bssg-panel",
-  "description": "Panel, nodes and daemons of BSSG Panel. See docs/monitoring.md.",
+  "description": "Panel, nodes and daemons of Harbor Panel. See docs/monitoring.md.",
   "tags": [
-    "bssg-panel"
+    "harbor-panel"
   ],
   "timezone": "Europe/Amsterdam",
   "schemaVersion": 39,

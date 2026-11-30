@@ -14,7 +14,7 @@ it("admin.nodes.create geeft token + installcommando voor node2", async () => {
     maxDiskMb: 50000,
     s3TargetId: null,
   });
-  expect(r.installCommand).toContain("git clone --depth 1 https://github.com/St3v3-B/BSSG-Panel.git /opt/panel-node");
+  expect(r.installCommand).toContain("git clone --depth 1 https://github.com/St3v3-B/Harbor-Panel.git /opt/panel-node");
   expect(r.installCommand).toContain("deploy/install.sh --node-only --non-interactive");
   expect(r.installCommand).toContain(`PANEL_URL='${env("IT_PANEL_URL")}'`);
   writeFileSync(`${env("MN_WORK")}/install-command.txt`, r.installCommand + "\n");

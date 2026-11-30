@@ -1,5 +1,5 @@
 # PHP-images voor de webtemplates (templates/web/php-*.yaml): deploy/images/php/Dockerfile per
-# PHP-versie bouwen en publiceren als ghcr.io/<eigenaar>/bssg-php:<versie> (amd64 + arm64).
+# PHP-versie bouwen en publiceren als ghcr.io/<eigenaar>/harbor-php:<versie> (amd64 + arm64).
 # Bij een wijziging in deploy/images/php/ op main, wekelijks (security-updates van de basis
 # serversideup/php) en handmatig.
 # Zoals release.yml: Trivy vóór het publiceren (SARIF naar code scanning; CRITICAL met een fix = niet publiceren,
@@ -46,7 +46,7 @@ jobs:
         id: meta
         run: |
           owner="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
-          echo "image=ghcr.io/$owner/bssg-php" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$owner/harbor-php" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-qemu-action@v4
@@ -68,14 +68,14 @@ jobs:
           platforms: linux/amd64
           pull: true
           load: true
-          tags: bssg-php-ci:${{ matrix.php }}
+          tags: harbor-php-ci:${{ matrix.php }}
           cache-from: type=gha,scope=php-${{ matrix.php }}
           cache-to: type=gha,scope=php-${{ matrix.php }},mode=max
 
       - name: Rooktest
         run: |
           docker run --rm --user 1000:1000 --read-only --tmpfs /tmp -e ICU_DATA=/usr/local/share/panel-icu \
-            --entrypoint sh bssg-php-ci:${{ matrix.php }} -c '
+            --entrypoint sh harbor-php-ci:${{ matrix.php }} -c '
               set -e
               case "$PHP_VERSION" in ${{ matrix.php }}.*) ;; *) echo "PHP_VERSION=$PHP_VERSION" >&2; exit 1 ;; esac
               X=$(for f in /usr/local/lib/php/panel-ext/*.so; do printf -- "-d extension=%s " "$f"; done)
@@ -89,7 +89,7 @@ jobs:
       - name: Trivy report (SARIF)
         id: sarif
         env:
-          IMG: bssg-php-ci:${{ matrix.php }}
+          IMG: harbor-php-ci:${{ matrix.php }}
           TRIVY_DB_REPOSITORY: mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2
         run: trivy image --scanners vuln --severity CRITICAL,HIGH,MEDIUM --format sarif --output trivy.sarif "$IMG"
       - name: Upload SARIF to code scanning
@@ -100,7 +100,7 @@ jobs:
           category: trivy-php-${{ matrix.php }}
       - name: Trivy gate (CRITICAL with a fix -> not published; exceptions in .trivyignore)
         env:
-          IMG: bssg-php-ci:${{ matrix.php }}
+          IMG: harbor-php-ci:${{ matrix.php }}
           TRIVY_DB_REPOSITORY: mirror.gcr.io/aquasec/trivy-db:2,ghcr.io/aquasecurity/trivy-db:2
         run: trivy image --scanners vuln --severity CRITICAL --ignore-unfixed --ignorefile .trivyignore --exit-code 1 "$IMG"
 

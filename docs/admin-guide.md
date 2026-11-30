@@ -21,8 +21,8 @@ Examples use `panel.example.com`, `node1.example.com` and `node2.example.com`.
 The short version, on a dedicated Linux machine with Docker, systemd and free ports 80, 443 and 2022:
 
 ```bash
-git clone https://github.com/St3v3-B/BSSG-Panel.git
-cd BSSG-Panel
+git clone https://github.com/St3v3-B/Harbor-Panel.git
+cd Harbor-Panel
 sudo deploy/install.sh
 ```
 
@@ -558,7 +558,7 @@ the last log lines. Turn **Allow panel updates** off on a machine where you deve
 ### From the shell
 
 ```bash
-cd BSSG-Panel
+cd Harbor-Panel
 sudo deploy/upgrade.sh --check      # is there a newer version?
 sudo deploy/upgrade.sh --dry-run    # show what would happen
 sudo deploy/upgrade.sh              # update to the newest version, roll back on failure

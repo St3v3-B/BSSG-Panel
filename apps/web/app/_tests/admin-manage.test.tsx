@@ -245,7 +245,7 @@ describe("MOTD van slapende servers", () => {
     expect(spans[0]!.style.color).toBe("rgb(255, 136, 0)");
     expect(spans[1]!.style.fontWeight).toBe("700");
     expect(spans[2]!.style.color).toBe("rgb(255, 255, 255)");
-    fireEvent.click(screen.getByLabelText(/Set the BSSG logo as server-icon\.png/));
+    fireEvent.click(screen.getByLabelText(/Set the Harbor logo as server-icon\.png/));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(await screen.findByText("Settings saved.")).toBeTruthy();
     expect(input(bodies, "admin.settings.update")[0]).toMatchObject({ sleepMotd: { promo: "&#ff8800Hello &lWorld&r!", showLogoIcon: true, seedLogoIcon: false } });

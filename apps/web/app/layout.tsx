@@ -9,7 +9,7 @@ import { LOCALE_COOKIE, parseLocale } from "@/app/_lib/i18n/config";
 import "./globals.css";
 
 // De panelnaam (auth.branding) zet de client in de tabtitel, zie _hooks/use-document-title.ts.
-export const metadata: Metadata = { title: "Panel", applicationName: "BSSG Panel", appleWebApp: { capable: true, title: "Panel", statusBarStyle: "black-translucent" } };
+export const metadata: Metadata = { title: "Panel", applicationName: "Harbor Panel", appleWebApp: { capable: true, title: "Panel", statusBarStyle: "black-translucent" } };
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,

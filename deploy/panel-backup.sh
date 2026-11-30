@@ -300,6 +300,6 @@ Panel backup done.
   key:      fingerprint $FINGERPRINT (the recovery key is needed to restore it)
 Not included: server and website files; use the server backups for those.
 Restore on a new machine:
-  curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash -s -- --restore <path-or-url>
+  curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash -s -- --restore <path-or-url>
 Copy the file to a place outside this machine.
 EOF

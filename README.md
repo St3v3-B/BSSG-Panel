@@ -1,18 +1,18 @@
 <div align="center">
 
-<img src="docs/assets/banner.svg" alt="BSSG Panel: self-hosted control panel for game servers, websites and mail" width="100%">
+<img src="docs/assets/banner.svg" alt="Harbor Panel: self-hosted control panel for game servers, websites and mail" width="100%">
 
-[![CI](https://github.com/St3v3-B/BSSG-Panel/actions/workflows/check.yml/badge.svg)](https://github.com/St3v3-B/BSSG-Panel/actions/workflows/check.yml)
-[![Release](https://img.shields.io/github/v/release/St3v3-B/BSSG-Panel?logo=github&label=release)](https://github.com/St3v3-B/BSSG-Panel/releases/latest)
-[![Images on GHCR](https://img.shields.io/badge/images-ghcr.io-2496ed?logo=docker&logoColor=white)](https://github.com/St3v3-B?tab=packages&repo_name=BSSG-Panel)
+[![CI](https://github.com/St3v3-B/Harbor-Panel/actions/workflows/check.yml/badge.svg)](https://github.com/St3v3-B/Harbor-Panel/actions/workflows/check.yml)
+[![Release](https://img.shields.io/github/v/release/St3v3-B/Harbor-Panel?logo=github&label=release)](https://github.com/St3v3-B/Harbor-Panel/releases/latest)
+[![Images on GHCR](https://img.shields.io/badge/images-ghcr.io-2496ed?logo=docker&logoColor=white)](https://github.com/St3v3-B?tab=packages&repo_name=Harbor-Panel)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/St3v3-B/BSSG-Panel?style=flat&logo=github)](https://github.com/St3v3-B/BSSG-Panel/stargazers)
+[![Stars](https://img.shields.io/github/stars/St3v3-B/Harbor-Panel?style=flat&logo=github)](https://github.com/St3v3-B/Harbor-Panel/stargazers)
 
 **Run Minecraft and Steam game servers, websites and mail from one panel, on your own hardware.**<br>
 Docker containers with real isolation, automatic HTTPS, encrypted backups and one-command disaster recovery.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash
 ```
 
 <sub>One command on a fresh Linux server: installs Docker if needed, pulls the latest release and hands you a setup code. <a href="#quick-start">Details</a></sub>
@@ -255,7 +255,7 @@ orange **Admin** workspace for nodes, users, templates, mail and system settings
 **1. Install**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash
 ```
 
 The script installs what is missing (git, curl, openssl, Docker with Compose), puts the latest release in `/opt/bssg-panel`, asks for your
@@ -272,13 +272,13 @@ starts the stack and prints a one-time **setup code**.
 
 ```bash
 # read it first
-curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | less
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | less
 
 # the manual way, same result
-git clone https://github.com/St3v3-B/BSSG-Panel.git && cd BSSG-Panel && sudo deploy/install.sh
+git clone https://github.com/St3v3-B/Harbor-Panel.git && cd Harbor-Panel && sudo deploy/install.sh
 
 # unattended
-curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo \
+curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo \
   PANEL_DOMAIN=panel.example.com NODE_DOMAIN=node1.example.com ACME_EMAIL=you@example.com \
   bash -s -- --non-interactive
 ```
@@ -315,7 +315,7 @@ image and a Trivy scan before publishing), runs a health check and **rolls back 
 3. **Machine gone?** On a fresh server run the restore command the panel showed you, enter the key, and everything comes back:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh | sudo bash -s -- --restore <file-or-location>
+   curl -fsSL https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh | sudo bash -s -- --restore <file-or-location>
    ```
 
 Game and website files come back from their own server backups; the restore lists the latest one for each server.
@@ -497,9 +497,9 @@ An internal review is in [docs/security-review.md](docs/security-review.md). To 
 
 ## How it compares
 
-BSSG Panel overlaps with these projects but has a different focus. Based on their public documentation; corrections are welcome.
+Harbor Panel overlaps with these projects but has a different focus. Based on their public documentation; corrections are welcome.
 
-| | **BSSG Panel** | **Pelican / Pterodactyl** | **aaPanel** |
+| | **Harbor Panel** | **Pelican / Pterodactyl** | **aaPanel** |
 |---|---|---|---|
 | Main focus | Game servers, websites and mail in one panel | Game server hosting | Web hosting on a Linux server |
 | Game servers | Minecraft-focused, plus a few Steam games, Terraria, generic Java and Node | Many games through eggs | Not a focus |
@@ -513,7 +513,7 @@ BSSG Panel overlaps with these projects but has a different focus. Based on thei
 | Maturity | New and small | Large and established | Large and established |
 
 Choose Pelican or Pterodactyl to host many different games for many people, aaPanel for a classic hosting panel without containers,
-and BSSG Panel to run Minecraft, a few websites and mail for a community with one tool.
+and Harbor Panel to run Minecraft, a few websites and mail for a community with one tool.
 
 ## Roadmap
 
@@ -604,7 +604,7 @@ coordinated by an orchestrating session that wrote the contracts first and revie
 
 ## License
 
-BSSG Panel is free software under the **GNU Affero General Public License v3.0 or later** ([AGPL-3.0-or-later](LICENSE)).
+Harbor Panel is free software under the **GNU Affero General Public License v3.0 or later** ([AGPL-3.0-or-later](LICENSE)).
 If you let other people use a modified version over a network, for example as a hosting panel, you must offer them the modified source under the same license.
 
 Copyright (C) 2026 St3v3-B and contributors.

@@ -6,7 +6,7 @@ export interface SleepMotdConfig {
 }
 
 /** Zelfde standaard als de daemon (`&`-kleurcodes). */
-export const DEFAULT_PROMO = "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lBSSG Panel";
+export const DEFAULT_PROMO = "&e⚡ &fJoin to wake it up &8• &7Hosted on &b&lHarbor Panel";
 
 let current: SleepMotdConfig = { promo: DEFAULT_PROMO, showLogoIcon: true, seedLogoIcon: true };
 

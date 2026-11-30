@@ -29,7 +29,7 @@ export const SETTINGS_SETTING = "panel_dr_settings";
 export const DEFAULT_SETTINGS: PanelBackupSettings = { enabled: false, cron: "30 3 * * *", s3TargetId: null, keep: 7, postfixSpool: false };
 /** Zonder antwoord van de daemon zo lang: mislukt. */
 const STALE_MS = 13 * 3_600_000;
-const GET_SH = "https://raw.githubusercontent.com/St3v3-B/BSSG-Panel/main/get.sh";
+const GET_SH = "https://raw.githubusercontent.com/St3v3-B/Harbor-Panel/main/get.sh";
 
 const fail = (code: TRPCError["code"], message: string): never => {
   throw new TRPCError({ code, message });

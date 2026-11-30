@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please report security issues **privately** through GitHub:
-[Report a vulnerability](https://github.com/St3v3-B/BSSG-Panel/security/advisories/new)
+[Report a vulnerability](https://github.com/St3v3-B/Harbor-Panel/security/advisories/new)
 (repository **Security** tab, then **Report a vulnerability**).
 
 Please do not open a public issue or discuss the problem publicly until it is fixed. Include what you found, how to reproduce it, the affected version
@@ -19,9 +19,9 @@ latest release is supported (panels update to it from Admin > Settings > Updates
 ## Verifying releases
 
 Releases are signed with cosign keyless signing by the release workflow on `main` (identity
-`https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main`, issuer
+`https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main`, issuer
 `https://token.actions.githubusercontent.com`): the daemon binaries, `SHA256SUMS`, the list of image digests (`IMAGES`) and every
-image in `ghcr.io/st3v3-b/bssg-panel-*`, with an SBOM per image as a signed attestation. `deploy/install.sh` verifies the signature
+image in `ghcr.io/st3v3-b/harbor-panel-*`, with an SBOM per image as a signed attestation. `deploy/install.sh` verifies the signature
 and the digests before it uses a prebuilt daemon or image (`PANEL_VERIFY`, default: stop for the daemon, build the images locally),
 and the panel only offers an update when the release is signed. Every image is scanned with Trivy before a release; a fixable
 CRITICAL vulnerability stops it.
@@ -30,11 +30,11 @@ Check a release yourself:
 
 ```bash
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main \
+  --certificate-identity https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
 sha256sum -c SHA256SUMS
-cosign verify --certificate-identity https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/st3v3-b/bssg-panel-web:<version>
+cosign verify --certificate-identity https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/st3v3-b/harbor-panel-web:<version>
 ```
 
 The full procedure (images against `IMAGES`, SBOM attestations, PHP images) is in

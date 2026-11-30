@@ -11,7 +11,7 @@ Self-hosted control panel for Minecraft and Steam game servers, websites and mai
 ## Website
 
 ```
-https://github.com/St3v3-B/BSSG-Panel/releases/latest
+https://github.com/St3v3-B/Harbor-Panel/releases/latest
 ```
 
 (Replace with a docs or demo site once there is one.)
@@ -25,12 +25,12 @@ minecraft minecraft-server game-server-panel game-server-hosting hosting-panel c
 ## Commands
 
 ```bash
-gh repo edit St3v3-B/BSSG-Panel \
+gh repo edit St3v3-B/Harbor-Panel \
   --description "Self-hosted control panel for Minecraft and Steam game servers, websites and mail on your own hardware. Docker isolation, automatic HTTPS, encrypted and restore-tested backups to S3/SFTP/SMB, one-command disaster recovery, multi-node, live updates, PWA and a REST API. Next.js + Go + Caddy." \
-  --homepage "https://github.com/St3v3-B/BSSG-Panel/releases/latest"
+  --homepage "https://github.com/St3v3-B/Harbor-Panel/releases/latest"
 
 # replace the topics (none are set yet)
-gh repo edit St3v3-B/BSSG-Panel \
+gh repo edit St3v3-B/Harbor-Panel \
   --add-topic minecraft,minecraft-server,game-server-panel,game-server-hosting,hosting-panel,control-panel,self-hosted \
   --add-topic pterodactyl-alternative,web-hosting,mailserver,docker,caddy,nextjs,golang,typescript,trpc \
   --add-topic velocity,papermc,disaster-recovery,multi-node
@@ -44,7 +44,7 @@ gh repo edit St3v3-B/BSSG-Panel \
   [`.github/ISSUE_TEMPLATE/config.yml`](../../.github/ISSUE_TEMPLATE/config.yml).
 - **Private vulnerability reporting**: Settings, Code security, *Private vulnerability reporting*, Enable (SECURITY.md and the issue
   chooser link to it).
-- **GHCR packages public**: Packages, each `bssg-panel-*` and `bssg-php`, Package settings, Change visibility, Public (so the README
+- **GHCR packages public**: Packages, each `harbor-panel-*` and `harbor-php`, Package settings, Change visibility, Public (so the README
   badge and installs without a login work). Optionally *Connect repository* so they show on the repository page.
 - Optionally pin the repository on your profile.
 

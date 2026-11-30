@@ -1,6 +1,6 @@
-# Building BSSG Panel (Ubuntu and Windows)
+# Building Harbor Panel (Ubuntu and Windows)
 
-This guide builds BSSG Panel from source. To install it on a server, follow [installation.md](installation.md); the
+This guide builds Harbor Panel from source. To install it on a server, follow [installation.md](installation.md); the
 installer builds everything for you. Use this guide when you want to develop, run the checks, or build the parts yourself.
 
 | You want to | Ubuntu | Windows |
@@ -24,7 +24,7 @@ the tested target). Windows is fine for development and for building.
 | Mail module (optional, compose profile `mail`) | `deploy/mail/` | Docker images `panel-postfix:local`, `panel-dovecot:local`, `panel-rspamd:local`, `panel-unbound:local` |
 
 These local names are what `install.sh` builds on a development checkout. For a release, `.github/workflows/release.yml` builds
-the same images (multi-arch) as `ghcr.io/st3v3-b/bssg-panel-<name>:<version>` plus the daemon binaries with `SHA256SUMS`, all
+the same images (multi-arch) as `ghcr.io/st3v3-b/harbor-panel-<name>:<version>` plus the daemon binaries with `SHA256SUMS`, all
 signed with cosign, and `install.sh` verifies and uses those; see [installation.md](installation.md#prebuilt-images) and
 [Verifying a release](development.md#verifying-a-release).
 
@@ -73,8 +73,8 @@ node -v && pnpm -v && go version && docker compose version
 ### 2. Get the code and install dependencies
 
 ```bash
-git clone https://github.com/St3v3-B/BSSG-Panel.git
-cd BSSG-Panel
+git clone https://github.com/St3v3-B/Harbor-Panel.git
+cd Harbor-Panel
 pnpm install
 ```
 
@@ -124,7 +124,7 @@ pnpm --filter @panel/web build      # output in apps/web/.next (standalone)
 **Panel Docker image** (what the installer uses; run from the repository root)
 
 ```bash
-docker build -f deploy/panel.Dockerfile -t bssg-panel:local .
+docker build -f deploy/panel.Dockerfile -t harbor-panel:local .
 ```
 
 **All images at once**, exactly like production:
@@ -178,7 +178,7 @@ unchanged. The native route is enough to work on the UI and to build images and 
 4. **Clone inside the Linux filesystem**, not under `/mnt/c/...`:
 
    ```bash
-   cd ~ && git clone https://github.com/St3v3-B/BSSG-Panel.git
+   cd ~ && git clone https://github.com/St3v3-B/Harbor-Panel.git
    ```
 
    On `/mnt/c` file watching is slow, `pnpm install` takes much longer and file permissions break the shell scripts.
@@ -208,8 +208,8 @@ but set Git to not convert anything to be safe, **before cloning**:
 
 ```powershell
 git config --global core.autocrlf input
-git clone https://github.com/St3v3-B/BSSG-Panel.git
-cd BSSG-Panel
+git clone https://github.com/St3v3-B/Harbor-Panel.git
+cd Harbor-Panel
 pnpm install
 ```
 
@@ -248,16 +248,16 @@ Copy `daemon/bin/panel-daemon` to your Ubuntu server and install it with `sudo d
 **Build the images** with Docker Desktop running (Linux containers mode), from the repository root:
 
 ```powershell
-docker build -f deploy/panel.Dockerfile -t bssg-panel:local .
+docker build -f deploy/panel.Dockerfile -t harbor-panel:local .
 docker compose -f deploy/docker-compose.yml build
 ```
 
 To get an image you built on Windows onto your server without a registry:
 
 ```powershell
-docker save bssg-panel:local -o bssg-panel.tar
-scp bssg-panel.tar user@your-server:/tmp/
-# on the server: docker load -i /tmp/bssg-panel.tar
+docker save harbor-panel:local -o harbor-panel.tar
+scp harbor-panel.tar user@your-server:/tmp/
+# on the server: docker load -i /tmp/harbor-panel.tar
 ```
 
 Normally you do not need this: running `sudo deploy/install.sh` on the server builds the same image there.

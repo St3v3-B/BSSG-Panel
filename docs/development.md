@@ -74,7 +74,7 @@ a commit SHA.
 
 Every release is built and signed by `.github/workflows/release.yml` on `main`, with cosign **keyless** signing: GitHub Actions
 gets a short-lived certificate from Sigstore for the identity
-`https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main` (issuer
+`https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main` (issuer
 `https://token.actions.githubusercontent.com`), and every signature is recorded in the public transparency log (Rekor). There
 is no long-lived key to steal; a signature can only come from that workflow file on `main`.
 
@@ -83,10 +83,10 @@ What a release contains:
 | Asset / object | Signed how |
 |---|---|
 | `panel-daemon-linux-amd64`, `panel-daemon-linux-arm64` | `cosign sign-blob`, bundle `<file>.sigstore.json` |
-| `IMAGES` | one line per image: `<name> ghcr.io/st3v3-b/bssg-panel-<name>@sha256:<digest>` (the multi-arch manifest list) |
+| `IMAGES` | one line per image: `<name> ghcr.io/st3v3-b/harbor-panel-<name>@sha256:<digest>` (the multi-arch manifest list) |
 | `sbom-<image>-<arch>.spdx.json`, `sbom-panel-daemon.spdx.json` | SPDX-JSON from syft |
 | `SHA256SUMS` | checksums of all of the above; `cosign sign-blob`, bundle `SHA256SUMS.sigstore.json` |
-| `ghcr.io/st3v3-b/bssg-panel-<name>:<version>` | `cosign sign --recursive` on the digest (manifest list and each platform); the SBOM of each platform as a signed `spdxjson` attestation |
+| `ghcr.io/st3v3-b/harbor-panel-<name>:<version>` | `cosign sign --recursive` on the digest (manifest list and each platform); the SBOM of each platform as a signed `spdxjson` attestation |
 
 Before publishing, every image is scanned with Trivy: the report goes to GitHub code scanning (Security tab) and a CRITICAL
 vulnerability with an available fix stops the release (exceptions in `.trivyignore`). `SHA256SUMS` and its signature are
@@ -107,9 +107,9 @@ unverified artifact is never used. The panel only offers an update when the rele
 
 ```bash
 V=0.6.0
-ID=https://github.com/St3v3-B/BSSG-Panel/.github/workflows/release.yml@refs/heads/main
+ID=https://github.com/St3v3-B/Harbor-Panel/.github/workflows/release.yml@refs/heads/main
 ISS=https://token.actions.githubusercontent.com
-gh release download "v$V" -R St3v3-B/BSSG-Panel -D "bssg-$V" && cd "bssg-$V"
+gh release download "v$V" -R St3v3-B/Harbor-Panel -D "harbor-$V" && cd "harbor-$V"
 
 # 1. SHA256SUMS comes from the release workflow, and the files match it
 cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "$ID" --certificate-oidc-issuer "$ISS" SHA256SUMS
@@ -120,18 +120,18 @@ cosign verify-blob --bundle panel-daemon-linux-amd64.sigstore.json --certificate
   --certificate-oidc-issuer "$ISS" panel-daemon-linux-amd64
 
 # 3. an image: signature, and the digest is the one in the signed IMAGES
-cosign verify --certificate-identity "$ID" --certificate-oidc-issuer "$ISS" "ghcr.io/st3v3-b/bssg-panel-web:$V"
-docker buildx imagetools inspect "ghcr.io/st3v3-b/bssg-panel-web:$V" --format '{{json .Manifest}}' | jq -r .digest
+cosign verify --certificate-identity "$ID" --certificate-oidc-issuer "$ISS" "ghcr.io/st3v3-b/harbor-panel-web:$V"
+docker buildx imagetools inspect "ghcr.io/st3v3-b/harbor-panel-web:$V" --format '{{json .Manifest}}' | jq -r .digest
 grep '^web ' IMAGES
 
 # 4. the SBOM attestation of one platform
-d=$(docker buildx imagetools inspect "ghcr.io/st3v3-b/bssg-panel-web:$V" --raw | jq -r '.manifests[] | select(.platform.architecture=="amd64") | .digest')
+d=$(docker buildx imagetools inspect "ghcr.io/st3v3-b/harbor-panel-web:$V" --raw | jq -r '.manifests[] | select(.platform.architecture=="amd64") | .digest')
 cosign verify-attestation --type spdxjson --certificate-identity "$ID" --certificate-oidc-issuer "$ISS" \
-  "ghcr.io/st3v3-b/bssg-panel-web@$d" | jq -r .payload | base64 -d | jq '.predicate.packages | length'
+  "ghcr.io/st3v3-b/harbor-panel-web@$d" | jq -r .payload | base64 -d | jq '.predicate.packages | length'
 ```
 
-The PHP images of the web templates (`ghcr.io/st3v3-b/bssg-php:<version>`) are signed the same way by `php-images.yml`:
-use `--certificate-identity https://github.com/St3v3-B/BSSG-Panel/.github/workflows/php-images.yml@refs/heads/main`.
+The PHP images of the web templates (`ghcr.io/st3v3-b/harbor-php:<version>`) are signed the same way by `php-images.yml`:
+use `--certificate-identity https://github.com/St3v3-B/Harbor-Panel/.github/workflows/php-images.yml@refs/heads/main`.
 
 `deploy/test-prebuilt.sh` (part of `make check`) tests the checks with a test key instead of keyless signing: a good
 release, a tampered `SHA256SUMS`, a missing signature, a different key, a signed checksum mismatch, wrong image digests and

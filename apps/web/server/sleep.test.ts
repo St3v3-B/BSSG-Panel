@@ -43,7 +43,7 @@ describe("slaapstand", () => {
   });
 
   it("MOTD-instellingen: standaard, opslaan, in spec (naam, promo, favicon_mode, server_icon)", async () => {
-    expect((await admin.api.admin.settings.get()).sleepMotd).toMatchObject({ showLogoIcon: true, seedLogoIcon: true, promo: expect.stringContaining("BSSG Panel") });
+    expect((await admin.api.admin.settings.get()).sleepMotd).toMatchObject({ showLogoIcon: true, seedLogoIcon: true, promo: expect.stringContaining("Harbor Panel") });
     await admin.api.admin.settings.update({ sleepMotd: { promo: "&aHoi", showLogoIcon: false, seedLogoIcon: false } });
     expect((await admin.api.admin.settings.get()).sleepMotd).toEqual({ promo: "&aHoi", showLogoIcon: false, seedLogoIcon: false });
     await expect(admin.api.admin.settings.update({ sleepMotd: { promo: "x".repeat(121), showLogoIcon: true, seedLogoIcon: true } })).rejects.toBeTruthy();

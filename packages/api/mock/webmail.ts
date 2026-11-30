@@ -203,9 +203,9 @@ const RAW: Raw[] = [
   // --- facturen en meldingen ---
   { folder: "INBOX", from: P.bank, subject: "Factuur 2026-1187 van november", at: 20 * H, seen: true, html: INVOICE_HTML, attachments: [{ filename: "Factuur-2026-1187.pdf", contentType: "application/pdf", size: 52_118 }], auth: AUTH_OK },
   { folder: "INBOX", from: P.bank, subject: "Betaling ontvangen: factuur 2026-1102", at: 31 * D, seen: true, text: "We hebben je betaling van € 17,55 ontvangen. Bedankt!", auth: AUTH_OK },
-  { folder: "INBOX", thread: "pr", from: P.code, subject: "[bssg/panel] webmail: eerste versie (PR #412)", at: 50 * 60_000, seen: false,
-    html: htmlWrap(`<p><b>sanne</b> opende een pull request: <a href="https://codehub.example/bssg/panel/pull/412">#412 webmail: eerste versie</a></p><p>+2.341 −87 in 38 bestanden</p>`), auth: AUTH_OK },
-  { folder: "INBOX", thread: "pr", from: P.code, subject: "Re: [bssg/panel] webmail: eerste versie (PR #412)", at: 20 * 60_000, seen: false,
+  { folder: "INBOX", thread: "pr", from: P.code, subject: "[harbor/panel] webmail: eerste versie (PR #412)", at: 50 * 60_000, seen: false,
+    html: htmlWrap(`<p><b>sanne</b> opende een pull request: <a href="https://codehub.example/harbor/panel/pull/412">#412 webmail: eerste versie</a></p><p>+2.341 −87 in 38 bestanden</p>`), auth: AUTH_OK },
+  { folder: "INBOX", thread: "pr", from: P.code, subject: "Re: [harbor/panel] webmail: eerste versie (PR #412)", at: 20 * 60_000, seen: false,
     html: htmlWrap(`<p><b>dirk</b> gaf een review: <i>Approved</i></p><blockquote>Ziet er netjes uit, alleen de image-proxy nog even naar SSRF kijken.</blockquote>`), auth: AUTH_OK },
   { folder: "INBOX", thread: "lunch", from: P.eva, subject: "Lunch vrijdag?", at: 26 * H, seen: true, answered: true, text: "Zin om vrijdag te lunchen bij het nieuwe café op de hoek? 12:30?" },
   { folder: "Sent", thread: "lunch", from: me, to: [P.eva], subject: "Re: Lunch vrijdag?", at: 25 * H, seen: true, text: "Goed plan, 12:30 is prima!" },
@@ -215,7 +215,7 @@ const RAW: Raw[] = [
   { folder: "INBOX", from: P.dirk, subject: "Sleutels serverruimte", at: 4 * D, seen: true, flagged: true, text: "Ik heb de reservesleutel van de serverruimte in de kluis gelegd, code is het bekende nummer." },
   { folder: "INBOX", from: P.ops, subject: "Wekelijks rapport: uptime 99,98%", at: 8 * D, seen: true, text: "Uptime afgelopen 7 dagen: 99,98%\nGemiddelde responstijd: 182 ms\nIncidenten: 1 (schijf vol, opgelost)", auth: AUTH_OK },
   { folder: "INBOX", from: P.eva, subject: "Verjaardag Dirk 🎂", at: 10 * D, seen: true, text: "Volgende week dinsdag is Dirk jarig. Ik haal taart, wie doet er mee voor een cadeau?" },
-  { folder: "INBOX", from: P.code, subject: "[bssg/panel] Release v2.14.0", at: 14 * D, seen: true, html: htmlWrap("<h3>v2.14.0</h3><ul><li>Mailmodule: domeinen, mailboxen, DKIM</li><li>Systeemcheck voor poort 25 en PTR</li></ul>"), auth: AUTH_OK },
+  { folder: "INBOX", from: P.code, subject: "[harbor/panel] Release v2.14.0", at: 14 * D, seen: true, html: htmlWrap("<h3>v2.14.0</h3><ul><li>Mailmodule: domeinen, mailboxen, DKIM</li><li>Systeemcheck voor poort 25 en PTR</li></ul>"), auth: AUTH_OK },
   { folder: "INBOX", from: { name: "Support", address: "support@panel.test" }, to: [{ name: null, address: "support@panel.test" }], subject: "Nieuw ticket #1042: website laadt traag", at: 16 * H, seen: false,
     text: "Klant: Carla Bakker\nOnderwerp: website laadt traag sinds vanochtend\nPrioriteit: normaal" },
 
@@ -335,7 +335,7 @@ function buildState(): State {
       conversationView: true,
       defaultIdentity: null,
       externalImagesAllowlist: ["codehub.example"],
-      signatures: { [MOCK_WEBMAIL_ADDRESS]: "<p>Met vriendelijke groet,<br><b>Sanne Visser</b><br>BSSG Hosting</p>", "support@panel.test": "<p>— Team Support, BSSG Hosting</p>" },
+      signatures: { [MOCK_WEBMAIL_ADDRESS]: "<p>Met vriendelijke groet,<br><b>Sanne Visser</b><br>Harbor Hosting</p>", "support@panel.test": "<p>— Team Support, Harbor Hosting</p>" },
     },
     uploads: new Map(),
   };

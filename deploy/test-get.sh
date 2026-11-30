@@ -82,7 +82,7 @@ echo "== first run: clone + install.sh --dry-run"
 docker exec "$C" sh -c ': > /tmp/stub.log'
 get "$W/run1" --dry-run --non-interactive; rc=$?
 check "exit 0" test "$rc" = 0
-check "clone into /opt/bssg-panel" grep -q "downloading BSSG Panel to /opt/bssg-panel" "$W/run1"
+check "clone into /opt/bssg-panel" grep -q "downloading Harbor Panel to /opt/bssg-panel" "$W/run1"
 check "checkout at the origin commit" test "$(head_in)" = "$(head_in /srv/origin.git)"
 check "missing curl/openssl installed via apt-get" docker exec "$C" grep -q "apt-get install .*curl openssl" /tmp/stub.log
 check "install.sh ran (dry-run)" grep -q "dry-run: everything is under" "$W/run1"

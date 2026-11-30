@@ -78,7 +78,7 @@ IMGS=(web phpmyadmin caddy postfix dovecot rspamd unbound radicale)
 # v0.0.1 has a wrong (but signed) checksum.
 mkdir -p "$W/srv/v$V" "$W/srv/v0.0.1"
 for a in amd64 arm64; do printf '#!/bin/sh\necho release-%s\n' "$a" > "$W/srv/v$V/panel-daemon-linux-$a"; done
-for n in "${IMGS[@]}"; do printf '%s ghcr.io/st3v3-b/bssg-panel-%s@%s\n' "$n" "$n" "$(digest "$n")"; done > "$W/srv/v$V/IMAGES"
+for n in "${IMGS[@]}"; do printf '%s ghcr.io/st3v3-b/harbor-panel-%s@%s\n' "$n" "$n" "$(digest "$n")"; done > "$W/srv/v$V/IMAGES"
 (cd "$W/srv/v$V" && sha256sum panel-daemon-linux-amd64 panel-daemon-linux-arm64 IMAGES > SHA256SUMS)
 sign "$W/srv/v$V"
 cp "$W/srv/v$V/panel-daemon-linux-"* "$W/srv/v$V/IMAGES" "$W/srv/v0.0.1/"
@@ -90,7 +90,7 @@ variant() { mkdir -p "$W/srv/$1"; cp -a "$W/srv/v$V" "$W/srv/$1/v$V"; }
 variant tampered; printf '%064d  extra\n' 1 >> "$W/srv/tampered/v$V/SHA256SUMS"
 variant unsigned; rm -f "$W/srv/unsigned/v$V/SHA256SUMS.sigstore.json"
 variant otherkey; sign "$W/srv/otherkey/v$V" other
-variant images; echo "web ghcr.io/st3v3-b/bssg-panel-web@$(digest evil)" > "$W/srv/images/v$V/IMAGES"
+variant images; echo "web ghcr.io/st3v3-b/harbor-panel-web@$(digest evil)" > "$W/srv/images/v$V/IMAGES"
 # The pinned cosign from the fake server (download path of install.sh), and a corrupt copy.
 if [ "$SIGN" = 1 ]; then
   mkdir -p "$W/srv/cosign/$CV" "$W/srv/cosign-bad/$CV"
@@ -122,16 +122,16 @@ sig() { [ "$SIGN" = 1 ] || { echo "  SKIP $1 (no cosign)"; return 1; }; }
 echo "== release checkout: prebuilt images and daemon"
 inst rel "${PANEL_VARS[@]}"; rc=$?
 check "exit 0" test "$rc" = 0
-check "route prebuilt" has "route: prebuilt release $V (images ghcr.io/st3v3-b/bssg-panel-<name>:$V" "$W/rel.log"
+check "route prebuilt" has "route: prebuilt release $V (images ghcr.io/st3v3-b/harbor-panel-<name>:$V" "$W/rel.log"
 check "daemon downloaded and verified" has "daemon of release $V downloaded, checksum OK" "$W/rel.log"
 check "installed daemon is the release binary" cmp -s "$W/rel/usr/local/bin/panel-daemon" "$W/srv/v$V/panel-daemon-linux-$ARCH"
 check "go not used" test ! -e "$W/go.log"
-check "panel.env: PANEL_IMAGE_PREFIX/TAG" test "$(envv rel PANEL_IMAGE_PREFIX) $(envv rel PANEL_IMAGE_TAG)" = "ghcr.io/st3v3-b/bssg-panel- $V"
+check "panel.env: PANEL_IMAGE_PREFIX/TAG" test "$(envv rel PANEL_IMAGE_PREFIX) $(envv rel PANEL_IMAGE_TAG)" = "ghcr.io/st3v3-b/harbor-panel- $V"
 check "pull of the own images only" grep -q "docker compose ... pull panel phpmyadmin caddy$" "$W/rel.log"
 check "up -d --no-build" grep -q "docker compose .* up -d --no-build$" "$W/rel.log"
 check "no up --build" hasnt "up -d --build" "$W/rel.log"
 check "compose config OK with the release images" has "docker compose config: OK" "$W/rel.log"
-check "summary names the images" has "images:  prebuilt ghcr.io/st3v3-b/bssg-panel-<name>:$V" "$W/rel.log"
+check "summary names the images" has "images:  prebuilt ghcr.io/st3v3-b/harbor-panel-<name>:$V" "$W/rel.log"
 if sig "signature checks of the release"; then
   check "verification defaults: daemon require, images warn" has "signature check (PANEL_VERIFY): daemon require, images warn" "$W/rel.log"
   check "signature of SHA256SUMS verified" has "signature of SHA256SUMS OK (test key)" "$W/rel.log"
@@ -141,9 +141,9 @@ if sig "signature checks of the release"; then
 fi
 imgs="$(PANEL_ENV_FILE="$W/rel/etc/panel/panel.env" docker compose --env-file "$W/rel/etc/panel/panel.env" -f "$REPO/deploy/docker-compose.yml" --profile mail config --images 2>/dev/null | sort | tr '\n' ' ')"
 for n in web phpmyadmin caddy postfix dovecot rspamd unbound; do
-  [[ " $imgs " == *" ghcr.io/st3v3-b/bssg-panel-$n:$V "* ]] || bad "compose image of $n with the release env (got: $imgs)"
+  [[ " $imgs " == *" ghcr.io/st3v3-b/harbor-panel-$n:$V "* ]] || bad "compose image of $n with the release env (got: $imgs)"
 done
-ok "compose resolves all seven images to ghcr.io/st3v3-b/bssg-panel-<name>:$V"
+ok "compose resolves all seven images to ghcr.io/st3v3-b/harbor-panel-<name>:$V"
 cp "$W/rel/etc/panel/panel.env" "$W/rel.env.1"
 inst rel "${PANEL_VARS[@]}"
 check "second run: panel.env unchanged" cmp -s <(grep -v '^# /etc/panel' "$W/rel/etc/panel/panel.env") <(grep -v '^# /etc/panel' "$W/rel.env.1")
@@ -214,14 +214,14 @@ if sig "image digests"; then
   check "matching digests -> reported" has "images of release $V match the signed IMAGES (digest)" "$W/dig.log"
   inst digbad "${PANEL_VARS[@]}" PANEL_TEST_IMAGE_DIGESTS="$W/digests.bad"; rc=$?
   check "other digest, warn (default) -> exit 0, built locally" test "$rc:$(grep -c 'up -d --build$' "$W/digbad.log")" = "0:1"
-  check "other digest -> names the image" has "image ghcr.io/st3v3-b/bssg-panel-caddy:$V has digest $(digest evil), the release signed $(digest caddy)" "$W/digbad.log"
+  check "other digest -> names the image" has "image ghcr.io/st3v3-b/harbor-panel-caddy:$V has digest $(digest evil), the release signed $(digest caddy)" "$W/digbad.log"
   check "other digest -> daemon still from the release" cmp -s "$W/digbad/usr/local/bin/panel-daemon" "$W/srv/v$V/panel-daemon-linux-$ARCH"
   inst digreq "${PANEL_VARS[@]}" PANEL_TEST_IMAGE_DIGESTS="$W/digests.bad" PANEL_VERIFY=require; rc=$?
   check "other digest, require -> exit 1, not started" test "$rc:$(grep -c 'docker-compose.yml up -d' "$W/digreq.log")" = "1:0"
   check "other digest, require -> error" has "error: the prebuilt images of release $V failed verification" "$W/digreq.log"
   grep -v '^postfix ' "$W/digests.good" > "$W/digests.nomail"
   inst digmail "${PANEL_VARS[@]}" PANEL_TEST_IMAGE_DIGESTS="$W/digests.nomail" MAIL_HOSTNAME=mail.panel.test COMPOSE_PROFILES=mail
-  check "mail profile: the mail images are checked too" has "image ghcr.io/st3v3-b/bssg-panel-postfix:$V has digest unknown" "$W/digmail.log"
+  check "mail profile: the mail images are checked too" has "image ghcr.io/st3v3-b/harbor-panel-postfix:$V has digest unknown" "$W/digmail.log"
   inst imgs "${PANEL_VARS[@]}" PANEL_RELEASE_BASE_URL="$BASE/images"
   check "IMAGES not matching SHA256SUMS -> images built" test "$(grep -c "IMAGES of release v$V does not match SHA256SUMS" "$W/imgs.log"):$(grep -c 'up -d --build$' "$W/imgs.log")" = "1:1"
   check "IMAGES not matching SHA256SUMS -> daemon still fine" has "checksum OK, SHA256SUMS signed" "$W/imgs.log"
@@ -243,7 +243,7 @@ fi
 
 echo "== pull fails -> images built locally"
 inst pull "${PANEL_VARS[@]}" PANEL_TEST_PULL_FAIL=1
-check "warning" has "could not pull the prebuilt images ghcr.io/st3v3-b/bssg-panel-\*:$V" "$W/pull.log"
+check "warning" has "could not pull the prebuilt images ghcr.io/st3v3-b/harbor-panel-\*:$V" "$W/pull.log"
 check "up -d --build" grep -q "docker compose .* up -d --build$" "$W/pull.log"
 check "panel.env back to local images" test -z "$(envv pull PANEL_IMAGE_PREFIX)$(envv pull PANEL_IMAGE_TAG)"
 check "daemon still from the release" has "checksum OK" "$W/pull.log"
@@ -262,7 +262,7 @@ check "invalid PANEL_PREBUILT rejected" has "PANEL_PREBUILT:" "$W/badpre.log"
 
 echo "== own registry"
 inst reg "${PANEL_VARS[@]}" PANEL_IMAGE_REGISTRY=registry.panel.test:5000/acme
-check "prefix from PANEL_IMAGE_REGISTRY" test "$(envv reg PANEL_IMAGE_PREFIX)" = "registry.panel.test:5000/acme/bssg-panel-"
+check "prefix from PANEL_IMAGE_REGISTRY" test "$(envv reg PANEL_IMAGE_PREFIX)" = "registry.panel.test:5000/acme/harbor-panel-"
 inst badreg "${PANEL_VARS[@]}" PANEL_IMAGE_REGISTRY='Bad Registry'
 check "invalid registry rejected" has "PANEL_IMAGE_REGISTRY:" "$W/badreg.log"
 
@@ -340,7 +340,7 @@ JR="$W/join"; mkdir -p "$JR/etc/panel" "$JR/opt/panel-node"
 printf '# managed by the panel join script (test)\nPANEL_URL=https://panel.test\nCADDY_ADMIN_URL=unix:///run/panel/caddy-admin.sock\nHTTP_MODE=relay\n' > "$JR/etc/panel/panel.env"
 echo "PANEL_RELEASE=$V" > "$JR/opt/panel-node/release.env"
 bash "$REPO/deploy/join/join.sh" --dry-run --root "$JR" --http-mode direct > "$W/join.log" 2>&1
-check "join: pull caddy + up --no-build" test "$(grep -c "pull caddy (ghcr.io/st3v3-b/bssg-panel-caddy:$V)" "$W/join.log"):$(grep -c 'COMPOSE_PROFILES=caddy docker compose .* up -d --no-build$' "$W/join.log")" = "1:1"
+check "join: pull caddy + up --no-build" test "$(grep -c "pull caddy (ghcr.io/st3v3-b/harbor-panel-caddy:$V)" "$W/join.log"):$(grep -c 'COMPOSE_PROFILES=caddy docker compose .* up -d --no-build$' "$W/join.log")" = "1:1"
 check "join: image vars in panel.env" grep -qx "PANEL_IMAGE_TAG=$V" "$JR/etc/panel/panel.env"
 PANEL_PREBUILT=0 bash "$REPO/deploy/join/join.sh" --dry-run --root "$JR" --http-mode direct > "$W/join2.log" 2>&1
 check "join: PANEL_PREBUILT=0 -> up --build" grep -q 'COMPOSE_PROFILES=caddy docker compose .* up -d --build$' "$W/join2.log"

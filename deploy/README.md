@@ -16,7 +16,7 @@ except `caddy/` (web-hosting).
 | `panel-env-apply.sh` | applies `panel.env` keys the panel changed (installation wizard, Admin > Settings); started by the daemon |
 | `join/join.sh` | the one-line node join script, served as `GET /join` (see below) |
 | `mail.sh`, `mail/` | the optional mail module (see [docs/mail.md](../docs/mail.md)) |
-| `phpmyadmin/` | phpMyAdmin image with single sign-on and the `bssg` theme |
+| `phpmyadmin/` | phpMyAdmin image with single sign-on and the `harbor` theme |
 | `caddy/` | Caddyfile and documentation (web-hosting) |
 | `uninstall.sh` | removes a panel or node installation (labelled Docker objects, unit, optionally data) |
 | `panel-backup.sh`, `panel-restore.sh` | disaster recovery: an encrypted panel backup, and restoring it on a new machine (`install.sh --restore`, `get.sh --restore`); see [docs/disaster-recovery.md](../docs/disaster-recovery.md) |
@@ -44,7 +44,7 @@ prebuilt `panel-daemon`). The script
 2. installs the daemon to `/usr/local/bin/panel-daemon` (on a release checkout downloaded from the GitHub release and
    checked against `SHA256SUMS`, otherwise built; see "Prebuilt images" in `docs/installation.md`),
 3. installs the unit, `systemctl enable` + `restart panel-daemon`,
-4. `docker compose up -d --build` (on a release: `docker compose pull` of the `ghcr.io/st3v3-b/bssg-panel-*` images +
+4. `docker compose up -d --build` (on a release: `docker compose pull` of the `ghcr.io/st3v3-b/harbor-panel-*` images +
    `up -d --no-build`; a failed pull builds locally),
 5. prints the setup code of the installation wizard (only while the wizard is not finished).
 
@@ -149,7 +149,7 @@ daemon (host) ─► Caddy admin unix:///run/panel/caddy-admin.sock, Docker, PAN
 The sidebar item "phpMyAdmin" opens `https://$PANEL_DOMAIN/phpmyadmin/`, signed in without a password.
 
 - **Container** `panel-phpmyadmin` (image built from `deploy/phpmyadmin/`: official `phpmyadmin:5.2.3-apache`
-  plus our config, `signon.php` and the theme `bssg`). No published ports; it sits on `panel-backend` (to reach
+  plus our config, `signon.php` and the theme `harbor`). No published ports; it sits on `panel-backend` (to reach
   `panel:3000` and MariaDB) and on `panel-pma`, an internal network shared only with Caddy. Caddy proxies
   `/phpmyadmin/*` (prefix stripped) to `phpmyadmin:80`.
 - **Single sign-on**: the panel (`databases.phpMyAdminUrl`) mints a one-time token (Redis, 60 s). `signon.php`

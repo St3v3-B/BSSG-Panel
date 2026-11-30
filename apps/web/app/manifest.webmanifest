@@ -1,6 +1,6 @@
 {
   "id": "/",
-  "name": "BSSG Panel",
+  "name": "Harbor Panel",
   "short_name": "Panel",
   "description": "Game servers and websites, managed from one panel.",
   "start_url": "/",
