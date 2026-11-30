@@ -13,7 +13,7 @@ const uniq = (p: Permission[]) => [...new Set(p)];
  * e-mailadres zoekt hier nooit een account op (dat zou verraden of een adres een account heeft): daarvoor is
  * `invites.create`.
  */
-export async function resolveUser(who: string, opts: { createUnknownDiscordId?: boolean } = {}) {
+export async function resolveUser(who: string, opts: { createUnknownDiscordId?: boolean; rejectEmail?: boolean } = {}) {
   const db = getDb();
   const w = who.trim();
   if (DiscordId.safeParse(w).success) {
@@ -22,7 +22,7 @@ export async function resolveUser(who: string, opts: { createUnknownDiscordId?: 
     if (!u) throw new TRPCError({ code: "NOT_FOUND", message: "USER_NOT_FOUND" });
     return u;
   }
-  if (w.includes("@")) throw new TRPCError({ code: "BAD_REQUEST", message: "USE_EMAIL_INVITE" });
+  if (opts.rejectEmail && w.includes("@")) throw new TRPCError({ code: "BAD_REQUEST", message: "USE_EMAIL_INVITE" });
   // De gebruikersnaam (login) is uniek en gaat voor.
   const [byLogin] = await db.select().from(schema.users).where(eq(schema.users.loginUsername, w.toLowerCase()));
   if (byLogin) return byLogin;

@@ -51,7 +51,7 @@ export const dnsMembers: Implementation["dns"]["members"] = {
     // Alleen eigenaar of admin, en niet op een alleen-lezen zone.
     const { z } = await requireZone(ctx, input.id, "manage");
     // Geen lege accounts voor onbekende Discord-ID's: delen is met bestaande gebruikers (of per e-mail).
-    const u = await resolveUser(input.who, { createUnknownDiscordId: false });
+    const u = await resolveUser(input.who, { createUnknownDiscordId: false, rejectEmail: true });
     if (u.id === z.ownerUserId) throw new TRPCError({ code: "BAD_REQUEST", message: "IS_OWNER" });
     const r = await getDb().insert(schema.dnsZoneMembers).values({ zoneId: z.id, userId: u.id, role: input.role, addedBy: ctx.session!.userId }).onConflictDoNothing().returning();
     if (!r.length) throw new TRPCError({ code: "CONFLICT", message: "ALREADY_MEMBER" });
