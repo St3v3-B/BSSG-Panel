@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
-import { formatDay, formatMoney, InvoiceBadge, PriceText, SubscriptionBadge } from "@/app/_components/billing/common";
+import { DeliveryBadge, formatDay, formatMoney, InvoiceBadge, PriceText, SubscriptionBadge } from "@/app/_components/billing/common";
+import { SubscriptionServers } from "@/app/_components/billing/subscription-servers";
 import { go } from "@/app/_components/billing/plan-picker";
 import { QueryError } from "@/app/_components/query-error";
 import { Alert, AlertDescription } from "@/app/_components/ui/alert";
@@ -31,25 +32,28 @@ function SubscriptionRow({ s }: { s: Subscription }) {
   const resume = trpc.billing.resume.useMutation({ onSuccess: done });
   const immediate = s.free || s.status === "pending";
   const err = cancel.error ?? resume.error;
+  const bt = all.bundles;
+  const live = s.servers.filter((x) => x.server);
+  // Verwijderen bevestigen: één server met zijn naam, meerdere met de pakketnaam.
+  const confirmWord = live.length === 1 ? live[0]!.server!.name : s.plan.name;
   return (
     <Card className="p-4" data-testid="subscription">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2 font-medium">
             {s.plan.name} <SubscriptionBadge status={s.status} />
+            <DeliveryBadge delivery={s.delivery} />
             {s.cancelAtPeriodEnd && s.status !== "canceled" && <Badge variant="warning">{t.endsOn(formatDay(s.currentPeriodEnd))}</Badge>}
           </div>
           <div className="text-sm text-muted-foreground">
-            {s.server ? (
-              <Link className="underline-offset-2 hover:underline" href={`/servers/${s.server.uuid}`}>
-                {s.server.name}
-              </Link>
-            ) : (
-              "–"
-            )}
-            {" · "}
             <PriceText cents={s.priceCents} currency={s.currency} />
           </div>
+          <SubscriptionServers s={s} admin={false} />
+          {s.delivery === "partial" && (
+            <p className="text-xs text-muted-foreground" data-testid="partial-hint">
+              {bt.partialUser}
+            </p>
+          )}
           {s.status !== "canceled" && !s.cancelAtPeriodEnd && s.currentPeriodEnd && <div className="text-xs text-muted-foreground">{t.renews(formatDay(s.currentPeriodEnd))}</div>}
           {s.pastDueSince && s.status !== "canceled" && <div className="text-xs text-destructive">{t.pastDueSince(formatDay(s.pastDueSince))}</div>}
         </div>
@@ -72,16 +76,23 @@ function SubscriptionRow({ s }: { s: Subscription }) {
       {confirm && (
         <div className="mt-3 space-y-3 rounded-lg border border-border p-3" data-testid="cancel-confirm">
           <p className="text-sm">{immediate ? t.cancelFreeConfirm : t.cancelConfirm}</p>
-          {immediate && s.server && (
+          {immediate && live.length > 0 && (
             <>
               <label className="flex items-center gap-2 text-sm">
-                <Checkbox checked={del} onChange={(e) => setDel(e.target.checked)} /> {t.deleteServerToo}
+                <Checkbox checked={del} onChange={(e) => setDel(e.target.checked)} /> {live.length === 1 ? t.deleteServerToo : bt.deleteServersToo}
               </label>
-              {del && <Input aria-label={t.confirmName(s.server.name)} placeholder={t.confirmName(s.server.name)} value={typed} onChange={(e) => setTyped(e.target.value)} />}
+              {del && (
+                <Input
+                  aria-label={live.length === 1 ? t.confirmName(confirmWord) : bt.confirmPlan(confirmWord)}
+                  placeholder={live.length === 1 ? t.confirmName(confirmWord) : bt.confirmPlan(confirmWord)}
+                  value={typed}
+                  onChange={(e) => setTyped(e.target.value)}
+                />
+              )}
             </>
           )}
           <div className="flex gap-2">
-            <Button size="sm" variant="destructive" disabled={cancel.isPending || (del && typed !== s.server?.name)} onClick={() => cancel.mutate({ id: s.id, deleteServer: del, confirmName: del ? typed : undefined })}>
+            <Button size="sm" variant="destructive" disabled={cancel.isPending || (del && typed !== confirmWord)} onClick={() => cancel.mutate({ id: s.id, deleteServer: del, confirmName: del ? typed : undefined })}>
               {cancel.isPending && <Spinner />} {t.confirmCancel}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>

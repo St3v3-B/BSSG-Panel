@@ -1,6 +1,6 @@
 "use client";
 import type { CSSProperties } from "react";
-import { Gamepad2, Globe, Moon, Play, Wrench } from "lucide-react";
+import { Gamepad2, Globe, Moon, Package, Play, Wrench } from "lucide-react";
 import Link from "next/link";
 import type { ServerSummary, StatsSparkline } from "@panel/api";
 import { trpc } from "@/lib/trpc";
@@ -93,6 +93,11 @@ export function ServerCard({ server, sparkline, showOwner = false, lazyStats = f
           {server.maintenance && (
             <Badge variant="warning" data-testid="maintenance-badge">
               <Wrench /> {t.hostops.maint.badge}
+            </Badge>
+          )}
+          {server.plan && (
+            <Badge variant="outline" data-testid="plan-badge" title={t.bundles.inPlan(server.plan.name)}>
+              <Package /> <span className="max-w-32 truncate">{t.bundles.inPlan(server.plan.name)}</span>
             </Badge>
           )}
         </div>

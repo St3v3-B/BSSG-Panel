@@ -90,7 +90,7 @@ test("admin creates a free game plan", async ({ page, context }) => {
   await page.getByRole("button", { name: "New plan" }).click();
   const form = page.getByTestId("plan-form");
   await form.getByLabel("Name", { exact: true }).fill("QA small");
-  await form.getByLabel("Type").selectOption("game");
+  await form.getByRole("button", { name: "Add game server" }).click();
   await form.getByRole("checkbox", { name: "IT sleeper (alleen integratietest)" }).check();
   await form.getByLabel("Memory (MB)").fill("256");
   await form.getByLabel("CPU (%)").fill("50");

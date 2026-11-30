@@ -34,7 +34,7 @@ describe("pakketten (gebruiker)", () => {
   it("toont zichtbare pakketten met prijs en limieten; betaald pakket gaat naar de betaalpagina", async () => {
     const { bodies } = renderWithTrpc(<PlanPicker />, user);
     const cards = await screen.findAllByTestId("plan-card");
-    expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Starter", "Pro", "Website"]);
+    expect(cards.map((c) => within(c).getByRole("heading").textContent)).toEqual(["Starter", "Pro", "Website", "Combi"]);
     expect(within(cards[0]!).getByTestId("plan-price").textContent).toMatch(/5[.,]00.*month/);
     expect(within(cards[2]!).getByTestId("plan-price").textContent).toBe("Free");
     expect(cards[0]!.textContent).toContain("1 port");
@@ -44,7 +44,7 @@ describe("pakketten (gebruiker)", () => {
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Mijn SMP" } });
     fireEvent.click(submit);
     await waitFor(() => expect(push).toHaveBeenCalledWith(expect.stringMatching(/^\/billing\?mockCheckout=\d+$/)));
-    expect(inputs(bodies, "billing.subscribe")[0]).toMatchObject({ planId: 1, name: "Mijn SMP", templateId: 1 });
+    expect(inputs(bodies, "billing.subscribe")[0]).toMatchObject({ planId: 1, servers: [{ itemId: 101, name: "Mijn SMP", templateId: 1 }] });
   });
 
   it("gratis pakket: naar de nieuwe server", async () => {
@@ -146,16 +146,22 @@ describe("admin", () => {
 
   it("pakket maken met prijs in euro's en templates van het juiste type", async () => {
     const { bodies } = renderWithTrpc(<PlansAdmin />, admin);
-    expect((await screen.findAllByTestId("admin-plan")).length).toBe(4);
+    expect((await screen.findAllByTestId("admin-plan")).length).toBe(5);
     fireEvent.click(screen.getByRole("button", { name: "New plan" }));
     const form = await screen.findByTestId("plan-form");
+    expect(within(form).getByTestId("plan-summary").textContent).toBe("Nothing in this plan yet");
     fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "Mega" } });
     fireEvent.change(within(form).getByLabelText("Price per month"), { target: { value: "12,50" } });
-    fireEvent.click(await within(form).findByLabelText("Paper"));
-    expect(within(form).queryByLabelText("Static site")).toBeNull();
+    fireEvent.click(within(form).getByRole("button", { name: "Add game server" }));
+    const item = within(form).getByTestId("plan-item");
+    // Zonder template kan opslaan niet.
+    expect((within(form).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(await within(item).findByLabelText("Paper"));
+    expect(within(item).queryByLabelText("Static site")).toBeNull();
+    expect(within(form).getByTestId("plan-summary").textContent).toBe("1 game server");
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(screen.getAllByTestId("admin-plan").length).toBe(5));
-    expect(inputs(bodies, "admin.plans.create")[0]).toMatchObject({ name: "Mega", priceCents: 1250, templateIds: [1], type: "game", allocations: 1, nodeIds: null });
+    await waitFor(() => expect(screen.getAllByTestId("admin-plan").length).toBe(6));
+    expect(inputs(bodies, "admin.plans.create")[0]).toMatchObject({ name: "Mega", priceCents: 1250, items: [{ templateIds: [1], type: "game", allocations: 1, nodeIds: null, quantity: 1 }] });
   });
 
   it("verzendlimieten van het pakket: leeg = standaard, 0 = onbeperkt; zichtbaar op de kaart", async () => {
@@ -172,6 +178,63 @@ describe("admin", () => {
     fireEvent.change(day, { target: { value: "0" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(inputs(bodies, "admin.plans.update")[0]).toMatchObject({ id: 3, mailSendLimitHour: null, mailSendLimitDay: 0 }));
+  });
+
+  it("bundel: onderdelen toevoegen, aantal, samenvatting bovenaan; verwijderen en volgorde", async () => {
+    const { bodies } = renderWithTrpc(<PlansAdmin />, admin);
+    await screen.findAllByTestId("admin-plan");
+    fireEvent.click(screen.getByRole("button", { name: "New plan" }));
+    const form = await screen.findByTestId("plan-form");
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "Alles" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Add game server" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Add website" }));
+    const [game, web] = within(form).getAllByTestId("plan-item");
+    // Een website heeft geen poorten-veld.
+    expect(within(game!).queryByLabelText("Ports")).not.toBeNull();
+    expect(within(web!).queryByLabelText("Ports")).toBeNull();
+    fireEvent.click(await within(game!).findByLabelText("Paper"));
+    fireEvent.click(within(web!).getByLabelText("Static site"));
+    fireEvent.change(within(web!).getByLabelText("Quantity"), { target: { value: "2" } });
+    fireEvent.change(within(web!).getByLabelText("Memory (MB)"), { target: { value: "512" } });
+    fireEvent.change(within(web!).getByLabelText("Name of the part (optional)"), { target: { value: "Webshop" } });
+    fireEvent.change(within(form).getByLabelText("Mail domains"), { target: { value: "2" } });
+    expect(within(form).getByTestId("plan-summary").textContent).toBe("1 game server + 2 websites + mail 2 domains");
+    // Volgorde: website omhoog.
+    fireEvent.click(within(form).getByRole("button", { name: "Move Webshop up" }));
+    expect(within(form).getAllByTestId("plan-item")[0]!.textContent).toContain("1. Website");
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(inputs(bodies, "admin.plans.create")).toHaveLength(1));
+    expect(inputs(bodies, "admin.plans.create")[0]).toMatchObject({
+      name: "Alles",
+      mailDomains: 2,
+      items: [
+        { type: "web", label: "Webshop", quantity: 2, ramMb: 512, templateIds: [2], allocations: 0 },
+        { type: "game", quantity: 1, templateIds: [1], allocations: 1 },
+      ],
+    });
+    // Bewerken van de bestaande bundel: onderdelen houden hun id; één verwijderen.
+    const combi = (await screen.findAllByTestId("admin-plan")).find((c) => c.textContent?.includes("Combi"))!;
+    expect(within(combi).getByTestId("admin-plan-summary").textContent).toMatch(/^1 game server \+ 2 websites \+ mail 2 domains \+ 1 DNS zone/);
+    fireEvent.click(within(combi).getByRole("button", { name: "Edit Combi" }));
+    const edit = await screen.findByTestId("plan-form");
+    expect(within(edit).getAllByTestId("plan-item")).toHaveLength(2);
+    fireEvent.click(within(edit).getByRole("button", { name: "Remove Website" }));
+    expect(within(edit).getByTestId("plan-summary").textContent).toBe("1 game server + mail 2 domains + 1 DNS zone");
+    fireEvent.click(within(edit).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(inputs(bodies, "admin.plans.update")).toHaveLength(1));
+    expect(inputs(bodies, "admin.plans.update")[0]).toMatchObject({ id: 5, items: [{ id: 105, type: "game", templateIds: [1, 3] }] });
+  });
+
+  it("pakket zonder servers (alleen mail/DNS) opslaan", async () => {
+    const { bodies } = renderWithTrpc(<PlansAdmin />, admin);
+    await screen.findAllByTestId("admin-plan");
+    fireEvent.click(screen.getByRole("button", { name: "New plan" }));
+    const form = await screen.findByTestId("plan-form");
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "Mail" } });
+    expect(within(form).getByText(/only gives mail/)).toBeTruthy();
+    fireEvent.change(within(form).getByLabelText("Mail domains"), { target: { value: "1" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(inputs(bodies, "admin.plans.create")[0]).toMatchObject({ name: "Mail", items: [], mailDomains: 1 }));
   });
 
   it("pakket met abonnementen verwijderen → PLAN_IN_USE", async () => {
