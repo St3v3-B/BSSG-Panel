@@ -25,9 +25,15 @@
 #
 # Environment (mainly for tests): PANEL_ENV_FILE, PANEL_UPGRADE_DIR, UPGRADE_HEALTH_TIMEOUT (seconds,
 # default 180), UPGRADE_HEALTH_CMD (replaces the built-in health check), UPGRADE_KEEP_LOGS.
+#
+# Progress (deploy/lib/progress.sh): 4 numbered steps (fetch, checkout, install.sh with its own steps indented, health
+# check), a status line while install.sh/the health check run, everything in the upgrade log, its last lines on a
+# failure. Started by get.sh, the numbers continue those of get.sh.
 set -euo pipefail
 
 SELF_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=/deploy/lib/progress.sh
+source "$SELF_REPO/deploy/lib/progress.sh"
 ENV_FILE="${PANEL_ENV_FILE:-/etc/panel/panel.env}"
 
 REF="origin/main"
@@ -76,8 +82,8 @@ UPGRADE_DIR="${PANEL_UPGRADE_DIR:-$DATA_DIR/upgrade}"
 STATUS="$UPGRADE_DIR/status.json"
 KEEP="${UPGRADE_KEEP_LOGS:-10}"
 
-say()  { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
-die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+say()  { pg_say "[$(date -u +%H:%M:%S)] $*"; }
+die()  { printf '%serror:%s %s\n' "$PG_R" "$PG_RST" "$*" >&2; exit 1; }
 git_() { git -C "$REPO" -c safe.directory="$REPO" "$@"; }
 
 [ -d "$REPO/.git" ] || die "$REPO is not a git checkout (PANEL_REPO_DIR in $ENV_FILE)"
@@ -111,6 +117,8 @@ write_status() {
   mv -f "$tmp" "$STATUS"
 }
 step() { S_STEP="$1"; say "== $1"; write_status; }
+# A numbered step (deploy/lib/progress.sh) that is also the step in status.json.
+nstep() { S_STEP="$1"; pg_step "$1"; write_status; }
 
 # ---------------------------------------------------------------- git
 current_sha() { git_ rev-parse HEAD; }
@@ -173,7 +181,19 @@ health() {
   if [ -n "${UPGRADE_HEALTH_CMD:-}" ]; then bash -c "$UPGRADE_HEALTH_CMD"; else health_builtin; fi
 }
 
-run_install() { (cd "$REPO" && ./deploy/install.sh --non-interactive); }
+# shellcheck disable=SC2329 # called through pg_nested
+install_here() { (cd "$REPO" && ./deploy/install.sh --non-interactive); }
+# install.sh prints its own steps, indented under this one.
+run_install() { pg_nested install_here; }
+# The health check with a status line (it can take up to UPGRADE_HEALTH_TIMEOUT seconds).
+check_health() { # prints why on failure
+  local out rc=0
+  pg_spin_start "waiting until the panel and the daemon answer"
+  out="$(health 2>&1)" || rc=$?
+  pg_spin_stop
+  [ "$rc" = 0 ] || printf '%s' "$out"
+  return "$rc"
+}
 
 # ---------------------------------------------------------------- main
 CUR="$(current_sha)"
@@ -204,6 +224,11 @@ if [ -n "$(git_ status --porcelain --untracked-files=no)" ]; then
   die "the checkout $REPO has local changes; commit or discard them first (nothing was changed)"
 fi
 
+if [ "$DRY_RUN" = 0 ]; then
+  pg_init 4 "" upgrade.sh
+  PG_ABORT_HINT="Nothing was changed yet; running deploy/upgrade.sh again is safe."
+  S_STEP="fetch"; pg_step "Fetching updates (git fetch origin)"   # status.json only exists after the lock
+fi
 fetch
 TARGET="$(resolve_target)"
 # Never go back to an older version: the latest release can be an ancestor of what is installed.
@@ -229,17 +254,29 @@ flock -n 9 || die "another upgrade is already running (lock: $UPGRADE_DIR/lock)"
 
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 LOG="$UPGRADE_DIR/upgrade-$TS.log"
-exec > >(tee -a "$LOG") 2>&1
+pg_log_start "$LOG"
+pg_say "Full output: $LOG"
 
 S_REF="$REF" S_FROM="$CUR" S_TO="$TARGET" S_STARTED="$(now)" S_LOG="$LOG" S_STATE=running
-trap 'rc=$?; if [ "$S_STATE" = running ]; then S_STATE=failed; S_ERROR="${S_ERROR:-script aborted (exit $rc) in step: $S_STEP}"; S_FINISHED="$(now)"; write_status; fi' EXIT
+# shellcheck disable=SC2329 # called at exit (pg_cleanup_add)
+on_exit() {
+  [ "$S_STATE" = running ] || return 0
+  S_STATE=failed
+  if [ "$PG_ABORTED" = 1 ]; then S_ERROR="${S_ERROR:+$S_ERROR; }aborted (Ctrl+C or a signal) in step: $S_STEP"
+  else S_ERROR="${S_ERROR:-script aborted (exit $PG_RC) in step: $S_STEP}"; fi
+  S_FINISHED="$(now)"; write_status
+}
+pg_cleanup_add on_exit
 
 # Keep the newest $KEEP logs.
+# shellcheck disable=SC2012 # upgrade-<timestamp>.log: plain names
 prune() { ls -1t "$UPGRADE_DIR"/upgrade-*.log 2>/dev/null | tail -n +"$((KEEP + 1))" | xargs -r rm -f --; }
 
 if [ "$CUR" = "$TARGET" ]; then
   step "already up to date"
+  pg_ok "already up to date"
   S_STATE=success S_FINISHED="$(now)"; write_status
+  pg_finish "Nothing to upgrade ($(short "$CUR"))"
   prune; exit 0
 fi
 
@@ -247,24 +284,31 @@ say "upgrading $(short "$CUR") -> $(short "$TARGET")"
 git_ log --format='  %h %s' "$CUR..$TARGET" | head -30 || true
 
 fail=""
-step "checkout $(short "$TARGET")"
+nstep "checkout $(short "$TARGET")"
+# From here on the checkout is (being) moved: Ctrl+C leaves it at the new commit, possibly half installed.
+PG_ABORT_HINT="The checkout is now at $(short "$TARGET") (it was $(short "$CUR")). Run deploy/upgrade.sh again to finish the upgrade, or go back with: deploy/upgrade.sh --ref $CUR --allow-diverge"
 move_to "$TARGET" || fail="could not move the checkout to $(short "$TARGET")"
 if [ -z "$fail" ]; then
-  step "install.sh"
+  pg_ok
+  nstep "install.sh"
   run_install || fail="install.sh failed"
 fi
 if [ -z "$fail" ]; then
-  step "health check"
-  if out="$(health 2>&1)"; then say "health check ok"; else fail="health check failed: $out"; fi
+  pg_ok
+  nstep "health check"
+  if out="$(check_health)"; then say "health check ok"; else fail="health check failed: $out"; fi
 fi
 
 if [ -z "$fail" ]; then
+  pg_ok
   step "done"
   S_STATE=success S_FINISHED="$(now)" S_ERROR=""; write_status
   say "upgrade finished: now at $(short "$TARGET")"
+  pg_finish "Upgraded $(short "$CUR") -> $(short "$TARGET")"
   prune; exit 0
 fi
 
+pg_fail "$fail"
 say "FAILED: $fail"
 S_ERROR="$fail"
 step "rollback to $(short "$CUR")"
@@ -272,7 +316,7 @@ rb=""
 move_to "$CUR" || rb="could not move back to $(short "$CUR")"
 if [ -z "$rb" ]; then run_install || rb="install.sh failed during rollback"; fi
 if [ -z "$rb" ]; then
-  if out="$(health 2>&1)"; then say "rollback ok"; else rb="health check failed after rollback: $out"; fi
+  if out="$(check_health)"; then say "rollback ok"; else rb="health check failed after rollback: $out"; fi
 fi
 if [ -z "$rb" ]; then
   S_STATE=rolled_back
