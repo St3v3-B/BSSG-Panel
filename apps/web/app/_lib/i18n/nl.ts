@@ -8,6 +8,7 @@ import { domainVerifyNl } from "./domain-verify-nl";
 import { activationNl } from "./activation-nl";
 import { dnsNl } from "./dns-nl";
 import { mailFromDnsNl } from "./mail-from-dns-nl";
+import { mailDnsAutoNl } from "./mail-dns-auto-nl";
 import { dmarcNl } from "./dmarc-nl";
 import { mailQuarantineNl } from "./mail-quarantine-nl";
 import { mailFeaturesNl } from "./mail-features-nl";
@@ -3187,6 +3188,7 @@ export const nl: Dict = {
         srv_imaps: "Mailprogramma's vinden de IMAP-server (poort 993)",
         srv_submissions: "Mailprogramma's vinden de SMTP-server (poort 465)",
         ...mailFeaturesNl.purpose,
+        ...mailDnsAutoNl.purpose,
       },
       autoconfigTitle: "Automatisch instellen in mailprogramma's",
       autoconfigText: "Niet verplicht, wel handig: met deze records vinden Outlook, Thunderbird en andere mailprogramma's de server, poorten en gebruikersnaam zelf. Mail werkt ook zonder.",
@@ -3247,7 +3249,7 @@ export const nl: Dict = {
       activeHint: "Inactief: mail voor dit domein wordt geweigerd.",
       deleteDomain: "Domein verwijderen",
       deleteTitle: (d: string) => `${d} verwijderen?`,
-      deleteText: "Alle mailboxen inclusief hun mail, de aliassen en de DKIM-sleutel worden definitief verwijderd.",
+      deleteText: "Alle mailboxen inclusief hun mail, de aliassen en de DKIM-sleutel worden definitief verwijderd. De DNS-records die het panel voor dit domein zette (eigen DNS of Cloudflare) gaan ook weg; je eigen records blijven staan.",
       typeToConfirmPre: "Typ",
       typeToConfirmPost: "om te bevestigen",
       deleteGo: "Definitief verwijderen",
@@ -3493,6 +3495,7 @@ export const nl: Dict = {
   activation: activationNl,
   ownDns: dnsNl,
   mailFromDns: mailFromDnsNl,
+  mailDnsAuto: mailDnsAutoNl,
   mcx: mcExtrasNl,
   dmarc: dmarcNl,
   mailq: mailQuarantineNl,

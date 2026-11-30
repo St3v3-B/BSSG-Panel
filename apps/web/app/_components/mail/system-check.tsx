@@ -97,6 +97,45 @@ function StatusIcon({ tone, running }: { tone: Tone | null; running?: boolean })
   return <span className="size-5" />;
 }
 
+type ResolverRow = { family: string; ip: string; answers: Array<{ server: string; names: string[]; ttl: number | null; error: string | null }> };
+
+/** Per IP de antwoorden van 1.1.1.1, 8.8.8.8 en de resolver van de server zelf, als die verschillen (zie server/mail/check-resolvers.ts). */
+export function ResolverAnswers({ check }: { check: MailCheck }) {
+  const t = useT().mailDnsAuto.resolvers;
+  const rows = (Array.isArray(check.data?.resolvers) ? (check.data.resolvers as ResolverRow[]) : []).filter((r) => {
+    const pub = r.answers.filter((a) => a.server !== "host" && !a.error);
+    const key = (a: { names: string[] }) => [...a.names].sort().join(",");
+    return pub.length > 0 && new Set(r.answers.filter((a) => !a.error).map(key)).size > 1;
+  });
+  if (!rows.length || check.id !== "ptr") return null;
+  const hours = (s: number) => (s >= 3600 ? t.hours(Math.round(s / 360) / 10) : t.minutes(Math.max(1, Math.round(s / 60))));
+  return (
+    <div className="mt-2 space-y-2 rounded-lg border border-info/30 bg-info/[0.06] p-2.5 text-xs" data-testid="mail-check-resolvers">
+      <p className="font-medium">{t.title}</p>
+      {rows.map((r) => {
+        const ttl = Math.max(0, ...r.answers.map((a) => a.ttl ?? 0));
+        const host = r.answers.find((a) => a.server === "host");
+        const pub = r.answers.filter((a) => a.server !== "host" && !a.error);
+        const hostStale = !!host && pub.some((a) => [...a.names].sort().join(",") !== [...host.names].sort().join(","));
+        return (
+          <div key={r.ip} className="space-y-1">
+            <div className="font-mono text-muted-foreground">{r.ip}</div>
+            <dl className="grid grid-cols-[8rem_1fr] gap-x-2 gap-y-0.5">
+              {r.answers.map((a) => (
+                <div key={a.server} className="contents" data-testid={`resolver-${a.server}`}>
+                  <dt className="text-muted-foreground">{a.server === "host" ? t.host : a.server}</dt>
+                  <dd className="min-w-0 truncate font-mono">{a.error ? t.noAnswer : a.names.join(", ") || t.none}</dd>
+                </div>
+              ))}
+            </dl>
+            {hostStale && <p className="text-muted-foreground">{t.staleHint(ttl ? hours(ttl) : null)}</p>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function CheckRow({ check, report, host, running, initiallyOpen }: { check: MailCheck; report: MailCheckReport; host: string | null; running: boolean; initiallyOpen: boolean }) {
   const t = useT().mail.checks;
   const tone = checkTone(check);
@@ -134,6 +173,7 @@ function CheckRow({ check, report, host, running, initiallyOpen }: { check: Mail
             <span className="sr-only">{running ? t.running : statusText}</span>
           </div>
           {running ? <Skeleton className="mt-1.5 h-3.5 w-3/4 max-w-sm" /> : <p className="mt-0.5 break-words text-sm text-muted-foreground">{check.detail}</p>}
+          {!running && <ResolverAnswers check={check} />}
           {!running && tone !== "ok" && (
             <>
               <button
