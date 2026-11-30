@@ -351,7 +351,7 @@ export async function startCheckout(invoiceId: number, cfg?: BillingConfig): Pro
   const [inv] = await getDb().select().from(schema.invoices).where(eq(schema.invoices.id, invoiceId));
   if (!inv) throw new TRPCError({ code: "NOT_FOUND", message: "INVOICE_NOT_FOUND" });
   if (inv.status !== "open" && inv.status !== "overdue") throw new TRPCError({ code: "CONFLICT", message: "INVOICE_NOT_OPEN" });
-  const base = getEnv().PANEL_URL;
+  const base = getEnv().PANEL_PUBLIC_URL;
   let r: { paymentId: string; url: string };
   try {
     r = await provider.createCheckout({

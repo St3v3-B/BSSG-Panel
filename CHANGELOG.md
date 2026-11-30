@@ -13,6 +13,13 @@ All notable changes to this project are documented in this file. The format is b
 - The record list of a DNS zone hides records that only the panel sets and that cannot be changed or deleted (SOA, NS,
   glue, CAA, verification, site and mail records). "Show panel records (n)" shows them; searching always searches all.
 
+### Fixed
+
+- Links in e-mails (invitations, e-mail verification, notifications), Discord notifications, Git deploy webhooks and the
+  Mollie/Stripe webhook and payment return URLs used `PANEL_URL`, which install.sh sets to `http://127.0.0.1:3000` so the
+  daemon reaches the panel locally. They now use the public address (`PANEL_PUBLIC_URL`, default
+  `https://PANEL_DOMAIN`). Invitations sent before this release contain the wrong link: send them again.
+
 ## [0.7.2] - 2026-11-30
 
 ### Changed

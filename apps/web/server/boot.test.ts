@@ -14,6 +14,10 @@ describe("env", () => {
     expect(() => parseEnv(baseEnv({ PANEL_DOMAIN: "panel.example.nl", DATABASE_URL: "postgres://x" }))).toThrow(EnvError);
     expect(() => parseEnv(baseEnv({ PANEL_DOMAIN: "panel.example.nl", PANEL_INSECURE_TEST_LOGIN: "0" }))).not.toThrow();
     expect(() => parseEnv(baseEnv())).not.toThrow();
+    // Links naar buiten: nooit het lokale daemon-adres (install.sh zet PANEL_URL=http://127.0.0.1:3000).
+    expect(parseEnv(baseEnv({ PANEL_DOMAIN: "panel.example.nl", PANEL_INSECURE_TEST_LOGIN: "0", PANEL_URL: "http://127.0.0.1:3000" })).PANEL_PUBLIC_URL).toBe("https://panel.example.nl");
+    expect(parseEnv(baseEnv({ PANEL_DOMAIN: "panel.example.nl", PANEL_INSECURE_TEST_LOGIN: "0", PANEL_URL: "https://panel.example.nl/" })).PANEL_PUBLIC_URL).toBe("https://panel.example.nl");
+    expect(parseEnv(baseEnv({ PANEL_DOMAIN: "panel.example.nl", PANEL_INSECURE_TEST_LOGIN: "0", PANEL_URL: "http://localhost:3000", PANEL_PUBLIC_URL: "https://cp.example.nl:8443" })).PANEL_PUBLIC_URL).toBe("https://cp.example.nl:8443");
   });
   it("vereist een sleutel van 32 bytes en een Discord-ID als eigenaar", () => {
     expect(() => parseEnv(baseEnv({ PANEL_ENCRYPTION_KEY: Buffer.alloc(16).toString("base64") }))).toThrow(/PANEL_ENCRYPTION_KEY/);

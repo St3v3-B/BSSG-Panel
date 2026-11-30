@@ -663,11 +663,11 @@ async function deliver(e: NotifyEvent, t: Target, repeats: number): Promise<void
   if (urls.size || emails.size) {
     const b = await branding();
     if (urls.size) {
-      const embed = buildEmbed(e, t.server, { repeats, panelName: b.panelName, panelUrl: env.PANEL_URL });
+      const embed = buildEmbed(e, t.server, { repeats, panelName: b.panelName, panelUrl: env.PANEL_PUBLIC_URL });
       for (const u of urls) if (isWebhookUrl(u)) items.push({ channel: "discord", target: u, event: e.kind, payload: { embeds: [embed], username: clip(b.panelName, 80) } });
     }
     if (emails.size) {
-      const mail = buildEmail(e, t.server, b, env.PANEL_URL, { repeats });
+      const mail = buildEmail(e, t.server, b, env.PANEL_PUBLIC_URL, { repeats });
       for (const to of emails) items.push({ channel: "email", target: to, event: e.kind, payload: mail });
     }
   }

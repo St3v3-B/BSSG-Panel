@@ -223,7 +223,7 @@ export function pushedBranch(body: unknown, provider: "github" | "gitlab" | "gen
 // ---------- weergave ----------
 
 export function webhookUrl(c: ConfigRow): string {
-  return `${getEnv().PANEL_URL}/api/deploy/webhook/${c.webhookId}`;
+  return `${getEnv().PANEL_PUBLIC_URL}/api/deploy/webhook/${c.webhookId}`;
 }
 
 export function toConfig(c: ConfigRow | null, b: ServerBundle, canManage: boolean): DeployConfig {
