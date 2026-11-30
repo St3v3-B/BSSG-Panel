@@ -391,8 +391,8 @@ export async function provisionSlot(slotId: number): Promise<SlotOutcome | null>
     .leftJoin(schema.templates, eq(schema.templates.id, X.templateId))
     .where(eq(X.id, slotId));
   if (!row || row.x.serverId || row.x.provisionedAt) return null;
-  const fail = async (error: unknown): Promise<SlotOutcome> => {
-    await db.update(X).set({ lastError: errText(error), attempts: sql`${X.attempts} + 1` }).where(and(eq(X.id, slotId), isNull(X.serverId)));
+  const fail = async (error: unknown, counted = false): Promise<SlotOutcome> => {
+    await db.update(X).set({ lastError: errText(error), ...(counted ? {} : { attempts: sql`${X.attempts} + 1` }) }).where(and(eq(X.id, slotId), isNull(X.serverId)));
     return { ok: false, error };
   };
   if (row.sub.status === "canceled") return fail(new TRPCError({ code: "CONFLICT", message: "SUBSCRIPTION_ENDED" }));
@@ -454,7 +454,7 @@ export async function provisionSlot(slotId: number): Promise<SlotOutcome | null>
       await tx.update(schema.allocations).set({ serverId: null, isPrimary: false }).where(eq(schema.allocations.serverId, serverId));
       await tx.delete(schema.servers).where(eq(schema.servers.id, serverId));
     });
-    return fail(e);
+    return fail(e, true);
   }
   return { ok: true, uuid, serverId };
 }
