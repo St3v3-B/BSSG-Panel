@@ -12,6 +12,7 @@ import { WizardFollowUp } from "@/app/_components/onboarding/follow-up";
 import { TourRestartCard } from "@/app/_components/account/tour-card";
 import { buildVariables, initialState, loadFollowUp, parseNames, saveFollowUp, stepForError, validateStep, type StepContext } from "@/app/_components/onboarding/wizard-state";
 import { en } from "@/app/_lib/i18n/en";
+import { formatMb } from "@/app/_lib/format";
 import { renderWithTrpc, sessionFor } from "./utils";
 
 const nav = vi.hoisted(() => ({ path: "/", push: vi.fn() }));
@@ -201,7 +202,7 @@ describe("wizard: validatie (puur)", () => {
     expect(validateStep("type", { ...s, kind: "modpack" }, ctx(), w).modpack).toBe(w.modpackPick);
     expect(validateStep("type", { ...s, kind: "paper" }, ctx({ quotaFull: true }), w).quota).toBe(w.quotaFull);
     expect(validateStep("name", { ...s, name: "  " }, ctx(), w).name).toBe(w.errName);
-    expect(validateStep("resources", { ...s, ramMb: "5000", cpuPct: "100", diskMb: "1000" }, ctx(), w)).toEqual({ ramMb: w.errRange(64, 4096) });
+    expect(validateStep("resources", { ...s, ramMb: "5000", cpuPct: "100", diskMb: "1000" }, ctx(), w)).toEqual({ ramMb: w.errRange(formatMb(64), formatMb(4096)) });
     expect(validateStep("placement", { ...s, nodeId: 1, allocationId: null }, ctx({ admin: true, portAvailable: false }), w).allocationId).toBe(w.noFreePort);
     expect(validateStep("options", { ...s, kind: "paper" }, ctx(), w).eula).toBe(w.errEula);
     expect(validateStep("options", { ...s, kind: "velocity" }, ctx(), w)).toEqual({}); // geen EULA/whitelist op een proxy
@@ -251,15 +252,18 @@ describe("wizard: gebruiker met quotum", () => {
     fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Survival" } });
     next();
     expect(heading()).toBe("Resources");
-    const ram = screen.getByLabelText("Memory (MB)") as HTMLInputElement;
+    const ram = screen.getByLabelText("Memory") as HTMLInputElement;
     await waitFor(() => expect(ram.value).not.toBe(""));
-    fireEvent.change(ram, { target: { value: "999999" } });
+    // in GB invoeren: de API krijgt MB (de keuze geldt voor beide velden)
+    fireEvent.click(within(screen.getByRole("group", { name: "Unit for Memory" })).getByRole("button", { name: /^GB/ }));
+    expect(within(screen.getByRole("group", { name: "Unit for Disk" })).getByRole("button", { name: /^GB/ }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(ram, { target: { value: "999" } });
     next();
     expect(heading()).toBe("Resources");
     expect(ram.getAttribute("aria-invalid")).toBe("true");
-    fireEvent.change(ram, { target: { value: "1024" } });
+    fireEvent.change(ram, { target: { value: "1" } });
     fireEvent.change(screen.getByLabelText("CPU (%)"), { target: { value: "100" } });
-    fireEvent.change(screen.getByLabelText("Disk (MB)"), { target: { value: "2048" } });
+    fireEvent.change(screen.getByLabelText("Disk"), { target: { value: "2" } });
     next();
     expect(screen.getByTestId("port-auto")).toBeTruthy();
     next();
@@ -358,7 +362,7 @@ describe("wizard: admin", () => {
     next();
     fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "Pack" } });
     next();
-    await waitFor(() => expect((screen.getByLabelText("Memory (MB)") as HTMLInputElement).value).not.toBe(""));
+    await waitFor(() => expect((screen.getByLabelText("Memory") as HTMLInputElement).value).not.toBe(""));
     next();
     const port = (await screen.findByLabelText("Port")) as HTMLSelectElement;
     await waitFor(() => expect(port.value).toBe("3"));

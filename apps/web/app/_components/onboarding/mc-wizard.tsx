@@ -17,6 +17,7 @@ import { Button } from "@/app/_components/ui/button";
 import { Card, CardContent } from "@/app/_components/ui/card";
 import { Checkbox } from "@/app/_components/ui/checkbox";
 import { Input } from "@/app/_components/ui/input";
+import { SizeInput } from "@/app/_components/ui/size-input";
 import { Label } from "@/app/_components/ui/label";
 import { Select } from "@/app/_components/ui/select";
 import { Skeleton } from "@/app/_components/ui/skeleton";
@@ -274,12 +275,29 @@ export function MinecraftWizard({ me }: { me: Me }) {
               ).map(([k, label, b, hint]) => (
                 <div key={k} className="space-y-1.5">
                   <Label htmlFor={field(k).id}>{label}</Label>
-                  <Input {...field(k)} type="number" inputMode="numeric" min={b.min} max={b.max} value={s[k]} onChange={(e) => set({ [k]: e.target.value } as Partial<WizardState>)} />
-                  <p id={`${baseId}-${k}-hint`} className="text-xs text-muted-foreground">
-                    {!admin ? w.left(b.max) : null}
-                    {!admin && hint ? " · " : null}
-                    {hint}
-                  </p>
+                  {k === "cpuPct" ? (
+                    <>
+                      <Input {...field(k)} type="number" inputMode="numeric" min={b.min} max={b.max} value={s[k]} onChange={(e) => set({ [k]: e.target.value } as Partial<WizardState>)} />
+                      <p id={`${baseId}-${k}-hint`} className="text-xs text-muted-foreground">
+                        {!admin ? w.left(b.max) : null}
+                        {!admin && hint ? " · " : null}
+                        {hint}
+                      </p>
+                    </>
+                  ) : (
+                    <SizeInput
+                      id={field(k).id}
+                      label={label}
+                      aria-invalid={field(k)["aria-invalid"]}
+                      aria-describedby={errors[k] ? `${baseId}-${k}-err` : undefined}
+                      min={b.min}
+                      max={b.max}
+                      showBounds={!admin}
+                      hint={hint}
+                      value={s[k]}
+                      onChange={(mb) => set({ [k]: mb } as Partial<WizardState>)}
+                    />
+                  )}
                   {err(k)}
                 </div>
               ))}
