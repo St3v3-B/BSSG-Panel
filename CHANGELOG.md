@@ -6,7 +6,17 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
-## [0.9.6] - 2026-12-01
+## [0.9.7] - 2026-12-01
+
+### Fixed
+
+- A backup started right after cancelling another one could fail with "upload ended": cleaning up the cancelled upload
+  removed the folder the new upload was writing into. A new upload now waits until the cleanup on the same location is
+  done, and a failed backup reports the real upload error.
+- The panel image no longer ships npm, npx and corepack (not used at runtime); this removes a security finding in npm's
+  own dependencies (cross-spawn) and makes the image smaller.
+
+## [0.9.6] - 2026-12-01 (not published: the release was stopped by the security scan; everything is in 0.9.7)
 
 ### Changed
 
@@ -390,7 +400,8 @@ First public version (not tagged).
 - **Quality**: unit, contract, Docker and end-to-end tests, GitHub Actions workflow running `make check`.
 - **Licence**: AGPL-3.0-or-later.
 
-[Unreleased]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.6...HEAD
+[Unreleased]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.7...HEAD
+[0.9.7]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.5...v0.9.7
 [0.9.6]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/harbor-panel/Harbor-Panel/compare/v0.9.3...v0.9.4
