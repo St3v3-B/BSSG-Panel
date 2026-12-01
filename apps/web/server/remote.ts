@@ -380,7 +380,11 @@ export const SFTP_LIMITS = { perIp: 30, perUserIp: 10, windowSeconds: 600 };
 
 /** Hash van een willekeurig wachtwoord: een onbekende gebruiker kost even veel Argon2-werk als een fout wachtwoord. */
 let dummyHash: Promise<string> | null = null;
+/** Aantal Argon2-controles bij SFTP-logins (alleen voor de test op gelijke duur: elke poging hoort er precies één te doen). */
+export const sftpArgonChecks = { n: 0 };
+
 async function dummyArgon(password: string): Promise<void> {
+  sftpArgonChecks.n++;
   dummyHash ??= argonHash(randomBytes(32).toString("hex"));
   try {
     await argonVerify(await dummyHash, password);
@@ -414,6 +418,7 @@ async function checkSftpPassword(userId: number, serverId: number, password: str
     .where(and(eq(schema.sftpCredentials.userId, userId), eq(schema.sftpCredentials.serverId, serverId)));
   if (cred) {
     work.argon = true;
+    sftpArgonChecks.n++;
     try {
       if (await argonVerify(cred.passwordHash, password)) return perms;
     } catch {

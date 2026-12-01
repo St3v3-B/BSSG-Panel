@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { sftpArgonChecks } from "./remote";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { POST as sftpAuthRoute } from "@/app/api/remote/sftp/auth/route";
 import { buildRouter } from "@panel/api";
@@ -277,6 +278,13 @@ describe("SFTP-auth (/api/remote/sftp/auth)", () => {
       unknown.push(u.ms, f.ms);
     }
     expect(bodies.size).toBe(1);
-    expect(median(unknown)).toBeGreaterThan(median(known) * 0.5);
+    // De kern: elke poging (bestaande gebruiker, onbekend, verkeerd formaat) doet precies één Argon2-controle.
+    for (const u of [`speler.${shortId}`, `niemand.${shortId}`, "zonderpunt"]) {
+      const before = sftpArgonChecks.n;
+      await auth({ username: u, password: "fout-wachtwoord-x", ip: `10.4.${u.length}.1` });
+      expect(sftpArgonChecks.n - before, u).toBe(1);
+    }
+    // Kloktijd alleen als ruime controle: onder belasting (veel testbestanden tegelijk) schommelt die sterk.
+    expect(median(unknown)).toBeGreaterThan(median(known) * 0.25);
   });
 });
