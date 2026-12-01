@@ -185,8 +185,15 @@ func TestServerLifecycle(t *testing.T) {
 	h.expect("POST", "/api/servers/"+u1+"/power", map[string]string{"action": "stop"}, 202)
 	h.waitState(u1, "offline", 5*time.Second)
 
+	// Statusmeldingen naar het panel gaan asynchroon en worden samengevoegd (een nieuwere status gaat voor, zie
+	// panel.Client): een kortstondige "stopping" kan dus terecht wegvallen. Wacht tot de laatste melding "offline" is en
+	// eis alleen de stabiele toestanden.
+	waitFor(t, "statusmeldingen", 5*time.Second, func() bool {
+		sts := h.panel.Statuses(u1)
+		return len(sts) > 0 && sts[len(sts)-1] == "offline"
+	})
 	sts := h.panel.Statuses(u1)
-	for _, want := range []string{"installing", "offline", "starting", "online", "stopping"} {
+	for _, want := range []string{"installing", "offline", "starting", "online"} {
 		if !slices.Contains(sts, want) {
 			t.Errorf("status %s niet gemeld: %v", want, sts)
 		}

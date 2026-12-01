@@ -53,7 +53,7 @@ for (const kind of ["site", "game"] as const) {
     await page.goto(path);
     await expect(page.getByTestId("rinvite")).toContainText(kind === "site" ? "website" : "game server");
     const username = `e2e.${kind}.${run}`;
-    await page.getByLabel("Username").fill(username);
+    await page.getByLabel("Username", { exact: true }).fill(username);
     await page.getByLabel("Password", { exact: true }).fill(PW);
     await page.getByLabel("Repeat password").fill(PW);
     await page.getByTestId("rinvite-create").click();
@@ -90,7 +90,7 @@ test("zone delen: alleen lezen, het lid ziet hem in zijn DNS-lijst en kan stoppe
 
   await context.clearCookies();
   await page.goto(path);
-  await page.getByLabel("Username").fill(`e2e.zone.${run}`);
+  await page.getByLabel("Username", { exact: true }).fill(`e2e.zone.${run}`);
   await page.getByLabel("Password", { exact: true }).fill(PW);
   await page.getByLabel("Repeat password").fill(PW);
   await page.getByTestId("rinvite-create").click();

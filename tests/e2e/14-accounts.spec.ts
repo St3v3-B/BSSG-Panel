@@ -15,7 +15,7 @@ async function createAccount(page: Page, o: { username: string; name: string; ad
   await page.goto("/admin/users");
   await page.getByTestId("new-user-button").click();
   await expect(page).toHaveURL(/\/admin\/users\/new$/);
-  await page.getByLabel("Username").fill(o.username);
+  await page.getByLabel("Username", { exact: true }).fill(o.username);
   await page.getByLabel("Display name").fill(o.name);
   if (o.admin) await page.getByTestId("nu-role-admin").check();
   if (o.temporary) await page.getByTestId("nu-access-password").check();
