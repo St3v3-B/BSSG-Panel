@@ -52,14 +52,14 @@ func TestPutStreamCancel(t *testing.T) {
 	// Gewoon: geen overdracht, geen remove.
 	st := newFakeStore()
 	st.release <- nil
-	n, err, handed := putStream(context.Background(), st, "k", strings.NewReader("abc"))
+	n, err, handed := putStream(context.Background(), "loc", st, "k", strings.NewReader("abc"))
 	if n != 3 || err != nil || handed || len(st.removedKeys()) != 0 {
 		t.Fatalf("ok: %d %v %v %v", n, err, handed, st.removedKeys())
 	}
 	// Fout zonder annulering: meteen opruimen, geen overdracht.
 	st = newFakeStore()
 	st.release <- errors.New("boom")
-	if _, err, handed := putStream(context.Background(), st, "k", strings.NewReader("abc")); err == nil || handed || len(st.removedKeys()) != 1 {
+	if _, err, handed := putStream(context.Background(), "loc", st, "k", strings.NewReader("abc")); err == nil || handed || len(st.removedKeys()) != 1 {
 		t.Fatalf("fail: %v %v %v", err, handed, st.removedKeys())
 	}
 
@@ -68,7 +68,7 @@ func TestPutStreamCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(20 * time.Millisecond); cancel() }()
 	start := time.Now()
-	_, err, handed = putStream(ctx, st, "late", strings.NewReader("abc"))
+	_, err, handed = putStream(ctx, "loc", st, "late", strings.NewReader("abc"))
 	if !errors.Is(err, context.Canceled) || !handed || time.Since(start) > time.Second {
 		t.Fatalf("cancel: %v %v after %v", err, handed, time.Since(start))
 	}
@@ -89,7 +89,8 @@ func TestPutStreamCancel(t *testing.T) {
 	st = newFakeStore()
 	ctx, cancel = context.WithCancel(context.Background())
 	cancel()
-	if _, err, handed := putStream(ctx, st, "k", strings.NewReader("abc")); !handed || err == nil {
+	// Eigen locatie: met een al geannuleerde ctx wacht putStream niet op het opruimen van eerdere rondes (-count).
+	if _, err, handed := putStream(ctx, "loc-hung-"+time.Now().String(), st, "k", strings.NewReader("abc")); !handed || err == nil {
 		t.Fatalf("hung: %v %v", err, handed)
 	}
 	select {
