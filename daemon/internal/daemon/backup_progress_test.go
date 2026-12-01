@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"io"
 	"math/rand"
 	"net"
 	"os"
@@ -223,11 +224,18 @@ func TestBackupProgressAndCancel(t *testing.T) {
 	waitFor(t, "job weg", 5*time.Second, func() bool { return progress().Progress == nil })
 	h.expect("POST", "/api/servers/"+uuid+"/backups/1/cancel", nil, 404)
 
-	// 2. Gewone backup (snel) als bron voor het herstel.
+	// 2. Gewone backup (snel) als bron voor het herstel. Hij start direct na de annulering, terwijl de opruim-goroutine
+	// van backup 1 (DELETE van key1) nog kan lopen: rclone haalt daarbij de lege map servers/<uuid>/ weg, wat een
+	// lopende multipart-upload in die map brak ("archiving: world.bin: upload ended"). putStream wacht daarom tot het
+	// opruimen op deze locatie klaar is.
 	key3 := "servers/" + uuid + "/3.tar.zst"
 	h.expect("POST", "/api/servers/"+uuid+"/backups", map[string]any{"backup_id": 3, "s3": s3(s3Addr), "key": key3, "databases": []any{}}, 202)
 	rep = report("/api/remote/backups/3", 1)
 	if rep["successful"] != true {
+		if rc, err := cli.ContainerLogs(ctx, name, container.LogsOptions{ShowStdout: true, ShowStderr: true, Tail: "80"}); err == nil {
+			b, _ := io.ReadAll(rc)
+			t.Logf("log van de S3-testcontainer:\n%s", b)
+		}
 		t.Fatalf("backup mislukt: %v", rep)
 	}
 	ws.next("backup_progress done", 5*time.Second, func(m map[string]any) bool {
