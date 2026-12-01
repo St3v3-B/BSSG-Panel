@@ -325,7 +325,7 @@ func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req 
 	var size int64
 	var putErr error
 	size, putErr, handedOff = putStream(ctx, locationID(req.S3), store, req.Key, pr)
-	pr.CloseWithError(errors.New("upload ended")) // maakt de encoder los bij een fout
+	pr.CloseWithError(errUploadEnded) // maakt de encoder los bij een fout
 	encErr := <-encDone
 	if putErr == nil && encErr == nil {
 		// Vanaf hier niet meer te annuleren; kwam de annulering net te laat binnen, dan toch weg ermee.
@@ -341,7 +341,8 @@ func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req 
 		if j.isCancelled() {
 			return Sums{}, errCancelled
 		}
-		if encErr != nil && !errors.Is(encErr, io.ErrClosedPipe) {
+		// Een encoder die alleen stopte omdat de upload ophield, is niet de oorzaak: dan de fout van de upload melden.
+		if encErr != nil && !errors.Is(encErr, io.ErrClosedPipe) && !(putErr != nil && errors.Is(encErr, errUploadEnded)) {
 			return Sums{}, fmt.Errorf("archiving: %w", encErr)
 		}
 		return Sums{}, fmt.Errorf("upload: %w", putErr)
@@ -350,6 +351,9 @@ func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req 
 	annotateMD5(ctx, store, req.Key, out.MD5)
 	return out, nil
 }
+
+// errUploadEnded sluit de pipe naar de encoder als de upload ophoudt.
+var errUploadEnded = errors.New("upload ended")
 
 var reSafe2 = regexp.MustCompile(`^[A-Za-z0-9_./=+-]{1,512}$`)
 
