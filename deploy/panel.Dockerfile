@@ -85,6 +85,10 @@ COPY --from=build /repo/apps/web/emergency-cli.mjs ./apps/web/emergency-cli.mjs
 COPY --from=build /repo/apps/web/setup-cli.mjs ./apps/web/setup-cli.mjs
 # argon2 staat in de standalone alleen in de pnpm-opslag; de CLI-bundel vindt hem via deze link.
 RUN mkdir -p apps/web/node_modules && ln -s /app/node_modules/.pnpm/node_modules/@node-rs apps/web/node_modules/@node-rs
+# npm, npx en corepack uit het Node-basisimage zijn in productie niet nodig (het panel draait met `node`), en hun eigen
+# dependencies (bv. cross-spawn) gaven bevindingen in de Trivy-scan. Weg ermee: kleiner en minder aanvalsoppervlak.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 COPY --from=build /repo/packages/db/migrations ./packages/db/migrations
 COPY --from=build /repo/templates ./templates
 COPY --from=daemon /out/ /app/join/
