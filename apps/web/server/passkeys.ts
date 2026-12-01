@@ -17,7 +17,7 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
   type AuthenticationResponseJSON,
-  type AuthenticatorTransportFuture,
+  type AuthenticatorTransport,
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
@@ -134,7 +134,7 @@ async function checkAssertion(pk: PasskeyRow, response: PasskeyResponse, challen
       expectedOrigin: origins,
       expectedRPID: rpID,
       requireUserVerification,
-      credential: { id: pk.credentialId, publicKey: isoBase64URL.toBuffer(pk.publicKey), counter: pk.counter, transports: pk.transports as AuthenticatorTransportFuture[] },
+      credential: { id: pk.credentialId, publicKey: isoBase64URL.toBuffer(pk.publicKey), counter: pk.counter, transports: pk.transports as AuthenticatorTransport[] },
     });
     if (!r.verified) return false;
     newCounter = r.authenticationInfo.newCounter;
@@ -225,7 +225,7 @@ export const passkeyAuth: Pick<Implementation["auth"], "passkeyLoginOptions" | "
     const opts = await generateAuthenticationOptions({
       rpID: relyingParty().rpID,
       userVerification: "preferred",
-      allowCredentials: mine.map((p) => ({ id: p.credentialId, transports: p.transports as AuthenticatorTransportFuture[] })),
+      allowCredentials: mine.map((p) => ({ id: p.credentialId, transports: p.transports as AuthenticatorTransport[] })),
     });
     await storeChallenge(opts.challenge, "verify", { userId: u.id, sessionId: s.sessionId });
     return opts as unknown as PasskeyOptions;
@@ -280,7 +280,7 @@ export const passkeyAccount: Implementation["account"]["passkeys"] = {
       userDisplayName: label,
       userID: isoBase64URL.toBuffer(userHandleFor(u.id, mine)),
       attestationType: "none",
-      excludeCredentials: mine.map((p) => ({ id: p.credentialId, transports: p.transports as AuthenticatorTransportFuture[] })),
+      excludeCredentials: mine.map((p) => ({ id: p.credentialId, transports: p.transports as AuthenticatorTransport[] })),
       authenticatorSelection: { residentKey: "required", requireResidentKey: true, userVerification: "required" },
     });
     await storeChallenge(opts.challenge, "register", { userId: u.id, sessionId: ctx.session!.sessionId });
