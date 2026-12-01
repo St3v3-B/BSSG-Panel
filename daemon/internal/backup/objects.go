@@ -25,7 +25,7 @@ func PutObject(ctx context.Context, c S3, key string, r io.Reader) (int64, error
 	if err != nil {
 		return 0, err
 	}
-	n, err, handedOff := putStream(ctx, st, key, r)
+	n, err, handedOff := putStream(ctx, locationID(c), st, key, r)
 	if !handedOff {
 		st.Close()
 	}
@@ -43,7 +43,7 @@ func PutObjectSums(ctx context.Context, c S3, key string, r io.Reader) (Sums, er
 		return Sums{}, err
 	}
 	cs := NewChecksums()
-	n, err, handedOff := putStream(ctx, st, key, io.TeeReader(r, cs))
+	n, err, handedOff := putStream(ctx, locationID(c), st, key, io.TeeReader(r, cs))
 	if handedOff {
 		return Sums{}, err
 	}

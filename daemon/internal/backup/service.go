@@ -324,7 +324,7 @@ func (s *Service) runBackup(ctx context.Context, sv *server.Server, j *job, req 
 	}()
 	var size int64
 	var putErr error
-	size, putErr, handedOff = putStream(ctx, store, req.Key, pr)
+	size, putErr, handedOff = putStream(ctx, locationID(req.S3), store, req.Key, pr)
 	pr.CloseWithError(errors.New("upload ended")) // maakt de encoder los bij een fout
 	encErr := <-encDone
 	if putErr == nil && encErr == nil {
