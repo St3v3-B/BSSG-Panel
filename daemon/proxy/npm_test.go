@@ -2,7 +2,10 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -357,4 +360,58 @@ func (r *recRouter) RemoveRoute(context.Context, string) error  { return nil }
 func (r *recRouter) Sync(context.Context, []Route) error        { return nil }
 func (r *recRouter) Status(context.Context, string) (RouteStatus, error) {
 	return RouteStatus{}, fmt.Errorf("not used")
+}
+
+// NPM verbreekt na een wijziging soms de verbinding (nginx-reload): idempotente verzoeken worden herhaald, POST niet, en
+// een DELETE die bij de herhaling 404 geeft telt als gelukt.
+func TestNPMClientRetriesTransportErrors(t *testing.T) {
+	var deletes, posts, gets int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/tokens":
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "t", "expires": time.Now().Add(time.Hour).Format(time.RFC3339)})
+		case r.Method == http.MethodDelete:
+			deletes++
+			if deletes == 1 { // eerste poging: verwerkt, maar de verbinding valt weg
+				hj, _ := w.(http.Hijacker)
+				c, _, _ := hj.Hijack()
+				_ = c.Close()
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":404,"message":"Not Found"}}`))
+		case r.Method == http.MethodPost:
+			posts++
+			hj, _ := w.(http.Hijacker)
+			c, _, _ := hj.Hijack()
+			_ = c.Close()
+		default:
+			gets++
+			if gets == 1 {
+				hj, _ := w.(http.Hijacker)
+				c, _, _ := hj.Hijack()
+				_ = c.Close()
+				return
+			}
+			_, _ = w.Write([]byte(`[]`))
+		}
+	}))
+	defer srv.Close()
+	c, err := newNPMClient(srv.URL, "a@b.test", "pw", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := c.DeleteProxyHost(ctx, 2); err != nil {
+		t.Fatalf("delete na EOF en daarna 404: %v", err)
+	}
+	if deletes != 2 {
+		t.Fatalf("deletes = %d", deletes)
+	}
+	if _, err := c.ProxyHosts(ctx); err != nil || gets != 2 {
+		t.Fatalf("get herhaald: %v (gets=%d)", err, gets)
+	}
+	if _, err := c.CreateProxyHost(ctx, npmProxyHostBody{}); err == nil || posts != 1 {
+		t.Fatalf("post mag niet herhaald worden: err=%v posts=%d", err, posts)
+	}
 }

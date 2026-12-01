@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -287,19 +288,52 @@ func (c *npmClient) Login(ctx context.Context) error {
 	return err
 }
 
+// rawRetry: NPM herlaadt nginx na een wijziging en verbreekt dan soms de verbinding (EOF, reset). Idempotente verzoeken
+// (GET, PUT, DELETE) worden bij zo'n transportfout tot twee keer herhaald. Een DELETE die bij de herhaling 404 geeft, was
+// bij de eerste poging al gelukt. POST wordt nooit herhaald (zou dubbel aanmaken).
+func (c *npmClient) rawRetry(ctx context.Context, method, path, tok string, body, out any) error {
+	err := c.raw(ctx, method, path, tok, body, out)
+	if method == http.MethodPost {
+		return err
+	}
+	for attempt := 1; attempt <= 2 && err != nil && isTransportErr(err); attempt++ {
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
+		}
+		err = c.raw(ctx, method, path, tok, body, out)
+		var ne *NPMError
+		if method == http.MethodDelete && errors.As(err, &ne) && ne.Status == http.StatusNotFound {
+			return nil
+		}
+	}
+	return err
+}
+
+// isTransportErr: de verbinding viel weg (geen antwoord van NPM), in tegenstelling tot een HTTP-fout van NPM zelf.
+func isTransportErr(err error) bool {
+	var ne *NPMError
+	if errors.As(err, &ne) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ECONNREFUSED) || strings.Contains(err.Error(), "connection reset") || strings.Contains(err.Error(), "EOF")
+}
+
 // do: met token; bij 401 één keer opnieuw inloggen.
 func (c *npmClient) do(ctx context.Context, method, path string, body, out any) error {
 	tok, err := c.tokenFor(ctx, false)
 	if err != nil {
 		return err
 	}
-	err = c.raw(ctx, method, path, tok, body, out)
+	err = c.rawRetry(ctx, method, path, tok, body, out)
 	var ne *NPMError
 	if errors.As(err, &ne) && ne.Status == http.StatusUnauthorized {
 		if tok, err = c.tokenFor(ctx, true); err != nil {
 			return err
 		}
-		err = c.raw(ctx, method, path, tok, body, out)
+		err = c.rawRetry(ctx, method, path, tok, body, out)
 	}
 	return err
 }
