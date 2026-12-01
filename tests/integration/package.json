@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@panel/api": "workspace:*",
-    "@trpc/client": "^11.31.3",
+    "@trpc/client": "^11.32.2",
     "ssh2": "^1.17.0",
     "superjson": "^2.2.7"
   },
