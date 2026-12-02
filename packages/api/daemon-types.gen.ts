@@ -92,6 +92,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/node-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Laatste node-update (alleen node-token, alleen remote nodes)
+         * @description Status van de laatste update naar een panelrelease (zie POST). `state` idle = nog nooit. Een run die "running"
+         *     zegt maar waarvan de helper niet meer leeft, geeft `failed`. Daemons van vóór deze functie antwoorden 404 zonder
+         *     JSON-foutcode (het panel toont dan het handmatige commando); de panelmachine zelf antwoordt 404 `not_supported`.
+         */
+        get: operations["getNodeUpdate"];
+        put?: never;
+        /**
+         * Node bijwerken naar een panelrelease (alleen node-token)
+         * @description De daemon haalt `<PANEL_URL>/join/files.tar.gz` (sha256 van het panel), pakt hem uit in `$DATA_DIR/node-update` en
+         *     start `node-update.sh` als eigen systemd-unit (`systemd-run`, `panel-node-update-<tijd>`), zodat de herstart van
+         *     panel-daemon hem niet stopt. De helper controleert SHA256SUMS van release `v<version>` met cosign (zelfde
+         *     identiteiten als install.sh), vervangt daemon-binary, node-bestanden en (compose-profiel caddy) de Caddy-image,
+         *     herstart de daemon (KillMode=process: servercontainers blijven draaien en worden bij de start geadopteerd) en
+         *     rolt alles terug als de nieuwe daemon niet binnen `timeout_seconds` op 127.0.0.1 antwoordt (met `commit`: met
+         *     die commit). Antwoord 202 zodra de helper gestart is; voortgang via GET.
+         */
+        post: operations["startNodeUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/servers": {
         parameters: {
             query?: never;
@@ -3629,6 +3661,34 @@ export interface components {
             /** Format: date-time */
             finished_at: string | null;
         };
+        NodeUpdateRequest: {
+            /** @description panelrelease (VERSION.md) */
+            version: string;
+            /** @description commit van die release; de nieuwe daemon moet hem melden */
+            commit?: string;
+            /** @description hoe lang de helper wacht op de nieuwe daemon (standaard 120) */
+            timeout_seconds?: number;
+        };
+        NodeUpdateStatus: {
+            /** @enum {string} */
+            state: "idle" | "running" | "success" | "failed" | "rolled_back";
+            /** @description commit van de daemon vóór de update (leeg = onbekend) */
+            from: string;
+            /** @description doelversie */
+            to: string;
+            commit: string;
+            /** @description queued, check, verify, backup, apply, restart, health, rollback */
+            step: string;
+            /** Format: date-time */
+            started: string | null;
+            /** Format: date-time */
+            finished: string | null;
+            error: string | null;
+            /** @description laatste regels van de log van node-update.sh */
+            log_tail: string;
+            daemon_version: string;
+            daemon_commit: string;
+        };
         PanelUpgradeStatus: {
             /** @description HEAD van de checkout */
             current: {
@@ -4625,6 +4685,73 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             /** @description Download of controle mislukt (het oude binary blijft) */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getNodeUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeUpdateStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    startNodeUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Helper gestart */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        unit: string;
+                        /** Format: date-time */
+                        started_at: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            /** @description Er loopt al een node-update (`conflict`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Node-bestanden van het panel niet op te halen of systemd-run mislukt (`update_failed`) */
             502: {
                 headers: {
                     [name: string]: unknown;

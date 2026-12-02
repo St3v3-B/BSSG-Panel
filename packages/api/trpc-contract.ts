@@ -1713,6 +1713,15 @@ export const contract = {
       summary: query("admin", none, s.UpdatesSummary),
       start: mutation("admin", z.object({ ref: z.string().optional(), onlyIfCiGreen: z.boolean() }), z.object({ unit: z.string() })),
       setEnabled: mutation("admin", z.object({ enabled: z.boolean() }), s.Ok),
+      /**
+       * Nodes mee-updaten met het panel: daemonversie per node, laatste run (voortgang, log). `updateNode`/`updateAllNodes`
+       * sturen de node POST /api/node-update met de panelversie; weigeren met PRECONDITION_FAILED `NO_PANEL_VERSION`,
+       * `NODE_UPDATE_UNSUPPORTED` (oude daemon: handmatig commando), `NODE_UPDATE_RUNNING`, BAD_REQUEST `LOCAL_NODE`.
+       */
+      nodes: query("admin", none, s.NodeUpdatesOverview),
+      updateNode: mutation("admin", byId, s.NodeUpdateRun),
+      updateAllNodes: mutation("admin", none, z.object({ started: z.array(s.Id), skipped: z.array(z.object({ id: s.Id, reason: z.string() })) })),
+      setNodeSettings: mutation("admin", s.NodeUpdateSettings, s.Ok),
     },
 
     /** SMTP voor e-mailmeldingen (Instellingen > E-mail). Het wachtwoord wordt nooit teruggegeven. */

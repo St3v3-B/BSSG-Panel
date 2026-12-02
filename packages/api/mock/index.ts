@@ -1112,6 +1112,28 @@ export function createMock(): Implementation {
         }),
         start: () => ({ unit: "panel-upgrade-20261127T100000Z" }),
         setEnabled: () => ok,
+        nodes: () => ({
+          panelVersion: "0.9.8",
+          panelCommit: "15efeda0b1c2d3e4f5061728394a5b6c7d8e9f01",
+          settings: { auto: true, window: { start: "03:00", end: "05:00" } },
+          inWindow: false,
+          manualCommand: "curl -fsSL https://panel.test/join | sudo bash -s -- --update 0.9.8",
+          nodes: db.nodes.map((n, i) => ({
+            id: n.id,
+            name: n.name,
+            isLocal: n.isLocal,
+            online: true,
+            commit: n.isLocal ? "15efeda0b1c2d3e4f5061728394a5b6c7d8e9f01" : "0badc0de",
+            outdated: !n.isLocal,
+            support: n.isLocal ? ("local" as const) : i % 2 ? ("no" as const) : ("yes" as const),
+            run: n.isLocal
+              ? null
+              : { state: "rolled_back" as const, from: "0badc0de", to: "0.9.8", step: "rollback", error: "the new daemon did not come online within 180 s", logTail: "== health\n== rollback", trigger: "auto" as const, startedAt: new Date("2026-11-28T03:00:00+01:00"), finishedAt: new Date("2026-11-28T03:04:00+01:00") },
+          })),
+        }),
+        updateNode: () => ({ state: "running", from: "0badc0de", to: "0.9.8", step: "queued", error: null, logTail: "", trigger: "manual", startedAt: new Date(), finishedAt: null }),
+        updateAllNodes: () => ({ started: db.nodes.filter((n) => !n.isLocal).map((n) => n.id), skipped: [] }),
+        setNodeSettings: () => ok,
       },
       imageUpdates: {
         list: () => db.servers.map((x) => ({ uuid: x.uuid, name: x.name, type: x.type, status: x.status, templateName: x.templateName, nodeName: x.nodeName, image: x.type === "web" ? "serversideup/php:8.3-fpm-nginx-alpine" : "eclipse-temurin:25-jre", imageUpdate: x.imageUpdate })),

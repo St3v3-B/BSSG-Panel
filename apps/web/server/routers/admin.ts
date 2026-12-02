@@ -29,6 +29,7 @@ import { adminImageRows, checkAllNodes } from "../image-updates";
 import { getDefaultLimits, getSettings } from "../settings";
 import { withRecommended } from "@panel/api/default-limits";
 import { setUpdatesEnabled, startUpgrade, updatesStatus, updatesSummary } from "../updates";
+import { nodeUpdatesOverview, setNodeUpdateSettings, updateAllNodes, updateNodeById } from "../node-updates";
 import { templateRow } from "../templates";
 import { forgetServer, getNodeLive, isStale } from "../node-cache";
 import { daemonCommitOf, isOutdated } from "../node-version";
@@ -824,6 +825,14 @@ export const admin = {
     setEnabled: async ({ input, ctx }) => {
       await setUpdatesEnabled(input.enabled);
       await logActivity({ action: "admin.updates.setEnabled", userId: uid(ctx), metadata: { enabled: input.enabled }, ip: ctx.ip, ctx });
+      return ok;
+    },
+    nodes: async () => nodeUpdatesOverview(),
+    updateNode: async ({ input, ctx }) => updateNodeById(input.id, { userId: uid(ctx), ip: ctx.ip }),
+    updateAllNodes: async ({ ctx }) => updateAllNodes({ userId: uid(ctx), ip: ctx.ip }),
+    setNodeSettings: async ({ input, ctx }) => {
+      await setNodeUpdateSettings(input);
+      await logActivity({ action: "admin.updates.setNodeSettings", userId: uid(ctx), metadata: { ...input }, ip: ctx.ip, ctx });
       return ok;
     },
   } satisfies A["updates"],

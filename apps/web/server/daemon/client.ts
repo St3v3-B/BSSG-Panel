@@ -99,6 +99,13 @@ export class DaemonClient {
   updateDaemon() {
     return this.request<unknown>("POST", "/api/update", undefined, 120_000);
   }
+  /** Remote node: laatste update naar een panelrelease (404 bij daemons van vóór deze functie en op de panelmachine). */
+  getNodeUpdate(timeoutMs = 8_000) {
+    return this.request<DaemonSchemas["NodeUpdateStatus"]>("GET", "/api/node-update", undefined, timeoutMs);
+  }
+  startNodeUpdate(body: DaemonSchemas["NodeUpdateRequest"]) {
+    return this.request<{ unit: string; started_at: string }>("POST", "/api/node-update", body, 120_000);
+  }
   system(timeoutMs?: number) {
     return this.request<DaemonSystemInfo>("GET", "/api/system", undefined, timeoutMs);
   }

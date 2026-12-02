@@ -29,6 +29,7 @@ import { mailFeaturesTick } from "./mail/features-tick";
 import { panelBackupTick } from "./panel-backups";
 import { usageTick } from "./usage";
 import { updatesTick } from "./updates";
+import { nodeUpdatesTick } from "./node-updates";
 import { cleanupErrors } from "./observability/errors";
 import { cleanupMonitoring, sampleMonitoring } from "./observability/monitoring";
 import { schedulerStats } from "./observability/registry";
@@ -158,6 +159,7 @@ export async function tick(now: Date = new Date()): Promise<number> {
   if (!process.env.VITEST) await panelBackupTick(now).catch((e) => console.error("[scheduler] panel backups:", e));
   if (!process.env.VITEST) await usageTick(now).catch((e) => console.error("[scheduler] usage:", e));
   if (!process.env.VITEST) await updatesTick(now.getTime()).catch((e) => console.error("[scheduler] updates:", e));
+  if (!process.env.VITEST) await nodeUpdatesTick(now).catch((e) => console.error("[scheduler] node updates:", e));
   if (!process.env.VITEST) await verifyTick(now).catch((e) => console.error("[scheduler] backup restore tests:", e));
   if (!process.env.VITEST) await uptimeTick(now).catch((e) => console.error("[scheduler] uptime:", e));
   if (!process.env.VITEST) await sampleMonitoring(now.getTime()).catch((e) => console.error("[scheduler] monitoring:", e));
