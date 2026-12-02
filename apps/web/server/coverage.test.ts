@@ -95,7 +95,7 @@ export const NOTIFY2 = [
   "statusPages.list", "statusPages.create", "statusPages.update", "statusPages.delete", "statusPages.candidates", "statusPages.serverPage", "statusPages.setServerPage", "statusPages.public",
 ];
 /** Node-join: join-codes, voortgang, daemon bijwerken. */
-export const NODE_JOIN = ["admin.nodes.createJoin", "admin.nodes.joinCommand", "admin.nodes.joinStatus", "admin.nodes.updateDaemon", "admin.nodes.uninstallCommand", "admin.nodes.setHttpRelay", "admin.nodes.relayStatus", "admin.nodes.npmStatus", "admin.nodes.setNpm", "admin.nodes.testNpm", "admin.nodes.dnsStatus", "admin.nodes.setDns", "admin.nodes.rotateDnsTsig", "admin.nodes.checkDnsPort"];
+export const NODE_JOIN = ["admin.nodes.createJoin", "admin.nodes.joinCommand", "admin.nodes.joinStatus", "admin.nodes.checkReachability", "admin.nodes.dnsPreview", "admin.nodes.updateDaemon", "admin.nodes.uninstallCommand", "admin.nodes.setHttpRelay", "admin.nodes.relayStatus", "admin.nodes.npmStatus", "admin.nodes.setNpm", "admin.nodes.testNpm", "admin.nodes.dnsStatus", "admin.nodes.setDns", "admin.nodes.rotateDnsTsig", "admin.nodes.checkDnsPort"];
 /** Verbruiksgrafieken. */
 export const STATS = ["servers.statsHistory", "servers.statsSparklines"];
 /** Rondleiding bij het eerste gebruik. */
