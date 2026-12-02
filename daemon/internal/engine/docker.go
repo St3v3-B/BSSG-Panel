@@ -6,18 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/api/types/mount"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/errdefs"
-	"github.com/docker/docker/pkg/stdcopy"
-	"github.com/docker/go-connections/nat"
+	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 )
 
 // Docker is de echte Engine via de Docker SDK.
@@ -32,7 +31,7 @@ var _ Engine = (*Docker)(nil)
 
 // NewDocker verbindt met Docker volgens DOCKER_HOST (standaard de unix-socket).
 func NewDocker() (*Docker, error) {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +49,7 @@ func wrap(err error) error {
 }
 
 func (d *Docker) Version(ctx context.Context) (string, error) {
-	v, err := d.cli.ServerVersion(ctx)
+	v, err := d.cli.ServerVersion(ctx, client.ServerVersionOptions{})
 	if err != nil {
 		return "", err
 	}
@@ -81,11 +80,12 @@ func (d *Docker) EnsureImage(ctx context.Context, ref string, progress func(stri
 	if ferr := d.pullWithProgress(ctx, fb, progress); ferr != nil {
 		return err
 	}
-	return d.cli.ImageTag(ctx, fb, ref)
+	_, err = d.cli.ImageTag(ctx, client.ImageTagOptions{Source: fb, Target: ref})
+	return err
 }
 
 func (d *Docker) pullWithProgress(ctx context.Context, ref string, progress func(string)) error {
-	rc, err := d.cli.ImagePull(ctx, ref, image.PullOptions{})
+	rc, err := d.cli.ImagePull(ctx, ref, client.ImagePullOptions{})
 	if err != nil {
 		return err
 	}
@@ -116,15 +116,21 @@ func (d *Docker) pullWithProgress(ctx context.Context, ref string, progress func
 }
 
 func (d *Docker) Create(ctx context.Context, c ContainerConfig) (string, error) {
-	exposed := nat.PortSet{}
-	bindings := nat.PortMap{}
+	exposed := network.PortSet{}
+	bindings := network.PortMap{}
 	for _, p := range c.Ports {
-		port, err := nat.NewPort(p.Proto, strconv.Itoa(p.ContainerPort))
+		port, err := network.ParsePort(strconv.Itoa(p.ContainerPort) + "/" + p.Proto)
 		if err != nil {
 			return "", err
 		}
+		var hostIP netip.Addr // nul = alle adressen
+		if p.HostIP != "" {
+			if hostIP, err = netip.ParseAddr(p.HostIP); err != nil {
+				return "", err
+			}
+		}
 		exposed[port] = struct{}{}
-		bindings[port] = append(bindings[port], nat.PortBinding{HostIP: p.HostIP, HostPort: strconv.Itoa(p.HostPort)})
+		bindings[port] = append(bindings[port], network.PortBinding{HostIP: hostIP, HostPort: strconv.Itoa(p.HostPort)})
 	}
 	var mounts []mount.Mount
 	for _, m := range c.Mounts {
@@ -166,7 +172,7 @@ func (d *Docker) Create(ctx context.Context, c ContainerConfig) (string, error) 
 			PidsLimit:  &pids,
 		},
 	}
-	resp, err := d.cli.ContainerCreate(ctx, cfg, host, nil, nil, c.Name)
+	resp, err := d.cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: cfg, HostConfig: host, Name: c.Name})
 	if err != nil {
 		return "", err
 	}
@@ -174,22 +180,26 @@ func (d *Docker) Create(ctx context.Context, c ContainerConfig) (string, error) 
 }
 
 func (d *Docker) Start(ctx context.Context, id string) error {
-	return wrap(d.cli.ContainerStart(ctx, id, container.StartOptions{}))
+	_, err := d.cli.ContainerStart(ctx, id, client.ContainerStartOptions{})
+	return wrap(err)
 }
 
 func (d *Docker) Kill(ctx context.Context, id, signal string) error {
-	return wrap(d.cli.ContainerKill(ctx, id, signal))
+	_, err := d.cli.ContainerKill(ctx, id, client.ContainerKillOptions{Signal: signal})
+	return wrap(err)
 }
 
 func (d *Docker) Remove(ctx context.Context, id string) error {
-	return wrap(d.cli.ContainerRemove(ctx, id, container.RemoveOptions{Force: true}))
+	_, err := d.cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true})
+	return wrap(err)
 }
 
 func (d *Docker) Inspect(ctx context.Context, id string) (Container, error) {
-	r, err := d.cli.ContainerInspect(ctx, id)
+	res, err := d.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return Container{}, wrap(err)
 	}
+	r := res.Container
 	c := Container{ID: r.ID, Name: strings.TrimPrefix(r.Name, "/"), ImageID: r.Image}
 	if r.Config != nil {
 		c.Labels = r.Config.Labels
@@ -202,11 +212,11 @@ func (d *Docker) Inspect(ctx context.Context, id string) (Container, error) {
 	}
 	if r.NetworkSettings != nil {
 		for name, ep := range r.NetworkSettings.Networks {
-			if ep != nil && ep.IPAddress != "" {
+			if ep != nil && ep.IPAddress.IsValid() {
 				if c.Networks == nil {
 					c.Networks = map[string]string{}
 				}
-				c.Networks[name] = ep.IPAddress
+				c.Networks[name] = ep.IPAddress.String()
 			}
 		}
 	}
@@ -214,16 +224,16 @@ func (d *Docker) Inspect(ctx context.Context, id string) (Container, error) {
 }
 
 func (d *Docker) List(ctx context.Context, labels map[string]string) ([]Container, error) {
-	f := filters.NewArgs()
+	f := client.Filters{}
 	for k, v := range labels {
 		f.Add("label", k+"="+v)
 	}
-	list, err := d.cli.ContainerList(ctx, container.ListOptions{All: true, Filters: f})
+	list, err := d.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: f})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Container, 0, len(list))
-	for _, s := range list {
+	out := make([]Container, 0, len(list.Items))
+	for _, s := range list.Items {
 		c := Container{ID: s.ID, Labels: s.Labels, Running: s.State == "running", ImageID: s.ImageID}
 		if len(s.Names) > 0 {
 			c.Name = strings.TrimPrefix(s.Names[0], "/")
@@ -241,7 +251,7 @@ func (h *hijacked) Write(p []byte) (int, error) { return h.conn.Write(p) }
 func (h *hijacked) Close() error                { return h.conn.Close() }
 
 func (d *Docker) AttachStdin(ctx context.Context, id string) (Attachment, error) {
-	resp, err := d.cli.ContainerAttach(ctx, id, container.AttachOptions{Stream: true, Stdin: true})
+	resp, err := d.cli.ContainerAttach(ctx, id, client.ContainerAttachOptions{Stream: true, Stdin: true})
 	if err != nil {
 		return nil, wrap(err)
 	}
@@ -249,7 +259,7 @@ func (d *Docker) AttachStdin(ctx context.Context, id string) (Attachment, error)
 }
 
 func (d *Docker) Logs(ctx context.Context, id string, follow bool) (io.ReadCloser, error) {
-	rc, err := d.cli.ContainerLogs(ctx, id, container.LogsOptions{ShowStdout: true, ShowStderr: true, Follow: follow, Tail: "all"})
+	rc, err := d.cli.ContainerLogs(ctx, id, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Follow: follow, Tail: "all"})
 	if err != nil {
 		return nil, wrap(err)
 	}
@@ -273,14 +283,14 @@ func (p *pipeCloser) Close() error {
 }
 
 func (d *Docker) Wait(ctx context.Context, id string) (int, error) {
-	ch, errCh := d.cli.ContainerWait(ctx, id, container.WaitConditionNotRunning)
+	w := d.cli.ContainerWait(ctx, id, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
 	select {
-	case r := <-ch:
+	case r := <-w.Result:
 		if r.Error != nil && r.Error.Message != "" {
 			return int(r.StatusCode), errors.New(r.Error.Message)
 		}
 		return int(r.StatusCode), nil
-	case err := <-errCh:
+	case err := <-w.Error:
 		return -1, wrap(err)
 	}
 }
@@ -297,10 +307,11 @@ func (d *Docker) Stats(ctx context.Context, id string, fn func(StatsSample)) err
 }
 
 func (d *Docker) cgroupStats(ctx context.Context, id string) (*cgroupReader, error) {
-	c, err := d.cli.ContainerInspect(ctx, id)
+	res, err := d.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return nil, err
 	}
+	c := res.Container
 	if c.State == nil || !c.State.Running {
 		return nil, errors.New("container not running")
 	}
@@ -308,7 +319,7 @@ func (d *Docker) cgroupStats(ctx context.Context, id string) (*cgroupReader, err
 }
 
 func (d *Docker) streamStats(ctx context.Context, id string, fn func(StatsSample)) error {
-	resp, err := d.cli.ContainerStats(ctx, id, true)
+	resp, err := d.cli.ContainerStats(ctx, id, client.ContainerStatsOptions{Stream: true})
 	if err != nil {
 		return wrap(err)
 	}
@@ -354,7 +365,7 @@ func convertStats(s *container.StatsResponse) StatsSample {
 
 func (d *Docker) Update(ctx context.Context, id string, r Resources) error {
 	pids := r.PidsLimit
-	_, err := d.cli.ContainerUpdate(ctx, id, container.UpdateConfig{Resources: container.Resources{
+	_, err := d.cli.ContainerUpdate(ctx, id, client.ContainerUpdateOptions{Resources: &container.Resources{
 		NanoCPUs:   r.NanoCPUs,
 		Memory:     r.Memory,
 		MemorySwap: r.MemorySwap,
@@ -381,11 +392,11 @@ func (b *tailBuffer) Write(p []byte) (int, error) {
 }
 
 func (d *Docker) Exec(ctx context.Context, id string, o ExecOptions) (ExecResult, error) {
-	ex, err := d.cli.ContainerExecCreate(ctx, id, container.ExecOptions{Cmd: o.Cmd, User: o.User, WorkingDir: o.WorkingDir, AttachStdout: true, AttachStderr: true})
+	ex, err := d.cli.ExecCreate(ctx, id, client.ExecCreateOptions{Cmd: o.Cmd, User: o.User, WorkingDir: o.WorkingDir, AttachStdout: true, AttachStderr: true})
 	if err != nil {
 		return ExecResult{}, wrap(err)
 	}
-	att, err := d.cli.ContainerExecAttach(ctx, ex.ID, container.ExecAttachOptions{})
+	att, err := d.cli.ExecAttach(ctx, ex.ID, client.ExecAttachOptions{})
 	if err != nil {
 		return ExecResult{}, wrap(err)
 	}
@@ -403,7 +414,7 @@ func (d *Docker) Exec(ctx context.Context, id string, o ExecOptions) (ExecResult
 		return ExecResult{}, ctx.Err()
 	}
 	for i := 0; i < 100; i++ {
-		r, err := d.cli.ContainerExecInspect(ctx, ex.ID)
+		r, err := d.cli.ExecInspect(ctx, ex.ID, client.ExecInspectOptions{})
 		if err != nil {
 			return ExecResult{}, wrap(err)
 		}
@@ -421,11 +432,11 @@ func (d *Docker) Exec(ctx context.Context, id string, o ExecOptions) (ExecResult
 
 // ExecStream: zie Engine. Stdin wordt gekopieerd en daarna gesloten (EOF); stdout gaat naar o.Stdout.
 func (d *Docker) ExecStream(ctx context.Context, id string, o ExecIO) (ExecIOResult, error) {
-	ex, err := d.cli.ContainerExecCreate(ctx, id, container.ExecOptions{Cmd: o.Cmd, Env: o.Env, User: o.User, AttachStdin: true, AttachStdout: true, AttachStderr: true})
+	ex, err := d.cli.ExecCreate(ctx, id, client.ExecCreateOptions{Cmd: o.Cmd, Env: o.Env, User: o.User, AttachStdin: true, AttachStdout: true, AttachStderr: true})
 	if err != nil {
 		return ExecIOResult{}, wrap(err)
 	}
-	att, err := d.cli.ContainerExecAttach(ctx, ex.ID, container.ExecAttachOptions{})
+	att, err := d.cli.ExecAttach(ctx, ex.ID, client.ExecAttachOptions{})
 	if err != nil {
 		return ExecIOResult{}, wrap(err)
 	}
@@ -460,7 +471,7 @@ func (d *Docker) ExecStream(ctx context.Context, id string, o ExecIO) (ExecIORes
 		return ExecIOResult{}, ctx.Err()
 	}
 	for i := 0; i < 200; i++ {
-		r, err := d.cli.ContainerExecInspect(ctx, ex.ID)
+		r, err := d.cli.ExecInspect(ctx, ex.ID, client.ExecInspectOptions{})
 		if err != nil {
 			return ExecIOResult{}, wrap(err)
 		}

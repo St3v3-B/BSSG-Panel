@@ -6,18 +6,18 @@ import (
 	"io"
 	"math/rand"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/client"
-	"github.com/docker/go-connections/nat"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/testpanel"
@@ -98,12 +98,12 @@ func TestBackupProgressAndCancel(t *testing.T) {
 	if os.Getenv("PANEL_SKIP_DOCKER_TESTS") == "1" {
 		t.Skip("PANEL_SKIP_DOCKER_TESTS=1")
 	}
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		t.Skip("geen Docker:", err)
 	}
 	ctx := context.Background()
-	if _, err := cli.Ping(ctx); err != nil {
+	if _, err := cli.Ping(ctx, client.PingOptions{}); err != nil {
 		t.Skip("geen Docker:", err)
 	}
 	deng, err := engine.NewDocker()
@@ -115,21 +115,21 @@ func TestBackupProgressAndCancel(t *testing.T) {
 	}
 	instance := fmt.Sprintf("bprogress-%d-%d", os.Getpid(), time.Now().UnixNano()%1e6)
 	t.Cleanup(func() {
-		f := filters.NewArgs(filters.Arg("label", "panel.test=true"), filters.Arg("label", "panel.instance="+instance))
-		list, _ := cli.ContainerList(context.Background(), container.ListOptions{All: true, Filters: f})
-		for _, c := range list {
-			_ = cli.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+		f := client.Filters{}.Add("label", "panel.test=true").Add("label", "panel.instance="+instance)
+		list, _ := cli.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: f})
+		for _, c := range list.Items {
+			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
 		}
 	})
 	s3Port := freePort(t)
 	name := "s3-" + instance
-	if _, err := cli.ContainerCreate(ctx, &container.Config{
+	if _, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: &container.Config{
 		Image: "rclone/rclone:latest", Cmd: []string{"serve", "s3", "/data", "--addr", ":9000", "--auth-key", "AKTEST,SKTEST-secret-1"},
-		Labels: map[string]string{"panel.test": "true", "panel.instance": instance}, ExposedPorts: nat.PortSet{"9000/tcp": {}},
-	}, &container.HostConfig{PortBindings: nat.PortMap{"9000/tcp": {{HostIP: "127.0.0.1", HostPort: fmt.Sprint(s3Port)}}}}, nil, nil, name); err != nil {
+		Labels: map[string]string{"panel.test": "true", "panel.instance": instance}, ExposedPorts: network.PortSet{network.MustParsePort("9000/tcp"): {}},
+	}, HostConfig: &container.HostConfig{PortBindings: network.PortMap{network.MustParsePort("9000/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: fmt.Sprint(s3Port)}}}}, Name: name}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cli.ContainerStart(ctx, name, container.StartOptions{}); err != nil {
+	if _, err := cli.ContainerStart(ctx, name, client.ContainerStartOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	s3Addr := fmt.Sprintf("127.0.0.1:%d", s3Port)
@@ -232,7 +232,7 @@ func TestBackupProgressAndCancel(t *testing.T) {
 	h.expect("POST", "/api/servers/"+uuid+"/backups", map[string]any{"backup_id": 3, "s3": s3(s3Addr), "key": key3, "databases": []any{}}, 202)
 	rep = report("/api/remote/backups/3", 1)
 	if rep["successful"] != true {
-		if rc, err := cli.ContainerLogs(ctx, name, container.LogsOptions{ShowStdout: true, ShowStderr: true, Tail: "80"}); err == nil {
+		if rc, err := cli.ContainerLogs(ctx, name, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Tail: "80"}); err == nil {
 			b, _ := io.ReadAll(rc)
 			t.Logf("log van de S3-testcontainer:\n%s", b)
 		}

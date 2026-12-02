@@ -10,9 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 
 	"panel/daemon/internal/engine"
 )
@@ -92,15 +90,15 @@ func TestRealDockerUDPPort(t *testing.T) {
 		t.Skip("geen Docker:", err)
 	}
 	instance := fmt.Sprintf("daemon-udp-%d-%d", os.Getpid(), time.Now().UnixNano()%1e6)
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		f := filters.NewArgs(filters.Arg("label", "panel.test=true"), filters.Arg("label", "panel.instance="+instance))
-		list, _ := cli.ContainerList(context.Background(), container.ListOptions{All: true, Filters: f})
-		for _, c := range list {
-			_ = cli.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+		f := client.Filters{}.Add("label", "panel.test=true").Add("label", "panel.instance="+instance)
+		list, _ := cli.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: f})
+		for _, c := range list.Items {
+			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
 		}
 	})
 	h := newHarnessWith(t, eng, nil, nil, "", map[string]string{"panel.test": "true"}, instance, nil)
@@ -118,13 +116,13 @@ func TestRealDockerUDPPort(t *testing.T) {
 	}
 	h.expect("POST", "/api/servers", sp, 202)
 	h.waitState(u, "online", 60*time.Second)
-	insp, err := cli.ContainerInspect(context.Background(), "panel-"+u)
+	insp, err := cli.ContainerInspect(context.Background(), "panel-"+u, client.ContainerInspectOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var bound []string
-	for p := range insp.HostConfig.PortBindings {
-		bound = append(bound, string(p))
+	for p := range insp.Container.HostConfig.PortBindings {
+		bound = append(bound, p.String())
 	}
 	if want := fmt.Sprintf("%d/udp", port); len(bound) != 1 || bound[0] != want {
 		t.Fatalf("bindingen %v, verwacht alleen %s", bound, want)

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,15 +19,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
-	"github.com/docker/go-connections/nat"
 	"github.com/klauspost/compress/zstd"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 
 	"panel/daemon/internal/agecrypt"
 	"panel/daemon/internal/backup"
@@ -82,21 +81,21 @@ func TestRealDockerEncryptedBackupObjectLockVerify(t *testing.T) {
 	if _, err := eng.Version(ctx); err != nil {
 		t.Skip("geen Docker:", err)
 	}
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	instance := fmt.Sprintf("backup-enc-%d-%d", os.Getpid(), time.Now().UnixNano()%1e6)
 	labels := map[string]string{"panel.test": "true", "panel.instance": instance}
 	t.Cleanup(func() {
-		f := filters.NewArgs(filters.Arg("label", "panel.test=true"), filters.Arg("label", "panel.instance="+instance))
-		list, _ := cli.ContainerList(context.Background(), container.ListOptions{All: true, Filters: f})
-		for _, c := range list {
-			_ = cli.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+		f := client.Filters{}.Add("label", "panel.test=true").Add("label", "panel.instance="+instance)
+		list, _ := cli.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: f})
+		for _, c := range list.Items {
+			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
 		}
-		nets, _ := cli.NetworkList(context.Background(), network.ListOptions{Filters: f})
-		for _, n := range nets {
-			_ = cli.NetworkRemove(context.Background(), n.ID)
+		nets, _ := cli.NetworkList(context.Background(), client.NetworkListOptions{Filters: f})
+		for _, n := range nets.Items {
+			_, _ = cli.NetworkRemove(context.Background(), n.ID, client.NetworkRemoveOptions{})
 		}
 	})
 	for _, img := range []string{minioImage(), "mariadb:11", "alpine:3.20"} {
@@ -108,14 +107,14 @@ func TestRealDockerEncryptedBackupObjectLockVerify(t *testing.T) {
 
 	// MinIO.
 	s3Port := freePort(t)
-	if _, err := cli.ContainerCreate(ctx, &container.Config{
+	if _, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: &container.Config{
 		Image: minioImage(), Cmd: []string{"server", "/data", "--address", ":9000"},
 		Env:    []string{"MINIO_ROOT_USER=AKTEST", "MINIO_ROOT_PASSWORD=SKTEST-secret-1"},
-		Labels: labels, ExposedPorts: nat.PortSet{"9000/tcp": {}},
-	}, &container.HostConfig{PortBindings: nat.PortMap{"9000/tcp": {{HostIP: "127.0.0.1", HostPort: fmt.Sprint(s3Port)}}}}, nil, nil, "minio-"+instance); err != nil {
+		Labels: labels, ExposedPorts: network.PortSet{network.MustParsePort("9000/tcp"): {}},
+	}, HostConfig: &container.HostConfig{PortBindings: network.PortMap{network.MustParsePort("9000/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: fmt.Sprint(s3Port)}}}}, Name: "minio-" + instance}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cli.ContainerStart(ctx, "minio-"+instance, container.StartOptions{}); err != nil {
+	if _, err := cli.ContainerStart(ctx, "minio-"+instance, client.ContainerStartOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	s3Addr := fmt.Sprintf("127.0.0.1:%d", s3Port)
@@ -142,15 +141,15 @@ func TestRealDockerEncryptedBackupObjectLockVerify(t *testing.T) {
 
 	// MariaDB (eigen naam).
 	dbName := "panel-mariadb-" + instance
-	if _, err := cli.ContainerCreate(ctx, &container.Config{Image: "mariadb:11", Env: []string{"MARIADB_ROOT_PASSWORD=rootpw", "MARIADB_DATABASE=site", "MARIADB_USER=siteu", "MARIADB_PASSWORD=sitepw"}, Labels: labels}, &container.HostConfig{}, nil, nil, dbName); err != nil {
+	if _, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: &container.Config{Image: "mariadb:11", Env: []string{"MARIADB_ROOT_PASSWORD=rootpw", "MARIADB_DATABASE=site", "MARIADB_USER=siteu", "MARIADB_PASSWORD=sitepw"}, Labels: labels}, HostConfig: &container.HostConfig{}, Name: dbName}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cli.ContainerStart(ctx, dbName, container.StartOptions{}); err != nil {
+	if _, err := cli.ContainerStart(ctx, dbName, client.ContainerStartOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	sql := func(q string) (string, int) {
-		ex, _ := cli.ContainerExecCreate(ctx, dbName, container.ExecOptions{Cmd: []string{"mariadb", "-h127.0.0.1", "-uroot", "-prootpw", "-N", "-B", "site", "-e", q}, AttachStdout: true, AttachStderr: true})
-		att, err := cli.ContainerExecAttach(ctx, ex.ID, container.ExecAttachOptions{})
+		ex, _ := cli.ExecCreate(ctx, dbName, client.ExecCreateOptions{Cmd: []string{"mariadb", "-h127.0.0.1", "-uroot", "-prootpw", "-N", "-B", "site", "-e", q}, AttachStdout: true, AttachStderr: true})
+		att, err := cli.ExecAttach(ctx, ex.ID, client.ExecAttachOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -159,7 +158,7 @@ func TestRealDockerEncryptedBackupObjectLockVerify(t *testing.T) {
 		b := append(ob.Bytes(), eb.Bytes()...)
 		att.Close()
 		for i := 0; i < 100; i++ {
-			if r, err := cli.ContainerExecInspect(ctx, ex.ID); err == nil && !r.Running {
+			if r, err := cli.ExecInspect(ctx, ex.ID, client.ExecInspectOptions{}); err == nil && !r.Running {
 				return string(bytes.TrimSpace(b)), r.ExitCode
 			}
 			time.Sleep(50 * time.Millisecond)
@@ -315,9 +314,9 @@ func TestRealDockerEncryptedBackupObjectLockVerify(t *testing.T) {
 	}
 	// Opgeruimd: geen testcontainer, geen tijdelijke map.
 	waitFor(t, "testcontainer weg", 30*time.Second, func() bool {
-		f := filters.NewArgs(filters.Arg("label", "panel.instance="+instance), filters.Arg("name", "panel-"+site+"-verify-"))
-		l, _ := cli.ContainerList(ctx, container.ListOptions{All: true, Filters: f})
-		return len(l) == 0
+		f := client.Filters{}.Add("label", "panel.instance="+instance).Add("name", "panel-"+site+"-verify-")
+		l, _ := cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: f})
+		return len(l.Items) == 0
 	})
 	if ents, _ := os.ReadDir(filepath.Join(h.cfg.DataDir, "tmp")); len(ents) != 0 {
 		t.Fatalf("tmp niet leeg: %v", ents)

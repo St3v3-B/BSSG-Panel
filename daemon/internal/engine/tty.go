@@ -6,7 +6,7 @@ import (
 	"io"
 	"net"
 
-	"github.com/docker/docker/api/types/container"
+	"github.com/moby/moby/client"
 )
 
 // TTY is het deel van een Engine voor interactieve shells (containers met ContainerConfig.Tty).
@@ -30,7 +30,7 @@ func (t *ttyConn) Write(p []byte) (int, error) { return t.conn.Write(p) }
 func (t *ttyConn) Close() error                { return t.conn.Close() }
 
 func (d *Docker) AttachTTY(ctx context.Context, id string) (io.ReadWriteCloser, error) {
-	resp, err := d.cli.ContainerAttach(ctx, id, container.AttachOptions{Stream: true, Stdin: true, Stdout: true, Stderr: true})
+	resp, err := d.cli.ContainerAttach(ctx, id, client.ContainerAttachOptions{Stream: true, Stdin: true, Stdout: true, Stderr: true})
 	if err != nil {
 		return nil, wrap(err)
 	}
@@ -39,5 +39,6 @@ func (d *Docker) AttachTTY(ctx context.Context, id string) (io.ReadWriteCloser, 
 }
 
 func (d *Docker) ResizeTTY(ctx context.Context, id string, rows, cols uint) error {
-	return wrap(d.cli.ContainerResize(ctx, id, container.ResizeOptions{Height: rows, Width: cols}))
+	_, err := d.cli.ContainerResize(ctx, id, client.ContainerResizeOptions{Height: rows, Width: cols})
+	return wrap(err)
 }

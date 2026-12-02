@@ -12,10 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 
 	"panel/daemon/internal/config"
 	"panel/daemon/internal/engine"
@@ -38,20 +36,20 @@ func TestRealDockerSiteAndDisk(t *testing.T) {
 		t.Skip("geen Docker:", err)
 	}
 	instance := fmt.Sprintf("daemon-site-%d-%d", os.Getpid(), time.Now().UnixNano()%1e6)
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	labels := map[string]string{"panel.test": "true", "panel.instance": instance}
 	t.Cleanup(func() {
-		f := filters.NewArgs(filters.Arg("label", "panel.test=true"), filters.Arg("label", "panel.instance="+instance))
-		list, _ := cli.ContainerList(context.Background(), container.ListOptions{All: true, Filters: f})
-		for _, c := range list {
-			_ = cli.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+		f := client.Filters{}.Add("label", "panel.test=true").Add("label", "panel.instance="+instance)
+		list, _ := cli.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: f})
+		for _, c := range list.Items {
+			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
 		}
-		nets, _ := cli.NetworkList(context.Background(), network.ListOptions{Filters: f})
-		for _, n := range nets {
-			_ = cli.NetworkRemove(context.Background(), n.ID)
+		nets, _ := cli.NetworkList(context.Background(), client.NetworkListOptions{Filters: f})
+		for _, n := range nets.Items {
+			_, _ = cli.NetworkRemove(context.Background(), n.ID, client.NetworkRemoveOptions{})
 		}
 	})
 	// Nep-MariaDB (eigen naam, nooit de echte panel-mariadb).
@@ -59,10 +57,10 @@ func TestRealDockerSiteAndDisk(t *testing.T) {
 	if err := eng.EnsureImage(ctx, "alpine:3.20", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cli.ContainerCreate(ctx, &container.Config{Image: "alpine:3.20", Cmd: []string{"sleep", "600"}, Labels: labels}, &container.HostConfig{}, nil, nil, dbName); err != nil {
+	if _, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: &container.Config{Image: "alpine:3.20", Cmd: []string{"sleep", "600"}, Labels: labels}, HostConfig: &container.HostConfig{}, Name: dbName}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cli.ContainerStart(ctx, dbName, container.StartOptions{}); err != nil {
+	if _, err := cli.ContainerStart(ctx, dbName, client.ContainerStartOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -85,15 +83,15 @@ func TestRealDockerSiteAndDisk(t *testing.T) {
 		h.waitState(u, "online", 60*time.Second)
 	}
 	netName := "panel-site-" + site
-	ni, err := cli.NetworkInspect(ctx, netName, network.InspectOptions{})
+	ni, err := cli.NetworkInspect(ctx, netName, client.NetworkInspectOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ni.Internal || ni.Labels["panel.role"] != "site" || ni.Labels["panel.instance"] != instance || ni.Labels["panel.managed"] != "true" {
-		t.Fatalf("netwerk: internal=%v labels=%v", ni.Internal, ni.Labels)
+	if ni.Network.Internal || ni.Network.Labels["panel.role"] != "site" || ni.Network.Labels["panel.instance"] != instance || ni.Network.Labels["panel.managed"] != "true" {
+		t.Fatalf("netwerk: internal=%v labels=%v", ni.Network.Internal, ni.Network.Labels)
 	}
 	members := map[string]bool{}
-	for _, c := range ni.Containers {
+	for _, c := range ni.Network.Containers {
 		members[c.Name] = true
 	}
 	if !members[server.ContainerName(site)] || !members[dbName] || members[server.ContainerName(site2)] {
@@ -101,11 +99,11 @@ func TestRealDockerSiteAndDisk(t *testing.T) {
 	}
 	exec := func(ctr string, cmd ...string) (string, int) {
 		t.Helper()
-		ex, err := cli.ContainerExecCreate(ctx, ctr, container.ExecOptions{Cmd: cmd, AttachStdout: true, AttachStderr: true})
+		ex, err := cli.ExecCreate(ctx, ctr, client.ExecCreateOptions{Cmd: cmd, AttachStdout: true, AttachStderr: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		att, err := cli.ContainerExecAttach(ctx, ex.ID, container.ExecAttachOptions{})
+		att, err := cli.ExecAttach(ctx, ex.ID, client.ExecAttachOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +111,7 @@ func TestRealDockerSiteAndDisk(t *testing.T) {
 		b, _ := io.ReadAll(att.Reader)
 		att.Close()
 		for i := 0; i < 50; i++ {
-			if r, err := cli.ContainerExecInspect(ctx, ex.ID); err == nil && !r.Running {
+			if r, err := cli.ExecInspect(ctx, ex.ID, client.ExecInspectOptions{}); err == nil && !r.Running {
 				return string(b), r.ExitCode
 			}
 			time.Sleep(100 * time.Millisecond)
@@ -125,14 +123,14 @@ func TestRealDockerSiteAndDisk(t *testing.T) {
 		t.Fatalf("site niet bereikbaar via het site-netwerk: %q", out)
 	}
 	// Site 1 bereikt site 2 niet: niet op naam en niet op IP.
-	ni2, err := cli.NetworkInspect(ctx, "panel-site-"+site2, network.InspectOptions{})
+	ni2, err := cli.NetworkInspect(ctx, "panel-site-"+site2, client.NetworkInspectOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ip2 := ""
-	for _, c := range ni2.Containers {
+	for _, c := range ni2.Network.Containers {
 		if c.Name == server.ContainerName(site2) {
-			ip2, _, _ = strings.Cut(c.IPv4Address, "/")
+			ip2, _, _ = strings.Cut(c.IPv4Address.String(), "/")
 		}
 	}
 	if ip2 == "" {
@@ -151,10 +149,10 @@ func TestRealDockerSiteAndDisk(t *testing.T) {
 	}
 	h.expect("DELETE", "/api/servers/"+site2, nil, 204)
 	h.expect("DELETE", "/api/servers/"+site, nil, 204)
-	if _, err := cli.NetworkInspect(ctx, netName, network.InspectOptions{}); err == nil {
+	if _, err := cli.NetworkInspect(ctx, netName, client.NetworkInspectOptions{}); err == nil {
 		t.Fatal("site-netwerk niet opgeruimd")
 	}
-	if c, err := cli.ContainerInspect(ctx, dbName); err != nil || !c.State.Running {
+	if c, err := cli.ContainerInspect(ctx, dbName, client.ContainerInspectOptions{}); err != nil || !c.Container.State.Running {
 		t.Fatal("MariaDB aangeraakt", err)
 	}
 
@@ -210,8 +208,8 @@ func TestRealDockerSiteAndDisk(t *testing.T) {
 	if d := time.Since(t0); d > 2500*time.Millisecond {
 		t.Fatalf("stop duurde %v (SIGTERM kwam niet aan)", d)
 	}
-	if c, err := cli.ContainerInspect(ctx, server.ContainerName(sleeper)); err != nil || c.State.ExitCode != 143 {
-		t.Fatalf("exitcode: %v %+v", err, c.State)
+	if c, err := cli.ContainerInspect(ctx, server.ContainerName(sleeper), client.ContainerInspectOptions{}); err != nil || c.Container.State.ExitCode != 143 {
+		t.Fatalf("exitcode: %v %+v", err, c.Container.State)
 	}
 	h.expect("DELETE", "/api/servers/"+sleeper, nil, 204)
 }

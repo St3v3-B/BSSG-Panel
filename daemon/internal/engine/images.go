@@ -6,9 +6,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/image"
+	"github.com/moby/moby/client"
 )
 
 // Images is het deel van Engine voor image-updates.
@@ -34,7 +32,7 @@ func (d *Docker) PullImage(ctx context.Context, ref string) (string, error) {
 		if fb == "" || d.pullOnly(ctx, fb) != nil {
 			return "", err
 		}
-		if err := d.cli.ImageTag(ctx, fb, ref); err != nil {
+		if _, err := d.cli.ImageTag(ctx, client.ImageTagOptions{Source: fb, Target: ref}); err != nil {
 			return "", err
 		}
 	}
@@ -42,7 +40,7 @@ func (d *Docker) PullImage(ctx context.Context, ref string) (string, error) {
 }
 
 func (d *Docker) pullOnly(ctx context.Context, ref string) error {
-	rc, err := d.cli.ImagePull(ctx, ref, image.PullOptions{})
+	rc, err := d.cli.ImagePull(ctx, ref, client.ImagePullOptions{})
 	if err != nil {
 		return err
 	}
@@ -85,14 +83,14 @@ func (d *Docker) ImageEnv(ctx context.Context, refOrID string) ([]string, error)
 }
 
 func (d *Docker) ImageUsed(ctx context.Context, id string) (bool, error) {
-	list, err := d.cli.ContainerList(ctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("ancestor", id))})
+	list, err := d.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: client.Filters{}.Add("ancestor", id)})
 	if err != nil {
 		return false, err
 	}
-	return len(list) > 0, nil
+	return len(list.Items) > 0, nil
 }
 
 func (d *Docker) RemoveImage(ctx context.Context, id string) error {
-	_, err := d.cli.ImageRemove(ctx, id, image.RemoveOptions{Force: false, PruneChildren: false})
+	_, err := d.cli.ImageRemove(ctx, id, client.ImageRemoveOptions{Force: false, PruneChildren: false})
 	return wrap(err)
 }

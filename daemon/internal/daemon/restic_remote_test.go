@@ -11,10 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 
 	"panel/daemon/internal/backup"
 	"panel/daemon/internal/engine"
@@ -42,20 +39,20 @@ func TestRealDockerResticRemote(t *testing.T) {
 			t.Skip("image niet beschikbaar:", img, err)
 		}
 	}
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	instance := fmt.Sprintf("performance-%d-%d", os.Getpid(), time.Now().UnixNano()%1e6)
-	f := filters.NewArgs(filters.Arg("label", "panel.test=true"), filters.Arg("label", "panel.instance="+instance))
+	f := client.Filters{}.Add("label", "panel.test=true").Add("label", "panel.instance="+instance)
 	t.Cleanup(func() {
-		list, _ := cli.ContainerList(context.Background(), container.ListOptions{All: true, Filters: f})
-		for _, c := range list {
-			_ = cli.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+		list, _ := cli.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: f})
+		for _, c := range list.Items {
+			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
 		}
-		nets, _ := cli.NetworkList(context.Background(), network.ListOptions{Filters: f})
-		for _, n := range nets {
-			_ = cli.NetworkRemove(context.Background(), n.ID)
+		nets, _ := cli.NetworkList(context.Background(), client.NetworkListOptions{Filters: f})
+		for _, n := range nets.Items {
+			_, _ = cli.NetworkRemove(context.Background(), n.ID, client.NetworkRemoveOptions{})
 		}
 	})
 	h := newHarnessWith(t, eng, nil, nil, "", map[string]string{"panel.test": "true"}, instance, nil)
@@ -258,8 +255,8 @@ func TestRealDockerResticRemote(t *testing.T) {
 	}
 
 	// Geen restic- of rclone-containers achtergebleven.
-	ff := filters.NewArgs(filters.Arg("label", "panel.test=true"), filters.Arg("label", "panel.instance="+instance), filters.Arg("label", "panel.role=install"))
-	if list, _ := cli.ContainerList(ctx, container.ListOptions{All: true, Filters: ff}); len(list) != 0 {
-		t.Errorf("%d tijdelijke containers over", len(list))
+	ff := client.Filters{}.Add("label", "panel.test=true").Add("label", "panel.instance="+instance).Add("label", "panel.role=install")
+	if list, _ := cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: ff}); len(list.Items) != 0 {
+		t.Errorf("%d tijdelijke containers over", len(list.Items))
 	}
 }

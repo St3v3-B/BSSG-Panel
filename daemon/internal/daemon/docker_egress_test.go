@@ -13,10 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 
 	"panel/daemon/internal/config"
 	"panel/daemon/internal/egress"
@@ -55,7 +53,7 @@ func TestRealDockerEgress(t *testing.T) {
 	if _, err := eng.Version(ctx); err != nil {
 		t.Skip("geen Docker:", err)
 	}
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,14 +78,14 @@ func TestRealDockerEgress(t *testing.T) {
 	}
 	fw := egress.New(egress.Config{Enabled: true, Pool: pool, Instance: instance}, nil, testLogger(t))
 	t.Cleanup(func() {
-		f := filters.NewArgs(filters.Arg("label", "panel.test=true"), filters.Arg("label", "panel.instance="+instance))
-		list, _ := cli.ContainerList(context.Background(), container.ListOptions{All: true, Filters: f})
-		for _, c := range list {
-			_ = cli.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+		f := client.Filters{}.Add("label", "panel.test=true").Add("label", "panel.instance="+instance)
+		list, _ := cli.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: f})
+		for _, c := range list.Items {
+			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
 		}
-		nets, _ := cli.NetworkList(context.Background(), network.ListOptions{Filters: f})
-		for _, n := range nets {
-			_ = cli.NetworkRemove(context.Background(), n.ID)
+		nets, _ := cli.NetworkList(context.Background(), client.NetworkListOptions{Filters: f})
+		for _, n := range nets.Items {
+			_, _ = cli.NetworkRemove(context.Background(), n.ID, client.NetworkRemoveOptions{})
 		}
 		if err := fw.Remove(context.Background()); err != nil {
 			t.Errorf("filter opruimen: %v", err)
@@ -147,11 +145,11 @@ func TestRealDockerEgress(t *testing.T) {
 	a, b, px := mk("server-a", "127.0.0.1"), mk("server-b", backendIP), mk("proxy", "127.0.0.1")
 	exec := func(ctr string, cmd string) string {
 		t.Helper()
-		ex, err := cli.ContainerExecCreate(ctx, ctr, container.ExecOptions{Cmd: []string{"sh", "-c", cmd}, AttachStdout: true, AttachStderr: true})
+		ex, err := cli.ExecCreate(ctx, ctr, client.ExecCreateOptions{Cmd: []string{"sh", "-c", cmd}, AttachStdout: true, AttachStderr: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		att, err := cli.ContainerExecAttach(ctx, ex.ID, container.ExecAttachOptions{})
+		att, err := cli.ExecAttach(ctx, ex.ID, client.ExecAttachOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,13 +165,16 @@ func TestRealDockerEgress(t *testing.T) {
 
 	// "De host": een listener op het gateway-adres van het netwerk van A (alleen bereikbaar
 	// vanaf de host en dat netwerk).
-	ni, err := cli.NetworkInspect(ctx, server.SiteNetwork(a.uuid), network.InspectOptions{})
-	if err != nil || len(ni.IPAM.Config) == 0 {
-		t.Fatal(err, ni.IPAM)
+	ni, err := cli.NetworkInspect(ctx, server.SiteNetwork(a.uuid), client.NetworkInspectOptions{})
+	if err != nil || len(ni.Network.IPAM.Config) == 0 {
+		t.Fatal(err, ni.Network.IPAM)
 	}
-	gw := ni.IPAM.Config[0].Gateway
+	gw := ""
+	if a := ni.Network.IPAM.Config[0].Gateway; a.IsValid() {
+		gw = a.String()
+	}
 	if gw == "" {
-		sub := netip.MustParsePrefix(ni.IPAM.Config[0].Subnet)
+		sub := ni.Network.IPAM.Config[0].Subnet
 		gw = sub.Addr().Next().String()
 	}
 	ln, err := net.Listen("tcp", net.JoinHostPort(gw, "0"))
@@ -207,18 +208,17 @@ func TestRealDockerEgress(t *testing.T) {
 
 	// Een container op het eigen netwerk van A (zoals panel-mariadb voor een website).
 	infra := "it-egress-db-" + instance
-	if _, err := cli.ContainerCreate(ctx, &container.Config{Image: img, Labels: labels, Cmd: []string{"sh", "-c", "while true; do echo database | nc -l -p 3306; done"}},
-		&container.HostConfig{NetworkMode: container.NetworkMode(server.SiteNetwork(a.uuid))}, nil, nil, infra); err != nil {
+	if _, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: &container.Config{Image: img, Labels: labels, Cmd: []string{"sh", "-c", "while true; do echo database | nc -l -p 3306; done"}}, HostConfig: &container.HostConfig{NetworkMode: container.NetworkMode(server.SiteNetwork(a.uuid))}, Name: infra}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cli.ContainerStart(ctx, infra, container.StartOptions{}); err != nil {
+	if _, err := cli.ContainerStart(ctx, infra, client.ContainerStartOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	ci, err := cli.ContainerInspect(ctx, infra)
+	ci, err := cli.ContainerInspect(ctx, infra, client.ContainerInspectOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	infraIP := ci.NetworkSettings.Networks[server.SiteNetwork(a.uuid)].IPAddress
+	infraIP := ci.Container.NetworkSettings.Networks[server.SiteNetwork(a.uuid)].IPAddress.String()
 	if out := reach(a.uuid, infraIP, 3306); !strings.Contains(out, "database") {
 		t.Fatalf("container op het eigen netwerk niet bereikbaar: %q", out)
 	}

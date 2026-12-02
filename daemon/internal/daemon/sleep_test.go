@@ -12,9 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 
 	"panel/daemon/internal/config"
 	"panel/daemon/internal/engine"
@@ -161,15 +159,15 @@ func TestRealDockerSleep(t *testing.T) {
 		t.Skip("geen Docker:", err)
 	}
 	instance := fmt.Sprintf("daemon-sleep-%d-%d", os.Getpid(), time.Now().UnixNano()%1e6)
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		f := filters.NewArgs(filters.Arg("label", "panel.test=true"), filters.Arg("label", "panel.instance="+instance))
-		list, _ := cli.ContainerList(context.Background(), container.ListOptions{All: true, Filters: f})
-		for _, c := range list {
-			_ = cli.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+		f := client.Filters{}.Add("label", "panel.test=true").Add("label", "panel.instance="+instance)
+		list, _ := cli.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: f})
+		for _, c := range list.Items {
+			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
 		}
 	})
 	var players atomic.Int32
@@ -201,8 +199,8 @@ func TestRealDockerSleep(t *testing.T) {
 		t.Fatal(msg)
 	}
 	h.waitState(u, "online", 30*time.Second)
-	insp, err := cli.ContainerInspect(context.Background(), "panel-"+u)
-	if err != nil || !insp.State.Running {
+	insp, err := cli.ContainerInspect(context.Background(), "panel-"+u, client.ContainerInspectOptions{})
+	if err != nil || !insp.Container.State.Running {
 		t.Fatal("container draait niet na wekken", err)
 	}
 	h.expect("DELETE", "/api/servers/"+u, nil, 204)

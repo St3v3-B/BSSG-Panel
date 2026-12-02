@@ -14,11 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 
 	"panel/daemon/internal/config"
 	"panel/daemon/internal/engine"
@@ -71,7 +69,7 @@ func TestRealDockerDBAdmin(t *testing.T) {
 	if _, err := eng.Version(ctx); err != nil {
 		t.Skip("geen Docker:", err)
 	}
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,33 +79,33 @@ func TestRealDockerDBAdmin(t *testing.T) {
 	instance := fmt.Sprintf("node-db-%d-%d", os.Getpid(), time.Now().UnixNano()%1e6)
 	labels := map[string]string{"panel.test": "true", "panel.instance": instance}
 	t.Cleanup(func() {
-		f := filters.NewArgs(filters.Arg("label", "panel.test=true"), filters.Arg("label", "panel.instance="+instance))
-		list, _ := cli.ContainerList(context.Background(), container.ListOptions{All: true, Filters: f})
-		for _, c := range list {
-			_ = cli.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+		f := client.Filters{}.Add("label", "panel.test=true").Add("label", "panel.instance="+instance)
+		list, _ := cli.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: f})
+		for _, c := range list.Items {
+			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
 		}
-		nets, _ := cli.NetworkList(context.Background(), network.ListOptions{Filters: f})
-		for _, n := range nets {
-			_ = cli.NetworkRemove(context.Background(), n.ID)
+		nets, _ := cli.NetworkList(context.Background(), client.NetworkListOptions{Filters: f})
+		for _, n := range nets.Items {
+			_, _ = cli.NetworkRemove(context.Background(), n.ID, client.NetworkRemoveOptions{})
 		}
 	})
 	dbName := "panel-mariadb-" + instance
 	// Zoals in compose: alleen op een intern netwerk, geen gepubliceerde poorten (de tunnel moet er toch bij kunnen).
 	dbNet := "panel-db-" + instance
-	if _, err := cli.NetworkCreate(ctx, dbNet, network.CreateOptions{Driver: "bridge", Internal: true, Labels: labels}); err != nil {
+	if _, err := cli.NetworkCreate(ctx, dbNet, client.NetworkCreateOptions{Driver: "bridge", Internal: true, Labels: labels}); err != nil {
 		t.Fatal(err)
 	}
 	hc := &container.HostConfig{NetworkMode: container.NetworkMode(dbNet), ReadonlyRootfs: true, Tmpfs: map[string]string{"/tmp": "uid=999,gid=999", "/run/mysqld": "uid=999,gid=999"}, CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}}
-	if _, err := cli.ContainerCreate(ctx, &container.Config{Image: "mariadb:11", User: "999:999", Env: []string{"MARIADB_ROOT_PASSWORD=rootpw-" + instance}, Labels: labels, Cmd: []string{"--skip-name-resolve"}}, hc, nil, nil, dbName); err != nil {
+	if _, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: &container.Config{Image: "mariadb:11", User: "999:999", Env: []string{"MARIADB_ROOT_PASSWORD=rootpw-" + instance}, Labels: labels, Cmd: []string{"--skip-name-resolve"}}, HostConfig: hc, Name: dbName}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cli.ContainerStart(ctx, dbName, container.StartOptions{}); err != nil {
+	if _, err := cli.ContainerStart(ctx, dbName, client.ContainerStartOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	// Als gewone gebruiker verbinden (TCP op localhost in de container).
 	as := func(user, pw, db, q string) (string, int) {
-		ex, _ := cli.ContainerExecCreate(ctx, dbName, container.ExecOptions{Cmd: []string{"mariadb", "-h127.0.0.1", "-u" + user, "-N", "-B", db, "-e", q}, Env: []string{"MYSQL_PWD=" + pw}, AttachStdout: true, AttachStderr: true})
-		att, err := cli.ContainerExecAttach(ctx, ex.ID, container.ExecAttachOptions{})
+		ex, _ := cli.ExecCreate(ctx, dbName, client.ExecCreateOptions{Cmd: []string{"mariadb", "-h127.0.0.1", "-u" + user, "-N", "-B", db, "-e", q}, Env: []string{"MYSQL_PWD=" + pw}, AttachStdout: true, AttachStderr: true})
+		att, err := cli.ExecAttach(ctx, ex.ID, client.ExecAttachOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,7 +113,7 @@ func TestRealDockerDBAdmin(t *testing.T) {
 		_, _ = stdcopy.StdCopy(&ob, &eb, att.Reader)
 		att.Close()
 		for i := 0; i < 100; i++ {
-			if r, err := cli.ContainerExecInspect(ctx, ex.ID); err == nil && !r.Running {
+			if r, err := cli.ExecInspect(ctx, ex.ID, client.ExecInspectOptions{}); err == nil && !r.Running {
 				return strings.TrimSpace(ob.String() + eb.String()), r.ExitCode
 			}
 			time.Sleep(50 * time.Millisecond)

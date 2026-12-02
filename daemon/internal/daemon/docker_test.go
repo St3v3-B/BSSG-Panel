@@ -11,10 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/client"
-	"github.com/docker/go-connections/nat"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/server"
@@ -39,15 +37,15 @@ func TestRealDocker(t *testing.T) {
 	}
 	instance := fmt.Sprintf("daemon-test-%d-%d", os.Getpid(), time.Now().UnixNano()%1e6)
 	u1 := randUUID() // eigen uuid: andere worktrees draaien dezelfde test tegelijk
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		f := filters.NewArgs(filters.Arg("label", "panel.test=true"), filters.Arg("label", "panel.instance="+instance))
-		list, _ := cli.ContainerList(context.Background(), container.ListOptions{All: true, Filters: f})
-		for _, c := range list {
-			_ = cli.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+		f := client.Filters{}.Add("label", "panel.test=true").Add("label", "panel.instance="+instance)
+		list, _ := cli.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: f})
+		for _, c := range list.Items {
+			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
 		}
 	})
 
@@ -91,23 +89,23 @@ func TestRealDocker(t *testing.T) {
 		t.Fatalf("%q", b)
 	}
 
-	insp, err := cli.ContainerInspect(ctx, server.ContainerName(u1))
+	insp, err := cli.ContainerInspect(ctx, server.ContainerName(u1), client.ContainerInspectOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	hc := insp.HostConfig
+	hc := insp.Container.HostConfig
 	if hc.Init == nil || !*hc.Init {
 		t.Fatal("Init staat niet aan")
 	}
-	if insp.Config.User != "1000:1000" || !hc.ReadonlyRootfs || len(hc.CapDrop) != 1 || hc.CapDrop[0] != "ALL" ||
+	if insp.Container.Config.User != "1000:1000" || !hc.ReadonlyRootfs || len(hc.CapDrop) != 1 || hc.CapDrop[0] != "ALL" ||
 		hc.Memory != 64<<20 || hc.MemorySwap != 64<<20 || hc.NanoCPUs != 5e8 || hc.PidsLimit == nil || *hc.PidsLimit != 64 ||
-		insp.Config.Labels["panel.role"] != "server" || insp.Config.Labels["panel.instance"] != instance {
-		t.Fatalf("container: user=%s ro=%v cap=%v mem=%d swap=%d cpu=%d labels=%v", insp.Config.User, hc.ReadonlyRootfs, hc.CapDrop, hc.Memory, hc.MemorySwap, hc.NanoCPUs, insp.Config.Labels)
+		insp.Container.Config.Labels["panel.role"] != "server" || insp.Container.Config.Labels["panel.instance"] != instance {
+		t.Fatalf("container: user=%s ro=%v cap=%v mem=%d swap=%d cpu=%d labels=%v", insp.Container.Config.User, hc.ReadonlyRootfs, hc.CapDrop, hc.Memory, hc.MemorySwap, hc.NanoCPUs, insp.Container.Config.Labels)
 	}
-	if b := hc.PortBindings["0/tcp"]; b != nil {
+	if b := hc.PortBindings[network.MustParsePort("0/tcp")]; b != nil {
 		t.Fatal("onverwachte poort")
 	}
-	if b := hc.PortBindings[natPort(port, "udp")]; len(b) != 1 || b[0].HostIP != "127.0.0.1" {
+	if b := hc.PortBindings[natPort(port, "udp")]; len(b) != 1 || b[0].HostIP.String() != "127.0.0.1" {
 		t.Fatal(hc.PortBindings)
 	}
 
@@ -121,7 +119,7 @@ func TestRealDocker(t *testing.T) {
 
 	// daemon herstarten: container blijft draaien, console pakt het weer op
 	h.stop()
-	if insp, _ := cli.ContainerInspect(ctx, server.ContainerName(u1)); !insp.State.Running {
+	if insp, _ := cli.ContainerInspect(ctx, server.ContainerName(u1), client.ContainerInspectOptions{}); !insp.Container.State.Running {
 		t.Fatal("container gestopt door daemon-stop")
 	}
 	h.start()
@@ -135,12 +133,12 @@ func TestRealDocker(t *testing.T) {
 	h.expect("POST", "/api/servers/"+u1+"/power", map[string]string{"action": "stop"}, 202)
 	h.waitState(u1, "offline", 20*time.Second)
 	ws2.next("bye", 5*time.Second, lineMatch("console_output", "bye"))
-	if insp, _ := cli.ContainerInspect(ctx, server.ContainerName(u1)); insp.State.Running || insp.State.ExitCode != 0 {
-		t.Fatalf("na stop: running=%v exit=%d", insp.State.Running, insp.State.ExitCode)
+	if insp, _ := cli.ContainerInspect(ctx, server.ContainerName(u1), client.ContainerInspectOptions{}); insp.Container.State.Running || insp.Container.State.ExitCode != 0 {
+		t.Fatalf("na stop: running=%v exit=%d", insp.Container.State.Running, insp.Container.State.ExitCode)
 	}
 
 	h.expect("DELETE", "/api/servers/"+u1, nil, 204)
-	if _, err := cli.ContainerInspect(ctx, server.ContainerName(u1)); err == nil {
+	if _, err := cli.ContainerInspect(ctx, server.ContainerName(u1), client.ContainerInspectOptions{}); err == nil {
 		t.Fatal("container bestaat nog")
 	}
 	if _, err := os.Stat(vol); !os.IsNotExist(err) {
@@ -148,6 +146,6 @@ func TestRealDocker(t *testing.T) {
 	}
 }
 
-func natPort(p int, proto string) nat.Port {
-	return nat.Port(strconv.Itoa(p) + "/" + proto)
+func natPort(p int, proto string) network.Port {
+	return network.MustParsePort(strconv.Itoa(p) + "/" + proto)
 }

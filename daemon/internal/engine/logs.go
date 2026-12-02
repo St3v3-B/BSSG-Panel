@@ -6,14 +6,14 @@ import (
 	"io"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/client"
 )
 
 // LogsSince geeft stdout en stderr van een container vanaf since (inclusief), zonder follow, met de
 // Docker-tijdstempel (RFC 3339 met nanoseconden) vooraan elke regel. Een nul-since = alles.
 func (d *Docker) LogsSince(ctx context.Context, id string, since time.Time) (io.ReadCloser, error) {
-	o := container.LogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true}
+	o := client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Timestamps: true}
 	if !since.IsZero() {
 		o.Since = fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond())
 	}

@@ -4,8 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
+	"github.com/moby/moby/client"
 )
 
 // PublishedPort is een poort die een container op de host publiceert.
@@ -29,23 +28,27 @@ type ContainerSummary struct {
 
 // ContainerSummaries geeft alle containers (ook gestopte) met al deze labels; labels nil = alle containers.
 func (d *Docker) ContainerSummaries(ctx context.Context, labels map[string]string) ([]ContainerSummary, error) {
-	f := filters.NewArgs()
+	f := client.Filters{}
 	for k, v := range labels {
 		f.Add("label", k+"="+v)
 	}
-	list, err := d.cli.ContainerList(ctx, container.ListOptions{All: true, Filters: f})
+	list, err := d.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: f})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]ContainerSummary, 0, len(list))
-	for _, s := range list {
-		c := ContainerSummary{ID: s.ID, Labels: s.Labels, State: s.State, Health: HealthFromStatus(s.Status)}
+	out := make([]ContainerSummary, 0, len(list.Items))
+	for _, s := range list.Items {
+		c := ContainerSummary{ID: s.ID, Labels: s.Labels, State: string(s.State), Health: HealthFromStatus(s.Status)}
 		if len(s.Names) > 0 {
 			c.Name = strings.TrimPrefix(s.Names[0], "/")
 		}
 		for _, p := range s.Ports {
 			if p.PublicPort != 0 {
-				c.Ports = append(c.Ports, PublishedPort{HostIP: p.IP, HostPort: int(p.PublicPort), Proto: p.Type})
+				ip := ""
+				if p.IP.IsValid() {
+					ip = p.IP.String()
+				}
+				c.Ports = append(c.Ports, PublishedPort{HostIP: ip, HostPort: int(p.PublicPort), Proto: p.Type})
 			}
 		}
 		out = append(out, c)

@@ -10,10 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/server"
@@ -36,20 +34,20 @@ func TestRealDockerNetworkIsolation(t *testing.T) {
 		t.Skip("geen Docker:", err)
 	}
 	instance := fmt.Sprintf("daemon-netiso-%d-%d", os.Getpid(), time.Now().UnixNano()%1e6)
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	labels := map[string]string{"panel.test": "true", "panel.instance": instance}
 	t.Cleanup(func() {
-		f := filters.NewArgs(filters.Arg("label", "panel.test=true"), filters.Arg("label", "panel.instance="+instance))
-		list, _ := cli.ContainerList(context.Background(), container.ListOptions{All: true, Filters: f})
-		for _, c := range list {
-			_ = cli.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+		f := client.Filters{}.Add("label", "panel.test=true").Add("label", "panel.instance="+instance)
+		list, _ := cli.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: f})
+		for _, c := range list.Items {
+			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
 		}
-		nets, _ := cli.NetworkList(context.Background(), network.ListOptions{Filters: f})
-		for _, n := range nets {
-			_ = cli.NetworkRemove(context.Background(), n.ID)
+		nets, _ := cli.NetworkList(context.Background(), client.NetworkListOptions{Filters: f})
+		for _, n := range nets.Items {
+			_, _ = cli.NetworkRemove(context.Background(), n.ID, client.NetworkRemoveOptions{})
 		}
 	})
 	const img = "alpine:3.22"
@@ -59,14 +57,13 @@ func TestRealDockerNetworkIsolation(t *testing.T) {
 
 	// "Infra": een container op een eigen netwerk (zoals panel-backend/panel-db), luistert op 7000.
 	infraNet, infraCtr := "it-infra-"+instance, "it-infra-"+instance
-	if _, err := cli.NetworkCreate(ctx, infraNet, network.CreateOptions{Driver: "bridge", Labels: labels}); err != nil {
+	if _, err := cli.NetworkCreate(ctx, infraNet, client.NetworkCreateOptions{Driver: "bridge", Labels: labels}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cli.ContainerCreate(ctx, &container.Config{Image: img, Labels: labels, Cmd: []string{"sh", "-c", "while true; do echo infra | nc -l -p 7000; done"}},
-		&container.HostConfig{NetworkMode: container.NetworkMode(infraNet)}, nil, nil, infraCtr); err != nil {
+	if _, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: &container.Config{Image: img, Labels: labels, Cmd: []string{"sh", "-c", "while true; do echo infra | nc -l -p 7000; done"}}, HostConfig: &container.HostConfig{NetworkMode: container.NetworkMode(infraNet)}, Name: infraCtr}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cli.ContainerStart(ctx, infraCtr, container.StartOptions{}); err != nil {
+	if _, err := cli.ContainerStart(ctx, infraCtr, client.ContainerStartOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -97,11 +94,11 @@ func TestRealDockerNetworkIsolation(t *testing.T) {
 
 	exec := func(ctr string, cmd ...string) string {
 		t.Helper()
-		ex, err := cli.ContainerExecCreate(ctx, ctr, container.ExecOptions{Cmd: cmd, AttachStdout: true, AttachStderr: true})
+		ex, err := cli.ExecCreate(ctx, ctr, client.ExecCreateOptions{Cmd: cmd, AttachStdout: true, AttachStderr: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		att, err := cli.ContainerExecAttach(ctx, ex.ID, container.ExecAttachOptions{})
+		att, err := cli.ExecAttach(ctx, ex.ID, client.ExecAttachOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -117,13 +114,13 @@ func TestRealDockerNetworkIsolation(t *testing.T) {
 	}
 	ipOn := func(netName, ctr string) string {
 		t.Helper()
-		ni, err := cli.NetworkInspect(ctx, netName, network.InspectOptions{})
+		ni, err := cli.NetworkInspect(ctx, netName, client.NetworkInspectOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, c := range ni.Containers {
+		for _, c := range ni.Network.Containers {
 			if c.Name == ctr {
-				ip, _, _ := strings.Cut(c.IPv4Address, "/")
+				ip, _, _ := strings.Cut(c.IPv4Address.String(), "/")
 				return ip
 			}
 		}
@@ -133,16 +130,16 @@ func TestRealDockerNetworkIsolation(t *testing.T) {
 
 	// Elke server op zijn eigen netwerk, met een subnet uit de testpool, alleen hijzelf erop.
 	for _, s := range []srv{a, b, px} {
-		ci, err := cli.ContainerInspect(ctx, server.ContainerName(s.uuid))
+		ci, err := cli.ContainerInspect(ctx, server.ContainerName(s.uuid), client.ContainerInspectOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(ci.NetworkSettings.Networks) != 1 || ci.NetworkSettings.Networks[server.SiteNetwork(s.uuid)] == nil {
-			t.Fatalf("netwerken van %s: %v", s.uuid, ci.NetworkSettings.Networks)
+		if len(ci.Container.NetworkSettings.Networks) != 1 || ci.Container.NetworkSettings.Networks[server.SiteNetwork(s.uuid)] == nil {
+			t.Fatalf("netwerken van %s: %v", s.uuid, ci.Container.NetworkSettings.Networks)
 		}
-		ni, _ := cli.NetworkInspect(ctx, server.SiteNetwork(s.uuid), network.InspectOptions{})
-		if len(ni.IPAM.Config) != 1 || !strings.HasPrefix(ni.IPAM.Config[0].Subnet, "10.252.") || !strings.HasSuffix(ni.IPAM.Config[0].Subnet, "/28") || len(ni.Containers) != 1 {
-			t.Fatalf("netwerk %s: %+v, %d containers", ni.Name, ni.IPAM.Config, len(ni.Containers))
+		ni, _ := cli.NetworkInspect(ctx, server.SiteNetwork(s.uuid), client.NetworkInspectOptions{})
+		if len(ni.Network.IPAM.Config) != 1 || !strings.HasPrefix(ni.Network.IPAM.Config[0].Subnet.String(), "10.252.") || !strings.HasSuffix(ni.Network.IPAM.Config[0].Subnet.String(), "/28") || len(ni.Network.Containers) != 1 {
+			t.Fatalf("netwerk %s: %+v, %d containers", ni.Network.Name, ni.Network.IPAM.Config, len(ni.Network.Containers))
 		}
 	}
 	bIP := ipOn(server.SiteNetwork(b.uuid), server.ContainerName(b.uuid))
@@ -203,11 +200,11 @@ func TestRealDockerNetworkIsolation(t *testing.T) {
 		h.expect("DELETE", "/api/servers/"+s.uuid, nil, 204)
 	}
 	for _, n := range []string{server.ProxyNetwork(px.uuid), server.SiteNetwork(px.uuid), server.SiteNetwork(b.uuid)} {
-		if _, err := cli.NetworkInspect(ctx, n, network.InspectOptions{}); err == nil {
+		if _, err := cli.NetworkInspect(ctx, n, client.NetworkInspectOptions{}); err == nil {
 			t.Fatalf("netwerk %s niet opgeruimd", n)
 		}
 	}
-	if _, err := cli.ContainerInspect(ctx, infraCtr); err != nil {
+	if _, err := cli.ContainerInspect(ctx, infraCtr, client.ContainerInspectOptions{}); err != nil {
 		t.Fatal("infra-container aangeraakt")
 	}
 }

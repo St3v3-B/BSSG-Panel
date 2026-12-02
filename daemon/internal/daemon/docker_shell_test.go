@@ -10,10 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/server"
@@ -35,19 +32,19 @@ func TestRealDockerShell(t *testing.T) {
 		t.Skip("geen Docker:", err)
 	}
 	instance := fmt.Sprintf("devaccess-%d-%d", os.Getpid(), time.Now().UnixNano()%1e6)
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := filters.NewArgs(filters.Arg("label", "panel.test=true"), filters.Arg("label", "panel.instance="+instance))
+	f := client.Filters{}.Add("label", "panel.test=true").Add("label", "panel.instance="+instance)
 	t.Cleanup(func() {
-		list, _ := cli.ContainerList(context.Background(), container.ListOptions{All: true, Filters: f})
-		for _, c := range list {
-			_ = cli.ContainerRemove(context.Background(), c.ID, container.RemoveOptions{Force: true})
+		list, _ := cli.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: f})
+		for _, c := range list.Items {
+			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
 		}
-		nets, _ := cli.NetworkList(context.Background(), network.ListOptions{Filters: f})
-		for _, n := range nets {
-			_ = cli.NetworkRemove(context.Background(), n.ID)
+		nets, _ := cli.NetworkList(context.Background(), client.NetworkListOptions{Filters: f})
+		for _, n := range nets.Items {
+			_, _ = cli.NetworkRemove(context.Background(), n.ID, client.NetworkRemoveOptions{})
 		}
 	})
 	uuid := randUUID()
@@ -70,28 +67,28 @@ func TestRealDockerShell(t *testing.T) {
 	c.json(map[string]any{"event": "auth", "token": h.termToken(uuid), "cols": 100, "rows": 30})
 	c.waitEvent("auth_success", 60*time.Second)
 
-	list, err := cli.ContainerList(ctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", "panel.instance="+instance), filters.Arg("label", "panel.role=shell"))})
-	if err != nil || len(list) != 1 {
-		t.Fatalf("shell-containers: %v %d", err, len(list))
+	list, err := cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: client.Filters{}.Add("label", "panel.instance="+instance).Add("label", "panel.role=shell")})
+	if err != nil || len(list.Items) != 1 {
+		t.Fatalf("shell-containers: %v %d", err, len(list.Items))
 	}
-	insp, err := cli.ContainerInspect(ctx, list[0].ID)
+	insp, err := cli.ContainerInspect(ctx, list.Items[0].ID, client.ContainerInspectOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	hc := insp.HostConfig
-	if insp.Config.User != "1000:1000" || !insp.Config.Tty || !hc.ReadonlyRootfs || !slices.Contains(hc.CapDrop, "ALL") || !slices.Contains(hc.SecurityOpt, "no-new-privileges") || hc.Privileged {
-		t.Fatalf("beveiliging: user=%s tty=%v ro=%v capdrop=%v secopt=%v", insp.Config.User, insp.Config.Tty, hc.ReadonlyRootfs, hc.CapDrop, hc.SecurityOpt)
+	hc := insp.Container.HostConfig
+	if insp.Container.Config.User != "1000:1000" || !insp.Container.Config.Tty || !hc.ReadonlyRootfs || !slices.Contains(hc.CapDrop, "ALL") || !slices.Contains(hc.SecurityOpt, "no-new-privileges") || hc.Privileged {
+		t.Fatalf("beveiliging: user=%s tty=%v ro=%v capdrop=%v secopt=%v", insp.Container.Config.User, insp.Container.Config.Tty, hc.ReadonlyRootfs, hc.CapDrop, hc.SecurityOpt)
 	}
 	if string(hc.NetworkMode) != server.SiteNetwork(uuid) || hc.Memory != 64*1024*1024 {
 		t.Fatalf("netwerk/geheugen: %s %d", hc.NetworkMode, hc.Memory)
 	}
-	for _, m := range insp.Mounts {
+	for _, m := range insp.Container.Mounts {
 		if m.Destination != "/home/container" || strings.Contains(m.Source, "docker.sock") {
 			t.Fatalf("mount %+v", m)
 		}
 	}
-	if insp.Config.Labels["panel.server_uuid"] != uuid || insp.Config.Labels["panel.managed"] != "true" {
-		t.Fatalf("labels %v", insp.Config.Labels)
+	if insp.Container.Config.Labels["panel.server_uuid"] != uuid || insp.Container.Config.Labels["panel.managed"] != "true" {
+		t.Fatalf("labels %v", insp.Container.Config.Labels)
 	}
 
 	c.input("echo UID=$(id -u) G=$GREETING; cat bestaand.txt; echo; touch gemaakt.txt && echo MADE; touch /etc/x || echo ROFS; ls /var/run/docker.sock || echo NOSOCK\r")
@@ -107,7 +104,7 @@ func TestRealDockerShell(t *testing.T) {
 	c.waitEvent("terminal_exit", 15*time.Second)
 	c.waitClosed(10 * time.Second)
 	waitFor(t, "shell-container weg", 20*time.Second, func() bool {
-		l, _ := cli.ContainerList(ctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", "panel.instance="+instance), filters.Arg("label", "panel.role=shell"))})
-		return len(l) == 0
+		l, _ := cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: client.Filters{}.Add("label", "panel.instance="+instance).Add("label", "panel.role=shell")})
+		return len(l.Items) == 0
 	})
 }
