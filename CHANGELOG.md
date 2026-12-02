@@ -6,6 +6,12 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-02
+
+### Changed
+
+- Image scans list vulnerabilities without a fix again (`trivy.yaml` removed).
+
 ### Fixed
 
 - Temporary containers (Git deploys, database tools, backup checks) no longer leave empty Docker volumes behind.

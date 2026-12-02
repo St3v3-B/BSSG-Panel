@@ -1,5 +1,0 @@
-# Read automatically by Trivy in release.yml and php-images.yml (working directory = repo root).
-# Only report vulnerabilities that have a fix. Anything without a fix is left out of code scanning and shows up by
-# itself in the first scan after a fix is published. Exceptions for the CRITICAL gate: .trivyignore.
-vulnerability:
-  ignore-unfixed: true

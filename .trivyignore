@@ -4,4 +4,4 @@
 # Eén ID per regel, altijd met een vervaldatum en een reden (in de pull request en hier als commentaar):
 #   CVE-2026-12345 exp:2027-01-31
 #   # waarom: alleen in de build-tool van image X, niet in de runtime; fix komt met basisimage Y.
-# Na de vervaldatum telt de melding weer mee. Het SARIF-rapport laat meldingen zonder fix weg (trivy.yaml).
+# Na de vervaldatum telt de melding weer mee. Het SARIF-rapport in code scanning toont ze altijd.

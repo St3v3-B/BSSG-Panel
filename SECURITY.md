@@ -51,7 +51,7 @@ report it as below.
 ## Known dependency alerts
 
 The daemon talks to Docker through `github.com/moby/moby/client`, the maintained successor of `github.com/docker/docker`.
-Image scans on GitHub only list vulnerabilities that already have a fix (`trivy.yaml`).
+Image scans on GitHub list every vulnerability of medium severity or higher, also those without a fix yet.
 
 - **What you should do:** keep Docker itself up to date on every server; use version 29.5.1 or newer. Check it with
   `docker version -f '{{.Server.Version}}'`.

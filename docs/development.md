@@ -96,7 +96,7 @@ What a release contains:
 | `SHA256SUMS` | checksums of all of the above; `cosign sign-blob`, bundle `SHA256SUMS.sigstore.json` |
 | `ghcr.io/harbor-panel/harbor-panel-<name>:<version>` | `cosign sign --recursive` on the digest (manifest list and each platform); the SBOM of each platform as a signed `spdxjson` attestation |
 
-Before publishing, every image is scanned with Trivy: the report goes to GitHub code scanning (Security tab; only vulnerabilities with a fix, see `trivy.yaml`) and a CRITICAL
+Before publishing, every image is scanned with Trivy: the report goes to GitHub code scanning (Security tab) and a CRITICAL
 vulnerability with an available fix stops the release (exceptions in `.trivyignore`). `SHA256SUMS` and its signature are
 uploaded last, so a release is only complete, and only offered as an update by the panel, when everything above exists.
 
