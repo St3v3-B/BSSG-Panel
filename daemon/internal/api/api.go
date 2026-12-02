@@ -130,6 +130,7 @@ func (a *API) Handler() http.Handler {
 	p := a.protect
 
 	mux.Handle("GET /api/system", p(a.getSystem))
+	mux.HandleFunc("GET "+NodeCheckPath+"{nonce}", a.nodeCheck)
 	mux.Handle("GET /api/metrics", p(a.getMetrics))
 	mux.Handle("POST /api/uptime/probe", p(a.uptimeProbe))
 	mux.Handle("POST /api/update", p(a.updateDaemon))

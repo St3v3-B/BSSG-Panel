@@ -3,7 +3,8 @@
  * van een geverifieerd maildomein, A + SRV `_minecraft._tcp` van een gameserver, en een conflict met een eigen SPF.
  */
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { exchangeJoinCode } from "../join";
 import { getDb, schema } from "../db";
 import { setDnsLookup } from "../lib/dns";
 import { query } from "../lib/dnswire";
@@ -62,6 +63,32 @@ describe("panelrecords voor mail en gameservers", () => {
     const s = await alice.api.dns.zones.sync({ id: zoneId });
     expect(s.rrsets.find((r) => r.name === "@" && r.type === "TXT")!.values).toEqual([{ value: "v=spf1 mx -all", managed: { source: "mail", ref: `${ZONE}:spf` } }]);
     expect(s.conflicts).toBe(0);
+  });
+
+  it("node-domein in de zone: A/AAAA (TTL 300) na de join, verhuist mee bij een nieuw domein en verdwijnt bij verwijderen", async () => {
+    expect(await admin.api.admin.nodes.dnsPreview({ name: "x", fqdn: `node7.${ZONE}` })).toEqual({ fqdn: `node7.${ZONE}`, via: "own_dns", zone: ZONE });
+    expect((await admin.api.admin.nodes.dnsPreview({ name: "x", fqdn: "node7.elders.test" })).via).toBe("manual");
+    const created = await admin.api.admin.nodes.createJoin({ name: "node7", fqdn: `node7.${ZONE}`, supportsDomains: true, daemonPort: 8080, sftpPort: 2022, maxRamMb: 0, maxDiskMb: 0, s3TargetId: null, allocationPorts: "", httpRelayNodeId: null, role: "full" });
+    const out = await exchangeJoinCode(created.joinCommand.split("-- ")[1]!, "198.51.100.7", "2001:db8::7");
+    expect(out?.dns_mode).toBe("own_dns");
+    expect((await admin.api.admin.nodes.joinStatus({ id: created.node.id })).dns.mode).toBe("own_dns");
+    let z = await alice.api.dns.zones.get({ id: zoneId });
+    expect(z.rrsets.find((r) => r.name === "node7" && r.type === "A")).toMatchObject({ ttl: 300, values: [{ value: "198.51.100.7", managed: { source: "node", ref: `node7.${ZONE}` } }] });
+    expect(z.rrsets.find((r) => r.name === "node7" && r.type === "AAAA")!.values[0]!.value).toBe("2001:db8::7");
+    expect((await ask(`node7.${ZONE}`, "A")).answers[0]!.content).toBe("198.51.100.7");
+
+    const n = await admin.api.admin.nodes.get({ id: created.node.id });
+    await admin.api.admin.nodes.update({ id: n.id, name: n.name, fqdn: `node8.${ZONE}`, daemonPort: n.daemonPort, sftpPort: n.sftpPort, maxRamMb: 0, maxDiskMb: 0, s3TargetId: null, supportsDomains: true, publicPort: 443 });
+    await vi.waitFor(async () => {
+      z = await alice.api.dns.zones.get({ id: zoneId });
+      expect(z.rrsets.find((r) => r.name === "node7")).toBeUndefined();
+      expect(z.rrsets.find((r) => r.name === "node8" && r.type === "A")!.values[0]!.value).toBe("198.51.100.7");
+    });
+    await admin.api.admin.nodes.delete({ id: n.id });
+    await vi.waitFor(async () => {
+      z = await alice.api.dns.zones.get({ id: zoneId });
+      expect(z.rrsets.find((r) => r.name === "node8")).toBeUndefined();
+    });
   });
 
   it("gameserver met een Minecraft-domein: A naar de node en SRV naar de poort", async () => {

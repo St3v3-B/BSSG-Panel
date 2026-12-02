@@ -39,7 +39,7 @@ export const dnsEn = {
     remove: (n: string, t: string) => `Delete your ${t} values of ${n}`,
     confirmRemove: (n: string, t: string) => `Delete your ${t} values of ${n}? Values set by the panel stay.`,
     managed: "Managed by the panel",
-    managedBy: { site: "Website", game: "Game server", mail: "Mail", verify: "Domain verification", caa: "Certificates (Let's Encrypt)", ns: "Nameservers" },
+    managedBy: { site: "Website", game: "Game server", mail: "Mail", verify: "Domain verification", caa: "Certificates (Let's Encrypt)", ns: "Nameservers", node: "Node" },
     readOnly: "Not editable here",
     filter: "Filter records",
     none: "No records match.",

@@ -1153,6 +1153,25 @@ export function createMock(): Implementation {
             daemonConnected: false, certificateOk: false, allocationsCreated: 0, codeExpiresAt: new Date(Date.now() + 3_600_000), codeUsed: false,
           };
         },
+        checkReachability: ({ input }) => {
+          const n = db.nodes.find((x) => x.id === input.id) ?? notFound("node");
+          const npm = n.httpMode === "npm";
+          const p = { fqdn: n.fqdn, target: "172.17.0.1:8088", port: "8088", status: "502", server: "openresty" };
+          return {
+            fqdn: n.fqdn, httpMode: n.httpMode, expectedIp: n.publicIp ?? "203.0.113.20", ok: false, checkedAt: new Date(),
+            checks: <s.NodeCheck[]>[
+              { id: "dns" as const, status: "ok" as const, code: "dns_ok", params: { fqdn: n.fqdn, type: "A", expected: n.publicIp ?? "203.0.113.20", found: n.publicIp ?? "203.0.113.20" }, detail: `${n.fqdn} A ok` },
+              npm
+                ? { id: "http" as const, status: "fail" as const, code: "npm_not_forwarded", params: p, detail: `NPM does not forward ${n.fqdn} to 172.17.0.1:8088` }
+                : { id: "http" as const, status: "fail" as const, code: "http_unreachable", params: { fqdn: n.fqdn, port: "80", error: "ECONNREFUSED" }, detail: "port 80 unreachable" },
+              { id: "https" as const, status: "skip" as const, code: npm ? "npm_not_forwarded" : "https_unreachable", params: { ...p, port: "443", error: "ECONNREFUSED" }, detail: "See http." },
+            ],
+          };
+        },
+        dnsPreview: ({ input }) => {
+          const fqdn = (input.fqdn?.trim() || `${input.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "node"}.panel.test`).toLowerCase();
+          return { fqdn, via: fqdn.endsWith(".panel.test") ? ("own_dns" as const) : ("manual" as const), zone: fqdn.endsWith(".panel.test") ? "panel.test" : null };
+        },
         updateDaemon: () => ok,
         uninstallCommand: () => ({ command: "curl -fsSL https://panel.test/join | sudo bash -s -- --uninstall" }),
         setHttpRelay: ({ input }) => {

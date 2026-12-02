@@ -170,7 +170,7 @@ export function npmConfigFor(n: NodeRow): NpmRemoteConfig {
 /** POST /api/remote/npm/status: wat de node over NPM meldt. */
 export async function storeNpmReport(
   n: NodeRow,
-  b: { http_mode?: string; state: string; error?: string | null; version?: string | null; proxy_hosts?: number; managed_hosts?: number; conflicts?: string[] | null; hosts?: { host: string; ssl: string; error?: string | null }[] | null },
+  b: { http_mode?: string; caddy_addr?: string | null; forward?: string | null; state: string; error?: string | null; version?: string | null; proxy_hosts?: number; managed_hosts?: number; conflicts?: string[] | null; hosts?: { host: string; ssl: string; error?: string | null }[] | null },
 ): Promise<void> {
   const report: NpmReport = {
     state: b.state,
@@ -181,6 +181,8 @@ export async function storeNpmReport(
     conflicts: (b.conflicts ?? []).slice(0, 200),
     hosts: (b.hosts ?? []).slice(0, 500).map((h) => ({ host: h.host, ssl: h.ssl, error: h.error?.slice(0, 500) || null })),
     httpMode: b.http_mode ?? null,
+    caddyAddr: b.caddy_addr || null,
+    forward: b.forward || null,
     reportedAt: new Date().toISOString(),
   };
   await getDb().update(schema.nodes).set({ npmStatus: report }).where(eq(schema.nodes.id, n.id));

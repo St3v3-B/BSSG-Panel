@@ -41,7 +41,7 @@ export const dnsNl: typeof dnsEn = {
     remove: (n: string, t: string) => `Je eigen ${t}-waarden van ${n} verwijderen`,
     confirmRemove: (n: string, t: string) => `Je eigen ${t}-waarden van ${n} verwijderen? Waarden van het panel blijven staan.`,
     managed: "Beheerd door het panel",
-    managedBy: { site: "Website", game: "Gameserver", mail: "Mail", verify: "Domeinverificatie", caa: "Certificaten (Let's Encrypt)", ns: "Nameservers" },
+    managedBy: { site: "Website", game: "Gameserver", mail: "Mail", verify: "Domeinverificatie", caa: "Certificaten (Let's Encrypt)", ns: "Nameservers", node: "Node" },
     readOnly: "Hier niet te bewerken",
     filter: "Records filteren",
     none: "Geen records gevonden.",
