@@ -1,0 +1,50 @@
+import type { nodeUpdatesEn } from "./node-updates-en";
+
+/** Nederlandse teksten voor nodes mee-updaten met het panel (Beheer › Instellingen › Updates › Nodes). */
+export const nodeUpdatesNl: typeof nodeUpdatesEn = {
+  title: "Nodes",
+  description: (v: string | null) =>
+    v ? `Remote nodes (daemon en Caddy) volgen het panel: doelversie ${v}. De lokale node gaat mee met het panel.` : "Het panel draait een ontwikkelbuild zonder versie: nodes zijn hier niet bij te werken.",
+  colNode: "Node",
+  colVersion: "Daemon",
+  colStatus: "Status",
+  local: "Gaat mee met het panel",
+  upToDate: "Bijgewerkt",
+  outdated: "Loopt achter",
+  offline: "Offline",
+  unknownCommit: "onbekend",
+  unsupported: "Oude daemon: handmatig bijwerken",
+  updateNode: "Update node",
+  updateAll: "Alle nodes bijwerken",
+  allStarted: (n: number) => (n === 1 ? "Update gestart op 1 node." : `Update gestart op ${n} nodes.`),
+  allSkipped: (n: number) => `${n} overgeslagen`,
+  started: "Update gestart.",
+  run: {
+    running: "Bezig met bijwerken",
+    success: "Bijgewerkt",
+    failed: "Mislukt",
+    rolled_back: "Teruggezet",
+  },
+  step: (s: string) => `stap: ${s}`,
+  trigger: { manual: "handmatig", auto: "automatisch" },
+  runLine: (to: string, trigger: string, when: string) => `naar ${to} (${trigger}), ${when}`,
+  log: "Log",
+  manualTitle: "Nodes zonder update-endpoint",
+  manualText: "Deze nodes draaien een daemon van vóór deze functie. Voer dit één keer als root uit op de node; daarna kan het panel hem bijwerken.",
+  autoLabel: "Nodes automatisch mee-updaten na een panel-update",
+  autoHint:
+    "Binnen het onderhoudsvenster werkt het panel elke achterlopende node bij, één poging per versie. Komt de nieuwe daemon niet binnen 3 minuten online, dan wordt de node teruggezet; game-servers blijven tijdens de update draaien.",
+  windowLabel: "Onderhoudsvenster (Europe/Amsterdam)",
+  windowAlways: "Altijd",
+  windowFrom: "van",
+  windowTo: "tot",
+  inWindow: "Nu binnen het venster",
+  outsideWindow: "Nu buiten het venster",
+  save: "Opslaan",
+  saved: "Opgeslagen.",
+  errors: {
+    NO_PANEL_VERSION: "Het panel draait een ontwikkelbuild zonder versie; nodes zijn hier niet bij te werken.",
+    NODE_UPDATE_UNSUPPORTED: "Deze node draait een oude daemon zonder update-endpoint. Voer het getoonde commando uit op de node.",
+    NODE_UPDATE_RUNNING: "Er loopt al een update op deze node.",
+  },
+};

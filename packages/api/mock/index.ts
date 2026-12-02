@@ -1118,18 +1118,14 @@ export function createMock(): Implementation {
           settings: { auto: true, window: { start: "03:00", end: "05:00" } },
           inWindow: false,
           manualCommand: "curl -fsSL https://panel.test/join | sudo bash -s -- --update 0.9.8",
-          nodes: db.nodes.map((n, i) => ({
-            id: n.id,
-            name: n.name,
-            isLocal: n.isLocal,
-            online: true,
-            commit: n.isLocal ? "15efeda0b1c2d3e4f5061728394a5b6c7d8e9f01" : "0badc0de",
-            outdated: !n.isLocal,
-            support: n.isLocal ? ("local" as const) : i % 2 ? ("no" as const) : ("yes" as const),
-            run: n.isLocal
-              ? null
-              : { state: "rolled_back" as const, from: "0badc0de", to: "0.9.8", step: "rollback", error: "the new daemon did not come online within 180 s", logTail: "== health\n== rollback", trigger: "auto" as const, startedAt: new Date("2026-11-28T03:00:00+01:00"), finishedAt: new Date("2026-11-28T03:04:00+01:00") },
-          })),
+          nodes: [
+            ...db.nodes.filter((n) => n.isLocal).map((n) => ({ id: n.id, name: n.name, isLocal: true, online: true, commit: "15efeda0b1c2d3e4f5061728394a5b6c7d8e9f01", outdated: false, support: "local" as const, run: null })),
+            {
+              id: 902, name: "node2", isLocal: false, online: true, commit: "0badc0de", outdated: true, support: "yes" as const,
+              run: { state: "rolled_back" as const, from: "0badc0de", to: "0.9.8", step: "rollback", error: "the new daemon did not come online within 180 s", logTail: "== health\n== rollback", trigger: "auto" as const, startedAt: new Date("2026-11-28T03:00:00+01:00"), finishedAt: new Date("2026-11-28T03:04:00+01:00") },
+            },
+            { id: 903, name: "um650", isLocal: false, online: true, commit: "0ldc0de1", outdated: true, support: "no" as const, run: null },
+          ],
         }),
         updateNode: () => ({ state: "running", from: "0badc0de", to: "0.9.8", step: "queued", error: null, logTail: "", trigger: "manual", startedAt: new Date(), finishedAt: null }),
         updateAllNodes: () => ({ started: db.nodes.filter((n) => !n.isLocal).map((n) => n.id), skipped: [] }),
