@@ -33,7 +33,7 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 env:
-  COSIGN_VERSION: v3.1.4 # zelfde versie als install.sh (COSIGN_VERSION)
+  COSIGN_VERSION: v3.1.4 # zelfde versie als deploy/lib/release-verify.sh (COSIGN_VERSION)
   TRIVY_VERSION: v0.76.2
 jobs:
   release:

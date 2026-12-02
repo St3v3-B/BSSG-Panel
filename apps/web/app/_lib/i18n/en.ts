@@ -26,6 +26,7 @@ import { apiHubEn } from "./api-hub-en";
 import { backupSecurityEn } from "./backup-security-en";
 import { mailSecurityEn } from "./mail-security-en";
 import { drEn } from "./dr-en";
+import { nodeUpdatesEn } from "./node-updates-en";
 import { onboardingEn } from "./onboarding-en";
 import { serverWizardEn } from "./server-wizard-en";
 import { bundlesEn } from "./bundles-en";
@@ -1229,6 +1230,7 @@ export const en = {
       ...mcExtrasEn.errors,
       ...sharingEn.errors,
       ...drEn.errors,
+      ...nodeUpdatesEn.errors,
       DEPLOY_RUNNING: "A deploy is already running for this website.",
       DEPLOY_NOT_RUNNING: "This deploy is no longer running.",
       NOT_CANCELLABLE: "The deploy is already publishing and can no longer be cancelled.",
@@ -2142,7 +2144,7 @@ export const en = {
     fromTo: (a: string, b: string) => `${a} → ${b}`,
     finishedAt: (d: string) => `finished ${d}`,
     log: "Log (last lines)",
-    nodesHint: "Remote nodes are not updated by this. Re-run deploy/install.sh on each of them (git pull first) to update their daemon.",
+    nodesHint: "Update remote nodes below (Nodes), or automatically after a panel update.",
     cannot: "Updating is not possible from this panel",
     noRepo: "This node has no panel checkout (PANEL_REPO_DIR is not set).",
   },
@@ -3530,6 +3532,7 @@ export const en = {
   mailWizard: mailWizardEn,
   joinChecks: joinChecksEn,
   dr: drEn,
+  nodeUpd: nodeUpdatesEn,
   onb: onboardingEn,
   swz: serverWizardEn,
   bundles: bundlesEn,

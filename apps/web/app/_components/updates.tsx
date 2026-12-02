@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { CiStatus, UpdatesStatus } from "@panel/api";
 import { trpc } from "@/lib/trpc";
 import { StageBadge } from "@/app/_components/branding";
+import { NodeUpdatesCard } from "@/app/_components/node-updates";
 import { QueryError } from "@/app/_components/query-error";
 import { Alert, AlertDescription } from "@/app/_components/ui/alert";
 import { Badge, type BadgeVariant } from "@/app/_components/ui/badge";
@@ -225,6 +226,8 @@ export function UpdatesAdmin() {
           </div>
         </CardContent>
       </Card>
+
+      <NodeUpdatesCard />
 
       <Dialog open={confirm} onOpenChange={setConfirm}>
         <DialogContent>

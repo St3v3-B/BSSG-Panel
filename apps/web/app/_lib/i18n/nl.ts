@@ -23,6 +23,7 @@ import { apiHubNl } from "./api-hub-nl";
 import { backupSecurityNl } from "./backup-security-nl";
 import { mailSecurityNl } from "./mail-security-nl";
 import { drNl } from "./dr-nl";
+import { nodeUpdatesNl } from "./node-updates-nl";
 import { onboardingNl } from "./onboarding-nl";
 import { serverWizardNl } from "./server-wizard-nl";
 import { bundlesNl } from "./bundles-nl";
@@ -1229,6 +1230,7 @@ export const nl: Dict = {
       ...mcExtrasNl.errors,
       ...sharingNl.errors,
       ...drNl.errors,
+      ...nodeUpdatesNl.errors,
       DEPLOY_RUNNING: "Er loopt al een deploy voor deze website.",
       DEPLOY_NOT_RUNNING: "Deze deploy loopt niet meer.",
       NOT_CANCELLABLE: "De deploy is al aan het publiceren en kan niet meer afgebroken worden.",
@@ -2141,7 +2143,7 @@ export const nl: Dict = {
     fromTo: (a: string, b: string) => `${a} → ${b}`,
     finishedAt: (d: string) => `klaar ${d}`,
     log: "Log (laatste regels)",
-    nodesHint: "Remote nodes worden hiermee niet bijgewerkt. Draai deploy/install.sh opnieuw op elke node (eerst git pull) om hun daemon bij te werken.",
+    nodesHint: "Remote nodes werk je hieronder bij (Nodes), of automatisch na een panel-update.",
     cannot: "Bijwerken kan niet vanuit dit panel",
     noRepo: "Deze node heeft geen panel-checkout (PANEL_REPO_DIR is niet gezet).",
   },
@@ -3529,6 +3531,7 @@ export const nl: Dict = {
   mailWizard: mailWizardNl,
   joinChecks: joinChecksNl,
   dr: drNl,
+  nodeUpd: nodeUpdatesNl,
   onb: onboardingNl,
   swz: serverWizardNl,
   bundles: bundlesNl,

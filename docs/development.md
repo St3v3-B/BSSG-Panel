@@ -101,7 +101,7 @@ vulnerability with an available fix stops the release (exceptions in `.trivyigno
 uploaded last, so a release is only complete, and only offered as an update by the panel, when everything above exists.
 
 **What `install.sh` checks** (release route): it downloads `SHA256SUMS` and `SHA256SUMS.sigstore.json`, verifies the
-signature with the identity above using a pinned cosign (`COSIGN_VERSION` and checksums in `install.sh`), checks the daemon
+signature with the identity above using a pinned cosign (`COSIGN_VERSION` and checksums in `deploy/lib/release-verify.sh`), checks the daemon
 binary and `IMAGES` against `SHA256SUMS`, and after `docker compose pull` compares the digest of every pulled image with
 `IMAGES` (a registry mirror that copied the images by digest passes too). One signature covers everything, and the images
 are checked by content address, so a tag that was moved in the registry is caught. `PANEL_VERIFY` decides what a failed check

@@ -29,8 +29,9 @@ WORKDIR /node
 COPY deploy/docker-compose.node.yml ./
 COPY deploy/caddy ./caddy
 COPY deploy/systemd ./systemd
-COPY deploy/dns.sh ./
-RUN set -e; mkdir -p /out; chmod 755 dns.sh; files="docker-compose.node.yml dns.sh caddy systemd"; \
+COPY deploy/dns.sh deploy/node-update.sh deploy/rebrand-migrate.sh ./
+COPY deploy/lib/release-verify.sh ./lib/
+RUN set -e; mkdir -p /out; chmod 755 dns.sh node-update.sh; files="docker-compose.node.yml dns.sh node-update.sh rebrand-migrate.sh lib caddy systemd"; \
     if [ -n "$PANEL_RELEASE" ]; then printf 'PANEL_RELEASE=%s\n' "$PANEL_RELEASE" > release.env; files="$files release.env"; fi; \
     tar -czf /out/node-files.tar.gz $files \
  && sha256sum /out/node-files.tar.gz | cut -d' ' -f1 > /out/node-files.tar.gz.sha256

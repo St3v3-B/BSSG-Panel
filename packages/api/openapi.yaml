@@ -361,6 +361,57 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "502": { description: Download of controle mislukt (het oude binary blijft) }
 
+  /api/node-update:
+    get:
+      tags: [system]
+      operationId: getNodeUpdate
+      summary: Laatste node-update (alleen node-token, alleen remote nodes)
+      description: |
+        Status van de laatste update naar een panelrelease (zie POST). `state` idle = nog nooit. Een run die "running"
+        zegt maar waarvan de helper niet meer leeft, geeft `failed`. Daemons van vóór deze functie antwoorden 404 zonder
+        JSON-foutcode (het panel toont dan het handmatige commando); de panelmachine zelf antwoordt 404 `not_supported`.
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NodeUpdateStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      tags: [system]
+      operationId: startNodeUpdate
+      summary: Node bijwerken naar een panelrelease (alleen node-token)
+      description: |
+        De daemon haalt `<PANEL_URL>/join/files.tar.gz` (sha256 van het panel), pakt hem uit in `$DATA_DIR/node-update` en
+        start `node-update.sh` als eigen systemd-unit (`systemd-run`, `panel-node-update-<tijd>`), zodat de herstart van
+        panel-daemon hem niet stopt. De helper controleert SHA256SUMS van release `v<version>` met cosign (zelfde
+        identiteiten als install.sh), vervangt daemon-binary, node-bestanden en (compose-profiel caddy) de Caddy-image,
+        herstart de daemon (KillMode=process: servercontainers blijven draaien en worden bij de start geadopteerd) en
+        rolt alles terug als de nieuwe daemon niet binnen `timeout_seconds` op 127.0.0.1 antwoordt (met `commit`: met
+        die commit). Antwoord 202 zodra de helper gestart is; voortgang via GET.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NodeUpdateRequest" }
+      responses:
+        "202":
+          description: Helper gestart
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [unit, started_at]
+                properties:
+                  unit: { type: string }
+                  started_at: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Er loopt al een node-update (`conflict`) }
+        "502": { description: Node-bestanden van het panel niet op te halen of systemd-run mislukt (`update_failed`) }
+
   /api/servers:
     get:
       tags: [servers]
@@ -4584,6 +4635,28 @@ components:
         log_tail: { type: string, description: "laatste 8 KiB van de uitvoer van panel-backup.sh (zonder geheimen)" }
         started_at: { type: string, format: date-time }
         finished_at: { type: [string, "null"], format: date-time }
+    NodeUpdateRequest:
+      type: object
+      required: [version]
+      properties:
+        version: { type: string, pattern: "^\\d+\\.\\d+\\.\\d+$", description: "panelrelease (VERSION.md)" }
+        commit: { type: string, pattern: "^[0-9a-f]{7,40}$", description: "commit van die release; de nieuwe daemon moet hem melden" }
+        timeout_seconds: { type: integer, minimum: 30, maximum: 1800, description: "hoe lang de helper wacht op de nieuwe daemon (standaard 120)" }
+    NodeUpdateStatus:
+      type: object
+      required: [state, from, to, commit, step, started, finished, error, log_tail, daemon_version, daemon_commit]
+      properties:
+        state: { type: string, enum: [idle, running, success, failed, rolled_back] }
+        from: { type: string, description: "commit van de daemon vóór de update (leeg = onbekend)" }
+        to: { type: string, description: "doelversie" }
+        commit: { type: string }
+        step: { type: string, description: "queued, check, verify, backup, apply, restart, health, rollback" }
+        started: { type: [string, "null"], format: date-time }
+        finished: { type: [string, "null"], format: date-time }
+        error: { type: [string, "null"] }
+        log_tail: { type: string, description: "laatste regels van de log van node-update.sh" }
+        daemon_version: { type: string }
+        daemon_commit: { type: string }
     PanelUpgradeStatus:
       type: object
       required: [current, commits, upgrade, log_tail, daemon_version]

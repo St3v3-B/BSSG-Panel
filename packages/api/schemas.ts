@@ -1811,6 +1811,57 @@ export const UpdatesSummary = z.object({
 });
 export type UpdatesSummary = z.infer<typeof UpdatesSummary>;
 
+/** Tijdvak "HH:MM"-"HH:MM" (Europe/Amsterdam); start > end loopt over middernacht, start = end = de hele dag. */
+const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+export const NodeUpdateWindow = z.object({ start: HHMM, end: HHMM });
+export type NodeUpdateWindow = z.infer<typeof NodeUpdateWindow>;
+/** Beheer › Updates: nodes automatisch mee-updaten na een panel-update, alleen binnen het onderhoudsvenster (null = altijd). */
+export const NodeUpdateSettings = z.object({ auto: z.boolean(), window: NodeUpdateWindow.nullable() });
+export type NodeUpdateSettings = z.infer<typeof NodeUpdateSettings>;
+export const NodeUpdateState = z.enum(["running", "success", "failed", "rolled_back"]);
+export type NodeUpdateState = z.infer<typeof NodeUpdateState>;
+/** Laatste update van een node naar een panelrelease (deploy/node-update.sh op de node). */
+export const NodeUpdateRun = z.object({
+  state: NodeUpdateState,
+  /** Commit van de daemon vóór de update; null = onbekend. */
+  from: z.string().nullable(),
+  /** Doelversie (de panelversie bij de start). */
+  to: z.string(),
+  step: z.string(),
+  error: z.string().nullable(),
+  logTail: z.string(),
+  trigger: z.enum(["manual", "auto"]),
+  startedAt: z.date(),
+  finishedAt: z.date().nullable(),
+});
+export type NodeUpdateRun = z.infer<typeof NodeUpdateRun>;
+export const NodeUpdateNode = z.object({
+  id: Id,
+  name: z.string(),
+  isLocal: z.boolean(),
+  online: z.boolean(),
+  /** Commit van de daemon; null = onbekend. */
+  commit: z.string().nullable(),
+  /** Daemon uit een andere commit dan het panel. */
+  outdated: z.boolean(),
+  /** Kan de daemon zichzelf bijwerken (POST /api/node-update)? local = gaat mee met het panel; no = oude daemon (handmatig commando). */
+  support: z.enum(["yes", "no", "unknown", "local"]),
+  run: NodeUpdateRun.nullable(),
+});
+export type NodeUpdateNode = z.infer<typeof NodeUpdateNode>;
+export const NodeUpdatesOverview = z.object({
+  /** Versie en commit van het panel = het doel; null = ontwikkelbuild (dan geen node-updates). */
+  panelVersion: z.string().nullable(),
+  panelCommit: z.string().nullable(),
+  settings: NodeUpdateSettings,
+  /** Nu binnen het onderhoudsvenster? */
+  inWindow: z.boolean(),
+  nodes: z.array(NodeUpdateNode),
+  /** One-liner voor nodes zonder update-endpoint (op de node als root); null zonder panelversie. */
+  manualCommand: z.string().nullable(),
+});
+export type NodeUpdatesOverview = z.infer<typeof NodeUpdatesOverview>;
+
 export const DashboardAlert = z.object({
   kind: z.enum(["emergency_login", "node_offline", "install_failed", "backup_failed", "disk_low", "npm_error", "dns_nameserver"]),
   message: z.string(),

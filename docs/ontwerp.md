@@ -327,6 +327,11 @@ panel/
   (`PANEL_PREBUILT=0` bouwt altijd).
 - Het panel biedt een update pas aan als de release zijn bestanden heeft, en installeert precies die commit; admins krijgen
   een melding. Installeren met één commando: `get.sh` (`docs/installation.md`).
+- Remote nodes gaan mee met het panel (Beheer › Updates › Nodes): het panel stuurt `POST /api/node-update` met zijn versie;
+  de daemon start `deploy/node-update.sh` met `systemd-run` (cosign-controle zoals install.sh, daemon + Caddy vervangen,
+  herstart zonder servercontainers te stoppen, terugrol als de nieuwe daemon niet binnen 3 minuten online komt).
+  Automatisch binnen een onderhoudsvenster (Europe/Amsterdam), één poging per versie. Oude daemons zonder dit endpoint:
+  `curl -fsSL <panel>/join | sudo bash -s -- --update <versie>` op de node.
 
 ## Bouwvolgorde (historisch)
 

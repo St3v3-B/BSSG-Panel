@@ -909,7 +909,7 @@ pg__on_exit() {
 # ---- END deploy/lib/progress.sh ----
 
 PANEL_URL="${PANEL_URL:-__PANEL_URL__}"
-YES=0; DRY_RUN=0; ROOT=""; UFW="ask"; FORCE_IP=""; UNINSTALL=0; PURGE=0; CODE=""; NO_PUBLIC_HTTP=0; SET_MODE=""; NPM_ADDR=""; DNS_SEC=0; FORCE_IP6=""; DNS_ONLY=0; TO_FULL=0
+YES=0; DRY_RUN=0; ROOT=""; UFW="ask"; FORCE_IP=""; UNINSTALL=0; PURGE=0; CODE=""; NO_PUBLIC_HTTP=0; SET_MODE=""; NPM_ADDR=""; DNS_SEC=0; FORCE_IP6=""; DNS_ONLY=0; TO_FULL=0; UPDATE_TO=""
 SKIP_WAIT="${JOIN_SKIP_WAIT:-0}"   # tests: no DNS/certificate waiting
 
 usage() {
@@ -933,6 +933,9 @@ Usage: join.sh [options] <join-code>
                    mode (NODE_ROLE=dns) and Knot DNS; no Caddy, MariaDB, relay/NPM or SFTP. The panel never places servers here
   --full-node      without a join code: turn an installed DNS-only node into a full node (Caddy on 80/443, MariaDB, SFTP)
   --ipv6 IPV6      (with --dns-secondary) public IPv6 address for the NS record (default: detected, may be empty)
+  --update VERSION without a join code: update this installed node to panel release VERSION (daemon, Caddy and node
+                   files; signatures checked with cosign, rollback when the new daemon does not come online). The panel
+                   does the same from Admin > Settings > Updates for nodes whose daemon already supports it
   --uninstall      remove the daemon, the node containers and the unit (keeps /etc/panel and the data volumes unless --purge)
 USAGE
 }
@@ -952,6 +955,7 @@ while [ $# -gt 0 ]; do
     --dns-only) DNS_ONLY=1; DNS_SEC=1 ;;
     --full-node) TO_FULL=1; SET_MODE=direct ;;
     --ipv6) FORCE_IP6="${2:?--ipv6 needs an address}"; shift ;;
+    --update) UPDATE_TO="${2:?--update needs a version (MAJOR.MINOR.PATCH)}"; shift ;;
     --uninstall) UNINSTALL=1 ;;
     --purge) PURGE=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -977,6 +981,7 @@ if [ -n "$CODE" ] && [ -n "$SET_MODE" ]; then
   case "$SET_MODE" in direct|npm) JOIN_MODE="$SET_MODE"; SET_MODE="" ;; *) die "with a join code, --http-mode must be direct or npm (relay is chosen in the panel)" ;; esac
 fi
 [ -z "$NPM_ADDR" ] || [[ "$NPM_ADDR" =~ ^[A-Za-z0-9.-]+:[0-9]{1,5}$ ]] || die "--npm-caddy-addr must be host:port"
+[ -z "$UPDATE_TO" ] || [[ "$UPDATE_TO" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--update needs a version (MAJOR.MINOR.PATCH)"
 [ -n "${SET_MODE:-}" ] || case "$PANEL_URL" in __PANEL_""URL__*) die "unknown panel URL: pass --panel-url" ;; esac
 [ -n "$SET_MODE" ] || [[ "$PANEL_URL" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || die "invalid panel URL: $PANEL_URL"
 
@@ -988,7 +993,7 @@ elif [ -n "$ROOT" ]; then
 fi
 
 # Progress and the log file: 9 steps for a join, none for --uninstall and --http-mode/--full-node.
-JOIN_STEPS=0; [ "$UNINSTALL" = 1 ] || [ -n "$SET_MODE" ] || JOIN_STEPS=9
+JOIN_STEPS=0; [ "$UNINSTALL" = 1 ] || [ -n "$SET_MODE" ] || [ -n "$UPDATE_TO" ] || JOIN_STEPS=9
 pg_init "$JOIN_STEPS" "${HARBOR_JOIN_LOG:-$ROOT/var/log/harbor-panel-join.log}" join.sh
 if [ "$JOIN_STEPS" -gt 0 ]; then
   PANEL_HOST="${PANEL_URL#*://}"
@@ -1104,6 +1109,33 @@ default_npm_addr() {
   command -v ip >/dev/null && ip="$(ip -4 -o addr show docker0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)"
   echo "${ip:-172.17.0.1}:8081"
 }
+
+# ------------------------------------------------------------------ update an installed node
+# The node files of the panel (files.tar.gz, sha256 from the panel) carry node-update.sh: it checks the release with cosign,
+# replaces daemon and Caddy, restarts the daemon (game servers keep running) and rolls back when it does not come online.
+if [ -n "$UPDATE_TO" ]; then
+  [ "$DRY_RUN" = 1 ] || [ "$(id -u)" = 0 ] || die "run as root (sudo)"
+  { [ -f "$ENV_FILE" ] && grep -q "^$MARKER" "$ENV_FILE"; } || die "$ENV_FILE is missing or was not written by the join script"
+  U_URL="$PANEL_URL"
+  [[ "$U_URL" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || U_URL="$(sed -n 's/^PANEL_URL=//p' "$ENV_FILE" | head -1)"
+  [[ "$U_URL" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || die "unknown panel URL: pass --panel-url"
+  TMP="$(mktemp -d)"; pg_cleanup_add rm -rf "$TMP"
+  if [ "$DRY_RUN" = 1 ]; then
+    run bash "$TMP/files/node-update.sh" --to "$UPDATE_TO" --files "$TMP/files" --panel-url "$U_URL"
+    exit 0
+  fi
+  fetch_verified "$U_URL/join/files.tar.gz" "$TMP/files.tar.gz" "$U_URL/join/files.tar.gz.sha256"
+  mkdir -p "$TMP/files"; tar -xzf "$TMP/files.tar.gz" -C "$TMP/files"
+  [ -f "$TMP/files/node-update.sh" ] || die "the panel serves no node-update.sh (update the panel first)"
+  log "updating this node to $UPDATE_TO (log: $(sed -n 's/^DATA_DIR=//p' "$ENV_FILE" | tail -1 || true)/node-update)"
+  set +e
+  PANEL_ENV_FILE="$ENV_FILE" bash "$TMP/files/node-update.sh" --to "$UPDATE_TO" --files "$TMP/files" --panel-url "$U_URL"
+  rc=$?
+  set -e
+  [ "$rc" = 0 ] || die "the node update failed (exit $rc); see the status in the panel and the log in /var/lib/panel/node-update"
+  log "done: this node runs release $UPDATE_TO"
+  exit 0
+fi
 
 # ------------------------------------------------------------------ switch the HTTP mode of an installed node
 if [ -n "$SET_MODE" ]; then
