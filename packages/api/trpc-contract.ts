@@ -389,6 +389,17 @@ export const contract = {
     /** Eigenaar of admin: haalt de image nu op en maakt de container opnieuw aan (herstart een draaiende server). */
     updateImageNow: mutation("user", server, s.Ok),
     activity: query("user", server.extend(s.PageInput.shape), s.page(s.ActivityEntry)),
+    /**
+     * Bereikbaarheid van de poorten (allocations) van buitenaf: laatste uitkomst uit de cache (paar minuten), null = nog
+     * niet getest. Leesbaar voor wie de server mag zien.
+     */
+    portCheck: query("user", server, s.PortCheckResult.nullable()),
+    /**
+     * Nu testen (TCP-connect, UDP best effort): vanaf het panel, of vanaf een andere online node als panel en node
+     * dezelfde host of hetzelfde publieke IP hebben. Binnen 20 s na de vorige test komt de gecachete uitkomst terug.
+     * Het panel test ook zelf na elke start (status online). Leesbaar voor wie de server mag zien.
+     */
+    checkPorts: mutation("user", server, s.PortCheckResult),
     /** Bedrock (Geyser): huidige stand en vrije poorten. Paper/Folia/Velocity; leesbaar voor wie de server mag zien. */
     bedrock: query("user", server, s.BedrockStatus),
     /**
@@ -1389,6 +1400,8 @@ export const contract = {
       rotateDnsTsig: mutation("admin", byId, s.NodeDnsStatus),
       /** Poort 53 (UDP en TCP) van buitenaf controleren, vanaf het panel. PRECONDITION_FAILED DNS_NOT_CONFIGURED / DNS_IP_REQUIRED. */
       checkDnsPort: mutation("admin", byId, s.DnsPortCheck),
+      /** SFTP-poort van de node van buitenaf testen (zelfde meting als servers.checkPorts). */
+      checkSftpPort: mutation("admin", byId, s.PortCheckResult),
     },
 
     /**

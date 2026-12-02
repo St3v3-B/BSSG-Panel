@@ -163,6 +163,10 @@ export class DaemonClient {
   uptimeProbe(body: DaemonSchemas["UptimeProbeRequest"]) {
     return this.request<DaemonSchemas["UptimeProbeResult"]>("POST", "/api/uptime/probe", body, (body.timeout_ms ?? 10_000) + 5_000);
   }
+  /** Poorten van een (publiek) adres testen vanaf deze node (bereikbaarheidstest). 404 bij een oude daemon, 429 bij te veel. */
+  portProbe(body: DaemonSchemas["PortProbeRequest"]) {
+    return this.request<DaemonSchemas["PortProbeResponse"]>("POST", "/api/system/probe", body, (body.timeout_ms ?? 3000) * 4 + 10_000);
+  }
   /** Prometheus-tekst van de daemon. */
   metrics(timeoutMs = 10_000) {
     return this.send("GET", "/api/metrics", undefined, timeoutMs);

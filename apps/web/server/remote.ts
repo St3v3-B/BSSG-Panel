@@ -2,6 +2,7 @@
  * Remote-API (daemon → panel, packages/api/panel-remote.yaml).
  * Authenticatie: Bearer <node-token>; de node wordt gevonden via sha256(token).
  */
+import { schedulePortCheckAfterStart } from "./port-check";
 import { limitPerIp, REMOTE_BAD_TOKEN_PER_IP } from "./http-limits";
 import { publish } from "./realtime/bus";
 import { handleVerifyReport } from "./backup-verify";
@@ -128,6 +129,8 @@ export const reportStatus = remoteHandler<{ uuid: string }>(async (req, node, { 
   await getDb().update(schema.servers).set({ status: b.state as ServerStatus }).where(eq(schema.servers.id, s.id));
   await applyServerState(node.id, uuid, b.state as ServerStatus).catch(() => {});
   await recordStateTransition(s.id, s.status, b.state).catch((e) => console.error("[remote] server event:", e));
+  // Net gestart: poorten van buitenaf testen (best effort, cache voor de waarschuwing in het overzicht).
+  if (b.state === "online" && s.status !== "online") schedulePortCheckAfterStart(uuid);
   return noContent();
 });
 

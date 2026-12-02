@@ -147,6 +147,7 @@ export function createMock(): Implementation {
     nodes: clone(data.nodes),
     templates: clone(data.templates),
     allocations: clone(data.allocations),
+    portChecks: new Map<string, s.PortCheckResult>(),
     domains: clone(data.domains),
     files: clone(data.files),
     fileContents: clone(data.fileContents),
@@ -688,6 +689,24 @@ export function createMock(): Implementation {
       },
       updateImageNow: ({ input }) => ((srv(input.uuid).imageUpdate = { ...srv(input.uuid).imageUpdate, available: false, reinstallRequired: false }), ok),
       activity: ({ input }) => pageOf(db.activity.filter((a) => a.serverUuid === input.uuid), input.limit),
+      portCheck: ({ input }) => db.portChecks.get(input.uuid) ?? null,
+      checkPorts: ({ input }) => {
+        const x = srv(input.uuid);
+        const running = x.status === "online" || x.status === "sleeping";
+        // Voorbeeld: de primaire poort open, extra poorten dicht (thuis-node zonder port-forward).
+        const ports: s.PortCheckEntry[] = x.allocations.flatMap((a, i) =>
+          (a.protocol === "both" ? (["tcp", "udp"] as const) : ([a.protocol] as const)).map((protocol) => ({
+            port: a.port, protocol, role: a.role, label: a.label,
+            state: !running ? ("unknown" as const) : protocol === "udp" && a.role !== "bedrock" ? ("unknown" as const) : i === 0 ? ("open" as const) : ("closed" as const),
+            reason: !running ? null : protocol === "udp" && a.role !== "bedrock" ? ("no_reply" as const) : i === 0 ? null : ("timeout" as const),
+            host: "203.0.113.10", forwardTo: "192.168.1.20", latencyMs: running && i === 0 ? 23 : null,
+          })),
+        );
+        const r: s.PortCheckResult = { vantage: running ? { kind: "panel", nodeName: null } : null, unavailable: !x.allocations.length ? "NO_PORTS" : running ? null : "SERVER_OFFLINE", lanIp: "192.168.1.20", behindNat: true, ports, checkedAt: new Date() };
+        db.portChecks.set(input.uuid, r);
+        x.closedPorts = ports.filter((p) => p.state === "closed").map((p) => `${p.port}/${p.protocol.toUpperCase()}`);
+        return r;
+      },
       bedrock: ({ input }) => mockBedrock(input.uuid),
       setBedrock: ({ input }) => {
         const x = srv(input.uuid);
@@ -1208,6 +1227,7 @@ export function createMock(): Implementation {
           return dnsStatusOf(n);
         },
         checkDnsPort: () => ({ udp: true, tcp: true, error: null, checkedAt: new Date() }),
+        checkSftpPort: () => ({ vantage: { kind: "node", nodeName: "node2" }, unavailable: null, lanIp: "192.168.1.20", behindNat: true, ports: [{ port: 2022, protocol: "tcp", role: "sftp", label: null, state: "open", reason: null, host: "203.0.113.10", forwardTo: "192.168.1.20", latencyMs: 18 }], checkedAt: new Date() }),
       },
       allocations: {
         list: ({ input }) => db.allocations.filter((a) => a.nodeId === input.nodeId),

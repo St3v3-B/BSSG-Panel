@@ -375,6 +375,8 @@ export const ServerSummary = z.object({
   pendingDomains: z.array(z.string()).optional(),
   /** Hoort bij een pakket (abonnement); null = niet. */
   plan: z.object({ subscriptionId: Id, name: z.string() }).nullable().optional(),
+  /** Poorten die bij de laatste bereikbaarheidstest (gecachet, paar minuten) van buitenaf dicht waren, bv. "25565/TCP". */
+  closedPorts: z.array(z.string()).optional(),
 });
 export type ServerSummary = z.infer<typeof ServerSummary>;
 
@@ -489,6 +491,43 @@ export const ServerDetail = ServerSummary.extend({
   createdAt: z.date(),
 });
 export type ServerDetail = z.infer<typeof ServerDetail>;
+
+/**
+ * Bereikbaarheid van poorten van buitenaf (servers.checkPorts, admin.nodes.checkSftpPort). `open` = verbinding/antwoord,
+ * `closed` = TCP geweigerd of geen antwoord (UDP: alleen bij Bedrock-ping of ICMP unreachable), `unknown` = niet vast te
+ * stellen (UDP zonder antwoord, fout, of geen meting mogelijk).
+ */
+export const PortCheckEntry = z.object({
+  port: z.number().int().min(1).max(65535),
+  protocol: z.enum(["tcp", "udp"]),
+  /** `sftp` alleen bij de node-test. */
+  role: z.enum(["game", "bedrock", "sftp"]),
+  /** Rol uit de template (bv. "Steam query"); null = geen. */
+  label: z.string().nullable(),
+  state: z.enum(["open", "closed", "unknown"]),
+  /** refused = actief geweigerd, timeout = geen antwoord (typisch: geen port-forward of firewall), error = meting mislukt. */
+  reason: z.enum(["refused", "timeout", "no_reply", "error"]).nullable(),
+  /** Het geteste publieke adres. */
+  host: z.string().nullable(),
+  /** Waar de port-forward heen moet: het LAN-IP van de node (of het IP van de allocation); null = onbekend. */
+  forwardTo: z.string().nullable(),
+  latencyMs: z.number().int().nullable(),
+});
+export type PortCheckEntry = z.infer<typeof PortCheckEntry>;
+
+export const PortCheckResult = z.object({
+  /** Vanaf waar gemeten: het panel, of een andere node (panel en node delen host of publiek IP); null = geen meting. */
+  vantage: z.object({ kind: z.enum(["panel", "node"]), nodeName: z.string().nullable() }).nullable(),
+  /** Waarom er (deels) niet gemeten is; null = gemeten. */
+  unavailable: z.enum(["NO_EXTERNAL_VANTAGE", "SERVER_OFFLINE", "NO_PORTS", "NODE_IP_UNKNOWN"]).nullable(),
+  /** LAN-IP van de node zoals de daemon het meldt; null = onbekend (oude daemon of onbereikbaar). */
+  lanIp: z.string().nullable(),
+  /** `lanIp` is een privé-adres: de node staat achter NAT (port-forward nodig) in plaats van een firewall. */
+  behindNat: z.boolean(),
+  ports: z.array(PortCheckEntry),
+  checkedAt: z.date(),
+});
+export type PortCheckResult = z.infer<typeof PortCheckResult>;
 
 export const ConsoleToken = z.object({
   token: z.string(),
