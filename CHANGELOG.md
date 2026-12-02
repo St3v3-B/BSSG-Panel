@@ -6,6 +6,14 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+## [0.9.8] - 2026-12-02
+
+### Fixed
+
+- Nodes behind Nginx Proxy Manager: the daemon retries a request (read, update, delete) when NPM drops the connection
+  while it reloads nginx, instead of failing the site or SSL step. A delete that finds the host already gone on the
+  retry counts as done.
+
 ## [0.9.7] - 2026-12-01
 
 ### Fixed
