@@ -4,6 +4,9 @@
 # Configuration: deploy/mail/rspamd/local.d read-only on /etc/rspamd/local.d.
 FROM rspamd/rspamd:4.3.1
 USER root
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+ && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p /var/lib/rspamd/dkim && chown 11333:11333 /var/lib/rspamd/dkim && chmod 0750 /var/lib/rspamd/dkim \
     && touch /var/lib/rspamd/dkim/selectors.map /var/lib/rspamd/dkim/quarantine-allow.map /var/lib/rspamd/dkim/ratelimit.map /var/lib/rspamd/dkim/lists.map \
     && chown 11333:11333 /var/lib/rspamd/dkim/selectors.map /var/lib/rspamd/dkim/quarantine-allow.map /var/lib/rspamd/dkim/ratelimit.map /var/lib/rspamd/dkim/lists.map

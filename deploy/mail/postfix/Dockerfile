@@ -6,6 +6,7 @@ FROM debian:bookworm-slim
 RUN set -eux; \
     echo "postfix postfix/main_mailer_type select No configuration" | debconf-set-selections; \
     apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       postfix postfix-pgsql libsasl2-modules ca-certificates openssl netbase; \
     rm -rf /var/lib/apt/lists/* /etc/postfix/main.cf /etc/postfix/master.cf

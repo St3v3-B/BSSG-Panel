@@ -1,11 +1,12 @@
 # Radicale (CalDAV/CardDAV) for the mail module: compose profile `mail-dav` (optional, see docs/mail.md, "Agenda en
-# contacten"). Build context: deploy/mail. Debian's radicale 3.1 package; configuration deploy/mail/radicale/config
+# contacten"). Build context: deploy/mail. Debian's Radicale package; configuration deploy/mail/radicale/config
 # mounted read-only. Authentication is done by Caddy (forward_auth to the panel, mailbox address + password); Radicale
 # only trusts X-Remote-User (auth type http_x_remote_user) and is only reachable on the internal network of Caddy and
 # the panel (no published port).
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 RUN set -eux; \
     apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends radicale python3-defusedxml ca-certificates; \
     rm -rf /var/lib/apt/lists/*; \
     groupadd -g 5232 radicale-panel; useradd -u 5232 -g 5232 -d /var/lib/radicale -s /usr/sbin/nologin -M radicale-panel; \
