@@ -42,6 +42,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/system/host-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Checklist na installatie (host-hardening), alleen lezen
+         * @description Leest de host: /etc/resolv.conf + een lookup van een publieke naam, /etc/hostname, /etc/hosts (bij een mailhost
+         *     mag de eigen naam niet naar 127.x wijzen), `timedatectl show` (fallback timesyncd/chrony), /etc/ssh/sshd_config
+         *     met Include (eerste waarde wint, Match-blokken tellen niet), /etc/ufw/ufw.conf en `systemctl is-active
+         *     firewalld|nftables`. Wijzigt niets. `code` is een vaste uitkomst per check die het panel vertaalt; `fix` is
+         *     een toegestane herstelactie voor `POST /api/system/host-fix`. 404 `not_found` als de daemon geen host-checks heeft.
+         */
+        get: operations["getHostChecks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/host-fix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Veilige, omkeerbare herstelactie van de checklist
+         * @description Alleen acties uit de vaste lijst: `enable_ntp` (`timedatectl set-ntp true`). SSH en de firewall worden nooit
+         *     automatisch aangepast (risico op buitensluiten). Antwoordt met een nieuw rapport.
+         */
+        post: operations["postHostFix"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/metrics": {
         parameters: {
             query?: never;
@@ -3599,6 +3644,25 @@ export interface components {
             /** Format: date-time */
             installed_at?: string | null;
         };
+        HostCheck: {
+            /** @enum {string} */
+            id: "dns_resolver" | "hostname_fqdn" | "hosts_mapping" | "time_sync" | "ssh_password_auth" | "ssh_root_login" | "firewall";
+            /** @enum {string} */
+            status: "ok" | "warn" | "fail" | "unknown";
+            /** @description Vaste uitkomst, bv. ok, lookup_failed, not_fqdn, loopback, ntp_off, enabled, password_allowed, none, no_sshd */
+            code: string;
+            data?: {
+                [key: string]: string;
+            };
+            /** @enum {string} */
+            fix?: "enable_ntp";
+        };
+        HostCheckReport: {
+            /** Format: date-time */
+            checked_at: string;
+            hostname: string;
+            checks: components["schemas"]["HostCheck"][];
+        };
         SystemInfo: {
             version: string;
             /** @enum {string} */
@@ -4669,6 +4733,56 @@ export interface operations {
                 };
                 content?: never;
             };
+        };
+    };
+    getHostChecks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostCheckReport"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    postHostFix: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "enable_ntp";
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostCheckReport"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
         };
     };
     getMetrics: {

@@ -29,6 +29,7 @@ import { createSetupMock } from "./setup";
 import { createRealtimeUiMock } from "./realtime-ui";
 import { createDisasterRecoveryMock } from "./disaster-recovery";
 import { createObservabilityMock } from "./observability";
+import { createSystemStatusMock } from "./system-status";
 
 const MOCK_HITS: s.ContentHit[] = [
   { source: "modrinth", projectId: "fabric-api", name: "Fabric API", description: "Core API for Fabric mods", author: "modmuss50", downloads: 100000000, iconUrl: null, url: "https://modrinth.com/mod/fabric-api" },
@@ -445,6 +446,7 @@ export function createMock(): Implementation {
     isAdmin: (ctx) => !!ctx.session?.isAdmin,
     nextId: id,
   });
+  const sysStatus = createSystemStatusMock({ nodes: () => db.nodes });
   const dnsMock = createDnsMock({ id, user: (uid) => db.users.find((u) => u.id === uid) ?? null, userName: (uid) => db.users.find((u) => u.id === uid)?.name ?? null, isAdmin: (uid) => { const u = db.users.find((x) => x.id === uid); return !!u && (db.admins.includes(u.discordId) || db.adminFlags.has(u.id)); } });
   return {
     dns: dnsMock.dns,
@@ -1087,6 +1089,7 @@ export function createMock(): Implementation {
     billing: billing.user,
     admin: {
       monitoring: obs.monitoring,
+      systemStatus: sysStatus.systemStatus,
       errors: obs.errors,
       ...billing.admin,
       ...cm.admin,

@@ -6,7 +6,7 @@ import { openAsBlob } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Socket } from "node:net";
-import type { DaemonChmodRequest, DaemonFileEntry, DaemonSchemas, DaemonSearchResult, DaemonRoute, DaemonRouteWithStatus, DaemonServerSpec, DaemonServerStats, DaemonServerState, DaemonStats, DaemonSystemInfo } from "@panel/api";
+import type { DaemonChmodRequest, DaemonFileEntry, DaemonHostCheckReport, DaemonSchemas, DaemonSearchResult, DaemonRoute, DaemonRouteWithStatus, DaemonServerSpec, DaemonServerStats, DaemonServerState, DaemonStats, DaemonSystemInfo } from "@panel/api";
 
 type DaemonBackupRequest = DaemonSchemas["BackupRequest"];
 type DaemonRestoreRequest = DaemonSchemas["RestoreRequest"];
@@ -98,6 +98,14 @@ export class DaemonClient {
 
   updateDaemon() {
     return this.request<unknown>("POST", "/api/update", undefined, 120_000);
+  }
+  /** Checklist na installatie (alleen lezen). */
+  hostChecks(timeoutMs = 20_000) {
+    return this.request<DaemonHostCheckReport>("GET", "/api/system/host-checks", undefined, timeoutMs);
+  }
+  /** Veilige herstelactie van de checklist (alleen `enable_ntp`). */
+  hostFix(action: "enable_ntp") {
+    return this.request<DaemonHostCheckReport>("POST", "/api/system/host-fix", { action }, 20_000);
   }
   system(timeoutMs?: number) {
     return this.request<DaemonSystemInfo>("GET", "/api/system", undefined, timeoutMs);

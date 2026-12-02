@@ -222,6 +222,51 @@ paths:
                   proof: { type: string }
         "400": { description: bad_request (nonce) }
 
+  /api/system/host-checks:
+    get:
+      tags: [system]
+      operationId: getHostChecks
+      summary: Checklist na installatie (host-hardening), alleen lezen
+      description: |
+        Leest de host: /etc/resolv.conf + een lookup van een publieke naam, /etc/hostname, /etc/hosts (bij een mailhost
+        mag de eigen naam niet naar 127.x wijzen), `timedatectl show` (fallback timesyncd/chrony), /etc/ssh/sshd_config
+        met Include (eerste waarde wint, Match-blokken tellen niet), /etc/ufw/ufw.conf en `systemctl is-active
+        firewalld|nftables`. Wijzigt niets. `code` is een vaste uitkomst per check die het panel vertaalt; `fix` is
+        een toegestane herstelactie voor `POST /api/system/host-fix`. 404 `not_found` als de daemon geen host-checks heeft.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HostCheckReport" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/system/host-fix:
+    post:
+      tags: [system]
+      operationId: postHostFix
+      summary: Veilige, omkeerbare herstelactie van de checklist
+      description: |
+        Alleen acties uit de vaste lijst: `enable_ntp` (`timedatectl set-ntp true`). SSH en de firewall worden nooit
+        automatisch aangepast (risico op buitensluiten). Antwoordt met een nieuw rapport.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [enable_ntp] }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HostCheckReport" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /api/metrics:
     get:
       tags: [system]
@@ -4427,6 +4472,26 @@ components:
         started_at: { type: [string, "null"], format: date-time }
         installed_at: { type: [string, "null"], format: date-time }
 
+    HostCheck:
+      type: object
+      required: [id, status, code]
+      properties:
+        id: { type: string, enum: [dns_resolver, hostname_fqdn, hosts_mapping, time_sync, ssh_password_auth, ssh_root_login, firewall] }
+        status: { type: string, enum: [ok, warn, fail, unknown] }
+        code: { type: string, description: "Vaste uitkomst, bv. ok, lookup_failed, not_fqdn, loopback, ntp_off, enabled, password_allowed, none, no_sshd" }
+        data:
+          type: object
+          additionalProperties: { type: string }
+        fix: { type: string, enum: [enable_ntp] }
+    HostCheckReport:
+      type: object
+      required: [checked_at, hostname, checks]
+      properties:
+        checked_at: { type: string, format: date-time }
+        hostname: { type: string }
+        checks:
+          type: array
+          items: { $ref: "#/components/schemas/HostCheck" }
     SystemInfo:
       type: object
       required: [version, disk_quota_mode, cpu_count, memory_total_bytes, memory_used_bytes, disk_total_bytes, disk_free_bytes, docker_version, server_count]

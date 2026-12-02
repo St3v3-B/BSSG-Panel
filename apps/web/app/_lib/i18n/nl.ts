@@ -27,6 +27,7 @@ import { onboardingNl } from "./onboarding-nl";
 import { serverWizardNl } from "./server-wizard-nl";
 import { bundlesNl } from "./bundles-nl";
 import { obsNl } from "./obs-nl";
+import { sysStatusNl } from "./sysstatus-nl";
 import { sharingNl } from "./sharing-nl";
 import { sizeUnitsNl } from "./size-units-nl";
 
@@ -3532,6 +3533,7 @@ export const nl: Dict = {
   swz: serverWizardNl,
   bundles: bundlesNl,
   obs: obsNl,
+  sysStatus: sysStatusNl,
   loginLinks: loginLinksNl,
   sharing: sharingNl,
   size: sizeUnitsNl,

@@ -30,6 +30,7 @@ import { onboardingEn } from "./onboarding-en";
 import { serverWizardEn } from "./server-wizard-en";
 import { bundlesEn } from "./bundles-en";
 import { obsEn } from "./obs-en";
+import { sysStatusEn } from "./sysstatus-en";
 import { sharingEn } from "./sharing-en";
 import { sizeUnitsEn } from "./size-units-en";
 
@@ -3533,6 +3534,7 @@ export const en = {
   swz: serverWizardEn,
   bundles: bundlesEn,
   obs: obsEn,
+  sysStatus: sysStatusEn,
   loginLinks: loginLinksEn,
   sharing: sharingEn,
   size: sizeUnitsEn,

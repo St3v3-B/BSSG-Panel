@@ -6,6 +6,7 @@ import {
   BellRing,
   Blocks,
   BookOpen,
+  ClipboardCheck,
   Container,
   CreditCard,
   Database,
@@ -325,6 +326,7 @@ export function useNav(isAdmin: boolean) {
       keywords: "monitoring metrics prometheus grafana uptime fouten errors crash",
       tabs: [
         { id: "monitoring", href: "/admin/monitoring", label: t.obs.nav.monitoring, icon: HeartPulse, keywords: "monitoring metrics prometheus grafana" },
+        { id: "system-status", href: "/admin/system-status", label: t.sysStatus.nav, icon: ClipboardCheck, keywords: "systeemstatus system status checklist health hardening ssh firewall ntp dns dnssec" },
         { id: "errors", href: "/admin/errors", label: t.obs.nav.errors, icon: Bug, keywords: "fouten errors crash failed mislukt" },
       ],
     });
