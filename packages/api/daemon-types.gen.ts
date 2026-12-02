@@ -70,6 +70,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/system/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Poorten van een ander (publiek) adres van buitenaf testen (alleen node-token)
+         * @description Voor de bereikbaarheidstest van game-poorten en SFTP: het panel laat een andere node meten als panel en doel-node
+         *     dezelfde host of hetzelfde publieke IP delen (NAT-hairpin is onbetrouwbaar). Zelfde adresfilter als
+         *     `/api/uptime/probe`: de host wordt één keer opgezocht en elk adres moet publiek zijn; is dat niet zo, dan krijgt
+         *     elke poort `state: error` met `error: "blocked address"` (200). `tcp`: alleen een TCP-connect (`open`, `refused`
+         *     = RST, `timeout`). `udp`: één datagram (twee pogingen); `kind: bedrock` = RakNet unconnected ping, anders een
+         *     Source-query (A2S_INFO). Elk antwoord = `open`, ICMP port unreachable = `refused`, niets = `timeout` (zegt bij
+         *     UDP weinig). Max 20 poorten per verzoek, 5 tegelijk, tijdslimiet per poort `timeout_ms` (standaard 3000, max 5000).
+         *     Rate-limit per doeladres (40 poorten, daarna één per 3 s) en over alle doelen (120, daarna één per seconde):
+         *     daarboven 429 `rate_limited`.
+         */
+        post: operations["portProbe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/update": {
         parameters: {
             query?: never;
@@ -3570,6 +3598,38 @@ export interface components {
             commit?: string;
             /** @description CPU-gebruik van de hele node (0-100) sinds de vorige meting; ontbreekt bij de eerste */
             cpu_used_pct?: number;
+            /** @description Bronadres van de standaardroute (achter NAT: het LAN-adres voor port-forwards); ontbreekt als onbekend */
+            lan_ip?: string;
+        };
+        PortProbeRequest: {
+            /** @description hostnaam of IP-adres (moet publiek zijn) */
+            host: string;
+            targets: {
+                port: number;
+                /** @enum {string} */
+                proto: "tcp" | "udp";
+                /**
+                 * @description alleen udp; standaard generic (A2S_INFO)
+                 * @enum {string}
+                 */
+                kind?: "generic" | "bedrock";
+            }[];
+            /** @description per poort; standaard 3000 */
+            timeout_ms?: number;
+        };
+        PortProbeResponse: {
+            /** @description het geteste IP-adres (leeg als de host geweigerd werd) */
+            address: string;
+            results: {
+                port: number;
+                /** @enum {string} */
+                proto: "tcp" | "udp";
+                /** @enum {string} */
+                state: "open" | "refused" | "timeout" | "error";
+                /** Format: int64 */
+                latency_ms: number;
+                error: string | null;
+            }[];
         };
         UptimeProbeRequest: {
             /** @enum {string} */
@@ -4598,6 +4658,41 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    portProbe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortProbeRequest"];
+            };
+        };
+        responses: {
+            /** @description Uitkomst per poort (zelfde volgorde) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PortProbeResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Te veel probes (`rate_limited`) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     updateDaemon: {

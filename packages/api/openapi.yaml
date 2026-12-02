@@ -165,7 +165,7 @@ tags:
   - name: dns
     description: |
       **DNS-only node** (`NODE_ROLE=dns`, install.sh/join.sh `--dns-only`): de daemon draait in een lichte modus zonder
-      servercontainers, routes, SFTP, egress-filter, relay, NPM of MariaDB. Alleen `/api/system`, `/api/metrics`, `/api/stats`,
+      servercontainers, routes, SFTP, egress-filter, relay, NPM of MariaDB. Alleen `/api/system` (ook `/api/system/probe`), `/api/metrics`, `/api/stats`,
       `/api/uptime/probe`, `/api/update` en `/api/dns*` werken; elk ander endpoint geeft met een geldig node-token 409
       `node_dns_only` (zonder token gewoon 401).
 
@@ -242,6 +242,40 @@ paths:
               schema: { $ref: "#/components/schemas/UptimeProbeResult" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/system/probe:
+    post:
+      tags: [system]
+      operationId: portProbe
+      summary: Poorten van een ander (publiek) adres van buitenaf testen (alleen node-token)
+      description: |
+        Voor de bereikbaarheidstest van game-poorten en SFTP: het panel laat een andere node meten als panel en doel-node
+        dezelfde host of hetzelfde publieke IP delen (NAT-hairpin is onbetrouwbaar). Zelfde adresfilter als
+        `/api/uptime/probe`: de host wordt één keer opgezocht en elk adres moet publiek zijn; is dat niet zo, dan krijgt
+        elke poort `state: error` met `error: "blocked address"` (200). `tcp`: alleen een TCP-connect (`open`, `refused`
+        = RST, `timeout`). `udp`: één datagram (twee pogingen); `kind: bedrock` = RakNet unconnected ping, anders een
+        Source-query (A2S_INFO). Elk antwoord = `open`, ICMP port unreachable = `refused`, niets = `timeout` (zegt bij
+        UDP weinig). Max 20 poorten per verzoek, 5 tegelijk, tijdslimiet per poort `timeout_ms` (standaard 3000, max 5000).
+        Rate-limit per doeladres (40 poorten, daarna één per 3 s) en over alle doelen (120, daarna één per seconde):
+        daarboven 429 `rate_limited`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PortProbeRequest" }
+      responses:
+        "200":
+          description: Uitkomst per poort (zelfde volgorde)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PortProbeResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429":
+          description: Te veel probes (`rate_limited`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /api/update:
     post:
@@ -4385,7 +4419,41 @@ components:
         caddy_healthy: { type: boolean }
         commit: { type: string, description: "Git-commit waaruit de daemon gebouwd is (leeg bij een ontwikkelbuild)" }
         cpu_used_pct: { type: number, description: "CPU-gebruik van de hele node (0-100) sinds de vorige meting; ontbreekt bij de eerste" }
+        lan_ip: { type: string, description: "Bronadres van de standaardroute (achter NAT: het LAN-adres voor port-forwards); ontbreekt als onbekend" }
 
+    PortProbeRequest:
+      type: object
+      required: [host, targets]
+      properties:
+        host: { type: string, maxLength: 253, description: "hostnaam of IP-adres (moet publiek zijn)" }
+        targets:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required: [port, proto]
+            properties:
+              port: { type: integer, minimum: 1, maximum: 65535 }
+              proto: { type: string, enum: [tcp, udp] }
+              kind: { type: string, enum: [generic, bedrock], description: "alleen udp; standaard generic (A2S_INFO)" }
+        timeout_ms: { type: integer, minimum: 1, maximum: 5000, description: "per poort; standaard 3000" }
+    PortProbeResponse:
+      type: object
+      required: [address, results]
+      properties:
+        address: { type: string, description: "het geteste IP-adres (leeg als de host geweigerd werd)" }
+        results:
+          type: array
+          items:
+            type: object
+            required: [port, proto, state, latency_ms, error]
+            properties:
+              port: { type: integer }
+              proto: { type: string, enum: [tcp, udp] }
+              state: { type: string, enum: [open, refused, timeout, error] }
+              latency_ms: { type: integer, format: int64 }
+              error: { type: [string, "null"] }
     UptimeProbeRequest:
       type: object
       required: [kind, host, port]
