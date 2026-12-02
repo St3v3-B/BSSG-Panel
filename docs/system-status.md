@@ -1,6 +1,6 @@
 # Systeemstatus en checklist na installatie
 
-Beheer › **Systeemstatus** (`/admin/system-status`) toont per panel, per node en per domein de uitslag van alle
+Beheer › Monitoring › **Systeemstatus** (`/admin/system-status`) toont per panel, per node en per domein de uitslag van alle
 geregistreerde checks: rood bovenaan, met filters (status, categorie, bereik, zoeken), "Nu controleren", negeren en
 "Los dit op". De uitslagen staan gecachet in `settings` (`system_status_results`) en worden elke 15 minuten ververst
 door de scheduler; de pagina leest alleen de cache.
