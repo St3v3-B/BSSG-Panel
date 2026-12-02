@@ -153,6 +153,11 @@ type Service struct {
 	// ToolBinary: programma in de testcontainer van een hersteltest (`backup-tool verify-maildir`); standaard de
 	// daemon zelf (os.Executable, statisch gebouwd).
 	ToolBinary string
+
+	// CaddyReload: Caddy zijn config opnieuw laten laden (proxy.Reloader), voor een nieuwe poging op het certificaat van
+	// MAIL_HOSTNAME (certwatch.go). nil = niet (HTTP_MODE=npm, of geen Caddy).
+	CaddyReload func(ctx context.Context) error
+	cert        certWatch
 }
 
 // New maakt de service.

@@ -68,6 +68,8 @@ type Deps struct {
 	TerminalIdle time.Duration
 	// SyncInterval voor Router.Sync (standaard 5 min) en HealthInterval (15 s).
 	SyncInterval, HealthInterval time.Duration
+	// MailCertInterval: certificaatbewaking van MAIL_HOSTNAME (standaard 1 min; mail/certwatch.go).
+	MailCertInterval time.Duration
 	// SFTPAddr vervangt ":$SFTP_PORT" (tests: 127.0.0.1:0). Leeg en SFTP_PORT 0 = geen SFTP.
 	SFTPAddr string
 	// FreeInterval: hoe vaak de vrije schijfruimte gecontroleerd wordt (standaard 15 s).
@@ -274,6 +276,11 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 		d.api.SetMail(ms)
 		// Autoconfig-/autodiscover-routes van maildomeinen: alleen als deze Caddy zelf certificaten haalt.
 		d.routes.SetMailAutoconfig(cfg.HTTPMode == "direct")
+		// Certificaat van MAIL_HOSTNAME: Caddy opnieuw laten laden als het ontbreekt terwijl de DNS klopt (alleen als
+		// deze Caddy zelf certificaten haalt), en postfix/dovecot herladen bij een nieuw certificaat (mail/certwatch.go).
+		if rl, ok := deps.Router.(proxy.Reloader); ok && cfg.HTTPMode == "direct" {
+			ms.CaddyReload = rl.Reload
+		}
 		d.webmail = webmail.New(webmail.Config{
 			Hostname:       ms.Hostname,
 			MasterPassword: func() string { return ms.EnvValue("MAIL_MASTER_PASSWORD", cfg.Mail.MasterPassword) },
@@ -393,6 +400,16 @@ func (d *Daemon) Start(ctx context.Context) error {
 	if d.dns != nil {
 		d.wg.Add(1)
 		go d.dnsLoop()
+	}
+	if d.mail != nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		d.wg.Add(1)
+		go func() {
+			defer d.wg.Done()
+			defer cancel()
+			go func() { <-d.stop; cancel() }()
+			d.mail.RunCertWatch(ctx, d.deps.MailCertInterval)
+		}()
 	}
 	return nil
 }
