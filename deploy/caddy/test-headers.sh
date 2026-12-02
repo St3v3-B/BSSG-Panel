@@ -22,7 +22,7 @@ NET="panel-test-$RUN"
 FAIL=0
 
 cleanup() {
-  docker ps -aq --filter label=panel.test=true --filter "label=panel.instance=$RUN" | xargs -r docker rm -f >/dev/null
+  docker ps -aq --filter label=panel.test=true --filter "label=panel.instance=$RUN" | xargs -r docker rm -f -v >/dev/null
   docker network ls -q --filter label=panel.test=true --filter "label=panel.instance=$RUN" | xargs -r docker network rm >/dev/null
   # Files in $TMP/run were created by root in the containers.
   docker run --rm "${LABELS[@]}" -v "$TMP:/t" "$IMAGE" sh -c 'rm -rf /t/run' >/dev/null 2>&1 || true

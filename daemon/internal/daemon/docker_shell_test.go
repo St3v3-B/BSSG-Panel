@@ -40,7 +40,7 @@ func TestRealDockerShell(t *testing.T) {
 	t.Cleanup(func() {
 		list, _ := cli.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: f})
 		for _, c := range list.Items {
-			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
+			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
 		}
 		nets, _ := cli.NetworkList(context.Background(), client.NetworkListOptions{Filters: f})
 		for _, n := range nets.Items {

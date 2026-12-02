@@ -160,6 +160,9 @@ Er draait al productie-achtig spul op deze machine (o.a. containers `ntp-pool*`)
 - Alles wat je in tests aan Docker-objecten maakt krijgt label `panel.test=true` **en** een
   eigen run-label (bv. `panel.instance=<agent>-<pid>`). Ruim op met een filter op **beide**,
   nooit alleen op `panel.test=true` (andere agents draaien tegelijk), en nooit zonder filter.
+- Ruim bij elke testcontainer ook de opslag op: `docker rm -f -v` of `RemoveVolumes: true`. Zonder dat blijven anonieme
+  volumes voor altijd op de schijf staan (dat werd 210 GB in vier dagen). `scripts/check-test-cleanup.sh` (in `make check`)
+  bewaakt dit. Verwijder volumes nooit met `docker volume prune`.
 - Gebruik willekeurige vrije poorten op `127.0.0.1`; nooit 80, 443, 2019, 2022, 3000, 8080.
 - Geen schrijfacties in `/etc/panel`, `/var/lib/panel`, `/run/panel` of systemd. Gebruik een
   tijdelijke map.

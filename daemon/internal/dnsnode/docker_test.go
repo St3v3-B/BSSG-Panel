@@ -63,7 +63,7 @@ func (d *dockerEnv) ip(name string) string {
 func (d *dockerEnv) cleanup() {
 	f := []string{"--filter", "label=panel.test=true", "--filter", "label=panel.instance=" + d.instance}
 	if ids, _ := d.docker(append([]string{"ps", "-aq"}, f...)...); ids != "" {
-		_, _ = d.docker(append([]string{"rm", "-f"}, strings.Fields(ids)...)...)
+		_, _ = d.docker(append([]string{"rm", "-f", "-v"}, strings.Fields(ids)...)...)
 	}
 	if ids, _ := d.docker(append([]string{"network", "ls", "-q"}, f...)...); ids != "" {
 		_, _ = d.docker(append([]string{"network", "rm"}, strings.Fields(ids)...)...)
@@ -182,7 +182,7 @@ func TestRealPowerDNSPrimaryAndKnotSecondaries(t *testing.T) {
 						return "", out, 1, nil
 					}
 				case "disable":
-					if out, err := d.docker("rm", "-f", name); err != nil {
+					if out, err := d.docker("rm", "-f", "-v", name); err != nil {
 						return "", out, 1, nil
 					}
 				}

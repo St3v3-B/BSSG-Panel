@@ -10,7 +10,7 @@ const docker = async (...args: string[]) => (await run("docker", args, { timeout
 export async function startRedis(): Promise<{ url: string; stop: () => Promise<void> }> {
   const instance = `${AGENT}-redis-${process.pid}-${randomBytes(3).toString("hex")}`;
   const id = await docker("run", "-d", "--rm", "--label", "panel.test=true", "--label", `panel.instance=${instance}`, "--label", `panel.agent=${AGENT}`, "--label", `panel.api.pid=${process.pid}`, "--name", instance, "-p", "127.0.0.1::6379", "redis:7-alpine");
-  const stop = async () => void (await docker("rm", "-f", id).catch(() => {}));
+  const stop = async () => void (await docker("rm", "-f", "-v", id).catch(() => {}));
   try {
     const port = (await docker("port", id, "6379/tcp")).split("\n")[0]!.split(":").pop();
     for (let i = 0; i < 50; i++) {

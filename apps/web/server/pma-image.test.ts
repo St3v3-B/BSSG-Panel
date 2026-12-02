@@ -129,7 +129,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   const ids = (await docker("ps", "-aq", ...filter).catch(() => "")).split("\n").filter(Boolean);
-  if (ids.length) await docker("rm", "-f", ...ids).catch(() => {});
+  if (ids.length) await docker("rm", "-f", "-v", ...ids).catch(() => {});
   const nets = (await docker("network", "ls", "-q", ...filter).catch(() => "")).split("\n").filter(Boolean);
   if (nets.length) await docker("network", "rm", ...nets).catch(() => {});
   const imgs = (await docker("images", "-q", ...filter).catch(() => "")).split("\n").filter(Boolean);

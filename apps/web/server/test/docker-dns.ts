@@ -42,7 +42,7 @@ export async function startDnsStack(opts: { rateLimitQps?: number; blockQps?: nu
   const dbPassword = randomBytes(16).toString("hex");
   const names = { pg: `${instance}-pg`, pdns: `${instance}-pdns`, dnsdist: `${instance}-dnsdist` };
   const stop = async () => {
-    await docker("rm", "-f", names.dnsdist, names.pdns, names.pg).catch(() => {});
+    await docker("rm", "-f", "-v", names.dnsdist, names.pdns, names.pg).catch(() => {});
     await docker("network", "rm", network).catch(() => {});
   };
   try {

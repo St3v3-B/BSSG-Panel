@@ -27,7 +27,7 @@ export async function startContainer(o: { image: string; port: number; env?: Rec
     "-p", `127.0.0.1::${o.port}`,
     o.image, ...(o.args ?? []),
   );
-  const stop = async () => void (await docker("rm", "-f", id).catch(() => {}));
+  const stop = async () => void (await docker("rm", "-f", "-v", id).catch(() => {}));
   try {
     const port = Number((await docker("port", id, `${o.port}/tcp`)).split("\n")[0]!.split(":").pop());
     const deadline = Date.now() + (o.timeoutMs ?? 90_000);

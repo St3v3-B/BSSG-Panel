@@ -31,7 +31,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await throttle?.close();
   await smtp?.close();
-  if (s3Container) try { execFileSync("docker", ["rm", "-f", s3Container]); } catch {}
+  if (s3Container) try { execFileSync("docker", ["rm", "-f", "-v", s3Container]); } catch {}
 });
 
 test("notification prefs: turn on 'Backup completed' in the panel, persists", async ({ page, context }) => {

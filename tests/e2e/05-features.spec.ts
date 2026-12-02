@@ -329,5 +329,5 @@ test("quota user deletes their own server after typing its name; quota is freed"
 test.afterAll(async () => {
   // eigen S3-container (run.sh ruimt ook op via het instance-label)
   const c = readState().s3;
-  if (c) await import("node:child_process").then(({ execFileSync }) => { try { execFileSync("docker", ["rm", "-f", c]); } catch {} });
+  if (c) await import("node:child_process").then(({ execFileSync }) => { try { execFileSync("docker", ["rm", "-f", "-v", c]); } catch {} });
 });

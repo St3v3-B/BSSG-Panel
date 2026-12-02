@@ -104,7 +104,7 @@ func TestRealDockerRelay(t *testing.T) {
 	t.Cleanup(func() {
 		f := []string{"--filter", "label=panel.test=true", "--filter", "label=panel.instance=" + inst}
 		if ids, _ := exec.Command("docker", append([]string{"ps", "-aq"}, f...)...).Output(); len(strings.TrimSpace(string(ids))) > 0 {
-			_ = exec.Command("docker", append([]string{"rm", "-f"}, strings.Fields(string(ids))...)...).Run()
+			_ = exec.Command("docker", append([]string{"rm", "-f", "-v"}, strings.Fields(string(ids))...)...).Run()
 		}
 		if ids, _ := exec.Command("docker", append([]string{"network", "ls", "-q"}, f...)...).Output(); len(strings.TrimSpace(string(ids))) > 0 {
 			_ = exec.Command("docker", append([]string{"network", "rm"}, strings.Fields(string(ids))...)...).Run()

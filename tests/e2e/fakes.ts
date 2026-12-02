@@ -135,7 +135,7 @@ export async function startPhpMyAdmin(): Promise<{ origin: string; container: st
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
       try {
-        docker("rm", "-f", container);
+        docker("rm", "-f", "-v", container);
         docker("network", "disconnect", "-f", net, env("MARIADB_CONTAINER"));
         docker("network", "rm", net);
       } catch {}

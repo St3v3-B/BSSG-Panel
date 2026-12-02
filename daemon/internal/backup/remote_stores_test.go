@@ -39,7 +39,7 @@ func needDocker(t *testing.T) string {
 	t.Cleanup(func() {
 		ids, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=panel.test=true", "--filter", "label=panel.instance="+instance).Output()
 		for _, id := range strings.Fields(string(ids)) {
-			_ = exec.Command("docker", "rm", "-f", id).Run()
+			_ = exec.Command("docker", "rm", "-f", "-v", id).Run()
 		}
 	})
 	return instance

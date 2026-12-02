@@ -19,7 +19,7 @@ has() { local o="$1" p; shift; for p in "$@"; do grep -qE -- "$p" <<<"$o" || ret
 failed_with() { [ "$1" != 0 ] && has "$2" "$3"; }
 rm_by_labels() { # alleen objecten met beide testlabels
   local ids=()
-  mapfile -t ids < <(docker ps -aq "${FILTER[@]}"); [ "${#ids[@]}" -eq 0 ] || docker rm -f "${ids[@]}" >/dev/null 2>&1
+  mapfile -t ids < <(docker ps -aq "${FILTER[@]}"); [ "${#ids[@]}" -eq 0 ] || docker rm -f -v "${ids[@]}" >/dev/null 2>&1
   mapfile -t ids < <(docker volume ls -q "${FILTER[@]}"); [ "${#ids[@]}" -eq 0 ] || docker volume rm -f "${ids[@]}" >/dev/null 2>&1
   return 0
 }

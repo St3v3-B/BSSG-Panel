@@ -6,6 +6,10 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+### Fixed
+
+- Temporary containers (Git deploys, database tools, backup checks) no longer leave empty Docker volumes behind.
+
 ## [0.13.0] - 2026-12-02
 
 ### Changed

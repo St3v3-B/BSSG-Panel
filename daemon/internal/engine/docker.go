@@ -190,7 +190,16 @@ func (d *Docker) Kill(ctx context.Context, id, signal string) error {
 }
 
 func (d *Docker) Remove(ctx context.Context, id string) error {
-	_, err := d.cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true})
+	// Tijdelijke containers (install, shell, mail-import): hun anonieme volumes (VOLUME in de image) gaan mee, anders
+	// blijven die voor altijd staan. Nooit bij servers (panel.role=server) of als de rol niet bekend is.
+	tmp := false
+	if c, err := d.Inspect(ctx, id); err == nil {
+		switch c.Labels["panel.role"] {
+		case "install", "shell", "mail-import":
+			tmp = true
+		}
+	}
+	_, err := d.cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true, RemoveVolumes: tmp})
 	return wrap(err)
 }
 

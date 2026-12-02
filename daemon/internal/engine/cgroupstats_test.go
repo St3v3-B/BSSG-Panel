@@ -137,7 +137,7 @@ func runTestContainers(t *testing.T, n int, script string) []string {
 	t.Cleanup(func() {
 		out, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=panel.test=true", "--filter", "label=panel.instance="+inst).Output()
 		if ids := strings.Fields(string(out)); len(ids) > 0 {
-			_ = exec.Command("docker", append([]string{"rm", "-f"}, ids...)...).Run()
+			_ = exec.Command("docker", append([]string{"rm", "-f", "-v"}, ids...)...).Run()
 		}
 	})
 	var ids []string

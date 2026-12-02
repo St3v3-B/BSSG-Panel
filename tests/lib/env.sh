@@ -16,10 +16,10 @@ cleanup() {
   set +e
   [ -n "$panel_pid" ] && kill "$panel_pid" 2>/dev/null
   pkill -f "next dev -p ${PANEL_PORT:-x}" 2>/dev/null
-  docker rm -f "$pg" "$redis" "$mariadb" >/dev/null 2>&1
+  docker rm -f -v "$pg" "$redis" "$mariadb" >/dev/null 2>&1
   # Alles wat de daemon voor deze run aanmaakte
   ids=$(docker ps -aq --filter label=panel.test=true --filter "label=panel.instance=$instance")
-  [ -n "$ids" ] && docker rm -f $ids >/dev/null
+  [ -n "$ids" ] && docker rm -f -v $ids >/dev/null
   nets=$(docker network ls -q --filter label=panel.test=true --filter "label=panel.instance=$instance")
   [ -n "$nets" ] && docker network rm $nets >/dev/null
   [ -n "${sock_dir:-}" ] && rm -rf "$sock_dir"

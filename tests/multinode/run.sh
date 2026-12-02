@@ -46,9 +46,9 @@ cleanup() {
   [ -n "$tunnel_pid" ] && kill "$tunnel_pid" 2>/dev/null
   [ -n "$panel_pid" ] && kill "$panel_pid" 2>/dev/null
   pkill -f "next dev -p ${PANEL_PORT:-x}" 2>/dev/null
-  docker rm -f "$pg" "$redis" "$mdb" >/dev/null 2>&1
+  docker rm -f -v "$pg" "$redis" "$mdb" >/dev/null 2>&1
   ids=$(docker ps -aq --filter label=panel.test=true --filter "label=panel.instance=$instance")
-  [ -n "$ids" ] && docker rm -f $ids >/dev/null
+  [ -n "$ids" ] && docker rm -f -v $ids >/dev/null
   nets=$(docker network ls -q --filter label=panel.test=true --filter "label=panel.instance=$instance")
   [ -n "$nets" ] && docker network rm $nets >/dev/null
   sed -i "\|$hosts_tag|d" /etc/hosts
@@ -56,7 +56,7 @@ cleanup() {
     echo "== remote opruimen ($MN_NODE_HOST)"
     rssh 'set -x
       systemctl disable --now panel-daemon.service 2>/dev/null
-      ids=$(docker ps -aq --filter "label=panel.managed=true"); [ -n "$ids" ] && docker rm -f $ids >/dev/null
+      ids=$(docker ps -aq --filter "label=panel.managed=true"); [ -n "$ids" ] && docker rm -f -v $ids >/dev/null
       (cd /opt/panel-node 2>/dev/null && PANEL_ENV_FILE=/etc/panel/panel.env docker compose --env-file /etc/panel/panel.env -f deploy/docker-compose.node.yml down -v --rmi local 2>/dev/null)
       nets=$(docker network ls -q --filter "label=panel.managed=true"); [ -n "$nets" ] && docker network rm $nets >/dev/null
       rm -rf /etc/systemd/system/panel-daemon.service /usr/local/bin/panel-daemon /etc/panel /var/lib/panel /run/panel /opt/panel-node

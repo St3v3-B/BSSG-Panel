@@ -12,7 +12,7 @@ for inst in $(docker ps -a --filter label=panel.test=true --format '{{.Label "pa
   [ -z "$pid" ] && continue
   kill -0 "$pid" 2>/dev/null && continue
   ids=$(docker ps -aq --filter label=panel.test=true --filter "label=panel.instance=$inst")
-  [ -n "$ids" ] && docker rm -f $ids >/dev/null 2>&1 && echo "cleanup-test-networks: containers van $inst verwijderd"
+  [ -n "$ids" ] && docker rm -f -v $ids >/dev/null 2>&1 && echo "cleanup-test-networks: containers van $inst verwijderd"
 done
 n=0
 for id in $(docker network ls -q --filter label=panel.test=true 2>/dev/null); do

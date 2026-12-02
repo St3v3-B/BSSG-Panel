@@ -27,7 +27,7 @@ export async function reapStale(): Promise<void> {
     } catch {
       alive = false;
     }
-    if (!alive) await docker("rm", "-f", id).catch(() => {});
+    if (!alive) await docker("rm", "-f", "-v", id).catch(() => {});
   }
 }
 
@@ -60,7 +60,7 @@ export async function startPostgres(): Promise<TestPg> {
       const rows = await docker("exec", id, "psql", "-U", "postgres", "-d", "panel", "-h", "127.0.0.1", "-At", "-c", sql).catch(() => "");
       if (rows) appendFileSync(out, `${JSON.stringify({ file: process.env.VITEST_POOL_ID ?? "", instance, rows: JSON.parse(rows) })}\n`);
     }
-    await docker("rm", "-f", id).catch(() => {});
+    await docker("rm", "-f", "-v", id).catch(() => {});
   };
   try {
     const port = (await docker("port", id, "5432/tcp")).split("\n")[0]!.split(":").pop();

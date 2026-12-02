@@ -59,7 +59,7 @@ const jar = (r: Response, old = "") => {
 run("new one-click apps (Docker)", () => {
   afterAll(() => {
     const ids = docker("ps", "-aq", "--filter", "label=panel.test=true", "--filter", `label=panel.instance=${inst}`).split("\n").filter(Boolean);
-    if (ids.length) docker("rm", "-f", ...ids);
+    if (ids.length) docker("rm", "-f", "-v", ...ids);
     for (const v of vols) rmSync(v, { recursive: true, force: true });
   });
 

@@ -98,7 +98,7 @@ func TestRealDockerUDPPort(t *testing.T) {
 		f := client.Filters{}.Add("label", "panel.test=true").Add("label", "panel.instance="+instance)
 		list, _ := cli.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: f})
 		for _, c := range list.Items {
-			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
+			_, _ = cli.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
 		}
 	})
 	h := newHarnessWith(t, eng, nil, nil, "", map[string]string{"panel.test": "true"}, instance, nil)

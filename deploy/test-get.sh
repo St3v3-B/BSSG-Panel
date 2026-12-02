@@ -19,7 +19,7 @@ cleanup() {
   local ids
   ids="$(docker ps -aq --filter label=panel.test=true --filter "label=panel.instance=$INSTANCE")"
   # shellcheck disable=SC2086 # several ids
-  [ -z "$ids" ] || docker rm -f $ids >/dev/null
+  [ -z "$ids" ] || docker rm -f -v $ids >/dev/null
   rm -rf "$W"
 }
 trap cleanup EXIT

@@ -59,7 +59,7 @@ run("WordPress on the php-8.3 template (Docker)", () => {
   afterAll(() => {
     try {
       const ids = docker("ps", "-aq", "--filter", "label=panel.test=true", "--filter", `label=panel.instance=${inst}`).split("\n").filter(Boolean);
-      if (ids.length) docker("rm", "-f", ...ids);
+      if (ids.length) docker("rm", "-f", "-v", ...ids);
       docker("network", "rm", net);
     } catch {
       /* best effort */

@@ -152,7 +152,7 @@ func TestRealDockerMailVerify(t *testing.T) {
 	t.Cleanup(func() {
 		ids, _ := exec.Command("docker", "ps", "-aq", "--filter", "label=panel.test=true", "--filter", "label=panel.instance="+inst).Output()
 		for _, id := range strings.Fields(string(ids)) {
-			_ = exec.Command("docker", "rm", "-f", id).Run()
+			_ = exec.Command("docker", "rm", "-f", "-v", id).Run()
 		}
 	})
 	loc := ftpLocation(t, inst)

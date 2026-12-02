@@ -27,7 +27,7 @@ cleanup() {
   set +e
   local ids
   mapfile -t ids < <(docker ps -aq --filter label=panel.test=true --filter "label=panel.instance=$INSTANCE")
-  [ "${#ids[@]}" -gt 0 ] && docker rm -f "${ids[@]}" >/dev/null
+  [ "${#ids[@]}" -gt 0 ] && docker rm -f -v "${ids[@]}" >/dev/null
   mapfile -t ids < <(docker network ls -q --filter label=panel.test=true --filter "label=panel.instance=$INSTANCE")
   [ "${#ids[@]}" -gt 0 ] && docker network rm "${ids[@]}" >/dev/null
   mapfile -t ids < <(docker volume ls -q --filter label=panel.test=true --filter "label=panel.instance=$INSTANCE")
@@ -594,7 +594,7 @@ client -uroot -p"$M_PW" -e "CREATE DATABASE s1_test; CREATE USER 'u1_test'@'%' I
 client -uu1_test -psitepw-12345 -e "CREATE DATABASE andere" >/dev/null 2>&1 && fail "site user may create another database" \
   || pass "site user cannot create another database"
 [ "$(client -uroot -p"$M_PW" -N -e "SELECT @@character_set_server")" = utf8mb4 ] && pass "utf8mb4" || fail "character set"
-docker rm -f "$M_NAME" >/dev/null
+docker rm -f -v "$M_NAME" >/dev/null
 
 # ------------------------------------------------------------------ game-templates
 # Per template zoals de daemon: install-script als root (met netwerk) in de install-image,
