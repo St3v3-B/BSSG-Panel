@@ -18,7 +18,7 @@ const RULES: Array<[ProblemCode, RegExp]> = [
   ["eula", /You need to agree to the EULA in order to run the server/i],
   ["disk_full", /No space left on device|Disk quota exceeded|\bENOSPC\b/i],
   ["out_of_memory", /java\.lang\.OutOfMemoryError|JavaScript heap out of memory|Allowed memory size of \d+ bytes exhausted|Could not reserve enough space for .*object heap/i],
-  ["java_version", /UnsupportedClassVersionError|has been compiled by a more recent version of the Java Runtime/i],
+  ["java_version", /UnsupportedClassVersionError|has been compiled by a more recent version of the Java Runtime|requires running the server with Java \d+/i],
   ["port_in_use", /FAILED TO BIND TO PORT|Address already in use|\bEADDRINUSE\b/i],
   ["missing_jar", /Unable to access jarfile (\S+)|Invalid or corrupt jarfile (\S+)/i],
   ["missing_dependency", /Unknown\/missing dependency plugins: \[([^\]]+)\]|UnknownDependencyException: (\S+)|(?:Mod|mod) '[^']+' \([^)]+\) [\d.+\w-]* ?requires .*? of (?:mod )?([\w' -]{1,40}), which is missing/],

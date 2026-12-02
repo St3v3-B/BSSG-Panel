@@ -1,6 +1,6 @@
 /** Hulpmiddelen voor de browsertests. Hergebruikt de API-helpers van de integratietest. */
 import { test as base, expect, type BrowserContext, type Page } from "@playwright/test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { adminLogin, client, env, login, waitFor } from "../integration/helpers";
 
 export { expect };
@@ -136,7 +136,6 @@ export const test = base.extend<{ page: Page; pageErrors: string[]; consoleError
 // ---------- hulpmiddelen voor de feature-specs ----------
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { createWriteStream } from "node:fs";
 
 export async function freePorts(n: number): Promise<number[]> {
   const servers = await Promise.all(Array.from({ length: n }, () => new Promise<ReturnType<typeof createServer>>((res) => { const s = createServer(); s.listen(0, "127.0.0.1", () => res(s)); })));
@@ -169,10 +168,11 @@ export async function restartDaemon(downMs = 0) {
   const end = Date.now() + 20_000;
   while (daemonPids().length && Date.now() < end) await new Promise((r) => setTimeout(r, 200));
   if (downMs) await new Promise((r) => setTimeout(r, downMs));
-  const log = createWriteStream(`${env("IT_WORK")}/daemon-qa.log`, { flags: "a" });
-  const d = spawn(env("IT_DAEMON_BIN"), [], { env: process.env, stdio: ["ignore", "pipe", "pipe"], detached: true });
-  d.stdout!.pipe(log);
-  d.stderr!.pipe(log);
+  // Direct naar een bestand: na een mislukte test vervangt Playwright de worker, en een pipe daarheen zou de daemon met
+  // SIGPIPE stoppen zodra hij iets logt.
+  const log = openSync(`${env("IT_WORK")}/daemon-qa.log`, "a");
+  const d = spawn(env("IT_DAEMON_BIN"), [], { env: process.env, stdio: ["ignore", log, log], detached: true });
+  closeSync(log);
   d.unref();
   await waitFor("daemon", async () => (await fetch(`${env("IT_DAEMON_URL")}/api/system`, { headers: { authorization: `Bearer ${env("NODE_TOKEN")}` } })).ok, 40_000, 500);
 }

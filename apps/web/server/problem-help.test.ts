@@ -11,6 +11,7 @@ describe("findProblems", () => {
     ["out_of_memory", "java.lang.OutOfMemoryError: Java heap space"],
     ["out_of_memory", "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory"],
     ["java_version", "java.lang.UnsupportedClassVersionError: Main has been compiled by a more recent version of the Java Runtime"],
+    ["java_version", "Minecraft 26.1 and newer requires running the server with Java 25 or above. For information on how to update Java, see https://docs.papermc.io/misc/java-install"],
     ["port_in_use", "[ERROR]: **** FAILED TO BIND TO PORT!"],
     ["port_in_use", "Error: listen EADDRINUSE: address already in use :::3000"],
     ["missing_jar", "Error: Unable to access jarfile server.jar"],
