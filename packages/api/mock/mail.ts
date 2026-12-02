@@ -60,7 +60,14 @@ function sampleReport(fixed: boolean): s.MailCheckReport {
       ? c("ptr", true, true, `${IPV4} → ${MAIL_HOSTNAME}`, { ipv4: { ip: IPV4, names: [MAIL_HOSTNAME] } })
       : c("ptr", false, true, `${IPV4} → static.10.113.0.203.example.net (expected ${MAIL_HOSTNAME})`, { ipv4: { ip: IPV4, names: ["static.10.113.0.203.example.net"] } }),
     fixed ? c("fcrdns", true, true, `${MAIL_HOSTNAME} → ${IPV4}`) : c("fcrdns", false, true, `PTR name static.10.113.0.203.example.net does not resolve to ${IPV4}.`),
-    fixed ? c("helo", true, true, `myhostname = ${MAIL_HOSTNAME}`) : c("helo", false, true, `myhostname ${MAIL_HOSTNAME} differs from the PTR name.`),
+    fixed
+      ? c("helo", true, true, `myhostname = ${MAIL_HOSTNAME}`, { myhostname: MAIL_HOSTNAME, source: "postfix", system: { hostname: MAIL_HOSTNAME, hosts: [], hosts_read: true } })
+      : c("helo", false, true, `myhostname ${MAIL_HOSTNAME} differs from the PTR name.`, {
+          myhostname: MAIL_HOSTNAME,
+          source: "postfix",
+          // Daemon: hostnaam van de machine en de regels uit /etc/hosts met die naam (mail-wizard, stap Hostnaam).
+          system: { hostname: MAIL_HOSTNAME, hosts: [{ ip: "127.0.1.1", names: [MAIL_HOSTNAME, "mail"] }], hosts_read: true },
+        }),
     c("blacklists", true, true, "Not listed on Spamhaus ZEN, Barracuda, SpamCop or UCEPROTECT L1.", { listed: [] }),
     c("certificate", true, true, `Valid certificate for ${MAIL_HOSTNAME}, expires in 61 days.`, { expiresAt: new Date(Date.now() + 61 * D).toISOString() }),
     c("ports_free", true, true, "No other process on 25, 465, 587, 993."),

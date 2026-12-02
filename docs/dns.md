@@ -292,6 +292,14 @@ New zones are signed: ECDSAP256SHA256 (algorithm 13) as one combined key (CSK), 
 zone page shows the **DS record** (SHA-256) to give the registrar, and the DNSKEY for registrars that ask for the key.
 The check compares the DS at the parent with ours.
 
+**DNSSEC help** (card "DNSSEC at your registrar"): the DS as separate fields (key tag, algorithm, digest type, digest)
+and the DNSKEY (flags 257, protocol 3, algorithm, public key), with step-by-step instructions for Vimexx, TransIP,
+Cloudflare Registrar, Namecheap and a generic variant. The status comes from the check (`dnssec.stage`): the DS is asked
+from the public resolvers (1.1.1.1, 8.8.8.8) **and** directly from the parent's nameservers (no cache), and validation
+from the AD bit of the public resolvers: *DS not at the registrar yet* / *DS found but the key tag (or digest) does not
+match* / *DS correct, resolvers do not validate yet* / *active and validating* / *bogus* (SERVFAIL). The scheduler
+rechecks zones with DNSSEC every 15 minutes until they validate, then every 6 hours (`dnssecTick`, `server/dns/check.ts`).
+
 - **Order when enabling:** DNSSEC is on in the zone first; add the DS at the registrar after the nameservers point here.
   Until the DS is there the zone works unsigned (check: "not at the registrar yet").
 - **Order when disabling or leaving:** remove the DS at the registrar first, wait at least one day (the DS TTL at the

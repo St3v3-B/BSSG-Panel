@@ -327,8 +327,20 @@ naar deze machine wijzen en poort 80/443 moet bereikbaar zijn.
 
 Postfix en Dovecot mounten het volume `panel-caddy-data` read-only en lezen
 `/data/caddy/certificates/<uitgever>/<MAIL_HOSTNAME>/<MAIL_HOSTNAME>.{crt,key}`. Is er nog geen certificaat (de eerste
-minuten), dan starten ze met een zelfondertekend noodcertificaat. Na een vernieuwing (en na de eerste uitgifte) laadt
-het panel dagelijks het certificaat opnieuw via de daemon; met de hand:
+minuten), dan starten ze met een zelfondertekend noodcertificaat.
+
+**Zonder Caddy-herstart** (daemon, `daemon/internal/mail/certwatch.go`, elke minuut):
+
+- Caddy wordt opnieuw aangemaakt zodra `MAIL_HOSTNAME` gezet wordt, tegelijk met het panel; de A-record van
+  `MAIL_HOSTNAME` zet het panel pas daarna (of de beheerder later). De eerste aanvragen van Caddy mislukken dan en Caddy
+  wacht steeds langer voor een nieuwe poging (1, 2, 2, 5, 10 … minuten, tot 6 uur). Serveert Caddy nog geen geldig
+  certificaat terwijl de A/AAAA van `MAIL_HOSTNAME` (gevraagd aan 1.1.1.1, niet `/etc/hosts`) naar deze machine wijst, dan
+  laat de daemon Caddy zijn config ongewijzigd opnieuw laden via de admin-API (`POST /load` met
+  `Cache-Control: must-revalidate`); Caddy vraagt het certificaat dan meteen aan. Hooguit na 2, 5, 10, 30 en daarna
+  elke 60 minuten; een handmatige systeemcheck ("opnieuw controleren" in de wizard) zet die wachttijd terug. Alleen met
+  `HTTP_MODE=direct`.
+- Verandert het certificaat dat Caddy voor `MAIL_HOSTNAME` serveert (eerste uitgifte of vernieuwing), dan draait de daemon
+  meteen `mail-reload` in Postfix en Dovecot. Daarnaast blijft de dagelijkse reload vanuit het panel. Met de hand:
 
 ```
 sudo deploy/mail.sh reload    # = docker exec panel-postfix mail-reload; idem panel-dovecot, panel-rspamd
