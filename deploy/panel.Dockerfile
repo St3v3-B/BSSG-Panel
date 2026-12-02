@@ -55,6 +55,9 @@ RUN mkdir -p apps/web/public \
  && pnpm --filter @panel/web build:cli
 
 FROM ${NODE_IMAGE} AS runtime
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+ && rm -rf /var/lib/apt/lists/*
 # Git-versie van de checkout (door install.sh meegegeven); getoond onder Admin > Settings > Updates.
 ARG PANEL_COMMIT=unknown
 ARG PANEL_COMMIT_DATE=
