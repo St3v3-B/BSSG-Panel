@@ -1530,6 +1530,8 @@ export const contract = {
       create: mutation("admin", z.object({ yaml: z.string().min(1) }), s.TemplateDetail),
       update: mutation("admin", byId.extend({ yaml: z.string().min(1) }), s.TemplateDetail),
       delete: mutation("admin", byId, s.Ok),
+      /** Egg-bestand (Pterodactyl/Pelican, JSON of YAML) omzetten naar template-YAML; slaat niets op. `EGG_INVALID` = geen egg. */
+      fromEgg: mutation("admin", z.object({ text: z.string().min(1).max(1_000_000) }), z.object({ yaml: z.string(), errors: z.array(z.string()), notes: z.array(z.string()) })),
       /** Valideert zonder op te slaan. */
       validate: mutation("admin", z.object({ yaml: z.string() }), z.object({ ok: z.boolean(), errors: z.array(z.string()) })),
     },

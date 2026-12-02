@@ -1350,6 +1350,7 @@ export function createMock(): Implementation {
           return t;
         },
         delete: ({ input }) => ((db.templates = db.templates.filter((t) => t.id !== input.id)), ok),
+        fromEgg: ({ input }) => ({ yaml: `# Converted from egg\nschema: 1\nslug: egg-example\nname: Example\ntype: game\n`, errors: [], notes: [`${input.text.length} characters read (mock)`] }),
         validate: ({ input }) => (input.yaml.includes("schema: 1") ? { ok: true, errors: [] } : { ok: false, errors: ["schema: verwacht 1"] }),
       },
       users: {

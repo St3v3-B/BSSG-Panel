@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import type { TemplateDetail } from "@panel/api";
 import { trpc } from "@/lib/trpc";
 import { AdminError } from "@/app/_components/admin/nodes";
+import { EggConvertCard } from "@/app/_components/admin/egg-convert";
 import { CodeEditor } from "@/app/_components/code-editor";
 import { QueryError } from "@/app/_components/query-error";
 import { Alert, AlertDescription, AlertTitle } from "@/app/_components/ui/alert";
@@ -139,6 +140,7 @@ export function TemplateEditor({ id, onCreated, onDeleted }: { id: number | null
             ))}
         </div>
       </div>
+      {id == null && <EggConvertCard onConverted={(y) => (setYaml(y), reset())} />}
       {validate.data &&
         (validate.data.ok ? (
           <Alert className="border-success/40 bg-success/10 text-success" data-testid="validate-ok">

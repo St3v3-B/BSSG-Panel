@@ -30,6 +30,7 @@ import { getDefaultLimits, getSettings } from "../settings";
 import { withRecommended } from "@panel/api/default-limits";
 import { setUpdatesEnabled, startUpgrade, updatesStatus, updatesSummary } from "../updates";
 import { nodeUpdatesOverview, setNodeUpdateSettings, updateAllNodes, updateNodeById } from "../node-updates";
+import { convertEggFile } from "../importer/egg-file";
 import { templateRow } from "../templates";
 import { forgetServer, getNodeLive, isStale } from "../node-cache";
 import { daemonCommitOf, isOutdated } from "../node-version";
@@ -685,6 +686,11 @@ export const admin = {
       }
       await logActivity({ action: "admin.template.delete", userId: uid(ctx), metadata: { slug: cur.slug }, ip: ctx.ip, ctx });
       return ok;
+    },
+    fromEgg: async ({ input }) => {
+      const r = convertEggFile(input.text);
+      if (!r) throw new TRPCError({ code: "BAD_REQUEST", message: "EGG_INVALID" });
+      return r;
     },
     validate: async ({ input }) => {
       const r = parseTemplate(input.yaml);

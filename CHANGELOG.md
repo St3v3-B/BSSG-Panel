@@ -6,6 +6,20 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-02
+
+### Added
+
+- Admin, Templates, New: convert a Pterodactyl or Pelican egg file (JSON or YAML) into a template.
+
+### Fixed
+
+- Problem help recognises Paper's message that a newer Java version is needed.
+
+### Security
+
+- Converted eggs use shell variables in the start command, so a variable value is never read as shell code.
+
 ## [0.11.0] - 2026-12-02
 
 ### Added

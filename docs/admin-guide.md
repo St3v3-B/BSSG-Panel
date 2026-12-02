@@ -441,6 +441,12 @@ Allocations have a protocol (TCP, UDP or both, the default). Game templates can 
 plus a Steam query port); then the template decides the protocol. Steam games (Valheim, Satisfactory, Palworld, Rust, CS2) and
 Terraria, their ports and what to open in the firewall: see [Steam games and Terraria](steam-games.md).
 
+## Converting a single egg
+
+**Admin, Templates, New** can turn one Pterodactyl or Pelican egg (JSON or YAML, no connection to another panel needed) into a
+template. Choose or paste the egg, read the listed points, check the template and save. Nothing is stored or run before that. Config
+files with the `file`, `ini` or `xml` parser are left out and listed: set the port in those files yourself. Only use eggs you trust.
+
 ## Importing from Pterodactyl or Pelican
 
 **Admin, Servers, Import** brings users, servers and their files over from an existing Pterodactyl (1.x) or Pelican panel. The source is

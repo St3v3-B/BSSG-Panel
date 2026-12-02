@@ -18,7 +18,7 @@ export const PHASE1 = [
   "admin.allocations.list", "admin.allocations.create", "admin.allocations.delete",
   "admin.users.list", "admin.users.get", "admin.users.create", "admin.users.setBlocked", "admin.users.resetTotp",
   "admin.admins.list", "admin.admins.add", "admin.admins.remove",
-  "admin.templates.list", "admin.templates.get", "admin.templates.validate",
+  "admin.templates.list", "admin.templates.get", "admin.templates.validate", "admin.templates.fromEgg",
   "admin.activity.search",
   "admin.settings.get",
 ];

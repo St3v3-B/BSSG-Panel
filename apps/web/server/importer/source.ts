@@ -224,7 +224,7 @@ export class SourceNotFound extends TRPCError {
   }
 }
 
-function eggOf(a: Obj, nest: string | null): SrcEgg {
+export function eggOf(a: Obj, nest: string | null): SrcEgg {
   const images = Object.values(obj(a.docker_images)).map((x) => str(x)).filter(Boolean);
   if (!images.length && str(a.docker_image)) images.push(str(a.docker_image));
   const config = obj(a.config);

@@ -92,13 +92,32 @@ export const varKey = (k: string) => {
 /** Pterodactyl-placeholders in config-bestanden naar die van dit panel. */
 export function convertPlaceholders(v: string): string {
   return v
-    .replace(/\{\{\s*server\.build\.default\.port\s*\}\}/g, "{{SERVER_PORT}}")
-    .replace(/\{\{\s*server\.build\.default\.ip\s*\}\}/g, "{{SERVER_IP}}")
+    .replace(/\{\{\s*server\.(?:build|allocations)\.default\.port\s*\}\}/g, "{{SERVER_PORT}}")
+    .replace(/\{\{\s*server\.(?:build|allocations)\.default\.ip\s*\}\}/g, "{{SERVER_IP}}")
     .replace(/\{\{\s*server\.build\.memory\s*\}\}/g, "{{SERVER_MEMORY}}")
-    .replace(/\{\{\s*server\.build\.env\.([A-Za-z0-9_]+)\s*\}\}/g, (_m, k: string) => `{{${varKey(k)}}}`)
+    .replace(/\{\{\s*server\.(?:build\.env|environment)\.([A-Za-z0-9_]+)\s*\}\}/g, (_m, k: string) => `{{${varKey(k)}}}`)
     .replace(/\{\{\s*env\.([A-Za-z0-9_]+)\s*\}\}/g, (_m, k: string) => `{{${varKey(k)}}}`)
     .replace(/\{\{\s*config\.docker\.interface\s*\}\}/g, "0.0.0.0");
 }
+
+/**
+ * Startcommando van een egg. Zoals in Wings wordt `{{VAR}}` een shellvariabele `${VAR}` (alles staat in de env): een waarde
+ * van een speler komt zo nooit als shellcode in het commando. Bash-syntaxis draait via bash.
+ */
+export function convertStartup(v: string): { startup: string; bash: boolean } {
+  const s = convertPlaceholders(v).replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_m, k: string) => `\${${varKey(k)}}`);
+  const bash = /\[\[|<\(|<<<|\bcoproc\b|(?:^|[\s;])\w+\+?=\(/.test(s);
+  return { startup: bash ? `exec bash -c '${s.replace(/'/g, `'\\''`)}'` : s, bash };
+}
+
+const validRe = (p: string) => {
+  try {
+    return new RegExp(`^(?:${p})$`);
+  } catch {
+    return null;
+  }
+};
+const oneLine = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ");
 
 /** Laravel-validatieregels (bv. `required|string|in:a,b`) naar een regex voor `pattern`, als dat eenduidig kan. */
 export function rulesToPattern(rules: string): string | undefined {
@@ -126,7 +145,7 @@ export function slugFor(egg: SrcEgg): string {
 export function eggToTemplateYaml(egg: SrcEgg, kind: string): { yaml: string; errors: string[]; notes: string[] } {
   const notes: string[] = [];
   const builtins = new Set<string>(BUILTIN_VARIABLES);
-  const variables = [];
+  const variables: Array<{ key: string; name: string; description?: string; default: string; user_editable: boolean; pattern?: string }> = [];
   for (const v of egg.variables) {
     const key = varKey(v.key);
     if (key !== v.key) notes.push(`variable ${v.key} renamed to ${key}`);
@@ -134,18 +153,29 @@ export function eggToTemplateYaml(egg: SrcEgg, kind: string): { yaml: string; er
       notes.push(`variable ${key} is built in and was left out`);
       continue;
     }
-    const pattern = rulesToPattern(v.rules);
+    if (variables.some((x) => x.key === key)) {
+      notes.push(`variable ${key} occurs more than once; the first was taken`);
+      continue;
+    }
+    let pattern = rulesToPattern(v.rules);
+    if (pattern) {
+      const re = validRe(pattern);
+      if (!re || (v.default && !re.test(v.default))) {
+        notes.push(`the rule of variable ${key} ${re ? "does not accept its own default" : "is not a usable regex"} and was left out`);
+        pattern = undefined;
+      }
+    }
     variables.push({ key, name: v.name || key, ...(v.description ? { description: v.description } : {}), default: v.default, user_editable: v.userEditable, ...(pattern ? { pattern } : {}) });
   }
   const stop = !egg.stop || egg.stop.startsWith("^") ? { type: "signal", value: egg.stop === "^X" ? "SIGTERM" : "SIGINT" } : { type: "command", value: egg.stop };
-  const ready = egg.done.length ? egg.done.map(escapeRe).join("|") : ".";
+  const ready = egg.done.length ? egg.done.map((d) => (d.startsWith("regex:") ? `(?:${d.slice(6)})` : escapeRe(d))).join("|") : ".";
   if (!egg.done.length) notes.push("no 'done' text in the egg: the server counts as online on the first output line");
   const config_files = [];
   for (const [path, f] of Object.entries(egg.configFiles ?? {})) {
     const parser = f.parser ?? "file";
-    const format = parser === "properties" || parser === "yaml" || parser === "json" ? parser : null;
+    const format = parser === "yml" ? "yaml" : parser === "properties" || parser === "yaml" || parser === "json" ? parser : null;
     if (!format) {
-      notes.push(`config file ${path} (parser ${parser}) is not supported and was left out`);
+      notes.push(`config file ${path} (parser ${parser}) is not supported and was left out: set the port and other values in that file yourself`);
       continue;
     }
     const set: Record<string, string> = {};
@@ -164,6 +194,8 @@ export function eggToTemplateYaml(egg: SrcEgg, kind: string): { yaml: string; er
     script = `#!/bin/sh\nset -e\ncat > /tmp/egg-install.sh <<'__EGG_INSTALL__'\n${script}\n__EGG_INSTALL__\nexec bash /tmp/egg-install.sh\n`;
     notes.push("the install script runs with bash: the install image must contain bash");
   }
+  const start = convertStartup(egg.startup || "./start.sh");
+  if (start.bash) notes.push("the start command runs with bash: the image must contain bash");
   const image = egg.dockerImages[0] ?? "eclipse-temurin:21-jre";
   if (egg.dockerImages.length > 1) notes.push(`the egg offers ${egg.dockerImages.length} images; the first (${image}) was taken`);
   notes.push("check that the image runs as a non-root user (uid 1000)");
@@ -175,14 +207,14 @@ export function eggToTemplateYaml(egg: SrcEgg, kind: string): { yaml: string; er
     type: "game",
     version: 1,
     image,
-    startup: egg.startup || "./start.sh",
+    startup: start.startup,
     stop,
     ready_pattern: ready,
     variables,
     install: { image: egg.install.container || "alpine:3.20", script },
     config_files,
   };
-  const yaml = `# Converted from ${kind} egg "${egg.name}". Review before saving:\n${notes.map((n) => `# - ${n}\n`).join("")}${stringify(spec, { lineWidth: 0 })}`;
+  const yaml = `# Converted from ${kind} egg "${oneLine(egg.name)}". Review before saving:\n${notes.map((n) => `# - ${oneLine(n)}\n`).join("")}${stringify(spec, { lineWidth: 0 })}`;
   const r = parseTemplate(yaml);
   return { yaml, errors: r.ok ? [] : r.errors, notes };
 }
