@@ -73,6 +73,7 @@ type API struct {
 	dbadmin  DBAdmin
 	dbHost   string
 	upgrader Upgrader
+	nodeUpd  NodeUpdater
 	panelBak PanelBackups
 	relay    Relay
 	npm      NPM
@@ -133,6 +134,8 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /api/metrics", p(a.getMetrics))
 	mux.Handle("POST /api/uptime/probe", p(a.uptimeProbe))
 	mux.Handle("POST /api/update", p(a.updateDaemon))
+	mux.Handle("GET /api/node-update", p(a.nodeUpdateStatus))
+	mux.Handle("POST /api/node-update", p(a.startNodeUpdate))
 	mux.Handle("GET /api/panel-upgrade/status", p(a.panelUpgradeStatus))
 	mux.Handle("POST /api/panel-upgrade", p(a.startPanelUpgrade))
 	mux.Handle("PUT /api/panel-backups/{id}", p(a.startPanelBackup))
@@ -242,7 +245,7 @@ func (a *API) Handler() http.Handler {
 }
 
 // dnsOnlyAllowed: wat een node met NODE_ROLE=dns aanbiedt.
-var dnsOnlyAllowed = []string{"/api/system", "/api/metrics", "/api/stats", "/api/uptime/probe", "/api/update", "/api/dns"}
+var dnsOnlyAllowed = []string{"/api/system", "/api/metrics", "/api/stats", "/api/uptime/probe", "/api/update", "/api/node-update", "/api/dns"}
 
 // dnsOnlyGate weigert op een DNS-only node alles wat servers, routes, databases, mail of HTTP(S) betreft.
 // Zonder geldig node-token gaat het verzoek gewoon door (401/404 zoals altijd): de rol lekt niet naar buiten.

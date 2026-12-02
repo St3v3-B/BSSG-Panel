@@ -93,6 +93,7 @@ fail() { finish failed "$1"; exit 1; }
 WORK=""
 APPLIED=0
 # Unexpected error: before the switch nothing changed yet (failed), after it everything goes back (rolled_back).
+# shellcheck disable=SC2329 # called through the EXIT trap
 on_exit() {
   local rc=$?
   trap - EXIT

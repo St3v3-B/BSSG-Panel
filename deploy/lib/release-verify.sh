@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# shellcheck disable=SC2034 # COSIGN_* are read by the scripts that source this file
 # Signature check of a release (cosign, keyless), shared by deploy/install.sh (panel install/update) and
 # deploy/node-update.sh (remote node update). See docs/development.md, "Verifying a release".
 #

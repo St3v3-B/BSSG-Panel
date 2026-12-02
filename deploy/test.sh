@@ -50,6 +50,7 @@ docker run --rm "${LABELS[@]}" \
     /deploy/mail.sh /deploy/dns-primary.sh /deploy/dns.sh /deploy/test/mail-stack.sh /deploy/panel-env-apply.sh /deploy/test-prebuilt.sh \
     /deploy/panel-backup.sh /deploy/panel-restore.sh /deploy/test-panel-dr.sh /deploy/mail/postfix/dns-resolver.sh /deploy/rebrand-migrate.sh \
     /deploy/upgrade.sh /deploy/lib/progress.sh /deploy/lib/embed-progress.sh /deploy/test-progress.sh \
+    /deploy/node-update.sh /deploy/lib/release-verify.sh /deploy/test-node-update.sh \
   || fail "shellcheck deploy/*.sh"
 pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/dns-primary.sh, deploy/test/mail-stack.sh, deploy/panel-env-apply.sh, deploy/test-prebuilt.sh, deploy/upgrade.sh, deploy/lib/progress.sh"
 docker run --rm "${LABELS[@]}" -v "$DEPLOY/mail:/mail:ro" koalaman/shellcheck:stable -s sh \

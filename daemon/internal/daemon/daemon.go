@@ -32,6 +32,7 @@ import (
 	"panel/daemon/internal/engine"
 	"panel/daemon/internal/mail"
 	"panel/daemon/internal/metrics"
+	"panel/daemon/internal/nodeupdate"
 	"panel/daemon/internal/panel"
 	"panel/daemon/internal/paneldr"
 	"panel/daemon/internal/pdns"
@@ -78,7 +79,9 @@ type Deps struct {
 	SFTPFailDelay time.Duration
 	// Updater vervangt de standaard (PANEL_URL + eigen binary); Restart vervangt SIGTERM naar het eigen proces.
 	Updater *selfupdate.Updater
-	Restart func()
+	// NodeUpdate vervangt de standaard node-update (tests: nep-systemd-run).
+	NodeUpdate *nodeupdate.Service
+	Restart    func()
 	// HelloInterval: hoe vaak de hello herhaald wordt (standaard 5 min); HelloRetry: wachttijd na een mislukte hello (30 s).
 	HelloInterval, HelloRetry time.Duration
 	// DBWatchInterval: hoe vaak de MariaDB-beschikbaarheid gecontroleerd wordt (standaard 20 s).
@@ -251,6 +254,14 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 	if cfg.PanelRepoDir == "" || d.deps.DNSScriptPath != "" {
 		d.dns = newDNSSvc(d)
 		d.api.SetDNS(d.dns)
+	}
+	if cfg.PanelRepoDir == "" {
+		// Remote node (join.sh): bijwerken naar de panelrelease via deploy/node-update.sh (systemd-run).
+		nu := deps.NodeUpdate
+		if nu == nil {
+			nu = &nodeupdate.Service{PanelURL: cfg.PanelURL, StateDir: filepath.Join(cfg.DataDir, "node-update"), EnvFile: cfg.Mail.EnvFile}
+		}
+		d.api.SetNodeUpdate(nu)
 	}
 	if cfg.PanelRepoDir != "" {
 		d.api.SetUpgrade(&upgrade.Service{RepoDir: cfg.PanelRepoDir, UpgradeDir: filepath.Join(cfg.DataDir, "upgrade")})

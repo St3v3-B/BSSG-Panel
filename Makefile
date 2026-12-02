@@ -3,9 +3,9 @@ SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
 GO ?= go
 
-.PHONY: check audit install openapi ts go db-migrate-test upgrade-test uninstall-test get-test prebuilt-test caddy-headers-test panel-dr-test dev integration e2e fmt
+.PHONY: check audit install openapi ts go db-migrate-test upgrade-test uninstall-test get-test prebuilt-test caddy-headers-test panel-dr-test node-update-test dev integration e2e fmt
 
-check: install openapi ts go db-migrate-test upgrade-test uninstall-test get-test prebuilt-test caddy-headers-test panel-dr-test
+check: install openapi ts go db-migrate-test upgrade-test uninstall-test get-test prebuilt-test caddy-headers-test panel-dr-test node-update-test
 	@echo "make check: alles groen"
 
 install:
@@ -70,3 +70,7 @@ caddy-headers-test:
 # eigen panel.instance, PANEL_ROOT in een tijdelijke map; geen systemctl, geen echte panel-*-containers). ~30 s.
 panel-dr-test:
 	bash deploy/test-panel-dr.sh
+
+# Node bijwerken (deploy/node-update.sh): nep-release met testsleutel, nep-docker/systemctl, alles in een tijdelijke map.
+node-update-test:
+	bash deploy/test-node-update.sh
