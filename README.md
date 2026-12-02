@@ -545,8 +545,7 @@ and Harbor Panel to run Minecraft, a few websites and mail for a community with 
 ## Roadmap
 
 Next up: SSH login with public keys, IPv6, mTLS between panel and nodes, more DNS providers, Git submodules for deploys,
-and more one-click apps and game templates. Also planned: moving the daemon from the `github.com/docker/docker` Go package
-to its successor `moby` (see [SECURITY.md](SECURITY.md#known-dependency-alerts)). Out of scope: public sign-up.
+and more one-click apps and game templates. Out of scope: public sign-up.
 What already shipped is in the [changelog](CHANGELOG.md).
 
 ## FAQ

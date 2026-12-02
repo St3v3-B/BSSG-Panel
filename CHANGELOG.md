@@ -6,6 +6,16 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-02
+
+### Changed
+
+- The daemon uses the maintained Docker client `moby` instead of `github.com/docker/docker`.
+
+### Security
+
+- The old package `github.com/docker/docker`, with four reported advisories, is no longer part of the daemon.
+
 ## [0.12.1] - 2026-12-02
 
 ### Changed

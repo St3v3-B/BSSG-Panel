@@ -50,12 +50,9 @@ report it as below.
 
 ## Known dependency alerts
 
-The daemon still uses the Go package `github.com/docker/docker`, which no longer gets fixes. Four advisories are reported for
-it: GHSA-x86f-5xw2-fm2r, GHSA-rg2x-37c3-w2rh, GHSA-vp62-88p7-qqf5 and GHSA-pxq6-2prw-chj9. They are bugs in the Docker Engine.
-Harbor Panel only uses the package as a client, and does not use the affected functions (uploading archives to a container,
-`docker cp`, installing plugins).
+The daemon talks to Docker through `github.com/moby/moby/client`, the maintained successor of `github.com/docker/docker`.
+Image scans on GitHub only list vulnerabilities that already have a fix (`trivy.yaml`).
 
-- **Planned:** move to the successor, `moby`. Until then the alerts are closed on GitHub as "not used".
 - **What you should do:** keep Docker itself up to date on every server; use version 29.5.1 or newer. Check it with
   `docker version -f '{{.Server.Version}}'`.
 
