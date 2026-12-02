@@ -1,5 +1,5 @@
 "use client";
-import { Check, ChevronDown, ChevronRight, Languages, LayoutGrid, LogOut, Menu, PanelLeftClose, PanelLeftOpen, ShieldCheck, User, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Gamepad2, Globe, Languages, LayoutGrid, LogOut, Menu, PanelLeftClose, PanelLeftOpen, ShieldCheck, User, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
@@ -21,6 +21,10 @@ import { RealtimeProvider, useLiveState } from "@/app/_lib/realtime/provider";
 import { initPwa } from "@/app/_lib/pwa";
 import { OnboardingTour } from "@/app/_components/onboarding/tour";
 import { LoginPrompt } from "@/app/_components/account/login-prompt";
+import { useServerNav, type ServerNav } from "@/app/_components/server/server-tabs";
+import { STATUS_DOT, StatusBadge } from "@/app/_components/status-badge";
+import { Skeleton } from "@/app/_components/ui/skeleton";
+import { statusLabel } from "@/app/_lib/format";
 
 const COLLAPSE_KEY = "panel.sidebar.collapsed";
 const CLOSED_GROUPS_KEY = "panel.nav.closedGroups";
@@ -292,8 +296,11 @@ function useClosedGroups(workspace: Workspace, groups: NavGroup[]) {
 /** Inhoud van de zijbalk: ook bij de lade hergebruikt via `inDrawer`. */
 function SidebarBody({ me, collapsed, inDrawer = false }: { me: Me; collapsed: boolean; inDrawer?: boolean }) {
   const t = useT();
-  const { groups, workspace } = useNav(me.isAdmin);
+  const { groups: mainGroups, workspace, pathname } = useNav(me.isAdmin);
   const admin = workspace === "admin";
+  // Op een serverpagina: de onderdelen van die server in plaats van de gewone groepen (met een link terug).
+  const serverNav = useServerNav(admin ? "" : pathname);
+  const groups = serverNav ? serverNav.groups : mainGroups;
   const { isOpen, toggle } = useClosedGroups(workspace, groups);
   const logout = trpc.auth.logout.useMutation({ onSettled: () => (window.location.assign("/login"), undefined) });
   return (
@@ -311,7 +318,13 @@ function SidebarBody({ me, collapsed, inDrawer = false }: { me: Me; collapsed: b
           {admin && !inDrawer && <AdminBanner collapsed={collapsed} />}
         </div>
       )}
-      <nav className="scrollbar-none flex-1 space-y-4 overflow-y-auto overflow-x-hidden p-2.5" aria-label={admin ? `${t.nav.menu}: ${t.shell.ws.admin}` : t.nav.menu} data-testid="nav-groups">
+      <nav
+        className="scrollbar-none flex-1 space-y-4 overflow-y-auto overflow-x-hidden p-2.5"
+        aria-label={serverNav ? t.server.tabsLabel : admin ? `${t.nav.menu}: ${t.shell.ws.admin}` : t.nav.menu}
+        data-testid="nav-groups"
+        data-context={serverNav ? "server" : undefined}
+      >
+        {serverNav && <ServerNavHeader nav={serverNav} collapsed={collapsed} touch={inDrawer} />}
         {groups.map((g, i) => (
           <Group key={`${workspace}-${g.id}`} group={g} workspace={workspace} first={i === 0} collapsed={collapsed} touch={inDrawer} admin={admin} open={collapsed || !!g.flat || isOpen(g.id)} onToggle={() => toggle(g.id)} />
         ))}
@@ -395,6 +408,57 @@ function Group({ group, workspace, first, collapsed, touch, admin, open, onToggl
   );
 }
 
+/** Kop van de servernavigatie: terug naar alle servers, en de open server met zijn status. */
+function ServerNavHeader({ nav, collapsed, touch }: { nav: ServerNav; collapsed: boolean; touch: boolean }) {
+  const t = useT();
+  const s = nav.server;
+  const Icon = s?.type === "web" ? Globe : Gamepad2;
+  return (
+    <div className="space-y-2" data-testid="server-nav">
+      <Link
+        href="/"
+        aria-label={collapsed ? t.server.allServers : undefined}
+        title={collapsed ? t.server.allServers : undefined}
+        className={cn(
+          "flex items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+          touch ? "min-h-11" : "min-h-8",
+          collapsed && "justify-center px-0",
+        )}
+        data-testid="server-nav-back"
+      >
+        <ArrowLeft className="size-4 shrink-0" aria-hidden />
+        {!collapsed && <span className="truncate">{t.server.allServers}</span>}
+      </Link>
+      {collapsed ? (
+        <div className="relative mx-auto grid size-9 place-items-center rounded-lg border border-border bg-card text-primary" title={s ? `${s.name} · ${statusLabel(s.status)}` : undefined} data-testid="server-nav-card">
+          <Icon className="size-4.5" aria-hidden />
+          {s && <span className={cn("absolute -right-0.5 -top-0.5 size-2 rounded-full ring-2 ring-background", STATUS_DOT[s.status])} aria-hidden />}
+          {s && <span className="sr-only">{`${s.name} · ${statusLabel(s.status)}`}</span>}
+        </div>
+      ) : (
+        <div className="flex items-center gap-2.5 rounded-xl border border-border bg-card px-3 py-2 shadow-card" data-testid="server-nav-card">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+            <Icon className="size-4" aria-hidden />
+          </span>
+          {s ? (
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="truncate text-sm font-semibold leading-tight" title={s.name}>
+                {s.name}
+              </div>
+              <StatusBadge status={s.status} lastSeenAt={s.lastSeenAt} className="px-1.5 text-[11px]" />
+            </div>
+          ) : (
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Skeleton className="h-4 w-28" />
+              <Skeleton className="h-4 w-16" />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Kleine stip in de navigatie; de tekst is voor schermlezers en als tooltip. */
 function NavDot({ label, className }: { label: string; className?: string }) {
   return (
@@ -414,7 +478,7 @@ function NavRow({ item, workspace, collapsed, touch, admin }: { item: NavItem; w
         aria-label={collapsed ? item.label : undefined}
         title={collapsed ? item.label : undefined}
         data-active={item.active || undefined}
-        data-tour={`nav-${workspace}-${item.id}`}
+        data-tour={item.tour ?? `nav-${workspace}-${item.id}`}
         data-nav-id={item.id}
         className={cn(
           "flex items-center gap-3 rounded-xl px-3 text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",

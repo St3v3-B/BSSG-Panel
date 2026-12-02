@@ -3,6 +3,7 @@ import { ArrowLeft, Gamepad2, Globe, Shield } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { trpc } from "@/lib/trpc";
+import { cn } from "@/lib/utils";
 import { MaintenanceNotice } from "@/app/_components/maintenance-notice";
 import { CopyText } from "@/app/_components/copy-button";
 import { QueryError } from "@/app/_components/query-error";
@@ -44,7 +45,7 @@ export default function ServerLayout({ children }: { children: ReactNode }) {
             <Skeleton className="h-4 w-40" />
           </div>
         </div>
-        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-10 w-full md:hidden" />
         <Skeleton className="h-[28rem] rounded-2xl" />
       </div>
     );
@@ -53,8 +54,8 @@ export default function ServerLayout({ children }: { children: ReactNode }) {
   return (
     <div className="space-y-5 sm:space-y-6">
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <BackLink />
+        <div className={cn("flex items-center justify-between gap-3 md:justify-end", !(me.data?.isAdmin && me.data.totpVerified) && "md:hidden")}>
+          <BackLink className="md:hidden" />
           {me.data?.isAdmin && me.data.totpVerified && (
             <Button asChild variant="outline" size="sm" data-testid="admin-manage">
               <Link href={`/admin/servers/${s.uuid}`}>
@@ -94,10 +95,10 @@ export default function ServerLayout({ children }: { children: ReactNode }) {
   );
 }
 
-function BackLink() {
+function BackLink({ className }: { className?: string }) {
   const t = useT();
   return (
-    <Link href="/" className="-ml-1 inline-flex min-h-8 items-center gap-1 rounded-lg px-1 text-sm text-muted-foreground transition-colors hover:text-foreground">
+    <Link href="/" className={cn("-ml-1 inline-flex min-h-8 items-center gap-1 rounded-lg px-1 text-sm text-muted-foreground transition-colors hover:text-foreground", className)}>
       <ArrowLeft className="size-4" /> {t.nav.myServers}
     </Link>
   );

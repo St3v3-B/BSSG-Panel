@@ -180,6 +180,8 @@ export const nl: Dict = {
     primary: "(primair)",
     cores: (n, one) => `${n} ${one ? "core" : "cores"}`,
     tabsLabel: "Serveronderdelen",
+    navGroups: { manage: "Beheer", data: "Bestanden & data", network: "Netwerk", config: "Configuratie" },
+    allServers: "Alle servers",
     tabs: { console: "Console", logs: "Logs", files: "Bestanden", domains: "Domeinen", network: "Netwerk", bedrock: "Bedrock", players: "Spelers", plugins: "Plugins", mods: "Mods", databases: "Databases", apps: "Apps", stats: "Statistieken", deploy: "Deploy", backups: "Backups", schedules: "Schema's", users: "Gebruikers", settings: "Instellingen" },
     askOwner: "Vraag de eigenaar van de server om je dit recht te geven.",
   },
