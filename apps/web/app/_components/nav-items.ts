@@ -67,6 +67,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** Stip met uitleg (bv. "Update beschikbaar"). */
   dot?: string;
+  /** Eigen data-tour (bv. "server-tab-files" voor de onderdelen van een server); anders "nav-<werkruimte>-<id>". */
+  tour?: string;
 }
 
 export interface NavGroup {

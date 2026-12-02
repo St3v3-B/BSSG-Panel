@@ -11,20 +11,52 @@ import { trpc } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { getT, useT } from "@/app/_lib/i18n";
 import { featureAllows, useFeatures } from "@/app/_components/setup/use-features";
+import type { NavGroup } from "@/app/_components/nav-items";
+
+/** Groepen van de serveronderdelen in de zijbalk (in deze volgorde). */
+export const SERVER_TAB_GROUPS = ["manage", "data", "network", "config"] as const;
+export type ServerTabGroup = (typeof SERVER_TAB_GROUPS)[number];
 
 export interface ServerTab {
   key: string;
   href: string;
   label: string;
   icon: typeof Globe;
+  group: ServerTabGroup;
 }
 
-/** Welke tabbladen deze gebruiker op deze server ziet (op basis van type en rechten). */
-export function serverTabs(server: Pick<ServerDetail, "uuid" | "type" | "isOwner" | "permissions"> & { terminal?: Pick<ServerDetail["terminal"], "enabled">; domainsAllowed?: boolean; network?: Pick<ServerDetail["network"], "role">; content?: ContentKind | null; bedrock?: boolean; players?: boolean; bluemap?: boolean }): ServerTab[] {
+/** Indeling van de onderdelen in groepen; een onbekende sleutel valt onder Beheer. */
+const TAB_GROUP: Record<string, ServerTabGroup> = {
+  console: "manage",
+  stats: "manage",
+  terminal: "manage",
+  players: "manage",
+  activity: "manage",
+  map: "manage",
+  uptime: "manage",
+  files: "data",
+  content: "data",
+  apps: "data",
+  deploy: "data",
+  staging: "data",
+  databases: "data",
+  backups: "data",
+  domains: "network",
+  network: "network",
+  bedrock: "network",
+  schedules: "config",
+  users: "config",
+  settings: "config",
+};
+
+type ServerTabInput = Pick<ServerDetail, "uuid" | "type" | "isOwner" | "permissions"> & { terminal?: Pick<ServerDetail["terminal"], "enabled">; domainsAllowed?: boolean; network?: Pick<ServerDetail["network"], "role">; content?: ContentKind | null; bedrock?: boolean; players?: boolean; bluemap?: boolean };
+
+/** Welke onderdelen deze gebruiker op deze server ziet (op basis van type en rechten). Enige bron voor tabbalk en zijbalk. */
+export function serverTabs(server: ServerTabInput): ServerTab[] {
   const base = `/servers/${server.uuid}`;
   const has = (p: Permission) => server.permissions.includes(p);
   const l = getT().server.tabs;
-  const tabs: ServerTab[] = [server.type === "web" ? { key: "console", href: base, label: l.logs, icon: ScrollText } : { key: "console", href: base, label: l.console, icon: SquareTerminal }];
+  const tabs: Omit<ServerTab, "group">[] = [server.type === "web" ? { key: "console", href: base, label: l.logs, icon: ScrollText } : { key: "console", href: base, label: l.console, icon: SquareTerminal }];
   if (has("console.read")) tabs.push({ key: "stats", href: `${base}/stats`, label: l.stats, icon: ChartLine });
   if (has("files.read")) tabs.push({ key: "files", href: `${base}/files`, label: l.files, icon: FolderOpen });
   if (server.players && has("players.read")) tabs.push({ key: "players", href: `${base}/players`, label: l.players, icon: Contact });
@@ -45,9 +77,76 @@ export function serverTabs(server: Pick<ServerDetail, "uuid" | "type" | "isOwner
   // Uptime van buitenaf: zien met elke toegang, beheren als eigenaar (de server controleert dat).
   tabs.push({ key: "uptime", href: `${base}/uptime`, label: getT().obs.uptime.tab, icon: Activity });
   tabs.push({ key: "settings", href: `${base}/settings`, label: l.settings, icon: Settings });
-  return tabs;
+  return tabs.map((t) => ({ ...t, group: TAB_GROUP[t.key] ?? "manage" }));
 }
 
+/** De onderdelen per groep (lege groepen weggelaten), in de volgorde van `SERVER_TAB_GROUPS`. */
+export function groupServerTabs(tabs: ServerTab[]): { group: ServerTabGroup; tabs: ServerTab[] }[] {
+  return SERVER_TAB_GROUPS.map((group) => ({ group, tabs: tabs.filter((t) => t.group === group) })).filter((g) => g.tabs.length > 0);
+}
+
+const trimSlash = (p: string) => (p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p);
+
+/** Het onderdeel is open: de console alleen op precies de serverpagina, de rest ook op subpagina's. */
+export function serverTabActive(tab: Pick<ServerTab, "key" | "href">, pathname: string): boolean {
+  const p = trimSlash(pathname);
+  return tab.key === "console" ? p === tab.href : p === tab.href || p.startsWith(`${tab.href}/`);
+}
+
+/** De server-uuid als het pad een serverpagina is (/servers/<uuid>/…), anders null (ook bij /servers/new). */
+export function serverUuidFromPath(pathname: string): string | null {
+  const m = /^\/servers\/([^/]+)(?:\/|$)/.exec(pathname);
+  if (!m?.[1] || m[1] === "new") return null;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return null;
+  }
+}
+
+/** Zichtbare onderdelen van deze server voor deze gebruiker (type, rechten, features, plugins/mods). */
+export function useServerTabs(server: ServerDetail | undefined): ServerTab[] {
+  const hasFiles = server?.type === "game" && server.permissions.includes("files.read");
+  const info = trpc.content.info.useQuery({ uuid: server?.uuid ?? "" }, { enabled: !!server && hasFiles, staleTime: 5 * 60_000, retry: false });
+  const features = useFeatures();
+  if (!server) return [];
+  const game = server.type === "game";
+  return serverTabs({
+    ...server,
+    content: info.data?.supported ? info.data.kind : null,
+    bedrock: game && !!bedrockPlatform(server.templateSlug),
+    players: game && !!playersPlatform(server.templateSlug),
+    bluemap: game && ["paper", "folia", "fabric"].includes(server.templateSlug),
+  }).filter((x) => featureAllows(features, x.key));
+}
+
+export interface ServerNav {
+  uuid: string;
+  server: ServerDetail | undefined;
+  groups: NavGroup[];
+}
+
+/**
+ * Navigatie binnen een server voor de zijbalk en de lade: dezelfde onderdelen als de tabbalk, ingedeeld in groepen.
+ * null buiten een serverpagina of als de server niet te laden is (dan blijft de gewone navigatie staan).
+ */
+export function useServerNav(pathname: string): ServerNav | null {
+  const uuid = serverUuidFromPath(pathname);
+  // Zelfde sleutel en opties als useServer(): gedeelde cache met de serverpagina.
+  const query = trpc.servers.get.useQuery({ uuid: uuid ?? "" }, { enabled: !!uuid, retry: false, staleTime: 10_000 });
+  const tabs = useServerTabs(uuid ? query.data : undefined);
+  const g = useT().server.navGroups;
+  if (!uuid || query.error) return null;
+  const p = trimSlash(pathname);
+  const groups: NavGroup[] = groupServerTabs(tabs).map(({ group, tabs }) => ({
+    id: `server-${group}`,
+    title: g[group],
+    items: tabs.map((x) => ({ id: `server-${x.key}`, tour: `server-tab-${x.key}`, href: x.href, label: x.label, icon: x.icon, active: serverTabActive(x, pathname), current: p === x.href })),
+  }));
+  return { uuid, server: query.data, groups };
+}
+
+/** Horizontale tabbalk: alleen op smalle schermen; vanaf md staan de onderdelen in de zijbalk. */
 export function ServerTabs({ server }: { server: ServerDetail }) {
   const pathname = usePathname() ?? "";
   const t = useT();
@@ -56,14 +155,11 @@ export function ServerTabs({ server }: { server: ServerDetail }) {
     // houd het actieve tabblad zichtbaar op smalle schermen
     nav.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ inline: "center", block: "nearest" });
   }, [pathname]);
-  const hasFiles = server.type === "game" && server.permissions.includes("files.read");
-  const info = trpc.content.info.useQuery({ uuid: server.uuid }, { enabled: hasFiles, staleTime: 5 * 60_000, retry: false });
-  const features = useFeatures();
-  const tabs = serverTabs({ ...server, content: info.data?.supported ? info.data.kind : null, bedrock: server.type === "game" && !!bedrockPlatform(server.templateSlug), players: server.type === "game" && !!playersPlatform(server.templateSlug), bluemap: server.type === "game" && ["paper", "folia", "fabric"].includes(server.templateSlug) }).filter((x) => featureAllows(features, x.key));
+  const tabs = groupServerTabs(useServerTabs(server)).flatMap((g) => g.tabs);
   return (
-    <nav ref={nav} className="scrollbar-none -mx-4 flex snap-x gap-1 overflow-x-auto border-b border-border px-4 sm:mx-0 sm:px-0" aria-label={t.server.tabsLabel}>
+    <nav ref={nav} className="scrollbar-none -mx-4 flex snap-x gap-1 overflow-x-auto border-b border-border px-4 sm:mx-0 sm:px-0 md:hidden" aria-label={t.server.tabsLabel} data-testid="server-tabs">
       {tabs.map((t) => {
-        const active = t.key === "console" ? pathname === t.href : pathname === t.href || pathname.startsWith(`${t.href}/`);
+        const active = serverTabActive(t, pathname);
         return (
           <Link
             key={t.key}

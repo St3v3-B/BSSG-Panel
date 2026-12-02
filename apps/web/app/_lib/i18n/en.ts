@@ -181,6 +181,8 @@ export const en = {
     primary: "(primary)",
     cores: (n: string, one: boolean) => `${n} ${one ? "core" : "cores"}`,
     tabsLabel: "Server sections",
+    navGroups: { manage: "Manage", data: "Files & data", network: "Network", config: "Configuration" },
+    allServers: "All servers",
     tabs: { console: "Console", logs: "Logs", files: "Files", domains: "Domains", network: "Network", bedrock: "Bedrock", players: "Players", plugins: "Plugins", mods: "Mods", databases: "Databases", apps: "Apps", stats: "Statistics", deploy: "Deploy", backups: "Backups", schedules: "Schedules", users: "Users", settings: "Settings" },
     askOwner: "Ask the server owner to give you this permission.",
   },

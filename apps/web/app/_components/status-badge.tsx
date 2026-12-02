@@ -5,7 +5,7 @@ import { formatDate, statusLabel, STATUS_VARIANT } from "@/app/_lib/format";
 import { useT } from "@/app/_lib/i18n";
 import { cn } from "@/lib/utils";
 
-const DOT: Record<ServerStatus, string> = {
+export const STATUS_DOT: Record<ServerStatus, string> = {
   installing: "bg-info animate-pulse",
   install_failed: "bg-destructive",
   offline: "bg-muted-foreground",
@@ -23,7 +23,7 @@ export function StatusBadge({ status, className, lastSeenAt }: { status: ServerS
   const title = status === "unknown" && lastSeenAt !== undefined ? (lastSeenAt ? t.common.lastSeen(formatDate(lastSeenAt)) : t.common.neverSeen) : undefined;
   return (
     <Badge variant={STATUS_VARIANT[status]} className={className} data-status={status} title={title}>
-      {status === "sleeping" ? <Moon aria-hidden /> : <span className={cn("size-1.5 rounded-full", DOT[status])} aria-hidden />}
+      {status === "sleeping" ? <Moon aria-hidden /> : <span className={cn("size-1.5 rounded-full", STATUS_DOT[status])} aria-hidden />}
       {statusLabel(status)}
     </Badge>
   );
