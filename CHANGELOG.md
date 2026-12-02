@@ -6,6 +6,17 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-02
+
+### Changed
+
+- Mail images: Unbound and Radicale are now based on Alpine, Postfix on Debian 13.
+- Image scans only report vulnerabilities that have a fix (`trivy.yaml`).
+
+### Security
+
+- The phpMyAdmin image no longer contains a compiler and development packages.
+
 ## [0.12.0] - 2026-12-02
 
 ### Added
