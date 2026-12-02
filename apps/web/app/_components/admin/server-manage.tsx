@@ -261,6 +261,9 @@ export function MoveNodeCard({ server, onMoved }: { server: ServerDetail; onMove
       onMoved?.();
     },
   });
+  // Voortgang (stap, en welke domeinen in de eigen DNS omgezet worden) zolang de verhuizing loopt.
+  const status = trpc.admin.servers.transferStatus.useQuery({ uuid: server.uuid }, { enabled: move.isPending, refetchInterval: move.isPending ? 1000 : false });
+  const dnsDone = move.data?.dns;
   const targetName = others.find((n) => n.id === target)?.name ?? "";
   return (
     <Card data-testid="move-card">
@@ -303,8 +306,27 @@ export function MoveNodeCard({ server, onMoved }: { server: ServerDetail; onMove
             {t.adminServer.moveDone}
           </p>
         )}
+        {dnsDone && dnsDone.switched.length > 0 && (
+          <p className="text-sm text-muted-foreground" data-testid="move-dns-switched">
+            {t.adminServer.moveDnsSwitched(dnsDone.switched.join(", "))}
+          </p>
+        )}
+        {dnsDone && dnsDone.notPropagated.length > 0 && (
+          <p className="text-sm text-warning" data-testid="move-dns-slow">
+            {t.adminServer.moveDnsNotPropagated(dnsDone.notPropagated.join(", "))}
+          </p>
+        )}
+        {dnsDone && dnsDone.manual.length > 0 && (
+          <p className="text-sm text-warning" data-testid="move-dns-manual">
+            {t.adminServer.moveDnsManual(dnsDone.manual.join(", "))}
+          </p>
+        )}
         {move.isSuccess && <p className="text-sm text-muted-foreground">{t.adminServer.moveDnsHint}</p>}
-        {move.isPending && <p className="text-sm text-muted-foreground">{t.adminServer.moving}</p>}
+        {move.isPending && (
+          <p className="text-sm text-muted-foreground" role="status" data-testid="move-progress">
+            {status.data ? t.adminServer.moveStep[status.data.step] : t.adminServer.moving}
+          </p>
+        )}
         {target !== null &&
           (confirm ? (
             <div className="flex flex-wrap items-center gap-2">

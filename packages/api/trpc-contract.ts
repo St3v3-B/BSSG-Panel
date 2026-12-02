@@ -1484,8 +1484,12 @@ export const contract = {
        * maakt hem aan op de doelnode, verwijdert hem pas daarna van de bron. Bij een fout blijft de bron intact.
        * `allocationIds` = vrije allocations op de doelnode (eerste = primair); weglaten = eerste vrije
        * (zoveel als de server nu heeft). Web: geen allocations. Domeinen en routes verhuizen mee.
+       * Domeinen in de eigen DNS: records die naar de oude node wijzen worden vóór de route (en dus de SSL-aanvraag) op
+       * de doelnode omgezet (korte TTL, begrensd wachten op de secundaires) en bij een fout teruggezet; zie `dns` in het resultaat.
        */
-      transfer: mutation("admin", server.extend({ nodeId: s.Id, allocationIds: z.array(s.Id).optional() }), s.Ok),
+      transfer: mutation("admin", server.extend({ nodeId: s.Id, allocationIds: z.array(s.Id).optional() }), s.TransferResult),
+      /** Voortgang van een lopende verhuizing van deze server (null = er loopt er geen). */
+      transferStatus: query("admin", server, s.TransferStatus.nullable()),
       /** Opschorten stopt de server; eigenaar en subusers kunnen dan niet starten, schrijven of SFTP'en. Admins wel. */
       /** Domeinen koppelen aan een game-server toestaan (bv. play.example.com of map.example.com). */
       setDomainsAllowed: mutation("admin", server.extend({ allowed: z.boolean() }), s.Ok),

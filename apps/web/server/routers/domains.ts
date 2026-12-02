@@ -58,7 +58,8 @@ async function domainById(ctx: Ctx, id: number, need: "any" | "domain.manage", m
 /** Caddy leidt wildcard af uit de host: `*.<hostname>`. */
 export const routeHost = (d: Pick<DomainRow, "hostname" | "wildcard">) => (d.wildcard ? `*.${d.hostname}` : d.hostname);
 
-export async function routeFor(d: Pick<DomainRow, "hostname" | "targetPort" | "redirectTo" | "wildcard" | "dnsProviderId"> & { readOnly?: boolean }, serverUuid: string): Promise<DaemonRoute> {
+/** `onNode`: de node waar de route komt als dat (nog) niet die uit de database is (verhuizen). */
+export async function routeFor(d: Pick<DomainRow, "hostname" | "targetPort" | "redirectTo" | "wildcard" | "dnsProviderId"> & { readOnly?: boolean }, serverUuid: string, onNode?: { isLocal: boolean }): Promise<DaemonRoute> {
   let dns_challenge: DaemonRoute["dns_challenge"] = null;
   if (d.wildcard) {
     const [p] = d.dnsProviderId ? await getDb().select().from(schema.dnsProviders).where(eq(schema.dnsProviders.id, d.dnsProviderId)) : [];
@@ -70,7 +71,7 @@ export async function routeFor(d: Pick<DomainRow, "hostname" | "targetPort" | "r
         .from(schema.servers)
         .innerJoin(schema.nodes, eq(schema.nodes.id, schema.servers.nodeId))
         .where(eq(schema.servers.uuid, serverUuid));
-      dns_challenge = s ? await ownDnsChallenge(d.hostname, s.ownerId, { isLocal: s.isLocal }) : null;
+      dns_challenge = s ? await ownDnsChallenge(d.hostname, s.ownerId, { isLocal: onNode?.isLocal ?? s.isLocal }) : null;
       if (!dns_challenge) throw new TRPCError({ code: "BAD_REQUEST", message: "WILDCARD_NEEDS_DNS_PROVIDER" });
     }
   }

@@ -11,12 +11,17 @@
  * node als `panel-mariadb:3306`, dus de siteconfig verandert niet. Na de database-update (host_id) wordt de bron-
  * database verwijderd.
  *
- * Volgorde: bron stoppen -> doel aanmaken (skip_install) -> data kopieren -> databases kopieren -> routes op het doel ->
- * database-update (node + allocations + host_id) -> doel starten (als hij draaide) -> bron verwijderen.
- * Alles vóór de database-update wordt bij een fout teruggedraaid door de doelserver te verwijderen;
- * de bron blijft dan ongemoeid (en wordt weer gestart als hij draaide).
+ * Volgorde: bron stoppen -> doel aanmaken (skip_install) -> data kopieren -> databases kopieren -> DNS omzetten (eigen
+ * DNS, zie ../dns/move.ts) -> routes op het doel -> database-update (node + allocations + host_id) -> doel starten (als
+ * hij draaide) -> bron verwijderen.
+ * Alles vóór de database-update wordt bij een fout teruggedraaid door de doelserver te verwijderen en de DNS-records
+ * terug te zetten; de bron blijft dan ongemoeid (en wordt weer gestart als hij draaide).
+ *
+ * DNS vóór de routes: met de route vraagt Caddy (of NPM) op de doelnode meteen een certificaat aan. Staan de records van
+ * het domein in de eigen DNS, dan wijzen ze op dat moment al (met korte TTL, en bij de secundaires) naar de doelnode,
+ * zodat de ACME-controle direct slaagt. Domeinen buiten de eigen DNS komen in `dns.manual` van het resultaat.
  */
-import { bedrockPlatform, type Implementation } from "@panel/api";
+import { bedrockPlatform, type Implementation, type TransferDns, type TransferStatus, type TransferStep } from "@panel/api";
 import { TRPCError } from "@trpc/server";
 import { and, asc, count, eq, isNull } from "drizzle-orm";
 import { logActivity } from "../activity";
@@ -33,12 +38,24 @@ import { assignAllocations, checkAllocations, nodeById } from "./admin";
 import { isMc, routeFor } from "./domains";
 import { pokeRelay } from "../relay";
 import { assertNotInMaintenance } from "../node-maintenance";
+import { isDnsEnabled } from "../dns/state";
+import { dnsNodeOverrides, dnsTouch } from "../dns/zones";
+import { addrMap, applyDnsMove, finishDnsMove, nodeAddrs, planDnsMove, realDnsMoveDeps, revertDnsMove, waitForDns, type AddrKind, type AddrMap, type DnsMoveDeps, type DnsMovePlan } from "../dns/move";
 
 const ok = { ok: true as const };
 const inProgress = new Set<string>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const precondition = (m: string) => new TRPCError({ code: "PRECONDITION_FAILED", message: m });
 export const transferPollMs = { value: 1000 };
+/** Vervangbaar in tests (nep-PowerDNS, nep-klok, nep-adressen). */
+export const transferDnsDeps: { deps: () => DnsMoveDeps; addrs: (node: Parameters<typeof nodeAddrs>[0], kind: AddrKind) => ReturnType<typeof nodeAddrs> } = {
+  deps: realDnsMoveDeps,
+  addrs: nodeAddrs,
+};
+
+/** Voortgang per server-uuid (alleen in dit proces; admin.servers.transferStatus). */
+const progress = new Map<string, TransferStatus>();
+export const transferStatus: Implementation["admin"]["servers"]["transferStatus"] = async ({ input }) => progress.get(input.uuid) ?? null;
 
 async function waitForState(d: ReturnType<typeof daemonFor>, uuid: string, states: string[], timeoutMs: number) {
   const t0 = Date.now();
@@ -133,6 +150,15 @@ export const transfer: Implementation["admin"]["servers"]["transfer"] = async ({
   const wasRunning = before.state === "online";
 
   inProgress.add(uuid);
+  progress.set(uuid, { step: wasRunning ? "stopping" : "creating", startedAt: new Date(), dns: null });
+  const step = (st: TransferStep) => {
+    const p = progress.get(uuid);
+    if (p) p.step = st;
+  };
+  const domains = await db.select().from(schema.domains).where(eq(schema.domains.serverId, b.server.id)).orderBy(asc(schema.domains.id));
+  const dnsResult: TransferDns = { switched: [], manual: [], notPropagated: [] };
+  const warnings: string[] = [];
+  let dnsPlan: DnsMovePlan | null = null;
   let targetCreated = false;
   let stopped = false;
   const createdOnTarget: { name: string; username: string }[] = [];
@@ -143,6 +169,7 @@ export const transfer: Implementation["admin"]["servers"]["transfer"] = async ({
       await call(() => waitForState(src, uuid, ["offline"], 120_000));
     }
 
+    step("creating");
     const targetAllocs = allIds.length ? await checkAllocations(db, allIds, target.id, null) : [];
     const spec = buildServerSpec({
       uuid,
@@ -157,6 +184,7 @@ export const transfer: Implementation["admin"]["servers"]["transfer"] = async ({
     await call(() => dst.createServer(spec));
     targetCreated = true;
 
+    step("copying");
     await call(async () => dst.importData(uuid, await src.exportData(uuid)));
 
     // Geyser luistert op de Bedrock-poort en praat met de Java-poort; beide kunnen op het doel anders zijn.
@@ -166,6 +194,7 @@ export const transfer: Implementation["admin"]["servers"]["transfer"] = async ({
 
     // Databases kopieren: zelfde naam, gebruiker en wachtwoord. Pas na een gelukte create telt de database als
     // "van ons" op het doel (een bestaande met dezelfde naam geeft 409 en wordt dus nooit weggegooid).
+    step("databases");
     for (const r of movable) {
       const password = decrypt(r.d.passwordEnc);
       await call(() => dst.dbCreate(r.d.name, r.d.username, password));
@@ -173,10 +202,21 @@ export const transfer: Implementation["admin"]["servers"]["transfer"] = async ({
       await call(async () => dst.dbImport(r.d.name, await src.dbDump(r.d.name)));
     }
 
-    // Routes (web en game-domeinen) op de doelnode zetten voordat de database verandert.
-    const domains = await db.select().from(schema.domains).where(eq(schema.domains.serverId, b.server.id));
-    for (const d of domains.filter((d) => !isMc(d) && d.verifiedAt)) await call(async () => dst.putRoute(await routeFor(d, uuid)));
+    // DNS omzetten (eigen DNS) vóór de routes: de route start op de doelnode de certificaataanvraag.
+    if (domains.length) {
+      step("dns");
+      dnsPlan = await moveDns(b.server.id, b.node, target, domains, dnsResult, warnings);
+      progress.get(uuid)!.dns = dnsResult;
+      if (dnsResult.switched.length) {
+        await logActivity({ action: "admin.server.transfer.dns", userId: ctx.session!.userId, serverId: b.server.id, metadata: { serverUuid: uuid, from: b.node.id, to: target.id, hostnames: dnsResult.switched, manual: dnsResult.manual, notPropagated: dnsResult.notPropagated }, ip: ctx.ip, ctx });
+      }
+    }
 
+    // Routes (web en game-domeinen) op de doelnode zetten voordat de database verandert.
+    step("routes");
+    for (const d of domains.filter((d) => !isMc(d) && d.verifiedAt)) await call(async () => dst.putRoute(await routeFor(d, uuid, target)));
+
+    step("switching");
     await db.transaction(async (tx) => {
       await checkAllocations(tx, allIds, target.id, null);
       // Oude allocations (andere node) vrijgeven, nieuwe toewijzen.
@@ -190,14 +230,28 @@ export const transfer: Implementation["admin"]["servers"]["transfer"] = async ({
     if (targetCreated) await dst.deleteServer(uuid).catch(() => undefined);
     for (const c of createdOnTarget) await dst.dbDrop(c.name, c.username).catch(() => undefined);
     if (stopped) await src.power(uuid, "start").catch(() => undefined);
+    dnsNodeOverrides.delete(b.server.id);
+    if (dnsPlan?.edits.length) {
+      const reverted = await revertDnsMove(dnsPlan, transferDnsDeps.deps()).then(
+        () => true,
+        (err: Error) => (console.warn(`[transfer] DNS revert ${uuid}: ${err.message}`), false),
+      );
+      await logActivity({ action: "admin.server.transfer.dns_reverted", userId: ctx.session!.userId, serverId: b.server.id, metadata: { serverUuid: uuid, from: b.node.id, to: target.id, hostnames: dnsResult.switched, ok: reverted }, ip: ctx.ip, ctx });
+    }
+    progress.delete(uuid);
     inProgress.delete(uuid);
     throw e;
   }
 
+  // De database kent nu de doelnode: de override is niet meer nodig. TTL terug en de zones gelijkzetten (ook SRV-poorten).
+  dnsNodeOverrides.delete(b.server.id);
+  if (dnsPlan?.edits.length) await finishDnsMove(dnsPlan, transferDnsDeps.deps()).catch((e: Error) => warnings.push(`dns ttl restore failed: ${e.message}`));
+  for (const d of domains) await dnsTouch(d.hostname);
+
   // HTTP(S)-relays van bron en doel: de hostnamen zijn verhuisd (best effort; anders binnen een minuut).
   if (b.node.httpRelayNodeId || target.httpRelayNodeId) void pokeRelay([b.node.httpRelayNodeId, target.httpRelayNodeId]);
 
-  const warnings: string[] = [];
+  step("starting");
   try {
     if (wasRunning) {
       await dst.power(uuid, "start");
@@ -223,6 +277,7 @@ export const transfer: Implementation["admin"]["servers"]["transfer"] = async ({
       warnings.push(`updating velocity.toml failed: ${(e as Error).message}`);
     }
   }
+  step("cleanup");
   // Bron opruimen (verwijdert ook de routes daar). Mislukt dit, dan blijft er een stale kopie: waarschuwing.
   try {
     await src.deleteServer(uuid);
@@ -238,14 +293,59 @@ export const transfer: Implementation["admin"]["servers"]["transfer"] = async ({
     }
   }
   if (movable.length && movable[0]!.h.host !== targetHost!.host) warnings.push(`database host name changed from ${movable[0]!.h.host} to ${targetHost!.host}: update the site configuration`);
+  progress.delete(uuid);
   inProgress.delete(uuid);
   await logActivity({
     action: "admin.server.transfer",
     userId: ctx.session!.userId,
     serverId: b.server.id,
-    metadata: { serverUuid: uuid, from: b.node.id, to: target.id, allocationIds: allocIds, ...(bedrockTarget ? { bedrockPort: bedrockTarget.port } : {}), databases: movable.map((r) => r.d.name), restarted: wasRunning, warnings },
+    metadata: { serverUuid: uuid, from: b.node.id, to: target.id, allocationIds: allocIds, ...(bedrockTarget ? { bedrockPort: bedrockTarget.port } : {}), databases: movable.map((r) => r.d.name), restarted: wasRunning, dns: dnsResult, warnings },
     ip: ctx.ip,
     ctx,
   });
-  return ok;
+  return { ...ok, dns: dnsResult, warnings };
 };
+
+/**
+ * Records van de domeinen in de eigen DNS naar de doelnode zetten en wachten tot de secundaires bij zijn. Een fout hier
+ * laat de verhuizing niet mislukken: de domeinen komen dan in `manual` en er komt een waarschuwing. Geeft het
+ * uitgevoerde plan (om terug te zetten), of null.
+ */
+async function moveDns(
+  serverId: number,
+  from: typeof schema.nodes.$inferSelect,
+  to: typeof schema.nodes.$inferSelect,
+  domains: Array<typeof schema.domains.$inferSelect>,
+  out: TransferDns,
+  warnings: string[],
+): Promise<DnsMovePlan | null> {
+  const hosts = domains.map((d) => d.hostname);
+  if (!(await isDnsEnabled().catch(() => false))) {
+    out.manual = hosts;
+    return null;
+  }
+  const deps = transferDnsDeps.deps();
+  let plan: DnsMovePlan | null = null;
+  try {
+    const kinds: AddrKind[] = ["http", "node"];
+    const maps = {} as Record<AddrKind, AddrMap>;
+    for (const k of kinds) maps[k] = addrMap(await transferDnsDeps.addrs(from, k), await transferDnsDeps.addrs(to, k));
+    // Vanaf hier rekent een tussentijdse zonesync voor deze server al met de doelnode.
+    dnsNodeOverrides.set(serverId, to);
+    const p = await planDnsMove(domains, maps, deps);
+    out.manual = p.manual;
+    for (const e of p.errors) warnings.push(`dns: ${e}`);
+    await applyDnsMove(p, maps, deps);
+    plan = p;
+    out.switched = p.switched;
+    out.notPropagated = await waitForDns([...new Set(p.edits.map((e) => e.zone))], deps);
+    if (out.notPropagated.length) warnings.push(`dns: not yet updated on ${out.notPropagated.join(", ")} (continued after the wait limit)`);
+    return plan;
+  } catch (e) {
+    dnsNodeOverrides.delete(serverId);
+    warnings.push(`dns switch failed: ${(e as Error).message}`);
+    out.switched = [];
+    out.manual = hosts;
+    return plan;
+  }
+}
