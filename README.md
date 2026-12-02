@@ -9,8 +9,10 @@
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/harbor-panel/Harbor-Panel?style=flat&logo=github)](https://github.com/harbor-panel/Harbor-Panel/stargazers)
 
-**Run Minecraft and Steam game servers, websites and mail from one panel, on your own hardware.**<br>
-Docker containers with real isolation, automatic HTTPS, encrypted backups and one-command disaster recovery.
+## Game servers, websites and mail. One panel. Your hardware.
+
+**Start a Minecraft server, publish a website and send mail from your own domain, without three different panels.**<br>
+Automatic HTTPS, your own DNS, encrypted backups, and every server in its own locked-down container.
 
 ```bash
 sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor-Panel/main/get.sh)"
@@ -25,6 +27,7 @@ sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor
 
 [Quick start](#quick-start) ·
 [Features](#what-it-does) ·
+[Mail](#mail-that-sets-itself-up) ·
 [Screenshots](#screenshots) ·
 [Docs](#documentation) ·
 [Compare](#how-it-compares) ·
@@ -48,21 +51,21 @@ sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/harbor-panel/Harbor
 
 ### 🎮 Game servers
 Paper, Folia, Fabric, Velocity and any Java JAR, plus Valheim, Palworld, Rust, CS2, Satisfactory and Terraria.
-Live console, sleep mode, plugins, mods and modpacks, players, BlueMap.
+Live console, sleep mode, plugins, mods and modpacks. Crashed? The panel names the cause it recognises **and what to do**.
 
 </td>
 <td width="33%" valign="top">
 
 ### 🌐 Websites
 Static, PHP 8.2–8.4 and Node.js. Domains with automatic HTTPS, your own DNS with DNSSEC, MariaDB with phpMyAdmin,
-one-click WordPress, Git deploy, cron, web terminal and SSH.
+**7 one-click apps**, Git deploy, cron, web terminal and SSH.
 
 </td>
 <td width="33%" valign="top">
 
 ### ✉️ Mail
-Optional Postfix, Dovecot, Rspamd and ClamAV with webmail, DKIM, MTA-STS, DMARC reports, quarantine,
-sending limits and IP blocks. Delegate a domain to **mail domain admins**.
+Your own mail server with **webmail, calendar and contacts**. A wizard checks your setup, and the panel writes the DNS records
+it can. Spam and virus filter included. [See how](#mail-that-sets-itself-up)
 
 </td>
 </tr>
@@ -117,6 +120,47 @@ for admins, domain verification, AES-256-GCM secrets.
 Two workspaces keep it tidy: everyone works in **Panel** (own servers, websites, mail, usage, API); admins switch to the
 orange **Admin** workspace for nodes, users, templates, mail and system settings.
 
+## Mail that sets itself up
+
+Running a mail server is usually the part people give up on. Here you switch it on from **Admin, Mail**, and the panel does the
+tedious work. It is optional and off by default.
+
+<table>
+<tr>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/mail.d.light.png"><img src="docs/screenshots/mail.d.dark.png" alt="Mail server overview with containers, queue and traffic"></picture>
+<p align="center"><sub>Containers, queue, domains and traffic</sub></p>
+</td>
+<td width="50%">
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/mail-security.d.light.png"><img src="docs/screenshots/mail-security.d.dark.png" alt="Mail security: sending limits, brute-force protection and blocked IPs"></picture>
+<p align="center"><sub>Sending limits, brute-force protection, blocked IPs</sub></p>
+</td>
+</tr>
+</table>
+
+| | What you get |
+|---|---|
+| 🪄 **Easy setup** | A wizard checks the hostname, PTR, DNS, certificate and blacklists. MX, SPF, DKIM, DMARC, MTA-STS and more are set for you when the domain is on the panel's DNS or a linked Cloudflare account; otherwise you copy them and the panel checks them live |
+| 📬 **For your users** | Webmail with two-factor login, calendar and contacts, and automatic setup in Thunderbird and Outlook |
+| 👥 **For teams** | Aliases, shared mailboxes, distribution lists, and **domain admins** who manage only their own domain |
+| 🛡️ **Protection** | Rspamd and ClamAV, quarantine, sending limits that stop a hacked mailbox, IP blocks after failed logins, app passwords |
+| 🔎 **Insight** | Message trace ("where did my mail go?"), DMARC reports as charts with advice, TLS reports |
+| 🚚 **Moving in** | Import mailboxes from your old provider over IMAP, without duplicates when you run it again |
+
+```mermaid
+flowchart LR
+    I([Internet]) -- "port 25" --> P["Postfix"]
+    P <-- "spam, viruses, DKIM" --> R["Rspamd + ClamAV"]
+    P --> D["Dovecot<br/>mailboxes"]
+    R -. "spam or virus" .-> Q[("Quarantine")]
+    D --- W["Webmail, phone,<br/>Outlook, Thunderbird"]
+    W -- "send" --> P
+```
+
+> [!IMPORTANT]
+> You need a fixed public IP with **port 25 open in both directions**, a **PTR record** you can change, and about **2 GB of extra RAM**.
+> Many home connections block port 25. Mail does not work in Nginx Proxy Manager mode yet. Full guide: [docs/mail.md](docs/mail.md) (Dutch).
+
 ## Screenshots
 
 <sub>Shown in your GitHub theme (dark or light). Taken against the built-in mock with sample data; name, logo and accent colour are configurable.</sub>
@@ -152,22 +196,6 @@ orange **Admin** workspace for nodes, users, templates, mail and system settings
   <img src="docs/screenshots/disaster-recovery.d.dark.png" alt="Disaster recovery settings with the recovery key">
 </picture>
 <p align="center"><sub><b>Disaster recovery</b>: recovery key, schedule and retention</sub></p>
-</td>
-</tr>
-<tr>
-<td>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/mail.d.light.png">
-  <img src="docs/screenshots/mail.d.dark.png" alt="Mail server overview with containers, queue and traffic">
-</picture>
-<p align="center"><sub><b>Mail</b>: containers, queue, domains and traffic</sub></p>
-</td>
-<td>
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/mail-security.d.light.png">
-  <img src="docs/screenshots/mail-security.d.dark.png" alt="Mail security: sending limits, brute-force protection and blocked IPs">
-</picture>
-<p align="center"><sub><b>Mail security</b>: sending limits, brute-force protection</sub></p>
 </td>
 </tr>
 <tr>
@@ -310,8 +338,8 @@ See [docs/multi-node.md](docs/multi-node.md). To uninstall: `sudo deploy/uninsta
 Click **Admin, Settings, Updates** (optionally only when CI is green), or run the install one-liner again on the machine.
 Either way `deploy/upgrade.sh` fetches the release, pulls its prebuilt images from GHCR and its daemon binary, **verifies the
 cosign signatures and digests** of everything it uses (releases are signed keylessly by the release workflow, with an SBOM per
-image and a Trivy scan before publishing), runs a health check and **rolls back automatically** if something fails. Remote nodes get **Update daemon** in
-**Admin, Nodes**. What changed: [CHANGELOG.md](CHANGELOG.md).
+image and a Trivy scan before publishing), runs a health check and **rolls back automatically** if something fails. Remote nodes are updated from
+**Admin, Updates**: one by one, all together or in a maintenance window. What changed: [CHANGELOG.md](CHANGELOG.md).
 
 ### Disaster recovery in three steps
 
@@ -340,6 +368,8 @@ Full walkthrough: [docs/disaster-recovery.md](docs/disaster-recovery.md).
 - **Plugins, mods and modpacks** from Modrinth, Hangar, CurseForge and Bukkit, with update detection.
 - **Velocity networks** in a few clicks, and **Bedrock** through Geyser and Floodgate.
 - **BlueMap** with one click, on its own verified domain.
+- **Problem help**: after a crash the server page names the cause it recognises (memory, disk, EULA, plugins, mods and more) and what to do.
+- **Reachability test** of game ports from outside, with the port to forward.
 - **Restarts with countdown** messages, crash detection with automatic restart and backoff, domains with SRV records.
 - **Player management**: online players, whitelist, operators, bans and kicks, also while the server is stopped.
 </details>
@@ -353,23 +383,9 @@ Full walkthrough: [docs/disaster-recovery.md](docs/disaster-recovery.md).
 - **New server** chooser: games, websites and one-click apps with a wizard that only offers what your quota allows.
 - **One-click apps**: WordPress, Grav, Nextcloud, DokuWiki, Shaarli, MyBB and Matomo, with database, config and admin login
   created for you (MyBB and Matomo finish in a short protected wizard).
-- **Problem help**: after a crash the server page names the cause it recognises and what to do.
 - **MariaDB** with one user per database and phpMyAdmin built into the panel.
 - **Git deploy** with deploy keys, webhooks (GitHub, GitLab, Gitea, Bitbucket), build commands and atomic publishing.
 - **PHP settings, cron, logs, staging copies**, and a **web terminal and SSH** into a locked-down tools container.
-</details>
-
-<details>
-<summary><b>✉️ Mail (optional)</b></summary>
-
-- **Own mail server** (Postfix, Dovecot, Rspamd, ClamAV), off by default and switched on from **Admin, Mail** after a system check.
-- **Domains, mailboxes, aliases, distribution lists and shared mailboxes**, with DKIM, MTA-STS, TLS reports and a live DNS check.
-- **Mail domain admins**: let other users manage a domain with chosen permissions; everything is logged per domain.
-- **Webmail** with two-factor login, calendars and contacts (CalDAV/CardDAV), and automatic setup for Thunderbird, Outlook and Apple Mail.
-- **Security**: sending limits with automatic blocks, postscreen, IP blocks after failed logins, app passwords, a relay host with mandatory TLS.
-- **DMARC reports** as charts with advice, **quarantine and message trace**, and importing mail from an old provider.
-
-Requirements (port 25, PTR record) and setup: [docs/mail.md](docs/mail.md) (Dutch).
 </details>
 
 <details>
@@ -380,6 +396,7 @@ Requirements (port 25, PTR record) and setup: [docs/mail.md](docs/mail.md) (Dutc
 - **Automatic restore tests** in a throwaway container without network, with a notification when one fails.
 - **SHA-256 and MD5** per backup, checked on restore and download.
 - **Monitoring**: Prometheus metrics for panel and daemon with a ready-made Grafana dashboard, a Monitoring page and an **error overview** in Admin, and **uptime checks from outside** (HTTP, TCP, Minecraft ping) with an uptime bar on status pages.
+- **System status**: checks per panel, node and domain, with a host checklist after installation.
 - **First-run tour** for Panel and Admin, remembered per user.
 - **Usage per user and server** with trends, **quotas** (RAM, disk, CPU, servers, databases, templates, nodes), usage alarms.
 - **Automatic image updates** with a maintenance window, **Discord** webhooks and bot, **status pages**, an activity log.
@@ -391,7 +408,7 @@ Requirements (port 25, PTR record) and setup: [docs/mail.md](docs/mail.md) (Dutc
 <summary><b>🖥️ Multi-node</b></summary>
 
 - **Join a machine with one command**. Each node brings its own daemon, Caddy and MariaDB.
-- **Move servers between nodes**, including their databases, and **maintenance mode** with one-click evacuation.
+- **Move servers between nodes**, including their databases and DNS records (the panel's own DNS is switched first), and **maintenance mode** with one-click evacuation.
 - Nodes without ports 80/443: route through **another node (relay)** or run **behind Nginx Proxy Manager**.
 - **Import from Pterodactyl or Pelican**: users, eggs (as templates) and servers with their files.
 </details>
@@ -448,11 +465,13 @@ flowchart LR
 | [Backups](docs/backups.md) | Locations (S3, SFTP, FTP, SMB), encryption, restore tests, checksums, schedules |
 | [Disaster recovery](docs/disaster-recovery.md) | Panel backups, the recovery key, restoring on a new machine |
 | [Monitoring](docs/monitoring.md) | Prometheus metrics, Grafana dashboard, error overview, uptime checks |
+| [System status](docs/system-status.md) (Dutch) | Health checks per panel, node and domain |
 | [Multi-node](docs/multi-node.md) | Join machines, transfer servers, DNS-only nodes |
 | [DNS](docs/dns.md) | Own nameservers, zones and records, DNSSEC, secondaries on nodes, glue |
 | [Minecraft](docs/minecraft.md) | Sleep mode, Velocity, Bedrock, plugins and modpacks, BlueMap |
 | [Steam games and Terraria](docs/steam-games.md) | Ports (UDP), firewall, updates |
 | [Websites](docs/websites.md) | Domains and SSL, PHP, cron, apps, databases, Git deploy |
+| [Billing](docs/billing.md) | Optional plans and payments |
 | [Mail](docs/mail.md) (Dutch) | Mail server, DNS, webmail, mail clients, DMARC, security, domain admins |
 | [Troubleshooting](docs/troubleshooting.md) | Logs and common problems |
 | [Building](docs/building.md) · [Development](docs/development.md) | Build from source, monorepo, `make check`, contracts, tests |
@@ -512,7 +531,7 @@ Harbor Panel overlaps with these projects but has a different focus. Based on th
 | Main focus | Game servers, websites and mail in one panel | Game server hosting | Web hosting on a Linux server |
 | Game servers | Minecraft-focused, plus a few Steam games, Terraria, generic Java and Node | Many games through eggs | Not a focus |
 | Websites | Static, PHP, Node with domains, SSL, databases, Git deploy | Not a focus | Core feature |
-| Mail | Optional, built in (webmail, DKIM, DMARC, quarantine) | No | Plugin |
+| Mail | Optional, built in (setup wizard, webmail, automatic DNS, quarantine) | No | Plugin |
 | Runs workloads in | Docker containers, one network each | Docker containers | Mostly directly on the host |
 | Multi-node | Yes, one-line join | Yes | Not a focus |
 | Panel disaster recovery | One encrypted archive, one-command restore | Manual | Manual |
@@ -527,7 +546,7 @@ and Harbor Panel to run Minecraft, a few websites and mail for a community with 
 
 Next up: SSH login with public keys, IPv6, mTLS between panel and nodes, more DNS providers, Git submodules for deploys,
 and more one-click apps and game templates. Also planned: moving the daemon from the `github.com/docker/docker` Go package
-to its successor `moby` (see [SECURITY.md](SECURITY.md#known-dependency-alerts)). Out of scope: public sign-up and running your own nameservers.
+to its successor `moby` (see [SECURITY.md](SECURITY.md#known-dependency-alerts)). Out of scope: public sign-up.
 What already shipped is in the [changelog](CHANGELOG.md).
 
 ## FAQ
@@ -620,5 +639,5 @@ Copyright (C) 2026 St3v3-B and contributors.
 
 <div align="center">
 <br>
-<sub>Made for friends who play Minecraft and run websites.</sub>
+<sub>Made for friends who play Minecraft, run websites and want their own mail.<br>Like it? A ⭐ helps others find it.</sub>
 </div>
