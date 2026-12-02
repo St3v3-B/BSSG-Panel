@@ -8,7 +8,8 @@ import { getEnv } from "../env";
 import { encrypt, randomToken, sha256 } from "../lib/crypto";
 import { call, daemonFor } from "../daemon";
 import { removeARecord } from "../lib/cloudflare";
-import { cloudflareFor, issueJoinCode, joinCommand, joinStatus, suggestFqdn, uninstallCommand } from "../join";
+import { cloudflareFor, issueJoinCode, joinCommand, joinStatus, nodeDnsPreview, ownZoneFor, suggestFqdn, syncNodeDns, uninstallCommand } from "../join";
+import { nodeReachability } from "../join-checks";
 import { nodeById, nodeOut, parsePorts } from "./admin";
 import { assertRelayCandidate, newRelaySecret, pokeRelay, relayStatus, setHttpRelay } from "../relay";
 import { npmStatus, pokeNpm, setNpm, testNpm } from "../npm";
@@ -58,8 +59,12 @@ async function assertNoDomains(nodeId: number): Promise<void> {
 
 const RESERVED_PORTS = new Set([80, 22]);
 
-export const nodeMutations: Pick<Implementation["admin"]["nodes"], "create" | "update" | "delete" | "regenerateToken" | "createJoin" | "joinCommand" | "joinStatus" | "updateDaemon" | "uninstallCommand" | "setHttpRelay" | "relayStatus" | "npmStatus" | "setNpm" | "testNpm"> = {
+export const nodeMutations: Pick<Implementation["admin"]["nodes"], "create" | "update" | "delete" | "regenerateToken" | "createJoin" | "joinCommand" | "joinStatus" | "checkReachability" | "dnsPreview" | "updateDaemon" | "uninstallCommand" | "setHttpRelay" | "relayStatus" | "npmStatus" | "setNpm" | "testNpm"> = {
   npmStatus: async ({ input }) => npmStatus(await nodeById(input.id)),
+
+  checkReachability: async ({ input }) => nodeReachability(await nodeById(input.id), { fresh: input.fresh }),
+
+  dnsPreview: async ({ input }) => nodeDnsPreview(input.name, input.fqdn),
 
   setNpm: async ({ input, ctx }) => {
     const n = await nodeById(input.id);
@@ -76,6 +81,7 @@ export const nodeMutations: Pick<Implementation["admin"]["nodes"], "create" | "u
   setHttpRelay: async ({ input, ctx }) => {
     const n = await nodeById(input.id);
     const r = await setHttpRelay(n, input.relayNodeId);
+    void syncNodeDns(n.fqdn); // eigen DNS: het node-domein wijst nu naar de relay-node (of terug)
     await logActivity({ action: "admin.node.http_relay", userId: ctx.session!.userId, metadata: { id: n.id, from: r.previous, to: input.relayNodeId, dns: r.dns.map((d) => ({ name: d.name, value: d.value, applied: d.applied })) }, ip: ctx.ip, ctx });
     return { node: nodeOut(r.node), dns: r.dns };
   },
@@ -99,6 +105,7 @@ export const nodeMutations: Pick<Implementation["admin"]["nodes"], "create" | "u
       assertRelayCandidate(a ?? null, null);
     }
     const cf = await cloudflareFor(fqdn);
+    const own = cf ? null : await ownZoneFor(fqdn);
     if (!input.supportsDomains && !cf) throw new TRPCError({ code: "BAD_REQUEST", message: "NO_DNS_PROVIDER: a node without domain support gets its certificate through a connected Cloudflare zone that covers the node domain" });
     const t = newToken();
     let row: NodeRow;
@@ -110,7 +117,7 @@ export const nodeMutations: Pick<Implementation["admin"]["nodes"], "create" | "u
           tokenHash: t.tokenHash, tokenEnc: t.tokenEnc, isLocal: false, supportsDomains: input.supportsDomains, publicPort, role: dnsOnly ? "dns" : "full",
           httpRelayNodeId: relayId, relaySecretEnc: relayId !== null ? newRelaySecret() : null,
           joinState: "waiting", joinUpdatedAt: new Date(),
-          joinOptions: { allocationIp: null, allocationPorts: ports, dnsMode: cf ? "cloudflare" : "manual", dnsDone: false, allocationsCreated: 0 },
+          joinOptions: { allocationIp: null, allocationPorts: ports, dnsMode: cf ? "cloudflare" : own ? "own_dns" : "manual", dnsDone: false, allocationsCreated: 0 },
         })
         .returning()) as [NodeRow];
     } catch (e) {
@@ -191,6 +198,8 @@ export const nodeMutations: Pick<Implementation["admin"]["nodes"], "create" | "u
       throw uniqueErr(e);
     }
     if (!n.isLocal && n.supportsDomains && !row.supportsDomains) await getDb().update(schema.servers).set({ domainsAllowed: false }).where(eq(schema.servers.nodeId, n.id));
+    // Eigen DNS: record van het oude domein opruimen, het nieuwe zetten (bron "node" in desiredRecords).
+    if (row.fqdn !== n.fqdn) void syncNodeDns(n.fqdn, row.fqdn);
     await logActivity({ action: "admin.node.update", userId: ctx.session!.userId, metadata: { id, fields: Object.keys(set) }, ip: ctx.ip, ctx });
     return nodeOut(row);
   },
@@ -212,6 +221,8 @@ export const nodeMutations: Pick<Implementation["admin"]["nodes"], "create" | "u
       }
     }
     await getDb().delete(schema.nodes).where(eq(schema.nodes.id, n.id));
+    // Eigen DNS: zonder de node verdwijnt zijn A/AAAA uit de gewenste records; de zone bijwerken ruimt ze op.
+    void syncNodeDns(n.fqdn);
     if (n.httpRelayNodeId) void pokeRelay([n.httpRelayNodeId]);
     await logActivity({ action: "admin.node.delete", userId: ctx.session!.userId, metadata: { id: n.id, name: n.name, fqdn: n.fqdn }, ip: ctx.ip, ctx });
     return ok;

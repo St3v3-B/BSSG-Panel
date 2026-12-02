@@ -292,7 +292,7 @@ export const nodes = pgTable("nodes", {
   joinMessage: text("join_message"),
   joinUpdatedAt: ts("join_updated_at"),
   /** Opties van de join (allocatiebereik, DNS-modus); null bij nodes die niet via join zijn gemaakt. */
-  joinOptions: jsonb("join_options").$type<{ allocationIp: string | null; allocationPorts: string; dnsMode: "cloudflare" | "manual"; dnsDone: boolean; allocationsCreated: number }>(),
+  joinOptions: jsonb("join_options").$type<{ allocationIp: string | null; allocationPorts: string; dnsMode: "cloudflare" | "own_dns" | "manual"; dnsDone: boolean; allocationsCreated: number; /** IPv6 gemeld door join.sh (AAAA in de eigen DNS). */ ipv6?: string | null }>(),
   /**
    * HTTP(S)-relay: null = eigen 80/443. Gezet = al het HTTP(S)-verkeer van deze node (sites, domeinen, node-API) loopt
    * via de node met dit id (die zelf 80/443 heeft); DNS van de domeinen wijst naar die node. Gamepoorten en SFTP niet.
@@ -312,7 +312,7 @@ export const nodes = pgTable("nodes", {
   npmPasswordEnc: text("npm_password_enc"),
   npmCloudflareTokenEnc: text("npm_cloudflare_token_enc"),
   /** Laatste melding van de daemon over NPM (POST /api/remote/npm/status). */
-  npmStatus: jsonb("npm_status").$type<{ state: string; error: string | null; version: string | null; proxyHosts: number; managedHosts: number; conflicts: string[]; hosts: { host: string; ssl: string; error: string | null }[]; httpMode: string | null; reportedAt: string }>(),
+  npmStatus: jsonb("npm_status").$type<{ state: string; error: string | null; version: string | null; proxyHosts: number; managedHosts: number; conflicts: string[]; hosts: { host: string; ssl: string; error: string | null }[]; httpMode: string | null; reportedAt: string; /** NPM_CADDY_ADDR van de node en waar NPM naartoe stuurt (join-controle). */ caddyAddr?: string | null; forward?: string | null }>(),
   /**
    * full (standaard): servers, sites, Caddy, MariaDB. dns: alleen een secundaire nameserver (install.sh/join.sh --dns-only,
    * NODE_ROLE=dns): het panel plaatst er nooit servers, allocations, databases of relay-verkeer op (NODE_DNS_ONLY).

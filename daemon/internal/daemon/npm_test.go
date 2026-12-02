@@ -64,6 +64,9 @@ func TestNPMModeEndToEnd(t *testing.T) {
 	if st["http_mode"] != "npm" || st["state"] != "ok" || st["configured"] != true || st["managed_hosts"].(float64) != 2 {
 		t.Fatalf("npm state %v", st)
 	}
+	if st["caddy_addr"] != "172.17.0.1:18081" || st["forward"] == nil || st["forward"] == "" {
+		t.Fatalf("caddy_addr/forward in npm state: %v", st)
+	}
 	if strings.Contains(string(h.expect("GET", "/api/npm", nil, 200).Body), f.Password) {
 		t.Fatal("password in /api/npm")
 	}

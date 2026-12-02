@@ -198,6 +198,30 @@ paths:
               schema: { $ref: "#/components/schemas/SystemInfo" }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
+  /.well-known/panel-node/{nonce}:
+    get:
+      tags: [system]
+      operationId: nodeCheck
+      summary: Bereikbaarheidsbewijs voor de join-controle (publiek, zonder token)
+      description: |
+        Het panel en join.sh vragen dit op via `http(s)://<node-domein>` (langs DNS, NPM/relay en Caddy) om te zien of
+        het verzoek bij deze daemon uitkomt. `proof` = hex(HMAC-SHA256(NODE_TOKEN, "panel-node:" + nonce)).
+      security: []
+      parameters:
+        - { name: nonce, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9_-]{16,64}$" } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, proof]
+                properties:
+                  service: { type: string, enum: [panel-daemon] }
+                  proof: { type: string }
+        "400": { description: bad_request (nonce) }
+
   /api/metrics:
     get:
       tags: [system]
@@ -5177,6 +5201,8 @@ components:
       properties:
         http_mode: { type: string, enum: [direct, relay, npm] }
         configured: { type: boolean, description: "Het panel heeft NPM-instellingen voor deze node" }
+        caddy_addr: { type: string, description: "NPM_CADDY_ADDR: waar Caddy HTTP-only luistert (alleen bij http_mode npm)" }
+        forward: { type: string, description: "host:poort waar de proxy hosts in NPM naartoe sturen (alleen bij http_mode npm)" }
         state: { type: string, enum: [unconfigured, ok, login_failed, unreachable, error] }
         error: { type: string }
         version: { type: string }

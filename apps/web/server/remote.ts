@@ -523,6 +523,8 @@ export const reportNpmStatus = remoteHandler(async (req, node) => {
     z.object({
       http_mode: z.string().max(20).optional(),
       configured: z.boolean().optional(),
+      caddy_addr: z.string().max(300).nullable().optional(),
+      forward: z.string().max(300).nullable().optional(),
       state: z.string().max(40),
       error: z.string().max(4000).nullable().optional(),
       version: z.string().max(100).nullable().optional(),

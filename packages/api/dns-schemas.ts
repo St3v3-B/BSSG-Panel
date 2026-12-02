@@ -47,7 +47,7 @@ export const DnsZoneName = z
   .refine(isZoneName, "invalid zone name");
 
 /** Wie een record beheert: het panel zet en houdt deze waarden bij (niet bewerkbaar in de editor). */
-export const DnsManagedSource = z.enum(["site", "game", "mail", "verify", "caa", "ns"]);
+export const DnsManagedSource = z.enum(["site", "game", "mail", "verify", "caa", "ns", "node"]);
 export type DnsManagedSource = z.infer<typeof DnsManagedSource>;
 
 export const DnsRecordValue = z.object({

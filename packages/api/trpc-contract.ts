@@ -1357,6 +1357,14 @@ export const contract = {
       joinCommand: mutation("admin", byId, z.object({ joinCommand: z.string(), expiresAt: z.date() })),
       /** Live voortgang van de installatie; controleert ook DNS en bereikbaarheid, en maakt bij "ready" de allocaties. */
       joinStatus: query("admin", byId, s.NodeJoinStatus),
+      /**
+       * Controles van het node-domein: A/AAAA via 1.1.1.1 en 8.8.8.8, en http(s)://<fqdn>/.well-known/panel-node/<nonce>
+       * van buitenaf (bewijs van de daemon). Achter NPM: wijst NPM naar het adres waar Caddy luistert? `fresh` = niet uit
+       * de cache van 5 s (knop "opnieuw controleren").
+       */
+      checkReachability: query("admin", byId.extend({ fresh: z.boolean().default(false) }), s.NodeReachability),
+      /** Voor de wizard: zet het panel het A-record van dit node-domein zelf (eigen DNS of Cloudflare)? */
+      dnsPreview: query("admin", z.object({ name: z.string().max(100), fqdn: z.string().max(253).optional() }), s.NodeDnsPreview),
       /** De node haalt de huidige daemon-binary van het panel en herstart. */
       updateDaemon: mutation("admin", byId, s.Ok),
       uninstallCommand: query("admin", byId, z.object({ command: z.string() })),

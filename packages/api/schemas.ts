@@ -1442,7 +1442,8 @@ export const NodeJoinStatus = z.object({
   message: z.string().nullable(),
   ip: z.string().nullable(),
   dns: z.object({
-    mode: z.enum(["cloudflare", "manual"]),
+    /** cloudflare / own_dns: het panel zet het A-record zelf (Cloudflare of de eigen DNS, TTL 300). */
+    mode: z.enum(["cloudflare", "own_dns", "manual"]),
     /** Het record dat moet bestaan; value is null zolang het IP nog niet bekend is. */
     record: z.object({ type: z.literal("A"), name: z.string(), value: z.string().nullable() }),
     resolvedIp: z.string().nullable(),
@@ -1455,6 +1456,38 @@ export const NodeJoinStatus = z.object({
   codeUsed: z.boolean(),
 });
 export type NodeJoinStatus = z.infer<typeof NodeJoinStatus>;
+
+/**
+ * Controles van het node-domein vanaf het panel (join-wizard, node-pagina, join.sh via /api/join/checks).
+ * code + params zijn voor de vertaling; detail is dezelfde uitleg in het Engels (join.sh, logs).
+ */
+export const NodeCheck = z.object({
+  id: z.enum(["dns", "dns6", "http", "https", "npm"]),
+  status: z.enum(["ok", "warn", "fail", "skip"]),
+  code: z.string(),
+  params: z.record(z.string(), z.string()),
+  detail: z.string(),
+});
+export type NodeCheck = z.infer<typeof NodeCheck>;
+
+export const NodeReachability = z.object({
+  fqdn: z.string(),
+  httpMode: z.enum(["direct", "relay", "npm"]),
+  /** Waar het node-domein naar moet wijzen (eigen IP of dat van de relay-node); null = nog onbekend. */
+  expectedIp: z.string().nullable(),
+  ok: z.boolean(),
+  checks: z.array(NodeCheck),
+  checkedAt: z.date(),
+});
+export type NodeReachability = z.infer<typeof NodeReachability>;
+
+/** Wie het A-record van een (nieuw) node-domein zet: de eigen DNS (zone), Cloudflare, of de beheerder zelf. */
+export const NodeDnsPreview = z.object({
+  fqdn: z.string(),
+  via: z.enum(["own_dns", "cloudflare", "manual"]),
+  zone: z.string().nullable(),
+});
+export type NodeDnsPreview = z.infer<typeof NodeDnsPreview>;
 
 export const NodeInput = z.object({
   name: z.string().min(1).max(100),

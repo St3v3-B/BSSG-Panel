@@ -246,7 +246,8 @@ export interface paths {
         put?: never;
         /**
          * Join-code inruilen voor token en configuratie (publiek; de code is de authenticatie)
-         * @description Eenmalig, ≤ 1 uur na het aanmaken. Het panel zet (indien Cloudflare de zone dekt) het A-record naar `ip`.
+         * @description Eenmalig, ≤ 1 uur na het aanmaken. Het panel zet het A-record naar `ip` als Cloudflare de zone dekt
+         *     (`dns_mode: cloudflare`) of als het node-domein in een zone van de eigen DNS ligt (`dns_mode: own_dns`, TTL 300).
          *     Ongeldige, verlopen of gebruikte codes geven 404 `invalid_code`. Ratelimit per IP.
          */
         post: operations["joinExchange"];
@@ -267,6 +268,29 @@ export interface paths {
         put?: never;
         /** Voortgang van het join-script (Bearer node-token) */
         post: operations["joinProgress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/join/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Controles van het node-domein vanaf het panel (Bearer node-token)
+         * @description Dezelfde diagnose als de join-wizard (admin.nodes.checkReachability): A-record via de publieke resolvers 1.1.1.1
+         *     en 8.8.8.8, en `http(s)://<node-domein>/.well-known/panel-node/<nonce>` van buitenaf (bewijs van de daemon, zie
+         *     openapi.yaml). join.sh toont dit tijdens het wachten. `format=text`: één regel per controle,
+         *     `<OK|WARN|FAIL|SKIP> <id>: <uitleg>`. `only=dns` alleen de DNS-controle. Hooguit één echte controle per 5 s per node.
+         */
+        get: operations["joinChecks"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -859,6 +883,10 @@ export interface operations {
                     /** @enum {string} */
                     http_mode?: "direct" | "relay" | "npm";
                     configured?: boolean;
+                    /** @description NPM_CADDY_ADDR van de node (host:poort waar Caddy HTTP-only luistert) */
+                    caddy_addr?: string;
+                    /** @description host:poort waar de proxy hosts in NPM naartoe sturen */
+                    forward?: string;
                     /** @enum {string} */
                     state: "unconfigured" | "ok" | "login_failed" | "unreachable" | "error";
                     error?: string;
@@ -1011,6 +1039,8 @@ export interface operations {
                     code: string;
                     /** @description IPv4 */
                     ip: string;
+                    /** @description IPv6 van de node (alleen als join.sh hem kent, bv. met --dns-secondary); voor het AAAA-record in de eigen DNS */
+                    ip6?: string;
                 };
             };
         };
@@ -1031,7 +1061,7 @@ export interface operations {
                         supports_domains: boolean;
                         public_port: number;
                         /** @enum {string} */
-                        dns_mode: "cloudflare" | "manual";
+                        dns_mode: "cloudflare" | "own_dns" | "manual";
                         /**
                          * @description relay: HTTP(S) via een andere node; Caddy zonder publieke poorten (compose-profiel caddy-relay). npm: achter Nginx Proxy Manager (compose-profiel caddy-npm)
                          * @enum {string}
@@ -1081,6 +1111,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    joinChecks: {
+        parameters: {
+            query?: {
+                format?: "json" | "text";
+                only?: "dns";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                        /** @enum {string} */
+                        http_mode?: "direct" | "relay" | "npm";
+                        checks: {
+                            /** @enum {string} */
+                            id: "dns" | "dns6" | "http" | "https" | "npm";
+                            /** @enum {string} */
+                            status: "ok" | "warn" | "fail" | "skip";
+                            code: string;
+                            detail: string;
+                        }[];
+                    };
+                    "text/plain": string;
+                };
             };
             401: components["responses"]["Unauthorized"];
         };

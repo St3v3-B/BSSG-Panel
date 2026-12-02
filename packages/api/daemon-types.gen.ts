@@ -21,6 +21,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/.well-known/panel-node/{nonce}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Bereikbaarheidsbewijs voor de join-controle (publiek, zonder token)
+         * @description Het panel en join.sh vragen dit op via `http(s)://<node-domein>` (langs DNS, NPM/relay en Caddy) om te zien of
+         *     het verzoek bij deze daemon uitkomt. `proof` = hex(HMAC-SHA256(NODE_TOKEN, "panel-node:" + nonce)).
+         */
+        get: operations["nodeCheck"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/metrics": {
         parameters: {
             query?: never;
@@ -4328,6 +4349,10 @@ export interface components {
             http_mode: "direct" | "relay" | "npm";
             /** @description Het panel heeft NPM-instellingen voor deze node */
             configured: boolean;
+            /** @description NPM_CADDY_ADDR: waar Caddy HTTP-only luistert (alleen bij http_mode npm) */
+            caddy_addr?: string;
+            /** @description host:poort waar de proxy hosts in NPM naartoe sturen (alleen bij http_mode npm) */
+            forward?: string;
             /** @enum {string} */
             state: "unconfigured" | "ok" | "login_failed" | "unreachable" | "error";
             error?: string;
@@ -4611,6 +4636,39 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+        };
+    };
+    nodeCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                nonce: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        service: "panel-daemon";
+                        proof: string;
+                    };
+                };
+            };
+            /** @description bad_request (nonce) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getMetrics: {

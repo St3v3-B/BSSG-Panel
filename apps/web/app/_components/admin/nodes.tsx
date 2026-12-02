@@ -25,6 +25,7 @@ import { NodeHttpRelay } from "./node-relay";
 import { NodeMaintenance } from "./node-maintenance";
 import { NodeNpm } from "./node-npm";
 import { NodeDns } from "./node-dns";
+import { NodeChecks, NodeDnsPreview } from "./node-checks";
 import { OutdatedBadge, OutdatedNotice } from "./version-notices";
 
 /** Fouttekst; NOT_IMPLEMENTED (backend nog niet klaar) krijgt een eigen, rustige melding. */
@@ -159,6 +160,7 @@ export function NodesAdmin() {
                   <Input id="node-fqdn" value={form.fqdn} placeholder="node2.example.com" onChange={(e) => setForm((f) => ({ ...f, fqdn: e.target.value }))} />
                 </Field>
               </div>
+              <NodeDnsPreview name={form.name} fqdn={form.fqdn} />
               <div className="space-y-1.5">
                 <label className="flex items-center gap-2 text-sm font-medium">
                   <Checkbox checked={form.dnsOnly} onChange={(e) => setForm((f) => ({ ...f, dnsOnly: e.target.checked }))} data-testid="node-dns-only" />
@@ -317,6 +319,8 @@ export function JoinWizard({ nodeId, command, expiresAt }: { nodeId: number; com
         <div className="space-y-1 rounded-md border border-border p-3 text-sm" data-testid="join-dns">
           {st.dns.mode === "cloudflare" && st.codeUsed ? (
             <p>{j.dnsAuto}</p>
+          ) : st.dns.mode === "own_dns" && st.codeUsed ? (
+            <p>{t.joinChecks.dnsOwn}</p>
           ) : (
             <>
               <p>{j.dnsRecord}</p>
@@ -343,6 +347,7 @@ export function JoinWizard({ nodeId, command, expiresAt }: { nodeId: number; com
           {st.state === "ready" && <p className="mt-2 text-sm text-success">{j.readyText(st.allocationsCreated)}</p>}
         </div>
       )}
+      {st && st.codeUsed && st.state !== "ready" && <NodeChecks nodeId={nodeId} poll />}
       {status.error && <AdminError error={status.error} />}
       {renew.error && <AdminError error={renew.error} />}
     </div>
@@ -460,6 +465,7 @@ export function NodeDetail({ id, onDeleted }: { id: number; onDeleted: () => voi
           </CardContent>
         </Card>
       )}
+      {!(!d.isLocal && d.joinState && d.joinState !== "ready") && <NodeChecks nodeId={id} />}
       {!full && (
         <Alert variant="info" data-testid="node-dns-only-note">
           <AlertDescription>{t.dnsSecondary.dnsOnly.detail}</AlertDescription>

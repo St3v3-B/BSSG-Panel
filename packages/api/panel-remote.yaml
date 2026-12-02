@@ -205,6 +205,8 @@ paths:
               properties:
                 http_mode: { type: string, enum: [direct, relay, npm] }
                 configured: { type: boolean }
+                caddy_addr: { type: string, description: "NPM_CADDY_ADDR van de node (host:poort waar Caddy HTTP-only luistert)" }
+                forward: { type: string, description: "host:poort waar de proxy hosts in NPM naartoe sturen" }
                 state: { type: string, enum: [unconfigured, ok, login_failed, unreachable, error] }
                 error: { type: string, maxLength: 500 }
                 version: { type: string }
@@ -314,7 +316,8 @@ paths:
       operationId: joinExchange
       summary: Join-code inruilen voor token en configuratie (publiek; de code is de authenticatie)
       description: |
-        Eenmalig, ≤ 1 uur na het aanmaken. Het panel zet (indien Cloudflare de zone dekt) het A-record naar `ip`.
+        Eenmalig, ≤ 1 uur na het aanmaken. Het panel zet het A-record naar `ip` als Cloudflare de zone dekt
+        (`dns_mode: cloudflare`) of als het node-domein in een zone van de eigen DNS ligt (`dns_mode: own_dns`, TTL 300).
         Ongeldige, verlopen of gebruikte codes geven 404 `invalid_code`. Ratelimit per IP.
       requestBody:
         required: true
@@ -326,6 +329,7 @@ paths:
               properties:
                 code: { type: string }
                 ip: { type: string, description: IPv4 }
+                ip6: { type: string, description: "IPv6 van de node (alleen als join.sh hem kent, bv. met --dns-secondary); voor het AAAA-record in de eigen DNS" }
       responses:
         "200":
           description: OK
@@ -343,7 +347,7 @@ paths:
                   sftp_port: { type: integer }
                   supports_domains: { type: boolean }
                   public_port: { type: integer }
-                  dns_mode: { type: string, enum: [cloudflare, manual] }
+                  dns_mode: { type: string, enum: [cloudflare, own_dns, manual] }
                   http_mode: { type: string, enum: [direct, relay, npm], description: "relay: HTTP(S) via een andere node; Caddy zonder publieke poorten (compose-profiel caddy-relay). npm: achter Nginx Proxy Manager (compose-profiel caddy-npm)" }
                   dns_ip: { type: string, description: "IPv4 waar node_domain naar moet wijzen: het eigen IP, of dat van de relay-node bij http_mode relay" }
         "404": { description: invalid_code }
@@ -365,6 +369,43 @@ paths:
                 message: { type: string, maxLength: 500 }
       responses:
         "204": { description: OK }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/join/checks:
+    get:
+      operationId: joinChecks
+      summary: Controles van het node-domein vanaf het panel (Bearer node-token)
+      description: |
+        Dezelfde diagnose als de join-wizard (admin.nodes.checkReachability): A-record via de publieke resolvers 1.1.1.1
+        en 8.8.8.8, en `http(s)://<node-domein>/.well-known/panel-node/<nonce>` van buitenaf (bewijs van de daemon, zie
+        openapi.yaml). join.sh toont dit tijdens het wachten. `format=text`: één regel per controle,
+        `<OK|WARN|FAIL|SKIP> <id>: <uitleg>`. `only=dns` alleen de DNS-controle. Hooguit één echte controle per 5 s per node.
+      parameters:
+        - { name: format, in: query, schema: { type: string, enum: [json, text] } }
+        - { name: only, in: query, schema: { type: string, enum: [dns] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, checks]
+                properties:
+                  ok: { type: boolean }
+                  http_mode: { type: string, enum: [direct, relay, npm] }
+                  checks:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, status, code, detail]
+                      properties:
+                        id: { type: string, enum: [dns, dns6, http, https, npm] }
+                        status: { type: string, enum: [ok, warn, fail, skip] }
+                        code: { type: string }
+                        detail: { type: string }
+            text/plain:
+              schema: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/remote/settings/image-updates:

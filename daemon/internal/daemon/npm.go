@@ -36,6 +36,10 @@ func newNPMSvc(d *Daemon, r *proxy.NPM) *npmSvc { return &npmSvc{d: d, router: r
 type npmState struct {
 	HTTPMode   string `json:"http_mode"`
 	Configured bool   `json:"configured"`
+	// CaddyAddr: NPM_CADDY_ADDR (waar Caddy HTTP-only luistert); Forward: waar de proxy hosts in NPM naartoe sturen.
+	// Het panel vergelijkt ze in de join-controle (verkeerde forward-poort in NPM).
+	CaddyAddr string `json:"caddy_addr,omitempty"`
+	Forward   string `json:"forward,omitempty"`
 	proxy.NPMStatus
 }
 
@@ -44,10 +48,14 @@ func (s *npmSvc) State() any {
 	conf := s.configured
 	s.mu.Unlock()
 	st := proxy.NPMStatus{State: proxy.NPMStateUnconfigured, Conflicts: []string{}, Hosts: []proxy.NPMHostStatus{}}
+	out := npmState{HTTPMode: s.d.cfg.HTTPMode, Configured: conf}
 	if s.router != nil {
 		st = s.router.NPMStatus()
+		out.CaddyAddr = s.d.cfg.NPMCaddyAddr
+		out.Forward = s.router.ForwardAddr()
 	}
-	return npmState{HTTPMode: s.d.cfg.HTTPMode, Configured: conf, NPMStatus: st}
+	out.NPMStatus = st
+	return out
 }
 
 // Refresh haalt de instellingen bij het panel en past ze toe (start een ronde).

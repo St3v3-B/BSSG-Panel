@@ -3,6 +3,7 @@ import { mcExtrasNl } from "./mc-extras-nl";
 import { shellNl } from "./shell-nl";
 import { dnsSecondaryNl } from "./dns-secondary-nl";
 import { mailWizardNl } from "./mail-wizard-nl";
+import { joinChecksNl } from "./join-checks-nl";
 import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
@@ -3525,6 +3526,7 @@ export const nl: Dict = {
   shell: shellNl,
   dnsSecondary: dnsSecondaryNl,
   mailWizard: mailWizardNl,
+  joinChecks: joinChecksNl,
   dr: drNl,
   onb: onboardingNl,
   swz: serverWizardNl,

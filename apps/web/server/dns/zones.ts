@@ -20,6 +20,8 @@ import { isDnsEnabled, soaRname } from "./state";
 const dotted = (z: string) => `${normZone(z)}.`;
 const under = (host: string, zone: string) => host === zone || host.endsWith(`.${zone}`);
 const SKIP_TYPES = new Set<string>(DNS_SYSTEM_TYPES);
+/** TTL van node-records (A/AAAA van een node-domein). */
+export const NODE_RECORD_TTL = 300;
 
 /** PowerDNS-fouten naar tRPC. */
 export function pdnsTrpc(e: unknown): TRPCError {
@@ -113,6 +115,22 @@ export async function desiredRecords(z: ZoneRow): Promise<{ desired: Desired[]; 
     } catch (e) {
       errors.push(`${d.hostname}: ${(e as Error).message}`);
     }
+  }
+
+  // Node-domeinen in deze zone (join-wizard): A naar het IP van de node of van zijn relay-node, AAAA als het IPv6 bekend is.
+  // Korte TTL: tijdens een join kan het IP nog veranderen. Geen IP bekend (nog niet gejoind) = nog geen record.
+  try {
+    const { expectedNodeIp } = await import("../join");
+    const { nodeIpv6 } = await import("../join-checks");
+    const nodes = await db.select().from(schema.nodes).where(sql`(${schema.nodes.fqdn} = ${zone} or ${schema.nodes.fqdn} like ${`%.${zone}`})`);
+    for (const n of nodes) {
+      const ip = await expectedNodeIp(n).catch(() => null);
+      if (ip) add(n.fqdn, ip.includes(":") ? "AAAA" : "A", ip, "node", n.fqdn, NODE_RECORD_TTL);
+      const ip6 = n.isLocal ? null : await nodeIpv6(n);
+      if (ip6) add(n.fqdn, "AAAA", ip6, "node", n.fqdn, NODE_RECORD_TTL);
+    }
+  } catch (e) {
+    errors.push(`nodes: ${(e as Error).message}`);
   }
 
   // Mail (zie ../mail/dns-auto.ts): de records van de mailserver zelf als MAIL_HOSTNAME in deze zone ligt, en de maildomeinen in

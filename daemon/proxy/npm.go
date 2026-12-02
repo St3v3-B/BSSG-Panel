@@ -429,6 +429,19 @@ func (n *NPM) wanted() (*NPMSettings, *npmClient, []npmWant) {
 	return &s, n.client, out
 }
 
+// ForwardAddr is host:poort waar de proxy hosts in NPM naartoe sturen (instellingen van het panel, anders
+// NPM_CADDY_ADDR). Voor de join-controle in het panel.
+func (n *NPM) ForwardAddr() string {
+	n.mu.Lock()
+	s := NPMSettings{}
+	if n.settings != nil {
+		s = *n.settings
+	}
+	n.mu.Unlock()
+	h, p := n.forward(&s)
+	return net.JoinHostPort(h, strconv.Itoa(p))
+}
+
 func (n *NPM) forward(s *NPMSettings) (string, int) {
 	host, port := s.ForwardHost, s.ForwardPort
 	if dh, dp, err := net.SplitHostPort(n.opt.DefaultForward); err == nil {

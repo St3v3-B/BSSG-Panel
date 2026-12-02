@@ -1203,7 +1203,7 @@ pg_step "Join code"
 jget() { grep -o "\"$1\":\(\"[^\"]*\"\|[0-9a-z]*\)" <<<"$2" | head -1 | sed 's/^[^:]*://; s/^"//; s/"$//' || true; }
 log "exchanging the join code with $PANEL_URL"
 PG_ABORT_HINT="The join code is used up now: create a new one in Admin > Nodes and run that join command; that is safe (settings and the MariaDB password on this machine are kept)."
-RESP="$("${PG_CURL[@]}" -fsS -m 30 -X POST "$PANEL_URL/api/join/exchange" -H 'Content-Type: application/json' -d "{\"code\":\"$CODE\",\"ip\":\"$IP\"}")" \
+RESP="$("${PG_CURL[@]}" -fsS -m 30 -X POST "$PANEL_URL/api/join/exchange" -H 'Content-Type: application/json' -d "{\"code\":\"$CODE\",\"ip\":\"$IP\"${IP6:+,\"ip6\":\"$IP6\"}}")" \
   || die "the panel did not accept the join code (invalid, expired or already used: create a new one in Admin > Nodes)"
 TOKEN="$(jget node_token "$RESP")"
 NODE_DOMAIN="$(jget node_domain "$RESP")"
@@ -1290,6 +1290,52 @@ else
 fi
 [ "$DRY_RUN" = 1 ] || docker_ok || die "Docker is not usable after the installation"
 
+# ------------------------------------------------------------------ checks from the panel (DNS, http(s), NPM)
+# The panel checks the node domain from outside (public resolvers 1.1.1.1/8.8.8.8, http(s)://<domain>/.well-known/
+# panel-node/<nonce> answered by this daemon, NPM forward). Lines: "<OK|WARN|FAIL|SKIP> <check>: <explanation>".
+panel_diag() { # [only]
+  "${PG_CURL[@]}" -fsS -m 30 -H "Authorization: Bearer $TOKEN" "$PANEL_URL/api/join/checks?format=text${1:+&only=$1}" 2>/dev/null || true
+}
+show_diag() { # <text>
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      OK\ *|SKIP\ *) log "${line#* }" ;;
+      WARN\ *|FAIL\ *) warn "${line#* }" ;;
+    esac
+  done <<<"$1"
+}
+# Wait like pg_wait, but at most DIAG_EVERY seconds at a time; in between print what the panel sees (only when it
+# changed), and once more when the time is up. <only>: "dns" or "" (all checks).
+DIAG_EVERY="${JOIN_DIAG_EVERY:-60}"
+wait_diag() { # <label> <seconds> <only> <cmd ...>
+  local label="$1" max="$2" only="$3" t0 left d last=""; shift 3
+  t0="$(pg__now)"
+  while :; do
+    left=$((max - ($(pg__now) - t0)))
+    [ "$left" -gt 0 ] || break
+    [ "$left" -le "$DIAG_EVERY" ] || left="$DIAG_EVERY"
+    pg_wait "$label" "$left" "$@" && return 0
+    [ $(($(pg__now) - t0)) -lt "$max" ] || break
+    d="$(panel_diag "$only")"
+    if [ -n "$d" ] && [ "$d" != "$last" ]; then log "the panel checked $NODE_DOMAIN from outside:"; show_diag "$d"; last="$d"; fi
+  done
+  d="$(panel_diag "$only")"
+  [ -z "$d" ] || { log "the panel checked $NODE_DOMAIN from outside:"; show_diag "$d"; }
+  return 1
+}
+# Behind NPM: does our Caddy answer locally on NPM_CADDY_ADDR for the node domain (then NPM only has to forward there)?
+npm_local_check() {
+  local addr out
+  addr="$(sed -n 's/^NPM_CADDY_ADDR=//p' "$ENV_FILE" | head -1)"; [ -n "$addr" ] || return 0
+  if pg_wait "checking that Caddy answers on $addr" 60 curl -fsS -m 5 -o /dev/null -H "Host: $NODE_DOMAIN" "http://$addr/.well-known/panel-node/join-local-check-0000"; then
+    log "Caddy answers on $addr: in Nginx Proxy Manager the proxy host $NODE_DOMAIN must forward to http://$addr (port ${addr##*:})"
+  else
+    out="$(curl -sS -m 5 -o /dev/null -w '%{http_code}' -H "Host: $NODE_DOMAIN" "http://$addr/.well-known/panel-node/join-local-check-0000" 2>&1 || true)"
+    warn "Caddy does not answer on $addr ($out): check 'docker ps' (panel-caddy) and 'systemctl status panel-daemon'"
+  fi
+}
+
 # ------------------------------------------------------------------ DNS
 pg_step "DNS ($NODE_DOMAIN -> $DNS_IP)"
 progress dns "waiting until $NODE_DOMAIN resolves to $DNS_IP"
@@ -1298,9 +1344,13 @@ if [ "$SKIP_WAIT" = 1 ] || [ "$DRY_RUN" = 1 ]; then
   log "(not waiting for DNS: $NODE_DOMAIN must point to $DNS_IP)"
   pg_skip "not waiting"
 elif ! resolves; then
-  if [ "$DNS_MODE" = cloudflare ]; then log "the panel created the DNS record; waiting for it to propagate"; else log "create this DNS record, I wait until it resolves:  $NODE_DOMAIN  A  $DNS_IP  (not proxied)"; fi
-  pg_wait "waiting until $NODE_DOMAIN resolves to $DNS_IP (at most 30 minutes)" 1800 resolves \
-    || die "$NODE_DOMAIN does not resolve to $DNS_IP after 30 minutes"
+  case "$DNS_MODE" in
+    cloudflare) log "the panel created the DNS record in Cloudflare; waiting for it to propagate" ;;
+    own_dns) log "the panel created the DNS record in its own DNS (TTL 5 minutes); waiting for it to propagate" ;;
+    *) log "create this DNS record, I wait until it resolves:  $NODE_DOMAIN  A  $DNS_IP  (not proxied)" ;;
+  esac
+  wait_diag "waiting until $NODE_DOMAIN resolves to $DNS_IP (at most 30 minutes)" 1800 dns resolves \
+    || die "$NODE_DOMAIN does not resolve to $DNS_IP after 30 minutes (see the checks above; the panel shows them too: Admin > Nodes > this node)"
 fi
 
 # ------------------------------------------------------------------ files from the panel
@@ -1413,8 +1463,11 @@ cert_ok() { [ "$("${PG_CURL[@]}" -s -o /dev/null -m 8 -w '%{http_code}' "https:/
 if [ "$SKIP_WAIT" = 1 ] || [ "$DRY_RUN" = 1 ]; then
   log "(not waiting for the certificate)"
   pg_skip "not waiting"
-elif ! pg_wait "waiting for the certificate and the daemon (at most 10 minutes)" 600 cert_ok; then
-  warn "https://$URL_HOST did not answer yet; the panel keeps waiting (certificate or firewall?)"
+else
+  [ "$HTTP_MODE" = npm ] && npm_local_check
+  if ! wait_diag "waiting for the certificate and the daemon (at most 10 minutes)" 600 "" cert_ok; then
+    warn "https://$URL_HOST did not answer within 10 minutes. The installation itself is done; fix what the checks above report, then press \"Check again\" in the panel (Admin > Nodes > this node). The panel keeps waiting for the certificate."
+  fi
 fi
 progress ready "installed"
 note() { if [ "$PG_FANCY" = 1 ]; then pg__wrap "  " "  " "$PG_W" "" "$*"; else printf '%s\n' "$*"; fi; }

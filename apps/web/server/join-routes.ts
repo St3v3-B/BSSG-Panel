@@ -6,6 +6,7 @@ import { Readable } from "node:stream";
 import { z } from "zod";
 import { ensureBooted } from "./boot";
 import { acmeDns, exchangeJoinCode, IPV4, JOIN_STATES, reportProgress } from "./join";
+import { checksText, nodeReachability } from "./join-checks";
 import { getLimiter } from "./lib/ratelimit";
 import { error, json, noContent, remoteHandler } from "./remote";
 import { publicPanelUrl } from "./routers/nodes";
@@ -57,9 +58,9 @@ export async function joinExchange(req: Request): Promise<Response> {
     await ensureBooted();
     const hits = await getLimiter().hit(`join-exchange:${clientIp(req)}`, 600);
     if (hits > 20) return tooManyResponse(600, "too_many_attempts");
-    const r = z.object({ code: z.string().min(16).max(200), ip: z.string().regex(IPV4) }).safeParse(await req.json().catch(() => null));
+    const r = z.object({ code: z.string().min(16).max(200), ip: z.string().regex(IPV4), ip6: z.ipv6().optional().or(z.literal("")) }).safeParse(await req.json().catch(() => null));
     if (!r.success) return error(400, "bad_request");
-    const out = await exchangeJoinCode(r.data.code, r.data.ip);
+    const out = await exchangeJoinCode(r.data.code, r.data.ip, r.data.ip6 || null);
     return out ? json(200, out) : error(404, "invalid_code");
   } catch (e) {
     console.error("[join] exchange:", e);
@@ -72,6 +73,14 @@ export const joinProgress = remoteHandler(async (req, node) => {
   if (!r.success) return error(400, "bad_request");
   await reportProgress(node, r.data.state, r.data.message ?? null);
   return noContent();
+});
+
+/** GET /api/join/checks: dezelfde controles als de wizard, voor join.sh (tekst) of als JSON. */
+export const joinChecks = remoteHandler(async (req, node) => {
+  const u = new URL(req.url);
+  const r = await nodeReachability(node, { fresh: true, only: u.searchParams.get("only") === "dns" ? "dns" : undefined });
+  if (u.searchParams.get("format") === "text") return text(200, checksText(r.checks));
+  return json(200, { ok: r.ok, http_mode: r.httpMode, checks: r.checks.map((c) => ({ id: c.id, status: c.status, code: c.code, detail: c.detail })) });
 });
 
 export const acmeDnsHandler = remoteHandler(async (req, node) => {
