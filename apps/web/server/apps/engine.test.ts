@@ -48,7 +48,7 @@ function opts(over: Partial<InstallOptions> = {}): InstallOptions & { steps: str
 
 describe("catalogue", () => {
   it("every definition is complete and only uses https hosts it lists", () => {
-    expect(CATALOG.map((a) => a.id)).toEqual(["wordpress", "grav", "nextcloud"]);
+    expect(CATALOG.map((a) => a.id)).toEqual(["wordpress", "grav", "nextcloud", "dokuwiki", "shaarli", "mybb", "matomo"]);
     for (const a of CATALOG) {
       expect(a.templatePrefix).toBe("php-");
       const urls = a.source.kind === "url" ? [a.source.url, a.source.checksumUrl] : [`https://api.github.com/repos/${a.source.repo}/releases/latest`];
@@ -224,7 +224,7 @@ describe("GitHub sources (Grav)", () => {
 describe("Nextcloud files", () => {
   it("autoconfig with database and admin, private directories, data dir outside public/", () => {
     const nc = appById("nextcloud")!;
-    const files = nc.files({ siteName: "s", domains: ["cloud.panel.test"], db: { host: "panel-mariadb", port: 3306, name: "d", user: "u", password: "p" }, admin: { username: "root", email: "a@b.test", password: "pw" } });
+    const files = nc.files({ siteName: "s", domains: ["cloud.panel.test"], db: { host: "panel-mariadb", port: 3306, name: "d", user: "u", password: "p" }, admin: { username: "root", email: "a@b.test", password: "pw" }, token: "t" });
     const auto = files.find((f) => f.path === "public/config/autoconfig.php")!.content;
     expect(auto).toContain("'dbhost' => 'panel-mariadb'");
     expect(auto).toContain("'adminlogin' => 'root'");

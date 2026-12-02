@@ -36,6 +36,10 @@ export const serverWizardEn = {
     wordpress: { name: "WordPress", text: "Blog and CMS. Creates a database." },
     grav: { name: "Grav", text: "Flat-file CMS without a database." },
     nextcloud: { name: "Nextcloud", text: "Your own cloud. Large download, needs disk space and a database." },
+    dokuwiki: { name: "DokuWiki", text: "Wiki without a database." },
+    shaarli: { name: "Shaarli", text: "Save and share links." },
+    mybb: { name: "MyBB", text: "Forum. Creates a database." },
+    matomo: { name: "Matomo", text: "Visitor statistics. Creates a database." },
   } as Record<string, { name: string; text: string }>,
   withDatabase: "Uses one database from your quota",
   // wizard

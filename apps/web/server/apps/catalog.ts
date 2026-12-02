@@ -6,7 +6,7 @@
  * Only these sources are ever downloaded: every hop of every download (including redirects)
  * must be https and on the app's `hosts` list. Users cannot supply URLs.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 export type ArchiveFormat = "zip" | "tar.gz";
 export type ChecksumAlgo = "sha1" | "sha256";
@@ -29,6 +29,8 @@ export interface AppCtx {
   domains: string[];
   db: { host: string; port: number; name: string; user: string; password: string } | null;
   admin: { username: string; email: string; password: string } | null;
+  /** Random per installation (see `renames`). */
+  token: string;
 }
 
 export interface AppDef {
@@ -44,16 +46,20 @@ export interface AppDef {
   hosts: string[];
   source: SourceDef;
   /** Top-level directory inside the archive whose contents go to public/ ("" = archive root). */
-  strip: string;
+  strip: string | RegExp;
   database: boolean;
   /** Can the installer create the admin user (username + e-mail, generated password)? */
   admin: boolean;
+  /** Always make an account: without one, the first visitor could claim the app. */
+  adminRequired?: boolean;
   adminPath: string;
   /** Read the installed version from a file after extraction (otherwise the source's version). */
   versionFile?: { path: string; pattern: RegExp };
   /** Directories to create (relative to home) before the files are written. */
   dirs?: string[];
   files: (c: AppCtx) => AppFile[];
+  /** Renames inside public/ before the files are written; `token` is random per installation. */
+  renames?: (token: string) => Array<[from: string, to: string]>;
   /** Note keys for the UI (translated there). */
   notes: (c: AppCtx) => string[];
 }
@@ -203,6 +209,105 @@ location ^~ /vendor/ {
 location ~* ^/(LICENSE\\.txt|composer\\.(json|lock)|nginx\\.conf|web\\.config|htaccess\\.txt|CHANGELOG\\.md|README\\.md|CONTRIBUTING\\.md|CODE_OF_CONDUCT\\.md|SECURITY\\.md)$ { return 403; }
 `;
 
+// ---------- DokuWiki, Shaarli, MyBB, Matomo ----------
+
+const sha1 = (...parts: Array<string | Buffer>) => parts.reduce((h, p) => h.update(p), createHash("sha1"));
+
+const DOKUWIKI_NGINX = `# Written by the panel: keep DokuWiki's internals private.
+location ^~ /data/ { return 403; }
+location ^~ /conf/ { return 403; }
+location ^~ /bin/ { return 403; }
+location ^~ /inc/ { return 403; }
+location ^~ /vendor/ { return 403; }
+location = /install.php { return 404; }
+`;
+
+const dokuwikiFiles = (c: AppCtx): AppFile[] => {
+  const a = c.admin!;
+  // DokuWiki only uses 4 bytes of salt for SSHA; the generated password itself is random (144 bits).
+  const s = randomBytes(4);
+  const hash = `{SSHA}${Buffer.concat([sha1(a.password, s).digest(), s]).toString("base64")}`;
+  return [
+    {
+      path: "public/conf/local.php",
+      content: `<?php\n// Written by the panel.\n$conf['title'] = ${phpStr(c.siteName)};\n$conf['license'] = '';\n$conf['useacl'] = 1;\n$conf['superuser'] = '@admin';\n$conf['disableactions'] = 'register';\n`,
+    },
+    { path: "public/conf/users.auth.php", content: `# users.auth.php\n# <?php exit()?>\n# Don't modify the lines above\n\n${a.username.toLowerCase()}:${hash}:Administrator:${a.email.replace(/[:\r\n]/g, "")}:admin,user\n` },
+    { path: "public/conf/acl.auth.php", content: "# acl.auth.php\n# <?php exit()?>\n# Don't modify the lines above\n\n*               @ALL          1\n*               @user         8\n" },
+    { path: "nginx/dokuwiki.conf", content: DOKUWIKI_NGINX },
+  ];
+};
+
+const SHAARLI_NGINX = `# Written by the panel: keep Shaarli's internals private.
+location ^~ /data/ { return 403; }
+location ^~ /cache/ { return 403; }
+location ^~ /pagecache/ { return 403; }
+location ^~ /tmp/ { return 403; }
+location ^~ /vendor/ { return 403; }
+location ^~ /application/ { return 403; }
+`;
+
+const shaarliFiles = (c: AppCtx): AppFile[] => {
+  const a = c.admin!;
+  const s = randomBytes(20).toString("hex");
+  const conf = {
+    credentials: { login: a.username, salt: s, hash: sha1(a.password, a.username, s).digest("hex") },
+    general: { title: c.siteName, timezone: "Europe/Amsterdam", header_link: "/" },
+    // The site has no internet access while running.
+    updates: { check_updates: false },
+    api: { enabled: false, secret: randomBytes(24).toString("hex") },
+  };
+  // The JSON sits in a PHP comment: like PHP's json_encode, escape slashes so it cannot be closed from inside.
+  return [
+    { path: "public/data/config.json.php", content: `<?php /*${JSON.stringify(conf, null, 2).replace(/\//g, "\\/")}*/ ?>` },
+    { path: "nginx/shaarli.conf", content: SHAARLI_NGINX },
+  ];
+};
+
+/** PHP that asks for the generated account (HTTP Basic), so nobody else can run an app's setup wizard. */
+const setupGate = (a: NonNullable<AppCtx["admin"]>) => `$panel_u = isset($_SERVER['PHP_AUTH_USER']) ? (string) $_SERVER['PHP_AUTH_USER'] : '';
+$panel_p = isset($_SERVER['PHP_AUTH_PW']) ? (string) $_SERVER['PHP_AUTH_PW'] : '';
+if (!hash_equals(${phpStr(a.username)}, $panel_u) || !hash_equals(${phpStr(createHash("sha256").update(a.password).digest("hex"))}, hash('sha256', $panel_p))) {
+    header('WWW-Authenticate: Basic realm="Setup"');
+    http_response_code(401);
+    exit('Setup: log in with the account shown in the panel.');
+}`;
+
+const MATOMO_NGINX = `# Written by the panel: keep Matomo's internals private.
+location ^~ /config/ { return 403; }
+location ^~ /tmp/ { return 403; }
+location ^~ /core/ { return 403; }
+location ^~ /lang/ { return 403; }
+location ^~ /vendor/ { return 403; }
+location ^~ /tests/ { return 403; }
+`;
+
+const matomoFiles = (c: AppCtx): AppFile[] => [
+  {
+    // Matomo loads bootstrap.php first. Until the wizard is finished it asks for the generated account.
+    path: "public/bootstrap.php",
+    content: `<?php
+// Written by the panel: protects the setup wizard.
+$panel_cfg = __DIR__ . '/config/config.ini.php';
+if (PHP_SAPI !== 'cli' && (!is_file($panel_cfg) || strpos((string) file_get_contents($panel_cfg), 'installation_in_progress') !== false)) {
+${setupGate(c.admin!)}
+}
+`,
+  },
+  { path: "nginx/matomo.conf", content: MATOMO_NGINX },
+];
+
+const MYBB_NGINX = `# Written by the panel: keep MyBB's internals private.
+location ^~ /inc/ { return 403; }
+location ^~ /cache/ { location ~* \\.(css|js)$ { try_files $uri =404; } return 403; }
+location = /install/upgrade.php { return 404; }
+`;
+
+const mybbFiles = (c: AppCtx): AppFile[] => [
+  { path: "public/install/index.php", content: `<?php\n// Written by the panel: protects the setup wizard.\n${setupGate(c.admin!)}\nrequire __DIR__ . '/setup-${c.token}.php';\n` },
+  { path: "nginx/mybb.conf", content: MYBB_NGINX },
+];
+
 export const CATALOG: AppDef[] = [
   {
     id: "wordpress",
@@ -261,6 +366,82 @@ export const CATALOG: AppDef[] = [
     dirs: ["nextcloud-data"],
     files: nextcloudFiles,
     notes: (c) => (c.admin ? ["finish_in_browser", "restart_needed"] : ["run_wizard", "restart_needed"]),
+  },
+  {
+    id: "dokuwiki",
+    name: "DokuWiki",
+    description: "Simple wiki without a database, for example for the rules and guides of your game server.",
+    homepage: "https://www.dokuwiki.org",
+    downloadMb: 4,
+    maxBytes: 40 * 1024 ** 2,
+    templatePrefix: "php-",
+    hosts: GITHUB_HOSTS,
+    source: { kind: "github", repo: "dokuwiki/dokuwiki", asset: /^dokuwiki-[0-9]{4}-[0-9]{2}-[0-9]{2}[a-z]?\.tgz$/, format: "tar.gz" },
+    strip: /^dokuwiki-/,
+    database: false,
+    admin: true,
+    adminRequired: true,
+    adminPath: "/doku.php?do=login",
+    versionFile: { path: "public/VERSION", pattern: /^(\S+)/ },
+    files: dokuwikiFiles,
+    notes: () => ["restart_needed"],
+  },
+  {
+    id: "shaarli",
+    name: "Shaarli",
+    description: "Save and share links on your own page. No database needed.",
+    homepage: "https://shaarli.readthedocs.io",
+    downloadMb: 7,
+    maxBytes: 60 * 1024 ** 2,
+    templatePrefix: "php-",
+    hosts: GITHUB_HOSTS,
+    source: { kind: "github", repo: "shaarli/Shaarli", asset: /^shaarli-v?[0-9.]+-full\.zip$/, format: "zip" },
+    strip: "Shaarli",
+    database: false,
+    admin: true,
+    adminRequired: true,
+    adminPath: "/login",
+    files: shaarliFiles,
+    notes: () => ["restart_needed"],
+  },
+  {
+    id: "mybb",
+    name: "MyBB",
+    description: "Forum for your community. The panel creates the database; a short wizard finishes the setup.",
+    homepage: "https://mybb.com",
+    downloadMb: 3,
+    maxBytes: 40 * 1024 ** 2,
+    templatePrefix: "php-",
+    hosts: GITHUB_HOSTS,
+    source: { kind: "github", repo: "mybb/mybb", asset: /^mybb_[0-9]+\.zip$/, format: "zip" },
+    strip: "Upload",
+    database: true,
+    admin: true,
+    adminRequired: true,
+    adminPath: "/install/index.php",
+    versionFile: { path: "public/inc/class_core.php", pattern: /\$version = "([^"]+)"/ },
+    renames: (t) => [["install/index.php", `install/setup-${t}.php`]],
+    files: mybbFiles,
+    notes: () => ["protected_wizard", "restart_needed"],
+  },
+  {
+    id: "matomo",
+    name: "Matomo",
+    description: "Count the visitors of your websites without Google. The panel creates the database; a short wizard finishes the setup.",
+    homepage: "https://matomo.org",
+    downloadMb: 28,
+    maxBytes: 120 * 1024 ** 2,
+    templatePrefix: "php-",
+    hosts: GITHUB_HOSTS,
+    source: { kind: "github", repo: "matomo-org/matomo", asset: /^matomo-[0-9.]+\.zip$/, format: "zip" },
+    strip: "matomo",
+    database: true,
+    admin: true,
+    adminRequired: true,
+    adminPath: "/index.php",
+    versionFile: { path: "public/core/Version.php", pattern: /VERSION = '([^']+)'/ },
+    files: matomoFiles,
+    notes: () => ["protected_wizard", "restart_needed"],
   },
 ];
 

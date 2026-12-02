@@ -717,6 +717,10 @@ export const en = {
       wordpress: { description: "The most popular CMS and blog platform. Latest release, database and wp-config.php are set up for you." },
       grav: { description: "Fast flat-file CMS without a database: pages are Markdown files. Includes the admin plugin." },
       nextcloud: { description: "Your own cloud: files, calendar, contacts. Large download (about 300 MB) and needs a site with enough disk space." },
+      dokuwiki: { description: "Simple wiki without a database, for example for the rules and guides of your game server." },
+      shaarli: { description: "Save and share links on your own page. No database needed." },
+      mybb: { description: "Forum for your community. The panel creates the database; a short wizard finishes the setup." },
+      matomo: { description: "Count the visitors of your websites without Google. The panel creates the database; a short wizard finishes the setup." },
     } as Record<string, { description: string }>,
     formTitle: (name: string) => `Install ${name}`,
     checking: "Checking the website…",
@@ -767,6 +771,7 @@ export const en = {
     notes: {
       finish_in_browser: "Open your website once to finish the setup; the administrator account is created on that first visit. The website must be running.",
       run_wizard: "Open your website and follow the setup wizard. The database details are in wp-config.php (outside public/) and under Databases.",
+      protected_wizard: "Open the admin address and log in with the username and password above. Then follow the wizard: the database details are under Databases, and the database host is shown there too. The password protects the wizard, so nobody else can finish it.",
       create_admin_on_first_visit: "Open /admin on your website to create the administrator account.",
       restart_needed: "Restart the website once so the new server rules (nginx/*.conf) take effect.",
       add_domain: "Add a domain under Domains to reach your website.",

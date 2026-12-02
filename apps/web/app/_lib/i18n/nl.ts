@@ -716,6 +716,10 @@ export const nl: Dict = {
       wordpress: { description: "Het populairste CMS en blogplatform. Nieuwste versie; database en wp-config.php worden voor je ingesteld." },
       grav: { description: "Snel flat-file CMS zonder database: pagina's zijn Markdown-bestanden. Inclusief de beheerplugin." },
       nextcloud: { description: "Je eigen cloud: bestanden, agenda, contacten. Grote download (ongeveer 300 MB) en een site met genoeg schijfruimte is nodig." },
+      dokuwiki: { description: "Eenvoudige wiki zonder database, bijvoorbeeld voor de regels en uitleg van je gameserver." },
+      shaarli: { description: "Bewaar en deel links op je eigen pagina. Geen database nodig." },
+      mybb: { description: "Forum voor je community. Het panel maakt de database; een korte wizard rondt de installatie af." },
+      matomo: { description: "Tel de bezoekers van je websites zonder Google. Het panel maakt de database; een korte wizard rondt de installatie af." },
     },
     formTitle: (name) => `${name} installeren`,
     checking: "De website controleren…",
@@ -766,6 +770,7 @@ export const nl: Dict = {
     notes: {
       finish_in_browser: "Open je website één keer om de installatie af te ronden; het beheerdersaccount wordt bij dat eerste bezoek aangemaakt. De website moet draaien.",
       run_wizard: "Open je website en volg de installatiewizard. De databasegegevens staan in wp-config.php (buiten public/) en onder Databases.",
+      protected_wizard: "Open het beheeradres en log in met de gebruikersnaam en het wachtwoord hierboven. Volg daarna de wizard: de databasegegevens en de databasehost staan onder Databases. Het wachtwoord beschermt de wizard, zodat niemand anders hem kan afmaken.",
       create_admin_on_first_visit: "Open /admin op je website om het beheerdersaccount aan te maken.",
       restart_needed: "Herstart de website één keer zodat de nieuwe serverregels (nginx/*.conf) gelden.",
       add_domain: "Voeg onder Domeinen een domein toe om je website te bereiken.",

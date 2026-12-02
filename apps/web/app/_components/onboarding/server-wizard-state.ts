@@ -28,6 +28,10 @@ export const ONE_CLICK_APPS = [
   { id: "wordpress", name: "WordPress", database: true, admin: true, diskMb: 2048 },
   { id: "grav", name: "Grav", database: false, admin: false, diskMb: 1024 },
   { id: "nextcloud", name: "Nextcloud", database: true, admin: true, diskMb: 8192 },
+  { id: "dokuwiki", name: "DokuWiki", database: false, admin: true, diskMb: 1024 },
+  { id: "shaarli", name: "Shaarli", database: false, admin: true, diskMb: 1024 },
+  { id: "mybb", name: "MyBB", database: true, admin: true, diskMb: 2048 },
+  { id: "matomo", name: "Matomo", database: true, admin: true, diskMb: 2048 },
 ] as const;
 export type OneClickApp = (typeof ONE_CLICK_APPS)[number];
 

@@ -229,7 +229,10 @@ export async function install(o: InstallOptions): Promise<InstallOutcome> {
     });
     await run("extract", async () => {
       await t.decompress(`${tmp}/${archive}`);
-      const base = def.strip ? `${tmp}/${def.strip}` : tmp;
+      const pattern = def.strip;
+      const top = pattern instanceof RegExp ? (await t.listDir(tmp))?.find((e) => e.isDirectory && pattern.test(e.name))?.name : pattern;
+      if (top === undefined) throw new AppError("EXTRACT_FAILED", "the archive has an unexpected layout");
+      const base = top ? `${tmp}/${top}` : tmp;
       const entries = (await t.listDir(base)) ?? [];
       const moving = entries.filter((e) => !(base === tmp && e.name === archive));
       if (moving.length === 0) throw new AppError("EXTRACT_FAILED", "the archive had no content");
@@ -250,9 +253,12 @@ export async function install(o: InstallOptions): Promise<InstallOutcome> {
       rollback = p.rollback;
     }
     const gen = o.genPassword ?? (() => randomBytes(18).toString("base64url"));
-    const admin = o.admin && def.admin ? { ...o.admin, password: gen() } : null;
-    const ctx: AppCtx = { siteName: o.siteName, domains: o.domains, db, admin };
+    const who = o.admin ?? (def.adminRequired ? { username: "admin", email: "admin@example.invalid" } : null);
+    const admin = who && def.admin ? { ...who, password: gen() } : null;
+    const token = randomBytes(16).toString("hex");
+    const ctx: AppCtx = { siteName: o.siteName, domains: o.domains, db, admin, token };
     await run("configure", async () => {
+      for (const [from, to] of def.renames?.(token) ?? []) await t.rename(`/public/${from}`, `/public/${to}`);
       for (const d of def.dirs ?? []) await t.mkdir(`/${d}`).catch(() => {}); // exists is fine
       for (const f of def.files(ctx)) {
         const dir = f.path.split("/").slice(0, -1).join("/");

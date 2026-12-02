@@ -70,7 +70,7 @@ describe("keuzes (puur)", () => {
     expect(c.games.map((x) => x.key)).toEqual(["valheim", "java-generic"]);
     expect(c.web.map((x) => x.key)).toEqual(["static", "php"]);
     expect(c.web[1]!.slugs).toEqual(["php-8-4", "php-8-3"]);
-    expect(c.apps.map((x) => x.key)).toEqual(["app-wordpress", "app-grav", "app-nextcloud"]);
+    expect(c.apps.map((x) => x.key)).toEqual(["app-wordpress", "app-grav", "app-nextcloud", "app-dokuwiki", "app-shaarli", "app-mybb", "app-matomo"]);
     expect(buildCatalog(tpls.filter((t) => !t.slug.startsWith("php")), ALL, null, true).apps).toEqual([]);
   });
   it("uitgeschakelde functies en geen databaseruimte verbergen keuzes", () => {
@@ -80,9 +80,9 @@ describe("keuzes (puur)", () => {
     const noWeb = buildCatalog(tpls, { ...ALL, websites: false }, null, true);
     expect(noWeb.web).toEqual([]);
     expect(noWeb.apps).toEqual([]);
-    expect(buildCatalog(tpls, { ...ALL, databases: false }, null, true).apps.map((x) => x.key)).toEqual(["app-grav"]);
+    expect(buildCatalog(tpls, { ...ALL, databases: false }, null, true).apps.map((x) => x.key)).toEqual(["app-grav", "app-dokuwiki", "app-shaarli"]);
     const q = { quota: { maxDatabases: 1 }, usage: { databases: 1 } } as unknown as QuotaOverview;
-    expect(buildCatalog(tpls, ALL, q, false).apps.map((x) => x.key)).toEqual(["app-grav"]);
+    expect(buildCatalog(tpls, ALL, q, false).apps.map((x) => x.key)).toEqual(["app-grav", "app-dokuwiki", "app-shaarli"]);
   });
   it("keuzelijst uit het patroon, poortvoorstel met vaste +1, poortgrenzen uit het quotum", () => {
     expect(patternOptions("^(true|false)$")).toEqual(["true", "false"]);
