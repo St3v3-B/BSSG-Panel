@@ -1,29 +1,7 @@
 # phpMyAdmin voor het panel: de officiele image (versie gepind) met onze configuratie, het single-sign-on-script
 # en het thema "harbor" (gebaseerd op het ingebouwde Bootstrap-thema, zie themes/harbor/README.md).
 # Alles zit in de image, zodat een upgrade van het panel ook dit onderdeel bijwerkt.
-FROM composer:2.10.3 AS composer
-
-FROM phpmyadmin:5.2.3-apache AS base
-# The upstream image ships development headers. phpMyAdmin uses the already compiled PHP extensions.
-RUN apt-get update \
- && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
- && DEBIAN_FRONTEND=noninteractive apt-get purge -y linux-libc-dev \
- && rm -rf /var/lib/apt/lists/*
-
-FROM base AS dependencies
-# Update dependencies within phpMyAdmin's existing constraints until upstream ships a patched release.
-RUN --mount=type=bind,from=composer,source=/usr/bin/composer,target=/usr/local/bin/composer \
-    apt-get update \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git unzip \
- && COMPOSER_ALLOW_SUPERUSER=1 composer --working-dir=/var/www/html update \
-      twig/twig:3.31.1 paragonie/sodium_compat:1.25.0 \
-      symfony/cache:5.4.57 symfony/expression-language:5.4.57 symfony/process:5.4.54 \
-      --with-all-dependencies --minimal-changes --no-dev --no-plugins --no-scripts --no-interaction
-
-FROM base
-RUN --mount=type=bind,from=dependencies,source=/var/www/html,target=/tmp/updated-deps \
-    rm -rf /var/www/html/vendor \
- && cp -a /tmp/updated-deps/vendor /tmp/updated-deps/composer.lock /var/www/html/
+FROM phpmyadmin:5.2.3-apache
 
 # Thema: kopie van het Bootstrap-thema met onze css en afbeeldingen eroverheen.
 COPY themes/harbor /tmp/harbor

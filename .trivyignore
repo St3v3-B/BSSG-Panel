@@ -5,3 +5,13 @@
 #   CVE-2026-12345 exp:2027-01-31
 #   # waarom: alleen in de build-tool van image X, niet in de runtime; fix komt met basisimage Y.
 # Na de vervaldatum telt de melding weer mee. Het SARIF-rapport in code scanning toont ze altijd.
+
+# twig/twig 3.11.3 in de officiële phpmyadmin:5.2.3-apache (vendor/, harbor-panel-phpmyadmin). Alle zes gaan over de
+# Twig-sandbox of over door de aanvaller gekozen templatenamen/-inhoud; phpMyAdmin rendert alleen zijn eigen, vaste
+# templates zonder sandbox, dus niet bereikbaar. Weg zodra phpMyAdmin een release met Twig >= 3.27 heeft.
+CVE-2026-24425 exp:2027-03-31
+CVE-2026-46633 exp:2027-03-31
+CVE-2026-46634 exp:2027-03-31
+CVE-2026-48805 exp:2027-03-31
+CVE-2026-48806 exp:2027-03-31
+CVE-2026-48807 exp:2027-03-31
