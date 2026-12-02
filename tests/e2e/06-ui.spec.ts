@@ -132,7 +132,7 @@ test("language switch NL: navigation, server tabs and settings are translated", 
   await page.goto(`/servers/${need("site")}`);
   await page.getByTestId("sidebar").getByTestId("user-menu").click();
   await page.getByTestId("locale-nl").click();
-  await expect(page.getByRole("link", { name: "Mijn servers" }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Alle servers" }).first()).toBeVisible();
   await page.goto(`/servers/${need("site")}/settings`);
   await expect(page.getByTestId("php-settings-card")).toBeVisible();
   const txt = await page.locator("main").innerText();
