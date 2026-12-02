@@ -1,4 +1,5 @@
 "use client";
+import { NodeSftpCheckCard } from "@/app/_components/port-check";
 import { Check, KeyRound, Plus, Server, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
@@ -467,6 +468,7 @@ export function NodeDetail({ id, onDeleted }: { id: number; onDeleted: () => voi
       {full && !d.isLocal && d.httpRelayNodeId === null && <NodeDomainSupport node={d} />}
       {full && d.httpMode !== "npm" && <NodeHttpRelay node={d} />}
       {full && <NodeNpm node={d} />}
+      {full && <NodeSftpCheckCard nodeId={d.id} />}
       <NodeDns node={d} />
       {full && <NodeMaintenance node={d} />}
       <Card>

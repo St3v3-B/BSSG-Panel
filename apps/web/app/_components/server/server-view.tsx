@@ -8,6 +8,7 @@ import { ConsolePanel } from "@/app/_components/console-panel";
 import type { TerminalHandle } from "@/app/_components/console-terminal";
 import { LiveStatsPanel } from "@/app/_components/live-stats";
 import { BackendNotice } from "@/app/_components/server/network-manager";
+import { ServerPortCheckCard } from "@/app/_components/port-check";
 import { PowerButtons } from "@/app/_components/power-buttons";
 import { RestartCountdownBanner, RestartCountdownButton } from "@/app/_components/server/restart-countdown";
 import { playersPlatform } from "@panel/api/players";
@@ -149,6 +150,7 @@ export function ServerView({ server }: { server: ServerDetail }) {
           </dl>
         </CardContent>
       </Card>
+      {server.type === "game" && server.allocations.length > 0 && <ServerPortCheckCard uuid={server.uuid} />}
     </div>
   );
 }

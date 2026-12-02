@@ -6,6 +6,7 @@ import type { Dict } from "./en";
 import { setupNl } from "./setup-nl";
 import { domainVerifyNl } from "./domain-verify-nl";
 import { activationNl } from "./activation-nl";
+import { portCheckNl } from "./port-check-nl";
 import { dnsNl } from "./dns-nl";
 import { mailFromDnsNl } from "./mail-from-dns-nl";
 import { mailDnsAutoNl } from "./mail-dns-auto-nl";
@@ -3493,6 +3494,7 @@ export const nl: Dict = {
   bsec: backupSecurityNl,
   domainVerify: domainVerifyNl,
   activation: activationNl,
+  portCheck: portCheckNl,
   ownDns: dnsNl,
   mailFromDns: mailFromDnsNl,
   mailDnsAuto: mailDnsAutoNl,
