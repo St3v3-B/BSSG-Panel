@@ -83,8 +83,8 @@ export HARBOR_NET4=1 HARBOR_NET_WHY=
 
 # cosign of the pinned version (same checksum as install.sh), for signing the fake releases and as PANEL_COSIGN.
 case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; *) ARCH=amd64 ;; esac
-CV="$(sed -n 's/^COSIGN_VERSION=//p' "$SRC/deploy/install.sh")"
-CSUM="$(sed -n "s/^COSIGN_SHA256_${ARCH^^}=//p" "$SRC/deploy/install.sh")"
+CV="$(sed -n 's/^COSIGN_VERSION=//p' "$SRC/deploy/lib/release-verify.sh")"
+CSUM="$(sed -n "s/^COSIGN_SHA256_${ARCH^^}=//p" "$SRC/deploy/lib/release-verify.sh")"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/panel-test"
 COSIGN="$CACHE/cosign-$CV-$ARCH"
 if ! { [ -f "$COSIGN" ] && [ "$(sha256sum "$COSIGN" | awk '{print $1}')" = "$CSUM" ]; }; then

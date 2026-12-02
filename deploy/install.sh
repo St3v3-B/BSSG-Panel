@@ -278,25 +278,18 @@ apply_route() {
   else VAL[PANEL_IMAGE_PREFIX]="" VAL[PANEL_IMAGE_TAG]=""; fi
 }
 
-host_arch() { case "$(uname -m)" in x86_64|amd64) echo amd64 ;; aarch64|arm64) echo arm64 ;; *) return 1 ;; esac; }
-sha256_of() { sha256sum "$1" | awk '{print $1}'; }
-
 # ---------------------------------------------------------------- signatures (cosign, docs/development.md)
 # The release workflow signs SHA256SUMS keyless (GitHub OIDC, Sigstore) as SHA256SUMS.sigstore.json. SHA256SUMS lists the
 # daemon binaries and IMAGES (the digest of every image of the release), so one verified signature covers all of them.
 # PANEL_VERIFY (environment > panel.env): require | warn | off for both; empty = require for the daemon, warn for the
 # images. require: a failed check stops the installation; warn: the release artifact is not used, it is built locally with
 # a warning; off: no signature check (the daemon is still checked against SHA256SUMS).
-COSIGN_VERSION=v3.1.4
-COSIGN_SHA256_AMD64=424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa
-COSIGN_SHA256_ARM64=ade83b7aac62e131cacfe96d958948b2150cc9efec46a570a2649b8e27dedad2
-COSIGN_BASE_URL="${PANEL_COSIGN_BASE_URL:-https://github.com/sigstore/cosign/releases/download}"
-# Who may sign a release: release_signer_identities in rebrand-migrate.sh (exact identities of release.yml on main).
-SIGNER_ISSUER="$RELEASE_SIGNER_ISSUER"
+# Pinned cosign, get_cosign, cosign_verify_sums, host_arch, sha256_of: deploy/lib/release-verify.sh (shared with
+# deploy/node-update.sh).
+# shellcheck source=/deploy/lib/release-verify.sh
+source "$DEPLOY/lib/release-verify.sh"
 VERIFY_DAEMON=require
 VERIFY_IMAGES=warn
-COSIGN=""        # path of the cosign binary once found
-COSIGN_WHY=""
 REL_STATE=""     # "" (not checked yet) | ok | unsigned (only with PANEL_VERIFY=off) | unavailable | failed
 REL_WHY=""       # why not ok
 REL_SUMS=""      # content of SHA256SUMS (after the checks)
@@ -312,38 +305,10 @@ choose_verify() {
   if [ -n "${PANEL_VERIFY_TEST_KEY:-}" ] && [ "$DRY_RUN" = 0 ]; then die "PANEL_VERIFY_TEST_KEY is only for tests (--dry-run)"; fi
 }
 
-# Puts a usable cosign $COSIGN_VERSION in COSIGN: PANEL_COSIGN (an explicit binary, e.g. offline), else the cached copy in
-# $DATA_DIR/tools or a cosign on PATH with exactly the pinned checksum, else a download of the pinned version (checked
-# against the pinned checksum). Sets COSIGN_WHY on failure (main shell, not in $(...)).
-get_cosign() {
-  [ -n "$COSIGN" ] && return 0
-  local arch want dir f tmp p got
-  if [ -n "${PANEL_COSIGN:-}" ]; then
-    [ -x "$PANEL_COSIGN" ] || { COSIGN_WHY="PANEL_COSIGN=$PANEL_COSIGN is not an executable file"; return 1; }
-    COSIGN="$PANEL_COSIGN"; return 0
-  fi
-  arch="$(host_arch)" || { COSIGN_WHY="no cosign for $(uname -m)"; return 1; }
-  if [ "$arch" = amd64 ]; then want="$COSIGN_SHA256_AMD64"; else want="$COSIGN_SHA256_ARM64"; fi
-  dir="$ROOT${VAL[DATA_DIR]:-${OLD[DATA_DIR]:-/var/lib/panel}}/tools"
-  f="$dir/cosign-$COSIGN_VERSION"
-  if [ -f "$f" ] && [ "$(sha256_of "$f")" = "$want" ]; then COSIGN="$f"; return 0; fi
-  p="$(command -v cosign 2>/dev/null || true)"
-  if [ -n "$p" ] && [ "$(sha256_of "$p")" = "$want" ]; then COSIGN="$p"; return 0; fi
-  if ! mkdir -p "$dir" || ! chmod 700 "$dir"; then COSIGN_WHY="cannot create $dir"; return 1; fi
-  tmp="$(mktemp "$dir/.cosign.XXXXXX")"
-  log "downloading cosign $COSIGN_VERSION ($COSIGN_BASE_URL, pinned checksum) to check the signatures"
-  if ! "${PG_CURL[@]}" -fsSL -m 600 -o "$tmp" "$COSIGN_BASE_URL/$COSIGN_VERSION/cosign-linux-$arch" 2>/dev/null; then
-    rm -f "$tmp"; COSIGN_WHY="could not download cosign $COSIGN_VERSION from $COSIGN_BASE_URL"; return 1
-  fi
-  got="$(sha256_of "$tmp")"
-  [ "$got" = "$want" ] || { rm -f "$tmp"; COSIGN_WHY="checksum mismatch for cosign $COSIGN_VERSION (pinned: $want, downloaded: $got)"; return 1; }
-  chmod 755 "$tmp"; mv -f "$tmp" "$f"; COSIGN="$f"
-}
-
 # Downloads and checks SHA256SUMS of release $RELEASE (once; results in REL_*). Must run in the main shell, not in $(...).
 verify_release() {
   [ -n "$REL_STATE" ] && return 0
-  local url="$RELEASE_BASE_URL/v$RELEASE" d want args=()
+  local url="$RELEASE_BASE_URL/v$RELEASE" d want
   command -v curl >/dev/null || { REL_STATE=unavailable REL_WHY="curl is missing"; return 0; }
   command -v sha256sum >/dev/null || { REL_STATE=unavailable REL_WHY="sha256sum is missing"; return 0; }
   d="$(mktemp -d -t panel-release-XXXXXX)"
@@ -354,26 +319,17 @@ verify_release() {
     REL_STATE=unsigned REL_WHY="PANEL_VERIFY=off"
   elif ! "${PG_CURL[@]}" -fsSL -m 30 -o "$d/SHA256SUMS.sigstore.json" "$url/SHA256SUMS.sigstore.json" 2>/dev/null; then
     REL_STATE=failed REL_WHY="release v$RELEASE has no signature ($url/SHA256SUMS.sigstore.json is missing)"
-  elif ! get_cosign; then
+  elif ! get_cosign "$ROOT${VAL[DATA_DIR]:-${OLD[DATA_DIR]:-/var/lib/panel}}/tools"; then
     REL_STATE=failed REL_WHY="cannot check the signature: $COSIGN_WHY"
   else
-    # Keyless: each allowed identity in turn (exact, see release_signer_identities: harbor-panel/Harbor-Panel, plus
-    # St3v3-B/Harbor-Panel up to 0.9.1 and St3v3-B/BSSG-Panel up to 0.8.x); the first that verifies wins.
-    local ids=() id signer=""
-    if [ -n "${PANEL_VERIFY_TEST_KEY:-}" ]; then ids=(test-key)
-    else mapfile -t ids < <(release_signer_identities "$RELEASE"); fi
-    : > "$d/cosign.log"
-    for id in "${ids[@]}"; do
-      if [ "$id" = test-key ]; then args=(--key "$PANEL_VERIFY_TEST_KEY" --insecure-ignore-tlog=true)
-      else args=(--certificate-identity "$id" --certificate-oidc-issuer "$SIGNER_ISSUER"); fi
-      if "$COSIGN" verify-blob "${args[@]}" --bundle "$d/SHA256SUMS.sigstore.json" "$d/SHA256SUMS" >>"$d/cosign.log" 2>&1; then signer="$id"; break; fi
-    done
+    local signer=""
+    if signer="$(cosign_verify_sums "$RELEASE" "$d")"; then :; else REL_WHY="$signer"; signer=""; fi
     if [ -n "$signer" ]; then
       REL_STATE=ok
       if [ "$signer" = test-key ]; then log "signature of SHA256SUMS OK (test key)"
       else log "signature of SHA256SUMS OK (keyless, $signer)"; fi
     else
-      REL_STATE=failed REL_WHY="the signature of SHA256SUMS of release v$RELEASE is not valid ($(grep -v '^WARNING' "$d/cosign.log" | tail -1))"
+      REL_STATE=failed REL_WHY="the signature of SHA256SUMS of release v$RELEASE is not valid ($REL_WHY)"
     fi
   fi
   REL_SUMS="$(cat "$d/SHA256SUMS")"
