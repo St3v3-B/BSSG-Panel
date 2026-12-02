@@ -10,7 +10,7 @@ export const PHASE1 = [
   "servers.rename", "servers.updateVariables", "servers.reinstall", "servers.activity", "servers.updateSleep",
   "servers.updateImagePolicy", "servers.updateImageNow", "admin.imageUpdates.list", "admin.imageUpdates.checkNow",
   "admin.dashboard",
-  "admin.servers.list", "admin.servers.create", "admin.servers.updateLimits", "admin.servers.updateOwner", "admin.servers.updateAllocations", "admin.servers.delete", "admin.servers.transfer",
+  "admin.servers.list", "admin.servers.create", "admin.servers.updateLimits", "admin.servers.updateOwner", "admin.servers.updateAllocations", "admin.servers.delete", "admin.servers.transfer", "admin.servers.transferStatus",
   "admin.nodes.list", "admin.nodes.get",
   "admin.allocations.list", "admin.allocations.create", "admin.allocations.delete",
   "admin.users.list", "admin.users.get", "admin.users.create", "admin.users.setBlocked", "admin.users.resetTotp",
