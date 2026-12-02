@@ -1784,6 +1784,28 @@ export const contract = {
       reopen: mutation("admin", byId, s.Ok),
     },
 
+    /**
+     * Systeemstatus: uitslagen van de check-registry (apps/web/server/system-status/, docs/system-status.md) per node,
+     * per domein en voor het panel, plus de checklist na installatie (host-hardening via de daemon). Uitslagen zijn
+     * gecachet (elke 15 min opnieuw); `run` controleert nu. Activiteitenlog `admin.system_status.<run|ignore|fix|checklist>`.
+     */
+    systemStatus: {
+      list: query("admin", none, s.SystemStatusOverview),
+      /** Nu controleren (alles, één check of één doel) en het nieuwe overzicht teruggeven. */
+      run: mutation("admin", s.SystemStatusRunInput, s.SystemStatusOverview),
+      /** Een uitslag negeren of weer meetellen. NOT_FOUND `CHECK_NOT_FOUND`. */
+      ignore: mutation("admin", z.object({ key: z.string().max(300), ignored: z.boolean() }), s.Ok),
+      /**
+       * "Los dit op" voor een uitslag met `fixAction.kind = "action"`: voert de veilige actie uit en controleert die check
+       * opnieuw. NOT_FOUND `CHECK_NOT_FOUND`, BAD_REQUEST `FIX_NOT_AVAILABLE`, DAEMON_UNREACHABLE.
+       */
+      fix: mutation("admin", z.object({ key: z.string().max(300) }), s.SystemCheckResult),
+      /** Voor de banner "Doorloop de checklist" (licht: alleen de cache). */
+      checklist: query("admin", none, s.SystemChecklistState),
+      /** Banner verbergen (de pagina blijft). */
+      dismissChecklist: mutation("admin", none, s.Ok),
+    },
+
     /** Verbruiksalarmen: standaard voor servers zonder eigen instelling, en wat er nu actief is. */
     alarms: {
       defaults: query("admin", none, s.AlarmDefaults),

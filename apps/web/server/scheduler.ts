@@ -161,6 +161,8 @@ export async function tick(now: Date = new Date()): Promise<number> {
   if (!process.env.VITEST) await verifyTick(now).catch((e) => console.error("[scheduler] backup restore tests:", e));
   if (!process.env.VITEST) await uptimeTick(now).catch((e) => console.error("[scheduler] uptime:", e));
   if (!process.env.VITEST) await sampleMonitoring(now.getTime()).catch((e) => console.error("[scheduler] monitoring:", e));
+  // Systeemstatus: elke 15 minuten alle checks op de achtergrond (zie ./system-status/registry.ts).
+  if (!process.env.VITEST) await import("./system-status").then((m) => m.systemStatusTick(now.getTime())).catch((e) => console.error("[scheduler] system status:", e));
   if (!process.env.VITEST) await dnsTick(now).catch((e) => console.error("[scheduler] dns:", e));
   // Domeinen, maildomeinen en zones die op hun TXT-record wachten (hooguit eens per minuut; zie ./auto-verify.ts).
   if (!process.env.VITEST) await autoVerifyTick(now).catch((e) => console.error("[scheduler] auto-verify:", e));

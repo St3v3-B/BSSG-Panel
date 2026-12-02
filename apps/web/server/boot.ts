@@ -97,6 +97,15 @@ export async function ensureMailReader(): Promise<boolean> {
   return true;
 }
 
+/** Verse installatie: de wizard is nog nooit voltooid en er zijn geen servers. */
+async function isFreshInstall(): Promise<boolean> {
+  const db = getDb();
+  const [done] = await db.select().from(schema.settings).where(eq(schema.settings.key, "setup_completed"));
+  if (done?.value === true) return false;
+  const [srv] = await db.select({ id: schema.servers.id }).from(schema.servers).limit(1);
+  return !srv;
+}
+
 async function runBoot(): Promise<void> {
   const env = getEnv();
   await runMigrations(env.DATABASE_URL);
@@ -112,6 +121,10 @@ async function runBoot(): Promise<void> {
   }
   await ensureSettingDefaults();
   await ensureSigningKey();
+  // Checklist na installatie (Systeemstatus): banner alleen na een verse installatie (vóór initSetup, dat de vlag zet).
+  await import("./system-status")
+    .then((m) => m.initChecklist(isFreshInstall))
+    .catch((e) => console.warn(`[boot] system checklist: ${e instanceof Error ? e.message : e}`));
   // Installatiewizard: bestaande installatie → voltooid; anders een nieuwe setup-code in de log.
   await initSetup();
   const t = await loadTemplatesFromDir(env.TEMPLATES_DIR);

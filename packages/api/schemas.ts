@@ -2514,6 +2514,7 @@ export type TourProgress = z.infer<typeof TourProgress>;
 export const ModpackSearchSource = z.enum(["modrinth", "curseforge"]);
 export type ModpackSearchSource = z.infer<typeof ModpackSearchSource>;
 export * from "./observability-schemas";
+export * from "./system-status-schemas";
 
 // ---------- accounts aanmaken (Beheer › Gebruikers › Nieuwe gebruiker) ----------
 
