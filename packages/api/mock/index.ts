@@ -691,6 +691,7 @@ export function createMock(): Implementation {
       },
       updateImageNow: ({ input }) => ((srv(input.uuid).imageUpdate = { ...srv(input.uuid).imageUpdate, available: false, reinstallRequired: false }), ok),
       activity: ({ input }) => pageOf(db.activity.filter((a) => a.serverUuid === input.uuid), input.limit),
+      problems: ({ input }) => (srv(input.uuid), { crashedAt: null, exitCode: null, problems: [] }),
       portCheck: ({ input }) => db.portChecks.get(input.uuid) ?? null,
       checkPorts: ({ input }) => {
         const x = srv(input.uuid);

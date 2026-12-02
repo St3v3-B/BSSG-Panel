@@ -139,7 +139,7 @@ Open a server to see its tabs. Which tabs you see depends on the server type and
 | **Domains** | Attach domains, see the exact DNS records, live DNS and SSL status |
 | **Network** | Velocity proxy: add backends and manage the network |
 | **Bedrock** | Let Bedrock players join through Geyser and Floodgate |
-| **Apps** | One-click apps for websites (WordPress, Grav, Nextcloud) |
+| **Apps** | One-click apps for websites (WordPress, Grav, Nextcloud, DokuWiki, Shaarli, MyBB, Matomo) |
 | **Databases** | MariaDB databases, one user per database, phpMyAdmin |
 | **Statistics** | CPU, memory, disk and network graphs |
 | **Backups** | Create, restore, download and delete backups |
@@ -488,7 +488,7 @@ and categories the admin turned off (games or websites) are hidden.
 | **Minecraft** | Opens the [New Minecraft server wizard](minecraft.md#new-minecraft-server-wizard) (Paper, Fabric, Folia, Velocity network, modpack) |
 | **Other games** | Valheim, Satisfactory, Palworld, Rust, Counter-Strike 2, Terraria, generic Java and generic Node.js (see [steam-games.md](steam-games.md)) |
 | **Website** | Static website, PHP (you choose the version in the wizard), Node.js, Adminer |
-| **One-click apps** | WordPress, Grav and Nextcloud on a new PHP website. WordPress and Nextcloud need a database: they are only offered when databases are on and your quota has room for one |
+| **One-click apps** | WordPress, Grav, Nextcloud, DokuWiki, Shaarli, MyBB and Matomo on a new PHP website. WordPress, Nextcloud, MyBB and Matomo need a database: they are only offered when databases are on and your quota has room for one |
 
 The wizard for games and websites has these steps; your choices are kept in the tab (also after a refresh) until you create
 the server, and **Start over** clears them.

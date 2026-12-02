@@ -72,7 +72,7 @@ const fresh = () => {
 describe("apps.catalog / check", () => {
   it("lists the catalogue; non-PHP sites are marked incompatible with a reason", async () => {
     const php = await owner.api.apps.catalog({ uuid: site });
-    expect(php.map((a) => a.id)).toEqual(["wordpress", "grav", "nextcloud"]);
+    expect(php.map((a) => a.id)).toEqual(["wordpress", "grav", "nextcloud", "dokuwiki", "shaarli", "mybb", "matomo"]);
     expect(php.every((a) => a.compatible)).toBe(true);
     expect(php.find((a) => a.id === "wordpress")).toMatchObject({ requiresDatabase: true, supportsAdmin: true });
     const other = await owner.api.apps.catalog({ uuid: plain });

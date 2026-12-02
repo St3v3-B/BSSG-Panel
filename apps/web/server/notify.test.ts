@@ -226,6 +226,14 @@ describe("meldingen vanuit de remote-API", () => {
     expect(log!.serverId).toBe(serverId);
   });
 
+  it("probleemhulp: oorzaak uit de crashmelding, alleen voor wie de server mag zien", async () => {
+    await event(post(`/api/remote/servers/${uuid}/event`, { ...crashBody, log_tail: ["Error: Unable to access jarfile paper.jar"] }), params({ uuid }));
+    const r = await player.api.servers.problems({ uuid });
+    expect(r).toMatchObject({ exitCode: 1, problems: [{ code: "missing_jar", detail: "paper.jar" }] });
+    expect(r.crashedAt).toBeInstanceOf(Date);
+    await expect(player.api.servers.problems({ uuid: "00000000-0000-4000-8000-000000000000" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
   it("dezelfde URL bij server en eigenaar wordt één keer gebruikt", async () => {
     await player.api.account.setWebhook({ url: GOOD2 });
     await event(post(`/api/remote/servers/${uuid}/event`, crashBody), params({ uuid }));

@@ -394,6 +394,8 @@ export const contract = {
      * niet getest. Leesbaar voor wie de server mag zien.
      */
     portCheck: query("user", server, s.PortCheckResult.nullable()),
+    /** Probleemhulp: herkende oorzaken van de laatste crash (recht `console.read`). */
+    problems: query("user", server, s.ServerProblems),
     /**
      * Nu testen (TCP-connect, UDP best effort): vanaf het panel, of vanaf een andere online node als panel en node
      * dezelfde host of hetzelfde publieke IP hebben. Binnen 20 s na de vorige test komt de gecachete uitkomst terug.

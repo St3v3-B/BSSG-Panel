@@ -21,6 +21,7 @@ import { jwks } from "./lib/jwt";
 import { registerNodeDatabaseHost } from "./node-database";
 import { applyReportedRole } from "./node-role";
 import { notify, targetForServer } from "./notify";
+import { findProblems } from "./problem-help";
 import { getLimiter } from "./lib/ratelimit";
 import { logImageUpdate, remoteImageSettings, storeImageReport } from "./image-updates";
 import { fetchServerByUuid, sftpUsername } from "./servers-data";
@@ -216,7 +217,8 @@ export const reportEvent = remoteHandler<{ uuid: string }>(async (req, node, { u
   if (!s) return error(404, "not_found");
   if (b.type === "crashed") {
     const restart = b.restart ?? "disabled";
-    await logActivity({ action: "server.crashed", serverId: s.id, metadata: { exitCode: b.exit_code ?? null, oom: b.oom ?? false, restart, attempt: b.restart_attempt ?? 0 } });
+    const problems = findProblems({ lines: [...(b.crash_report ?? "").split("\n"), ...(b.log_tail ?? [])], oom: b.oom, exitCode: b.exit_code });
+    await logActivity({ action: "server.crashed", serverId: s.id, metadata: { exitCode: b.exit_code ?? null, oom: b.oom ?? false, restart, attempt: b.restart_attempt ?? 0, ...(problems.length ? { problems } : {}) } });
     await notifyServer(s.id, { kind: "server_crashed", exitCode: b.exit_code ?? null, oom: b.oom ?? false, logTail: b.log_tail ?? [], crashReport: b.crash_report ?? null, restart, attempt: b.restart_attempt ?? 0 });
   } else {
     await notifyServer(s.id, { kind: b.type, usedBytes: b.disk_bytes ?? 0, limitBytes: b.disk_limit_bytes ?? 0 });

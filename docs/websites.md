@@ -120,7 +120,7 @@ container and keeps the last 4 KiB of output. WP-CLI works from the container CL
 
 ## One-click apps
 
-The **Apps** tab installs ready-made applications into an empty PHP site: **WordPress**, **Grav** and **Nextcloud**. The panel downloads the
+The **Apps** tab installs ready-made applications into an empty PHP site: **WordPress**, **Grav**, **Nextcloud**, **DokuWiki**, **Shaarli**, **MyBB** and **Matomo**. The panel downloads the
 release, verifies its checksum where the project publishes one, creates the database, writes the config and shows the admin login at
 the end. Installs run as a background job, and a failed install is rolled back (database included).
 

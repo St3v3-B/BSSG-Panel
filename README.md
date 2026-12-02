@@ -351,7 +351,9 @@ Full walkthrough: [docs/disaster-recovery.md](docs/disaster-recovery.md).
 - **Domains and SSL**: the exact DNS records, a live check and Let's Encrypt certificates through Caddy, including wildcards via Cloudflare or your own DNS.
 - **Own DNS** (optional): an authoritative nameserver on the panel machine with nodes as secondaries, a record editor, zone import and export, records the panel keeps up to date itself, DNSSEC on by default, and changes live within seconds.
 - **New server** chooser: games, websites and one-click apps with a wizard that only offers what your quota allows.
-- **One-click apps**: WordPress, Grav and Nextcloud, with database, config and admin login created for you.
+- **One-click apps**: WordPress, Grav, Nextcloud, DokuWiki, Shaarli, MyBB and Matomo, with database, config and admin login
+  created for you (MyBB and Matomo finish in a short protected wizard).
+- **Problem help**: after a crash the server page names the cause it recognises and what to do.
 - **MariaDB** with one user per database and phpMyAdmin built into the panel.
 - **Git deploy** with deploy keys, webhooks (GitHub, GitLab, Gitea, Bitbucket), build commands and atomic publishing.
 - **PHP settings, cron, logs, staging copies**, and a **web terminal and SSH** into a locked-down tools container.

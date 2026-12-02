@@ -6,6 +6,15 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-02
+
+### Added
+
+- One-click apps: DokuWiki (wiki), Shaarli (links), MyBB (forum) and Matomo (visitor statistics). The setup wizards of MyBB and
+  Matomo are protected with a generated account, so nobody else can finish them.
+- Problem help: after a crash the server page shows the cause it recognises (memory, disk, EULA, Java version, port, plugins,
+  mods, database and more) and what to do. Everything is checked inside the panel.
+
 ## [0.10.0] - 2026-12-02
 
 ### Added

@@ -529,6 +529,26 @@ export const PortCheckResult = z.object({
 });
 export type PortCheckResult = z.infer<typeof PortCheckResult>;
 
+/** Bekende oorzaak van een crash (probleemhulp); de UI vertaalt de code naar uitleg en stappen. */
+export const ProblemCode = z.enum([
+  "memory_limit", "out_of_memory", "eula", "disk_full", "java_version", "port_in_use", "missing_jar", "missing_dependency",
+  "mod_conflict", "plugin_error", "world_damaged", "node_module", "database", "config_error", "permission", "hang",
+]);
+export type ProblemCode = z.infer<typeof ProblemCode>;
+export const ServerProblem = z.object({
+  code: ProblemCode,
+  /** Korte naam uit de log (plugin, bestand), of null. Onvertrouwde tekst. */
+  detail: z.string().nullable(),
+});
+export type ServerProblem = z.infer<typeof ServerProblem>;
+export const ServerProblems = z.object({
+  /** Laatste crash in de afgelopen 24 uur. */
+  crashedAt: z.date().nullable(),
+  exitCode: z.number().int().nullable(),
+  problems: z.array(ServerProblem),
+});
+export type ServerProblems = z.infer<typeof ServerProblems>;
+
 export const ConsoleToken = z.object({
   token: z.string(),
   /** wss://$NODE_DOMAIN/api/servers/{uuid}/ws */

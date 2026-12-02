@@ -8,6 +8,7 @@ import { ConsolePanel } from "@/app/_components/console-panel";
 import type { TerminalHandle } from "@/app/_components/console-terminal";
 import { LiveStatsPanel } from "@/app/_components/live-stats";
 import { BackendNotice } from "@/app/_components/server/network-manager";
+import { ProblemHelpCard } from "@/app/_components/server/problem-help";
 import { ServerPortCheckCard } from "@/app/_components/port-check";
 import { PowerButtons } from "@/app/_components/power-buttons";
 import { RestartCountdownBanner, RestartCountdownButton } from "@/app/_components/server/restart-countdown";
@@ -90,6 +91,8 @@ export function ServerView({ server }: { server: ServerDetail }) {
           </div>
         </Alert>
       )}
+
+      {canRead && <ProblemHelpCard uuid={server.uuid} status={status} />}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <div className="min-w-0">
