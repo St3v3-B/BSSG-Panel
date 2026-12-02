@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { Dot, Switch } from "./primitives";
 import { SystemCheck } from "./system-check";
 import { HostDnsCard } from "./host-dns";
+import { MailSetupWizard } from "./wizard";
 
 type Health = "healthy" | "unhealthy" | "starting" | "running" | "stopped";
 function containerHealth(c: MailContainer): Health {
@@ -244,6 +245,8 @@ function OverviewSkeleton() {
 
 export function MailOverview() {
   const t = useT().mail.overview;
+  const tw = useT().mailWizard;
+  const [showWizard, setShowWizard] = useState(false);
   const q = trpc.mail.status.useQuery(undefined, { refetchInterval: 15_000 });
   if (q.error) return <QueryError error={q.error} />;
   if (!q.data) return <OverviewSkeleton />;
@@ -290,6 +293,14 @@ export function MailOverview() {
       </div>
       <QuarantineLinks />
       <MailStatsCard showDomainPicker />
+      {s.mailHostname && (!s.enabled || showWizard) && <MailSetupWizard host={s.mailHostname} />}
+      {s.enabled && s.mailHostname && (
+        <div className="flex justify-end">
+          <Button variant="ghost" size="sm" onClick={() => setShowWizard(!showWizard)} data-testid="mail-wizard-toggle">
+            {showWizard ? tw.hide : tw.show}
+          </Button>
+        </div>
+      )}
       <SystemCheck host={s.mailHostname} configured={s.configured} />
       <HostDnsCard />
     </div>

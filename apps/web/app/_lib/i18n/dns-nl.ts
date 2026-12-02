@@ -1,5 +1,6 @@
 /** Nederlandse teksten voor eigen DNS (zones, records, DNSSEC, DNS-server). Zie docs/dns.md. */
 import type { dnsEn } from "./dns-en";
+import { dnssecHelpNl } from "./dnssec-help-nl";
 
 export const dnsNl: typeof dnsEn = {
   nav: "DNS",
@@ -116,6 +117,7 @@ export const dnsNl: typeof dnsEn = {
     wanted: "Panel wil",
     found: "Jouw record",
   },
+  dnssecHelp: dnssecHelpNl,
   setup: {
     registrarTitle: "Zet deze nameservers bij je registrar",
     registrarText: "Vervang bij de registrar (waar je het domein kocht) de huidige nameservers door deze. Het kan tot 48 uur duren voordat iedereen ze gebruikt; meestal korter.",

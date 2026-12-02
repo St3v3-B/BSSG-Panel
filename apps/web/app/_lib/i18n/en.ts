@@ -5,6 +5,7 @@
 import { mcExtrasEn } from "./mc-extras-en";
 import { shellEn } from "./shell-en";
 import { dnsSecondaryEn } from "./dns-secondary-en";
+import { mailWizardEn } from "./mail-wizard-en";
 import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
@@ -3524,6 +3525,7 @@ export const en = {
   mailsec: mailSecurityEn,
   shell: shellEn,
   dnsSecondary: dnsSecondaryEn,
+  mailWizard: mailWizardEn,
   dr: drEn,
   onb: onboardingEn,
   swz: serverWizardEn,

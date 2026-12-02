@@ -208,6 +208,15 @@ export const DnsZoneCheck = z.object({
     status: z.enum(["ok", "missing", "wrong", "off", "unchecked"]),
     expected: z.array(z.string()),
     actual: z.array(z.string()),
+    /**
+     * Fijnere stap voor de DNSSEC-hulp (null bij off/unchecked): missing = nog geen DS bij de registrar;
+     * keytag_mismatch = DS gevonden maar geen keytag van onze sleutel; digest_mismatch = keytag klopt, digest niet;
+     * published = DS klopt, resolvers valideren nog niet (cache/TTL); validating = actief en valideert (AD-bit van
+     * 1.1.1.1 en 8.8.8.8); bogus = DS klopt maar validerende resolvers geven SERVFAIL.
+     */
+    stage: z.enum(["missing", "keytag_mismatch", "digest_mismatch", "published", "validating", "bogus"]).nullable().default(null),
+    /** DS rechtstreeks bij de nameservers van de parent-zone (niet gecachet). */
+    parent: z.array(z.object({ server: z.string(), ds: z.array(z.string()), error: z.string().nullable() })).default([]),
   }),
   status: z.enum(["ok", "warning", "error"]),
 });

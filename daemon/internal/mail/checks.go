@@ -2,6 +2,7 @@ package mail
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -100,6 +102,12 @@ type CheckEnv struct {
 	InContainer func(pid int, containerID string) bool
 	DiskFree    func(path string) (total, free uint64, err error)
 	LocalIPs    func() []netip.Addr
+	// HostsFile (standaard /etc/hosts) en SysHostname (standaard os.Hostname): hostnaam van de machine voor de wizard
+	// (stap Hostnaam; alleen gelezen, nooit gewijzigd).
+	HostsFile   string
+	SysHostname func() (string, error)
+	// CertResolver: publieke resolver voor de A-record van MAIL_HOSTNAME in de certificaatbewaking (nil = 1.1.1.1).
+	CertResolver Resolver
 	// TLSRoots: vertrouwde roots voor de certificaatcheck (nil = systeem).
 	TLSRoots *x509.CertPool
 	// Poorten (tests: willekeurige vrije poorten; nooit de echte).
@@ -124,6 +132,12 @@ func (s *Service) env() CheckEnv {
 	}
 	if e.Now == nil {
 		e.Now = time.Now
+	}
+	if e.HostsFile == "" {
+		e.HostsFile = "/etc/hosts"
+	}
+	if e.SysHostname == nil {
+		e.SysHostname = os.Hostname
 	}
 	if e.NTP == nil {
 		e.NTP = func(ctx context.Context, server string) (time.Duration, error) { return NTPOffset(ctx, server, e.Dial) }
@@ -226,7 +240,15 @@ func (s *Service) RunChecks(ctx context.Context, req CheckRequest) (Report, erro
 
 	// Onafhankelijk van het publieke IP.
 	run(CheckOutbound25, true, func(ctx context.Context) Check { return checkOutbound(ctx, &e) })
-	run(CheckCertificate, true, func(ctx context.Context) Check { return checkCertificate(ctx, &e, s.cfg.CaddyTLSAddr, host) })
+	run(CheckCertificate, true, func(ctx context.Context) Check {
+		c := checkCertificate(ctx, &e, s.cfg.CaddyTLSAddr, host)
+		if !c.OK && host == s.Hostname() {
+			// Handmatige controle (wizard: "opnieuw controleren"): de certificaatbewaking meteen laten kijken of Caddy
+			// het certificaat opnieuw moet aanvragen (certwatch.go).
+			s.NudgeCert()
+		}
+		return c
+	})
 	run(CheckPortsFree, true, func(ctx context.Context) Check { return s.checkPortsFree(ctx, &e) })
 	run(CheckClock, false, func(ctx context.Context) Check { return checkClock(ctx, &e, s.cfg.NTPServer) })
 	run(CheckDisk, false, func(ctx context.Context) Check { return checkDisk(&e, s.cfg.DiskPath) })
@@ -707,7 +729,7 @@ func (s *Service) checkHELO(ctx context.Context, host string, ips []ipInfo, ipEr
 			name, source = normHost(out), "postfix"
 		}
 	}
-	data := map[string]any{"myhostname": name, "source": source}
+	data := map[string]any{"myhostname": name, "source": source, "system": systemHostInfo(s.env(), host)}
 	if !hasV4(ips) {
 		c := noIP(ipErrs)
 		c.Data = data
@@ -731,6 +753,51 @@ func (s *Service) checkHELO(ctx context.Context, host string, ips []ipInfo, ipEr
 		c.Hint = "The panel sets Postfix myhostname to MAIL_HOSTNAME; make the PTR record equal to it."
 	}
 	return c
+}
+
+// systemHostInfo: hostnaam van de machine en de regels uit /etc/hosts met die naam of MAIL_HOSTNAME. Het panel beoordeelt
+// dit in de wizard (FQDN gelijk aan MAIL_HOSTNAME; MAIL_HOSTNAME niet op 127.x in /etc/hosts, anders vindt de host zijn
+// eigen mailnaam op loopback en wijken de checks af van wat de rest van internet ziet).
+func systemHostInfo(e CheckEnv, mailHost string) map[string]any {
+	hn := ""
+	if e.SysHostname != nil {
+		hn, _ = e.SysHostname()
+	}
+	hn = normHost(hn)
+	short := hn
+	if i := strings.IndexByte(short, '.'); i > 0 {
+		short = short[:i]
+	}
+	type entry struct {
+		IP    string   `json:"ip"`
+		Names []string `json:"names"`
+	}
+	hosts := []entry{}
+	b, err := os.ReadFile(e.HostsFile)
+	if err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			if i := strings.IndexByte(line, '#'); i >= 0 {
+				line = line[:i]
+			}
+			f := strings.Fields(line)
+			if len(f) < 2 {
+				continue
+			}
+			names := make([]string, 0, len(f)-1)
+			hit := false
+			for _, n := range f[1:] {
+				n = normHost(n)
+				names = append(names, n)
+				if n == mailHost || (hn != "" && (n == hn || n == short)) {
+					hit = true
+				}
+			}
+			if hit && len(hosts) < 20 {
+				hosts = append(hosts, entry{IP: f[0], Names: names})
+			}
+		}
+	}
+	return map[string]any{"hostname": hn, "hosts": hosts, "hosts_read": err == nil}
 }
 
 // --- blacklists ---
@@ -955,7 +1022,8 @@ func checkCertificate(ctx context.Context, e *CheckEnv, tlsAddr, host string) Ch
 	now := e.Now()
 	days := int(leaf.NotAfter.Sub(now).Hours() / 24)
 	data := map[string]any{"subject": leaf.Subject.CommonName, "dns_names": leaf.DNSNames, "issuer": leaf.Issuer.CommonName,
-		"not_before": leaf.NotBefore.UTC(), "not_after": leaf.NotAfter.UTC(), "days_left": days}
+		"not_before": leaf.NotBefore.UTC(), "not_after": leaf.NotAfter.UTC(), "days_left": days,
+		"sha256": fmt.Sprintf("%x", sha256.Sum256(leaf.Raw))}
 	_, verr := leaf.Verify(x509.VerifyOptions{DNSName: host, Roots: e.TLSRoots, Intermediates: inter, CurrentTime: now})
 	data["valid"] = verr == nil
 	if verr != nil {

@@ -179,6 +179,9 @@ async function dnsTick(now: Date): Promise<void> {
   lastDnsSync = now.getTime();
   const { syncAllZones } = await import("./dns/zones");
   await syncAllZones();
+  // DNSSEC: staat de DS al bij de registrar (en valideert de zone)? Zie dns/check.ts.
+  const { dnssecTick } = await import("./dns/check");
+  await dnssecTick(now).catch((e) => console.warn(`[dns] dnssec: ${(e as Error).message}`));
 }
 
 let lastCleanup = 0;

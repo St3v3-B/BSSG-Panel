@@ -65,6 +65,22 @@ describe("eigen DNS: zone", () => {
     expect(screen.getByTestId("dns-dnssec").textContent).toContain("IN DS 12345 13 2");
     fireEvent.click(screen.getByTestId("dns-check-run"));
     await waitFor(() => expect(screen.getByTestId("dns-check").textContent).toContain("nog niet bij de registrar"));
+    // DNSSEC-hulp: DS als losse velden, DNSKEY (flags 257 + sleutel), stappen per registrar en de status.
+    const help = screen.getByTestId("dnssec-help");
+    expect(within(help).getByTestId("dnssec-ds").textContent).toContain("12345");
+    const key = within(help).getByTestId("dnssec-dnskey").textContent!;
+    expect(key).toContain("257");
+    expect(key).toContain("mdsswUyr3DPW132mOi8V9xESWE8jTo0dxCjjnopKl+GqJxpVXckHAeF+KkxLbxILfDLUT0rAK9iUzy1L53eKGQ==");
+    fireEvent.change(within(help).getByTestId("dnssec-registrar"), { target: { value: "vimexx" } });
+    expect(within(help).getByTestId("dnssec-steps").textContent).toContain("Flags 257, Protocol 3");
+    await waitFor(() => expect(within(help).getByTestId("dnssec-stage").textContent).toBe("DS nog niet bij de registrar"));
+    expect(help.textContent).toContain("ns1.dns.nic.test");
+  });
+
+  it("parseDnskey", async () => {
+    const { parseDnskey } = await import("@/app/_components/dns/dnssec-help");
+    expect(parseDnskey("x.test. IN DNSKEY 257 3 13 abc def==")).toEqual({ flags: 257, protocol: 3, algorithm: 13, publicKey: "abcdef==" });
+    expect(parseDnskey(null)).toBeNull();
   });
 
   it("importeren: voorbeeld en resultaat (EN)", async () => {

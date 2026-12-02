@@ -24,6 +24,7 @@ import { useDocumentTitle } from "@/app/_hooks/use-document-title";
 import { errorText } from "@/app/_lib/errors";
 import { useT } from "@/app/_lib/i18n";
 import { checkVariant, NameserverList, zoneStatusVariant } from "./zones";
+import { DnssecHelp } from "./dnssec-help";
 import { RecordDialog } from "./record-dialog";
 import { ShareTab } from "./share-tab";
 import { ZoneMailButton } from "@/app/_components/mail/domain-suggestions";
@@ -397,14 +398,6 @@ function SetupTab({ z, onChange }: { z: DnsZoneDetail; onChange: (z: DnsZoneDeta
           {z.ds.map((d) => (
             <CopyValue key={d.text} value={d.text} label="DS" clampAt={200} />
           ))}
-          {z.dnskey && (
-            <details className="text-sm">
-              <summary className="cursor-pointer text-muted-foreground">{t.setup.dnskey}</summary>
-              <div className="mt-2">
-                <CopyValue value={z.dnskey} label="DNSKEY" />
-              </div>
-            </details>
-          )}
           {z.permissions.manage && (
             <Button
               variant={z.dnssec ? "outline" : "default"}
@@ -433,6 +426,7 @@ function SetupTab({ z, onChange }: { z: DnsZoneDetail; onChange: (z: DnsZoneDeta
           {update.error && <p className="text-sm text-destructive">{errorText(update.error)}</p>}
         </CardContent>
       </Card>
+      {z.dnssec && z.ds.length > 0 && <DnssecHelp z={z} canRun={z.role !== "viewer"} />}
       <CheckCard id={z.id} canRun={z.role !== "viewer"} />
       {(z.permissions.delete || z.permissions.manage) && (
         <Card className="border-destructive/40">

@@ -19,6 +19,8 @@ export interface WireResponse {
   rcode: string;
   authoritative: boolean;
   truncated: boolean;
+  /** AD-bit: de (validerende) resolver heeft het antwoord met DNSSEC gecontroleerd (alleen zinvol met `dnssec`). */
+  authenticated: boolean;
   answers: WireAnswer[];
   authorities: WireAnswer[];
 }
@@ -99,6 +101,7 @@ function parse(buf: Buffer): WireResponse {
     rcode: (p as { rcode?: string }).rcode ?? "NOERROR",
     authoritative: !!(flags & packet.AUTHORITATIVE_ANSWER),
     truncated: !!(flags & packet.TRUNCATED_RESPONSE),
+    authenticated: !!(flags & (1 << 5)), // AD (dns-packet AUTHENTIC_DATA)
     answers: (p.answers ?? []).map(toAnswer),
     authorities: (p.authorities ?? []).map(toAnswer),
   };
