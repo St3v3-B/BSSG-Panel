@@ -149,13 +149,13 @@ export const transfer: Implementation["admin"]["servers"]["transfer"] = async ({
   if (before.state === "installing" || before.state === "starting" || before.state === "stopping") throw precondition(`SERVER_BUSY: state ${before.state}`);
   const wasRunning = before.state === "online";
 
+  const domains = await db.select().from(schema.domains).where(eq(schema.domains.serverId, b.server.id)).orderBy(asc(schema.domains.id));
   inProgress.add(uuid);
   progress.set(uuid, { step: wasRunning ? "stopping" : "creating", startedAt: new Date(), dns: null });
   const step = (st: TransferStep) => {
     const p = progress.get(uuid);
     if (p) p.step = st;
   };
-  const domains = await db.select().from(schema.domains).where(eq(schema.domains.serverId, b.server.id)).orderBy(asc(schema.domains.id));
   const dnsResult: TransferDns = { switched: [], manual: [], notPropagated: [] };
   const warnings: string[] = [];
   let dnsPlan: DnsMovePlan | null = null;
