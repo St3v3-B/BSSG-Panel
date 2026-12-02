@@ -81,8 +81,10 @@ type API struct {
 	pdns     PDNS
 	webmail  *webmail.Service
 	panelEnv PanelEnv
-	system   func(ctx context.Context) SystemInfo
-	log      *slog.Logger
+	// hostChecks: checklist na installatie (GET /api/system/host-checks).
+	hostChecks HostChecks
+	system     func(ctx context.Context) SystemInfo
+	log        *slog.Logger
 	// metricsExtra: extra regels voor /api/metrics (SetMetricsExtra).
 	metricsExtra func(*metrics.Writer)
 
@@ -130,6 +132,8 @@ func (a *API) Handler() http.Handler {
 	p := a.protect
 
 	mux.Handle("GET /api/system", p(a.getSystem))
+	mux.Handle("GET /api/system/host-checks", p(a.getHostChecks))
+	mux.Handle("POST /api/system/host-fix", p(a.postHostFix))
 	mux.Handle("GET /api/metrics", p(a.getMetrics))
 	mux.Handle("POST /api/uptime/probe", p(a.uptimeProbe))
 	mux.Handle("POST /api/update", p(a.updateDaemon))

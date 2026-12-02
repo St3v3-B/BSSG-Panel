@@ -30,6 +30,7 @@ import (
 	"panel/daemon/internal/dnsnode"
 	"panel/daemon/internal/egress"
 	"panel/daemon/internal/engine"
+	"panel/daemon/internal/hostcheck"
 	"panel/daemon/internal/mail"
 	"panel/daemon/internal/metrics"
 	"panel/daemon/internal/panel"
@@ -234,6 +235,8 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 	}
 	d.api = api.New(api.Options{DNSOnly: cfg.DNSOnly(), NodeToken: cfg.NodeToken, AllowedOrigins: cfg.AllowedOrigins(), AuthTimeout: deps.WSAuthTimeout, TerminalIdle: deps.TerminalIdle, Update: upd.Run, Restart: restart}, d.mgr, routes, verifier, d.systemInfo, deps.Log)
 	d.api.SetBackups(d.backup)
+	// Checklist na installatie: leest de host (/etc, timedatectl, systemctl is-active); zie internal/hostcheck.
+	d.api.SetHostChecks(&hostcheck.Checker{MailHostname: cfg.Mail.Hostname})
 	d.api.SetMetricsExtra(d.writeMetrics)
 	gitImage := deps.DeployGitImage
 	if gitImage == "" {
