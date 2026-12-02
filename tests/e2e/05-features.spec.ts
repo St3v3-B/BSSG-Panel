@@ -191,8 +191,12 @@ test("PHP settings: save, persist after reload, reject out-of-range memory", asy
   await card.getByLabel("Maximum execution time").fill("90");
   await card.getByRole("button", { name: "Save and restart" }).click();
   await expect(card.getByText(/Saved\. The site is restarting/)).toBeVisible({ timeout: 60_000 });
-  await page.reload();
-  await expect(page.getByTestId("php-settings-card").getByLabel("Maximum upload size")).toHaveValue("48");
+  // De herstart van de site verandert een Docker-netwerk; Chromium breekt dan soms een download af
+  // (ERR_NETWORK_CHANGED) en de pagina blijft half geladen. Daarom opnieuw laden tot de pagina er staat.
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByTestId("php-settings-card").getByLabel("Maximum upload size")).toHaveValue("48", { timeout: 10_000 });
+  }).toPass({ timeout: 60_000 });
   await expect(page.getByTestId("php-settings-card").getByText("Managed by the panel")).toBeVisible();
   await card.getByLabel("Memory limit (memory_limit)").fill("8");
   await expect(card.getByRole("button", { name: "Save and restart" })).toBeDisabled();

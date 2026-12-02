@@ -1,6 +1,6 @@
 import type { Ctx } from "@panel/api";
 import { and, eq, isNull } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { pickNode } from "./billing/core";
 import { daemonUrlOverrides } from "./daemon";
 import { getDb, schema } from "./db";
@@ -142,8 +142,15 @@ describe("doelnode kiezen", () => {
 });
 
 describe("evacueren", () => {
-  /** Nep-transfer: zet de server direct op het doel; `fail` = deze uuids mislukken. */
-  function fakeTransfer(o: { fail?: Set<string>; delayMs?: number } = {}) {
+  /** Nep-transfer: zet de server direct op het doel; `fail` = deze uuids mislukken; `hold` = wachten tot `release()`. */
+  function fakeTransfer(o: { fail?: Set<string>; hold?: boolean } = {}) {
+    let release = () => {};
+    const gate = o.hold ? new Promise<void>((r) => (release = r)) : null;
+    // Ook na een mislukte controle vrijgeven, anders hangen de volgende tests.
+    onTestFinished(async () => {
+      release();
+      await waitEvacuations();
+    });
     const calls: Array<{ uuid: string; nodeId: number }> = [];
     let active = 0;
     let maxActive = 0;
@@ -151,13 +158,15 @@ describe("evacueren", () => {
       calls.push(input);
       active++;
       maxActive = Math.max(maxActive, active);
-      await new Promise((r) => setTimeout(r, o.delayMs ?? 30));
+      await (gate ?? new Promise((r) => setTimeout(r, 30)));
       active--;
       if (o.fail?.has(input.uuid)) throw new Error("TRANSFER_STOP_TIMEOUT: server stays online");
       await getDb().update(schema.servers).set({ nodeId: input.nodeId }).where(eq(schema.servers.uuid, input.uuid));
       return { ok: true };
     };
-    return { calls, max: () => maxActive };
+    /** Wacht tot er precies n verhuizingen zijn begonnen (niet afhankelijk van de snelheid van de machine). */
+    const started = (n: number) => vi.waitFor(() => expect(calls).toHaveLength(n), { timeout: 15_000, interval: 20 });
+    return { calls, max: () => maxActive, started, release: () => release() };
   }
 
   it("zonder onderhoud: NODE_NOT_IN_MAINTENANCE; servers van een andere node: SERVER_NOT_ON_NODE", async () => {
@@ -172,13 +181,17 @@ describe("evacueren", () => {
   it("wachtrij: N tegelijk, mislukte blijven op de oude node en worden gemeld, handmatig doel", async () => {
     await getDb().delete(schema.notifications);
     const uuids = [await gameServer(), await gameServer(), await gameServer(), await gameServer()];
-    const ft = fakeTransfer({ fail: new Set([uuids[1]!]), delayMs: 400 });
+    const ft = fakeTransfer({ fail: new Set([uuids[1]!]), hold: true });
     await setMaint(h.localNodeId);
     const ev = await admin.api.admin.maintenance.evacuate({ id: h.localNodeId, concurrency: 2, items: [{ uuid: uuids[0]!, nodeId: node3 }, ...uuids.slice(1).map((uuid) => ({ uuid, nodeId: null }))] });
     // De wachtrij start op de achtergrond: op een trage machine (CI) loopt de eerste verhuizing soms al. Wel: niets klaar, hooguit 2 tegelijk.
     expect(ev.items.every((i) => i.status === "queued" || i.status === "running")).toBe(true);
     expect(ev.items.filter((i) => i.status === "running").length).toBeLessThanOrEqual(2);
     await expect(admin.api.admin.maintenance.evacuate({ id: h.localNodeId, items: [{ uuid: uuids[0]!, nodeId: null }] })).rejects.toThrow(/EVACUATION_RUNNING/);
+    await ft.started(2);
+    // Even de kans geven dat er (onterecht) een derde begint; een trage machine kan de test hier niet laten mislukken.
+    await new Promise((r) => setTimeout(r, 500));
+    ft.release();
     await waitEvacuations();
     await flushNotify();
     expect(ft.max()).toBe(2);
@@ -199,20 +212,23 @@ describe("evacueren", () => {
 
   it("annuleren: wachtende vervallen, de lopende maakt zijn verhuizing af; onderhoud beëindigen annuleert ook", async () => {
     const uuids = [await gameServer(), await gameServer(), await gameServer()];
-    fakeTransfer({ delayMs: 150 });
+    const ft = fakeTransfer({ hold: true });
     await setMaint(h.localNodeId);
     await admin.api.admin.maintenance.evacuate({ id: h.localNodeId, items: uuids.map((uuid) => ({ uuid, nodeId: node2 })) });
-    await new Promise((r) => setTimeout(r, 50));
+    await ft.started(1);
     const c = await admin.api.admin.maintenance.cancel({ id: h.localNodeId });
     expect(c.status).toBe("cancelled");
+    ft.release();
     await waitEvacuations();
     const ev = (await admin.api.admin.maintenance.evacuation({ id: h.localNodeId }))!;
     expect(ev.items.map((i) => i.status)).toEqual(["done", "cancelled", "cancelled"]);
     expect(ev.finishedAt).toBeInstanceOf(Date);
     // opnieuw starten en dan onderhoud beëindigen
+    const ft2 = fakeTransfer({ hold: true });
     await admin.api.admin.maintenance.evacuate({ id: h.localNodeId, items: uuids.slice(1).map((uuid) => ({ uuid, nodeId: node2 })) });
-    await new Promise((r) => setTimeout(r, 50));
+    await ft2.started(1);
     await admin.api.admin.maintenance.end({ id: h.localNodeId });
+    ft2.release();
     await waitEvacuations();
     const ev2 = (await admin.api.admin.maintenance.evacuation({ id: h.localNodeId }))!;
     expect(ev2.status).toBe("cancelled");
