@@ -9,6 +9,7 @@ import { webmailEn } from "./webmail-en";
 import { setupEn } from "./setup-en";
 import { domainVerifyEn } from "./domain-verify-en";
 import { activationEn } from "./activation-en";
+import { portCheckEn } from "./port-check-en";
 import { dnsEn } from "./dns-en";
 import { mailFromDnsEn } from "./mail-from-dns-en";
 import { mailDnsAutoEn } from "./mail-dns-auto-en";
@@ -3510,6 +3511,7 @@ export const en = {
   bsec: backupSecurityEn,
   domainVerify: domainVerifyEn,
   activation: activationEn,
+  portCheck: portCheckEn,
   ownDns: dnsEn,
   mailFromDns: mailFromDnsEn,
   mailDnsAuto: mailDnsAutoEn,

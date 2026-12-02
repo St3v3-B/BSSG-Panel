@@ -516,6 +516,7 @@ func (d *Daemon) systemInfo(ctx context.Context) api.SystemInfo {
 		DiskQuotaMode: DiskQuotaMode,
 		CPUCount:      runtime.NumCPU(),
 		ServerCount:   d.mgr.Count(),
+		LanIP:         outboundIP(),
 	}
 	si.MemoryTotalBytes, si.MemoryUsedBytes = memInfo()
 	if pct, ok := d.cpu.Percent(); ok {
@@ -538,6 +539,20 @@ func (d *Daemon) systemInfo(ctx context.Context) api.SystemInfo {
 		si.CaddyHealthy = &h
 	}
 	return si
+}
+
+// outboundIP: het bronadres dat de kernel kiest voor verkeer naar buiten (UDP-"connect" stuurt geen pakket).
+// Achter een thuisrouter is dat het LAN-adres waar port-forwards naartoe moeten.
+func outboundIP() string {
+	c, err := net.Dial("udp4", "192.0.2.1:9")
+	if err != nil {
+		return ""
+	}
+	defer c.Close()
+	if a, ok := c.LocalAddr().(*net.UDPAddr); ok && a.IP != nil && !a.IP.IsUnspecified() {
+		return a.IP.String()
+	}
+	return ""
 }
 
 func memInfo() (total, used int64) {

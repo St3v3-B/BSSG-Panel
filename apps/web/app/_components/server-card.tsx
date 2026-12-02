@@ -1,6 +1,6 @@
 "use client";
 import type { CSSProperties } from "react";
-import { Clock, Gamepad2, Globe, Moon, Package, Play, Wrench } from "lucide-react";
+import { Clock, Gamepad2, Globe, Moon, Package, Play, Unplug, Wrench } from "lucide-react";
 import Link from "next/link";
 import type { ServerSummary, StatsSparkline } from "@panel/api";
 import { trpc } from "@/lib/trpc";
@@ -99,6 +99,12 @@ export function ServerCard({ server, sparkline, showOwner = false, lazyStats = f
           {(server.pendingDomains?.length ?? 0) > 0 && (
             <Badge variant="warning" title={server.pendingDomains!.join(", ")} data-testid="pending-domains-badge">
               <Clock /> {t.activation.pendingDomains(server.pendingDomains!.length)}
+            </Badge>
+          )}
+          {/* Laatste bereikbaarheidstest: poorten dicht van buitenaf (niet blokkerend, uitleg op de serverpagina). */}
+          {(server.closedPorts?.length ?? 0) > 0 && (
+            <Badge variant="warning" title={server.closedPorts!.join(", ")} data-testid="closed-ports-badge">
+              <Unplug /> {t.portCheck.badge(server.closedPorts!.length)}
             </Badge>
           )}
           {server.plan && (

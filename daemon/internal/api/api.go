@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"panel/daemon/internal/auth"
+	"panel/daemon/internal/mcproto"
 	"panel/daemon/internal/metrics"
 	"panel/daemon/internal/server"
 	"panel/daemon/internal/spec"
@@ -36,6 +37,9 @@ type SystemInfo struct {
 	Commit           string `json:"commit,omitempty"`
 	// CPUUsedPct: CPU-gebruik van de hele node (0-100) sinds de vorige meting; nil bij de eerste.
 	CPUUsedPct *float64 `json:"cpu_used_pct,omitempty"`
+	// LanIP: het adres waarmee de node naar buiten gaat (bron van de standaardroute); achter NAT het LAN-adres
+	// waar port-forwards heen moeten. Leeg als onbekend.
+	LanIP string `json:"lan_ip,omitempty"`
 }
 
 // JWTVerifier controleert browser-JWT's.
@@ -87,6 +91,8 @@ type API struct {
 	metricsExtra func(*metrics.Writer)
 
 	jti jtiStore
+	// portProbeLimit: rate-limit van POST /api/system/probe.
+	portProbeLimit *mcproto.Limiter
 	// tunnels: open databasetunnels (GET /api/db/tunnel).
 	tunnels atomic.Int32
 
@@ -103,7 +109,7 @@ func New(opt Options, mgr *server.Manager, routes *Routes, jwt JWTVerifier, syst
 	if opt.PingInterval == 0 {
 		opt.PingInterval = 30 * time.Second
 	}
-	return &API{opt: opt, mgr: mgr, routes: routes, jwt: jwt, system: system, log: log, wsConn: map[*session]struct{}{}}
+	return &API{opt: opt, mgr: mgr, routes: routes, jwt: jwt, system: system, log: log, wsConn: map[*session]struct{}{}, portProbeLimit: newPortProbeLimiter()}
 }
 
 // Error is het Error-schema.
@@ -132,6 +138,7 @@ func (a *API) Handler() http.Handler {
 	mux.Handle("GET /api/system", p(a.getSystem))
 	mux.Handle("GET /api/metrics", p(a.getMetrics))
 	mux.Handle("POST /api/uptime/probe", p(a.uptimeProbe))
+	mux.Handle("POST /api/system/probe", p(a.portProbe))
 	mux.Handle("POST /api/update", p(a.updateDaemon))
 	mux.Handle("GET /api/panel-upgrade/status", p(a.panelUpgradeStatus))
 	mux.Handle("POST /api/panel-upgrade", p(a.startPanelUpgrade))

@@ -7,6 +7,7 @@ import { apiKeyOf, keyAllowsServer } from "./apikey";
 import { getDb, schema } from "./db";
 import { maintenanceOut } from "./node-maintenance";
 import { getNodesLive, resolveStatus } from "./node-cache";
+import { closedPortsOf } from "./port-check-cache";
 import { getImageUpdateSettings } from "./settings";
 import { mapServerPorts, templateSleepCapable } from "./spec";
 
@@ -122,6 +123,7 @@ export function toSummary(b: ServerBundle, viewerId: number, status?: ServerStat
     maintenance: maintenanceOut(b.node.maintenance),
     pendingDomains: b.pendingDomains,
     plan: b.plan,
+    closedPorts: closedPortsOf(b.server.uuid),
   };
 }
 
