@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { trpc } from "@/lib/trpc";
 import { AdminHubFrame } from "@/app/_components/admin/hub-frame";
+import { ChecklistBanner } from "@/app/_components/admin/system-status";
 import { Button } from "@/app/_components/ui/button";
 import { Card } from "@/app/_components/ui/card";
 import { Spinner } from "@/app/_components/ui/spinner";
@@ -42,5 +43,10 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
       </Card>
     );
   }
-  return <AdminHubFrame>{children}</AdminHubFrame>;
+  return (
+    <AdminHubFrame>
+      <ChecklistBanner />
+      {children}
+    </AdminHubFrame>
+  );
 }

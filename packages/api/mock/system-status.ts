@@ -46,7 +46,7 @@ export function createSystemStatusMock(o: { nodes: () => Array<{ id: number; nam
       host("hostname_fqdn", first ? "ok" : "warn", first ? "ok" : "not_fqdn", { params: { hostname: first ? "node1.test" : "vps123" } });
       host("hosts_mapping", "ok", first ? "ok" : "not_mailhost", { params: {} });
       const ntpFixed = fixed.has(`host.time_sync|node:${n.id}`);
-      host("time_sync", first || ntpFixed ? "ok" : "fail", first || ntpFixed ? "ok" : "ntp_off", { fixAction: first || ntpFixed ? null : { kind: "action", id: "enable_ntp" }, params: { timezone: "Europe/Amsterdam" } });
+      host("time_sync", ntpFixed ? "ok" : "fail", ntpFixed ? "ok" : "ntp_off", { fixAction: ntpFixed ? null : { kind: "action", id: "enable_ntp" }, params: { timezone: "Europe/Amsterdam" } });
       host("ssh_password_auth", "warn", "enabled", { params: { value: "yes", file: "/etc/ssh/sshd_config.d/50-cloud-init.conf" }, commands: SSH_COMMANDS, fixHintKey: "host.ssh_password_auth.hint" });
       host("ssh_root_login", "ok", "ok", { params: { value: "prohibit-password" } });
       host("firewall", first ? "ok" : "warn", first ? "ok" : "none", { params: { firewall: "ufw" }, commands: first ? [] : ["sudo ufw allow OpenSSH", "sudo ufw allow 80,443/tcp", "sudo ufw enable"], fixHintKey: first ? null : "host.firewall.hint" });
@@ -61,7 +61,9 @@ export function createSystemStatusMock(o: { nodes: () => Array<{ id: number; nam
   };
 
   const overview = (): s.SystemStatusOverview => {
-    const rs = results();
+    // Zoals de echte registry: rood bovenaan, genegeerd onderaan.
+    const rank = { fail: 0, warn: 1, unknown: 2, ok: 3 } as const;
+    const rs = results().sort((a, b) => Number(a.ignored) - Number(b.ignored) || rank[a.status] - rank[b.status] || a.key.localeCompare(b.key));
     return {
       results: rs,
       lastRunAt,

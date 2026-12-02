@@ -6,6 +6,7 @@ import {
   BellRing,
   Blocks,
   BookOpen,
+  ClipboardCheck,
   Container,
   CreditCard,
   Database,
@@ -326,6 +327,7 @@ export function useNav(isAdmin: boolean) {
         { id: "errors", href: "/admin/errors", label: t.obs.nav.errors, icon: Bug, keywords: "fouten errors crash failed mislukt" },
       ],
     });
+    specs.push({ id: "system-status", group: "system", layout: "tabs", href: "/admin/system-status", label: t.sysStatus.nav, icon: ClipboardCheck, keywords: "systeemstatus system status checklist health hardening ssh firewall ntp dns dnssec", tabs: [] });
     specs.push({ id: "activity", group: "system", layout: "tabs", href: "/admin/activity", label: a.items.activity, icon: Activity, keywords: kw.activity, tabs: [] });
     specs.push({
       id: "settings",
