@@ -6,6 +6,28 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-02
+
+### Added
+
+- Moving a server: records in the panel's own DNS are switched to the target node first (and the nameservers checked, up to
+  75 seconds) before the route and certificate are created there. A failed move puts them back. Domains hosted elsewhere
+  are listed to change yourself.
+- Inside a server, all its sections are in the sidebar, in groups. On mobile the tab bar stays.
+- Adding a node: checks of the node's DNS, HTTP(S) and Nginx Proxy Manager forwarding with a concrete fix, in the panel and
+  in the join script. Node records are created in the panel's own DNS when the name falls under a verified zone.
+- Reachability test of game ports and SFTP from outside, with the port to forward.
+- Mail wizard (hostname, PTR, DNS records, certificate, blacklists) and DNSSEC help per registrar with a DS check at the
+  parent zone.
+- System status (Admin > Monitoring): checks per panel, node and domain, with a host checklist after installation.
+- Remote nodes can be updated from Admin > Updates, one by one, all together or automatically in a maintenance window, with
+  signature verification and rollback. Nodes on an older daemon need one manual update first; the page shows the command.
+
+### Fixed
+
+- The mail certificate no longer needs a Caddy restart: the daemon requests it again once DNS is right, and reloads Postfix
+  and Dovecot when the certificate changes.
+
 ## [0.9.8] - 2026-12-02
 
 ### Fixed
