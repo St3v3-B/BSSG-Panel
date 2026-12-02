@@ -30,6 +30,12 @@ func main() {
 		fmt.Println(version)
 		return
 	}
+	// Commit waaruit deze binary gebouwd is (leeg bij een ontwikkelbuild); deploy/node-update.sh wacht tot de daemon
+	// na de herstart precies deze commit meldt.
+	if len(os.Args) > 1 && os.Args[1] == "commit" {
+		fmt.Println(commit)
+		return
+	}
 	// Hulpprogramma's voor backups (ontsleutelen met de herstelsleutel, hersteltest in de testcontainer).
 	if len(os.Args) > 1 && os.Args[1] == "backup-tool" {
 		os.Exit(backup.ToolMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))

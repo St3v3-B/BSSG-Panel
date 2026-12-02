@@ -52,22 +52,22 @@ cs() { HOME="$W/cosign-home" "$COSIGN" "$@"; }
 [ "$SIGN" = 0 ] || (cd "$W" && cs generate-key-pair --output-key-prefix test >/dev/null 2>&1) || { echo "FAIL cosign generate-key-pair" >&2; exit 1; }
 sign() { [ "$SIGN" = 1 ] || return 0; cs sign-blob --key "$W/test.key" --use-signing-config=false --tlog-upload=false --yes --bundle "$1/SHA256SUMS.sigstore.json" "$1/SHA256SUMS" >/dev/null 2>&1; }
 
-fake_daemon() { # <commit>: a "daemon binary" that answers `version` and `json`
+fake_daemon() { # <commit> [reported commit]: a "daemon binary" that answers `version`, `commit` and `json` (its /api/system)
   cat <<EOS
 #!/bin/sh
-case "\$1" in version) echo 0.1.0-dev ;; json) echo '{"version":"0.1.0-dev","commit":"$1"}' ;; esac
+case "\$1" in version) echo 0.1.0-dev ;; commit) echo $1 ;; json) echo '{"version":"0.1.0-dev","commit":"${2:-$1}"}' ;; esac
 EOS
 }
 CADDY_DIGEST="sha256:$(printf caddy | sha256sum | awk '{print $1}')"
-release() { # <dir> <daemon commit>
+release() { # <dir> <daemon commit> [commit it reports]
   mkdir -p "$1"
-  fake_daemon "$2" > "$1/panel-daemon-linux-$ARCH"
+  fake_daemon "$2" "${3:-}" > "$1/panel-daemon-linux-$ARCH"
   printf 'caddy ghcr.io/harbor-panel/harbor-panel-caddy@%s\n' "$CADDY_DIGEST" > "$1/IMAGES"
   (cd "$1" && sha256sum "panel-daemon-linux-$ARCH" IMAGES > SHA256SUMS)
   sign "$1"
 }
 release "$W/srv/good/v$V" "$NEW_C"
-release "$W/srv/badcommit/v$V" "3333333333333333333333333333333333333333"
+release "$W/srv/badcommit/v$V" "$NEW_C" "3333333333333333333333333333333333333333"
 release "$W/srv/tampered/v$V" "$NEW_C"; printf '%064d  extra\n' 1 >> "$W/srv/tampered/v$V/SHA256SUMS"
 mkdir -p "$W/srv/api"
 PORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"

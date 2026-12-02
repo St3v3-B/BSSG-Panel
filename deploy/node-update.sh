@@ -20,7 +20,7 @@
 #   3. apply    node files (--files: the extracted files.tar.gz of the panel), unit, binary, PANEL_IMAGE_TAG
 #   4. restart  systemctl restart panel-daemon (KillMode=process: game servers keep running; the new daemon adopts their
 #               containers), docker compose up -d --no-deps for the Caddy service (MariaDB is not touched)
-#   5. health   the new daemon answers GET /api/system on 127.0.0.1:$DAEMON_PORT (with --commit: with that commit) within
+#   5. health   the new daemon answers GET /api/system on 127.0.0.1:$DAEMON_PORT with the commit of the new binary within
 #               --timeout seconds (default 120); otherwise everything from step 2 goes back (state rolled_back).
 #
 # Paths (tests only, with NODE_UPDATE_TEST=1): PANEL_ENV_FILE, NODE_UPDATE_BIN, NODE_UPDATE_UNIT, PANEL_RELEASE_BASE_URL,
@@ -186,6 +186,11 @@ else
 fi
 chmod 755 "$NEW_BIN"
 "$NEW_BIN" version >/dev/null 2>&1 || fail "the downloaded daemon does not run on this machine"
+# The health check waits for the commit the new binary was built from (`panel-daemon commit`); --commit (the commit of
+# the panel) only when the binary does not know its own (a development build).
+NEW_COMMIT="$("$NEW_BIN" commit 2>/dev/null | head -1 || true)"
+[[ "$NEW_COMMIT" =~ ^[0-9a-f]{7,40}$ ]] && EXPECT="$NEW_COMMIT" || EXPECT="$COMMIT"
+[ -z "$COMMIT" ] || [ "$EXPECT" = "$COMMIT" ] || [[ "$COMMIT" == "$EXPECT"* ]] || [[ "$EXPECT" == "$COMMIT"* ]] || log "note: the release daemon has commit $EXPECT, the panel runs $COMMIT"
 log "daemon binary OK from $DAEMON_SRC"
 
 # Caddy (compose profile caddy only; relay/npm use caddy:2): the prebuilt image of the release, checked against IMAGES.
@@ -301,8 +306,8 @@ if ! caddy_up; then rollback "could not start Caddy (${PROFILE})"; fi
 [ -z "$CADDY_IMG" ] || log "Caddy runs $CADDY_IMG"
 
 step health
-if ! wait_healthy "$COMMIT" "$TIMEOUT"; then
-  rollback "the new daemon did not come online${COMMIT:+ with commit ${COMMIT:0:12}} within $TIMEOUT s"
+if ! wait_healthy "$EXPECT" "$TIMEOUT"; then
+  rollback "the new daemon did not come online${EXPECT:+ with commit ${EXPECT:0:12}} within $TIMEOUT s"
 fi
 log "the new daemon is online"
 rm -rf "$RB"
