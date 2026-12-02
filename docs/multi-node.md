@@ -85,8 +85,11 @@ Open a server in **Admin, Servers** and choose **Move to node**. The panel:
 3. starts it there again if it was running,
 4. removes the source only after a successful copy.
 
-Domains move along, but you must point their DNS records to the new node afterwards. If a Velocity proxy referenced the moved server, it
-is updated automatically and needs a restart to use the new address.
+Domains move along. Domains in a zone on the panel's own DNS are switched automatically: before the routes (and so the certificate
+request) are created on the new node, the panel points the A/AAAA records (and CNAMEs to the old node's domain) at the new node with a
+60-second TTL, and waits up to 75 seconds for the secondary nameservers to pick up the new serial. If the move fails, the records are
+put back. Domains elsewhere are listed after the move: point their DNS records to the new node yourself. If a Velocity proxy referenced
+the moved server, it is updated automatically and needs a restart to use the new address.
 
 ## Domains per node
 

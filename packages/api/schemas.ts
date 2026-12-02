@@ -2661,3 +2661,25 @@ export const DnsZoneMember = z.object({
   createdAt: z.date(),
 });
 export type DnsZoneMember = z.infer<typeof DnsZoneMember>;
+
+/**
+ * Verhuizen naar een andere node (admin.servers.transfer). DNS: domeinen in een zone van de eigen DNS worden vóór de
+ * route op de doelnode omgezet (`switched`); `manual` = domeinen buiten de eigen DNS (de gebruiker zet ze zelf om);
+ * `notPropagated` = secundaire nameservers die binnen de wachttijd de nieuwe serial nog niet hadden.
+ */
+export const TransferDns = z.object({
+  switched: z.array(z.string()),
+  manual: z.array(z.string()),
+  notPropagated: z.array(z.string()),
+});
+export type TransferDns = z.infer<typeof TransferDns>;
+
+export const TransferResult = z.object({ ok: z.literal(true), dns: TransferDns, warnings: z.array(z.string()) });
+export type TransferResult = z.infer<typeof TransferResult>;
+
+/** Stap van een lopende verhuizing (in volgorde). */
+export const TransferStep = z.enum(["stopping", "creating", "copying", "databases", "dns", "routes", "switching", "starting", "cleanup"]);
+export type TransferStep = z.infer<typeof TransferStep>;
+
+export const TransferStatus = z.object({ step: TransferStep, startedAt: z.date(), dns: TransferDns.nullable() });
+export type TransferStatus = z.infer<typeof TransferStatus>;

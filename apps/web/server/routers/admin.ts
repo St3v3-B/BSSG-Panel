@@ -14,7 +14,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { logActivity } from "../activity";
 import { dropServerDatabases } from "./databases";
 import { removeServerRoutes } from "./domains";
-import { transfer } from "./transfer";
+import { transfer, transferStatus } from "./transfer";
 import { assertNotInMaintenance, maintenanceOut } from "../node-maintenance";
 import { activityPage } from "../activity-query";
 import { DaemonHttpError, call, daemonFor } from "../daemon";
@@ -594,6 +594,7 @@ export const admin = {
     },
 
     transfer: (opts) => transfer(opts),
+    transferStatus: (opts) => transferStatus(opts),
 
     changeTemplate: async ({ input, ctx }) => {
       const b = await mustServer(input.uuid);

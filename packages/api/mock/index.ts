@@ -1257,7 +1257,8 @@ export function createMock(): Implementation {
         },
         updateAllocations: () => ok,
         delete: ({ input }) => ((db.servers = db.servers.filter((x) => x.uuid !== input.uuid)), ok),
-        transfer: () => ok,
+        transfer: () => ({ ok: true as const, dns: { switched: [], manual: [], notPropagated: [] }, warnings: [] }),
+        transferStatus: () => null,
         setDomainsAllowed: ({ input }) => (((srv(input.uuid) as { domainsAllowed?: boolean }).domainsAllowed = input.allowed), ok),
         setTerminalAllowed: ({ input }) => (srv(input.uuid), input.allowed ? db.terminalDisabled.delete(input.uuid) : db.terminalDisabled.add(input.uuid), ok),
         setSuspended: ({ input }) => {

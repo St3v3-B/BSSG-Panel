@@ -56,6 +56,12 @@ async function minecraftPort(hostname: string, serverId: number): Promise<number
   return any?.port ?? null;
 }
 
+/**
+ * Server-id → node waar de records van die server al naar wijzen terwijl hij verhuist (dns/move.ts). Zo draait een
+ * tussentijdse sync de omgezette records niet terug voordat de database de nieuwe node kent.
+ */
+export const dnsNodeOverrides = new Map<number, typeof schema.nodes.$inferSelect>();
+
 /** Wat het panel in deze zone wil hebben. Fouten per bron (bv. onbekend IP) slaan alleen die bron over. */
 export async function desiredRecords(z: ZoneRow): Promise<{ desired: Desired[]; errors: string[] }> {
   const zone = normZone(z.name);
@@ -90,7 +96,8 @@ export async function desiredRecords(z: ZoneRow): Promise<{ desired: Desired[]; 
     .innerJoin(schema.nodes, eq(schema.nodes.id, schema.servers.nodeId))
     .where(and(eq(schema.servers.ownerId, z.ownerUserId), sql`(${schema.domains.hostname} = ${zone} or ${schema.domains.hostname} like ${`%.${zone}`})`))
     .orderBy(asc(schema.domains.id));
-  for (const { d, server, node } of rows) {
+  for (const { d, server, node: dbNode } of rows) {
+    const node = dnsNodeOverrides.get(server.id) ?? dbNode;
     try {
       if (d.protocol === "minecraft") {
         const ip = await nodeIp(node);
