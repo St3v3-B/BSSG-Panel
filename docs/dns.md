@@ -250,7 +250,7 @@ Mail records (both rows above) follow the mail server: they are set when mail is
 already existed) and on every change to a mail domain (create, verify, DKIM rotation, MTA-STS mode, delete). Switching mail
 off with **remove DNS records** (the default) removes them from every zone; your own records stay. Names that are not on
 own DNS but in a linked Cloudflare zone get the same records via the Cloudflare API instead; see
-[mail.md](mail.md#records-worden-automatisch-gezet). Own DNS wins when a name is in both.
+[mail.md](mail.md#records-are-set-automatically). Own DNS wins when a name is in both.
 
 Only domains of the zone owner count. Mail domains count when they belong to the zone owner, to a user with the
 **manager** role on the zone (subuser with `domain.manage`, see [Zones](#zones)), or to the panel (admin mail domains
@@ -261,7 +261,7 @@ mail for this domain** on the zone page. It adds the zone as a mail domain (`myM
 is verified, the mail domain is active right away (no TXT step) and the panel sets the mail records above. If your own
 MX, SPF or DMARC conflicts, you choose first: replace them (`myMail.domains.replaceDnsConflicts`) or keep them (the
 conflict is listed). When mail is already active the button is a link to the mail domain. The same list ("Your domains")
-is on the mail page when adding a mail domain; see [mail.md](mail.md#domein-uit-je-eigen-dns).
+is on the mail page when adding a mail domain; see [mail.md](mail.md#a-domain-from-your-own-dns).
 
 A verified zone also proves ownership of every name under it for the same owner (`coveredForOwner`): websites, mail
 domains and sub-zones under it need no TXT record.

@@ -159,7 +159,7 @@ flowchart LR
 
 > [!IMPORTANT]
 > You need a fixed public IP with **port 25 open in both directions**, a **PTR record** you can change, and about **2 GB of extra RAM**.
-> Many home connections block port 25. Mail does not work in Nginx Proxy Manager mode yet. Full guide: [docs/mail.md](docs/mail.md) (Dutch).
+> Many home connections block port 25. Mail does not work in Nginx Proxy Manager mode yet. Full guide: [docs/mail.md](docs/mail.md).
 
 ## Screenshots
 
@@ -465,14 +465,14 @@ flowchart LR
 | [Backups](docs/backups.md) | Locations (S3, SFTP, FTP, SMB), encryption, restore tests, checksums, schedules |
 | [Disaster recovery](docs/disaster-recovery.md) | Panel backups, the recovery key, restoring on a new machine |
 | [Monitoring](docs/monitoring.md) | Prometheus metrics, Grafana dashboard, error overview, uptime checks |
-| [System status](docs/system-status.md) (Dutch) | Health checks per panel, node and domain |
+| [System status](docs/system-status.md) | Health checks per panel, node and domain |
 | [Multi-node](docs/multi-node.md) | Join machines, transfer servers, DNS-only nodes |
 | [DNS](docs/dns.md) | Own nameservers, zones and records, DNSSEC, secondaries on nodes, glue |
 | [Minecraft](docs/minecraft.md) | Sleep mode, Velocity, Bedrock, plugins and modpacks, BlueMap |
 | [Steam games and Terraria](docs/steam-games.md) | Ports (UDP), firewall, updates |
 | [Websites](docs/websites.md) | Domains and SSL, PHP, cron, apps, databases, Git deploy |
 | [Billing](docs/billing.md) | Optional plans and payments |
-| [Mail](docs/mail.md) (Dutch) | Mail server, DNS, webmail, mail clients, DMARC, security, domain admins |
+| [Mail](docs/mail.md) | Mail server, DNS, webmail, mail clients, DMARC, security, domain admins |
 | [Troubleshooting](docs/troubleshooting.md) | Logs and common problems |
 | [Building](docs/building.md) · [Development](docs/development.md) | Build from source, monorepo, `make check`, contracts, tests |
 | [Template format](templates/SCHEMA.md) | Write your own game or web templates |

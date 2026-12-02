@@ -1,30 +1,29 @@
-# Systeemstatus en checklist na installatie
+# System status and the checklist after installation
 
-Beheer › Monitoring › **Systeemstatus** (`/admin/system-status`) toont per panel, per node en per domein de uitslag van alle
-geregistreerde checks: rood bovenaan, met filters (status, categorie, bereik, zoeken), "Nu controleren", negeren en
-"Los dit op". De uitslagen staan gecachet in `settings` (`system_status_results`) en worden elke 15 minuten ververst
-door de scheduler; de pagina leest alleen de cache.
+Admin, Monitoring, **System status** (`/admin/system-status`) shows the result of every registered check per panel, per node and per
+domain: red at the top, with filters (status, category, scope, search), check now, ignore and fix. Results are cached in `settings`
+(`system_status_results`) and refreshed every 15 minutes by the scheduler; the page only reads the cache.
 
-## Een check registreren
+## Registering a check
 
-Checks staan in `apps/web/server/system-status/`. Maak een eigen bestand en importeer het in `index.ts`:
+Checks live in `apps/web/server/system-status/`. Create your own file and import it in `index.ts`:
 
 ```ts
 // apps/web/server/system-status/ports.ts
 import { registerCheck } from "./registry";
 
 registerCheck({
-  id: "node.ports",            // uniek; kleine letters, punten
-  title: "Open ports",         // Engelse terugvaltitel (UI vertaalt via sysStatus.titles[id])
+  id: "node.ports",            // unique; lower case letters, dots
+  title: "Open ports",         // English fallback title (the UI translates via sysStatus.titles[id])
   category: "node",            // panel | node | domain | mail | dns | security
-  scope: "node",               // global | node (standaard: alle nodes) | domain (targets() verplicht)
+  scope: "node",               // global | node (default: all nodes) | domain (targets() required)
   // targets: async () => [{ kind: "domain", name: "example.test" }],
   run: async (target, { now }) => {
-    if (target.kind !== "node") return null;          // null = niet van toepassing, geen uitslag
+    if (target.kind !== "node") return null;          // null = not applicable, no result
     return {
       status: "warn",                                // ok | warn | fail | unknown
-      message: "Port 25 closed",                     // Engelse terugvaltekst
-      messageKey: "node.ports.closed",               // sysStatus.msg[...] in i18n (nl + en), met {params}
+      message: "Port 25 closed",                     // English fallback text
+      messageKey: "node.ports.closed",               // sysStatus.msg[...] in i18n (nl + en), with {params}
       params: { port: 25 },
       fixAction: { kind: "link", href: `/admin/nodes/${target.id}` },
     };
@@ -38,34 +37,32 @@ import "./builtin";
 import "./ports";
 ```
 
-- `run` mag ook een lijst uitslagen geven; geef dan elke uitslag een eigen `id` (bv. `host.firewall`).
-- Een fout of timeout (standaard 20 s, `timeoutMs`) wordt automatisch een uitslag `unknown`.
-- Lees bij voorkeur wat er al bewaard is (laatste rapport, laatste controle) in plaats van zelf zwaar werk te doen.
-- **Los dit op**: `fixAction: { kind: "link", href }` of `{ kind: "action", id }` met een functie in `fix: { [id]: … }`
-  van de check. Alleen voor veilige, omkeerbare acties die nooit buitensluiten; anders `commands: [...]` om te kopiëren
-  (plus `fixHintKey`).
-- `checklist: true` laat een check meetellen voor de banner "Doorloop de checklist".
-- Teksten: voeg `titles`, `msg` en `hint` toe in `apps/web/app/_lib/i18n/sysstatus-{en,nl}.ts`.
+- `run` may also return a list of results; then give each result its own `id` (for example `host.firewall`).
+- An error or timeout (20 s by default, `timeoutMs`) automatically becomes an `unknown` result.
+- Prefer reading what is already stored (last report, last check) over doing heavy work yourself.
+- **Fix**: `fixAction: { kind: "link", href }` or `{ kind: "action", id }` with a function in `fix: { [id]: ... }` of the check. Only for
+  safe, reversible actions that can never lock anyone out; otherwise `commands: [...]` to copy (plus `fixHintKey`).
+- `checklist: true` makes a check count for the checklist banner.
+- Texts: add `titles`, `msg` and `hint` in `apps/web/app/_lib/i18n/sysstatus-{en,nl}.ts`.
 
-## Ingebouwde checks
+## Built-in checks
 
-| Id | Bron |
+| Id | Source |
 |---|---|
-| `node.online`, `node.version` | node-cache (`nodeHealth`), geen extra daemonverzoek |
-| `panel.update` | `updatesSummary` (als updates aan staan) |
-| `backups.servers` | laatste backup per server in de afgelopen 7 dagen, per node |
-| `mail.checks` | laatste rapport van de mail-systeemcheck (als `MAIL_HOSTNAME` gezet is) |
-| `dns.delegation`, `dns.dnssec` | `dns_zones.last_check` per geverifieerde zone |
-| `host.*` | daemon `GET /api/system/host-checks` per node (checklist na installatie) |
+| `node.online`, `node.version` | node cache (`nodeHealth`), no extra daemon request |
+| `panel.update` | `updatesSummary` (when updates are on) |
+| `backups.servers` | latest backup per server in the past 7 days, per node |
+| `mail.checks` | last report of the mail system check (when `MAIL_HOSTNAME` is set) |
+| `dns.delegation`, `dns.dnssec` | `dns_zones.last_check` per verified zone |
+| `host.*` | daemon `GET /api/system/host-checks` per node (checklist after installation) |
 
-## Checklist na installatie (host-hardening)
+## Checklist after installation (host hardening)
 
-De daemon leest de host alleen: `/etc/resolv.conf` + een lookup, `/etc/hostname`, `/etc/hosts` (bij een mailhost
-mag de eigen naam niet naar 127.x wijzen), `timedatectl show` (anders timesyncd/chrony), `/etc/ssh/sshd_config` met
-Include, `/etc/ufw/ufw.conf` en `systemctl is-active firewalld|nftables`. De daemon draait als root op de host
-(systemd-unit `panel-daemon`, `ProtectSystem=full` maakt `/etc` alleen-lezen, lezen mag); er zijn geen extra mounts
-nodig. De enige automatische actie is `enable_ntp` (`timedatectl set-ntp true`). SSH-wachtwoordlogin en de firewall
-past het panel nooit zelf aan: daar staan de commando's om te kopiëren.
+The daemon only reads the host: `/etc/resolv.conf` plus a lookup, `/etc/hostname`, `/etc/hosts` (on a mail host its own name must not
+point to 127.x), `timedatectl show` (otherwise timesyncd/chrony), `/etc/ssh/sshd_config` with Include, `/etc/ufw/ufw.conf` and
+`systemctl is-active firewalld|nftables`. The daemon runs as root on the host (systemd unit `panel-daemon`; `ProtectSystem=full` makes
+`/etc` read-only, reading is allowed); no extra mounts are needed. The only automatic action is `enable_ntp`
+(`timedatectl set-ntp true`). The panel never changes SSH password login or the firewall itself: it shows the commands to copy.
 
-De banner verschijnt alleen na een verse installatie (wizard nog niet voltooid en geen servers bij de eerste start met
-deze versie) en verdwijnt zodra alle checklist-items groen of genegeerd zijn, of als een admin hem verbergt.
+The banner only appears after a fresh installation (wizard not finished and no servers at the first start with this version) and
+disappears once all checklist items are green or ignored, or when an admin hides it.

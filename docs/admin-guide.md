@@ -54,7 +54,7 @@ searches by sender, recipient, message ID or queue ID, period and status and sho
 spam check, queued, delivered/deferred/bounced, with relay and DSN). The traffic chart (delivered, spam, quarantined,
 rejected, bounced over 24 hours, 7 days or 30 days) is on the mail overview, the trace page and per domain (tab
 **Traffic**). Every release, delete and allowlist change is in the activity log (`admin.mail.quarantine.*`,
-`admin.mail.allowlist.*`). Details: [mail.md](mail.md#quarantaine-en-message-trace).
+`admin.mail.allowlist.*`). Details: [mail.md](mail.md#quarantine-and-message-trace).
 
 ## The admin area
 
@@ -151,7 +151,7 @@ low disk space), active usage alarms and shortcuts.
   ports per server). Users with a quota can create their own servers within it. See the usage overview under **Quotas**.
 - Turn on a **backup login** (username and password) for a user: the panel generates a password that is shown once; the user should
   change it on their account page. Delete all **passkeys** of a user (for example after a lost device) or end all their sessions.
-- **Mail**: give a user mail hosting with their own limits (domains, mailboxes, aliases, storage), see [mail.md](mail.md#mailhosting-voor-klanten) (Dutch).
+- **Mail**: give a user mail hosting with their own limits (domains, mailboxes, aliases, storage), see [mail.md](mail.md#mail-hosting-for-customers) (Dutch).
 - **Own DNS**: the number of **DNS zones** the user may have on the panel's own nameservers (0 = no access). Without an own
   limit the plans of the user count, and the global setting **Who may create zones** under Admin, Settings, DNS server
   (only admins / users with permission, the default / everyone with a default limit). Admins always have access. Taking

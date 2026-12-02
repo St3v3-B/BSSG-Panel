@@ -16,7 +16,7 @@ const GROUPS = [
   ["Grow", [["multi-node", "Multi-Node"], ["billing", "Billing"]]],
 ];
 const pages = new Map(GROUPS.flatMap(([, p]) => p.map(([f, n]) => [`docs/${f}.md`, n])));
-const label = (n) => n.replaceAll("-", " ") + (["Mail", "System-Status"].includes(n) ? " (Dutch)" : "");
+const label = (n) => n.replaceAll("-", " ");
 
 function link(target) {
   if (/^([a-z]+:|#|\/\/)/i.test(target)) return target;
