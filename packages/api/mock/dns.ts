@@ -233,7 +233,7 @@ export function createDnsMock(d: { id: () => number; userName: (id: number) => s
           delegation: { status: "ok", expected: NS.map((n) => n.hostname), actual: NS.map((n) => n.hostname) },
           serials: NS.map((n) => ({ hostname: n.hostname, ip: n.ipv4, role: n.role, serial: 2026112901, status: "ok" as const })),
           primarySerial: 2026112901,
-          dnssec: z.dnssec ? { status: "missing", expected: ["12345 13 2 a1b2c3d4…"], actual: [] } : { status: "off", expected: [], actual: [] },
+          dnssec: z.dnssec ? { status: "missing", expected: ["12345 13 2 a1b2c3d4…"], actual: [], stage: "missing", parent: [{ server: "ns1.dns.nic.test", ds: [], error: null }] } : { status: "off", expected: [], actual: [], stage: null, parent: [] },
           status: z.dnssec ? "warning" : "ok",
         };
         return z.check;

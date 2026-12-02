@@ -311,10 +311,20 @@ describe("DNSSEC en de controle", () => {
     const ds = `${z.ds[0]!.keyTag} 13 2 ${z.ds[0]!.digest}`;
     setCheckOverrides({ target: (ns) => (ns.hostname === "ns1.panel.test" ? { host: "127.0.0.1", port: st.udpPort } : null), dsAtParent: async () => [ds] });
     c = await alice.api.dns.zones.check({ id: zoneId });
-    expect(c).toMatchObject({ delegation: { status: "ok" }, dnssec: { status: "ok", actual: [ds] }, status: "ok" });
+    expect(c).toMatchObject({ delegation: { status: "ok" }, dnssec: { status: "ok", actual: [ds], stage: "published" }, status: "ok" });
+    // Alleen bij de parent-nameservers (resolvers cachen nog "geen DS") en de resolvers valideren: actief.
+    setCheckOverrides({
+      target: (ns) => (ns.hostname === "ns1.panel.test" ? { host: "127.0.0.1", port: st.udpPort } : null),
+      dsAtParent: async () => [],
+      dsAtParentNs: async () => [{ server: "a.nic.test", ds: [ds], error: null }],
+      validates: async () => true,
+    });
+    c = await alice.api.dns.zones.check({ id: zoneId });
+    expect(c.dnssec).toMatchObject({ status: "ok", stage: "validating", parent: [{ server: "a.nic.test", ds: [ds] }] });
     setCheckOverrides({ target: (ns) => (ns.hostname === "ns1.panel.test" ? { host: "127.0.0.1", port: st.udpPort } : null), dsAtParent: async () => ["11111 13 2 " + "AB".repeat(32)] });
     c = await alice.api.dns.zones.check({ id: zoneId });
     expect(c.dnssec.status).toBe("wrong");
+    expect(c.dnssec.stage).toBe("keytag_mismatch");
     expect(c.status).toBe("error");
     expect((await alice.api.dns.zones.lastCheck({ id: zoneId }))!.status).toBe("error");
     nsOf[ZONE] = ["ns1.old.test"];

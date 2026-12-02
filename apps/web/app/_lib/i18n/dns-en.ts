@@ -1,4 +1,6 @@
 /** English texts for own DNS (zones, records, DNSSEC, DNS server settings). See docs/dns.md. */
+import { dnssecHelpEn } from "./dnssec-help-en";
+
 export const dnsEn = {
   nav: "DNS",
   docTitle: "DNS",
@@ -114,6 +116,7 @@ export const dnsEn = {
     wanted: "Panel wants",
     found: "Your record",
   },
+  dnssecHelp: dnssecHelpEn,
   setup: {
     registrarTitle: "Set these nameservers at your registrar",
     registrarText: "Replace the current nameservers of the domain at the registrar (where you bought it) with these. It can take up to 48 hours before everyone uses them; usually less.",
