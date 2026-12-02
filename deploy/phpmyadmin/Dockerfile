@@ -4,10 +4,10 @@
 FROM composer:2.10.3 AS composer
 
 FROM phpmyadmin:5.2.3-apache AS base
-# The upstream image ships development headers. phpMyAdmin uses the already compiled PHP extensions.
+# The upstream image ships a compiler and development headers. phpMyAdmin uses the already compiled PHP extensions.
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
- && DEBIAN_FRONTEND=noninteractive apt-get purge -y linux-libc-dev \
+ && DEBIAN_FRONTEND=noninteractive apt-get purge -y --auto-remove linux-libc-dev libc6-dev gcc g++ cpp make dpkg-dev autoconf re2c pkgconf file gnupg dirmngr \
  && rm -rf /var/lib/apt/lists/*
 
 FROM base AS dependencies

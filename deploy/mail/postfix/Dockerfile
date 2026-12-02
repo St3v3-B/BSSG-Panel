@@ -2,7 +2,7 @@
 # libsasl2-modules: SASL mechanisms (PLAIN/LOGIN) for the smtp client, needed for a relay host with a login.
 # The configuration is not baked in: deploy/mail/postfix/ is mounted read-only on /etc/panel-mail and the
 # entrypoint fills in the host name, the database password and the certificate. See docs/mail.md.
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 RUN set -eux; \
     echo "postfix postfix/main_mailer_type select No configuration" | debconf-set-selections; \
     apt-get update; \

@@ -1,15 +1,13 @@
 # Radicale (CalDAV/CardDAV) for the mail module: compose profile `mail-dav` (optional, see docs/mail.md, "Agenda en
-# contacten"). Build context: deploy/mail. Debian's Radicale package; configuration deploy/mail/radicale/config
+# contacten"). Build context: deploy/mail. Alpine's Radicale package; configuration deploy/mail/radicale/config
 # mounted read-only. Authentication is done by Caddy (forward_auth to the panel, mailbox address + password); Radicale
 # only trusts X-Remote-User (auth type http_x_remote_user) and is only reachable on the internal network of Caddy and
 # the panel (no published port).
-FROM debian:trixie-slim
+FROM alpine:3.24
 RUN set -eux; \
-    apt-get update; \
-    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y; \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends radicale python3-defusedxml ca-certificates; \
-    rm -rf /var/lib/apt/lists/*; \
-    groupadd -g 5232 radicale-panel; useradd -u 5232 -g 5232 -d /var/lib/radicale -s /usr/sbin/nologin -M radicale-panel; \
+    apk upgrade --no-cache; \
+    apk add --no-cache radicale py3-defusedxml ca-certificates tzdata; \
+    addgroup -g 5232 radicale-panel; adduser -u 5232 -G radicale-panel -h /var/lib/radicale -s /sbin/nologin -H -D radicale-panel; \
     mkdir -p /var/lib/radicale/collections; chown -R 5232:5232 /var/lib/radicale; chmod 0750 /var/lib/radicale
 USER 5232:5232
 EXPOSE 5232
