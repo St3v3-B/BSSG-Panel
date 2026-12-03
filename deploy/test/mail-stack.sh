@@ -107,7 +107,7 @@ for _ in $(seq 1 60); do
 done
 # The init script runs before the final start; wait until the views exist.
 for _ in $(seq 1 30); do
-  docker exec "$INSTANCE-postgres" psql -U panel -d panel -tAc "SELECT 1 FROM pg_views WHERE viewname='v_senders'" 2>/dev/null | grep -q 1 && break
+  docker exec "$INSTANCE-postgres" psql -U panel -d panel -tAc "SELECT 1 FROM pg_views WHERE viewname='v_senders'" 2>/dev/null | grep 1 >/dev/null && break
   sleep 1
 done
 
@@ -139,7 +139,7 @@ INSERT INTO mail.aliases (domain_id, address, goto)
   SELECT id, '@node1.test', 'bob@panel.test' FROM mail.domains WHERE domain = 'node1.test';
 SQL
 docker exec -e PGPASSWORD="$DB_PASS" "$INSTANCE-postgres" psql -h 127.0.0.1 -U mail_reader -d panel -tAc \
-  "SELECT count(*) FROM mail.v_senders" | grep -qx 4 || fail "mail_reader cannot read mail.v_senders (expected 4 rows: 3 mailboxes + info@; a catch-all is no sender)"
+  "SELECT count(*) FROM mail.v_senders" | grep -x 4 >/dev/null || fail "mail_reader cannot read mail.v_senders (expected 4 rows: 3 mailboxes + info@; a catch-all is no sender)"
 if docker exec -e PGPASSWORD="$DB_PASS" "$INSTANCE-postgres" psql -h 127.0.0.1 -U mail_reader -d panel -tAc \
   "SELECT count(*) FROM mail.mailboxes" >/dev/null 2>&1; then fail "mail_reader can read the table mail.mailboxes"; fi
 pass "domains panel.test + node1.test, mailboxes alice (50 MB) + bob, alias info@, catch-all @node1.test; mail_reader only sees the views"
@@ -233,7 +233,7 @@ docker exec -u 0 "$INSTANCE-rspamd" sh -c "chown --reference=$D $D/panel.test.dk
   || fail "chown/chmod/mv DKIM key"
 printf 'panel.test dkim\n' | docker exec -u 0 -i "$INSTANCE-rspamd" tee "$D/selectors.map.tmp" >/dev/null
 docker exec -u 0 "$INSTANCE-rspamd" sh -c "chown --reference=$D $D/selectors.map.tmp && chmod 0640 $D/selectors.map.tmp && mv $D/selectors.map.tmp $D/selectors.map && ls -1A $D" \
-  | grep -qx 'panel.test.dkim.key' || fail "DKIM files not in $D"
+  | grep -x 'panel.test.dkim.key' >/dev/null || fail "DKIM files not in $D"
 [ "$(docker exec "$INSTANCE-rspamd" stat -c %U "$D/panel.test.dkim.key")" = _rspamd ] || fail "DKIM key not owned by rspamd"
 docker exec "$INSTANCE-rspamd" rspamadm control reload >/dev/null || fail "rspamadm control reload"
 docker exec "$INSTANCE-rspamd" mail-reload || fail "rspamd mail-reload"
@@ -267,7 +267,7 @@ users="$(docker exec "$INSTANCE-dovecot" doveadm user '*')"; grep -qx 'alice@pan
 pass "doveadm user iterates the mailboxes (iterate_query)"
 docker exec "$INSTANCE-postfix" mail-reload >/dev/null 2>&1 || fail "postfix mail-reload"
 docker exec "$INSTANCE-dovecot" mail-reload >/dev/null 2>&1 || fail "dovecot mail-reload"
-docker exec "$INSTANCE-postfix" postconf -h smtpd_tls_chain_files | grep -q "/data/caddy/certificates/local/$MAIL_HOSTNAME/$MAIL_HOSTNAME.crt" \
+docker exec "$INSTANCE-postfix" postconf -h smtpd_tls_chain_files | grep "/data/caddy/certificates/local/$MAIL_HOSTNAME/$MAIL_HOSTNAME.crt" >/dev/null \
   || fail "postfix does not use the certificate from caddy_data"
 wait_banner postfix "$P25" "220 $MAIL_HOSTNAME ESMTP"
 wait_banner dovecot "$P993" "* OK" tls
@@ -344,8 +344,8 @@ if allof (currentdate :value "ge" "date" "2020-01-01", currentdate :value "le" "
 SIEVE
 docker exec -i "$INSTANCE-dovecot" doveadm sieve put -u alice@panel.test vacation < "$WORK/vacation.sieve" || fail "doveadm sieve put"
 docker exec "$INSTANCE-dovecot" doveadm sieve activate -u alice@panel.test vacation || fail "doveadm sieve activate"
-docker exec "$INSTANCE-dovecot" doveadm sieve list -u alice@panel.test | grep -Eq '^vacation +ACTIVE' || fail "doveadm sieve list: vacation not ACTIVE"
-docker exec "$INSTANCE-dovecot" doveadm sieve get -u alice@panel.test vacation | grep -q 'Out of office' || fail "doveadm sieve get"
+docker exec "$INSTANCE-dovecot" doveadm sieve list -u alice@panel.test | grep -E '^vacation +ACTIVE' >/dev/null || fail "doveadm sieve list: vacation not ACTIVE"
+docker exec "$INSTANCE-dovecot" doveadm sieve get -u alice@panel.test vacation | grep 'Out of office' >/dev/null || fail "doveadm sieve get"
 pass "doveadm sieve put/activate/list/get -u alice@panel.test vacation"
 
 SMTP_PORT="$P25" SUBMISSION_PORT="$P587" SUBMISSIONS_PORT="$P465" IMAPS_PORT="$P993" \
@@ -358,11 +358,11 @@ grep -q 'sasl_username=alice@panel.test\*panel-webmail' <<<"$plog" && fail "post
 grep -q 'postfix/internal/smtpd' <<<"$plog" || fail "the vacation reply did not come in via port 10025"
 pass "postfix: SASL user of the master login = alice@panel.test; vacation reply via port 10025"
 docker exec "$INSTANCE-dovecot" doveadm sieve deactivate -u alice@panel.test || fail "doveadm sieve deactivate"
-docker exec "$INSTANCE-dovecot" doveadm sieve list -u alice@panel.test | grep -q ACTIVE && fail "vacation still active after deactivate"
+docker exec "$INSTANCE-dovecot" doveadm sieve list -u alice@panel.test | grep ACTIVE >/dev/null && fail "vacation still active after deactivate"
 pass "doveadm sieve deactivate -u alice@panel.test"
 # put -a (store + activate in one step, what the daemon uses), then deactivate + delete.
 docker exec -i "$INSTANCE-dovecot" doveadm sieve put -a -u alice@panel.test vacation < "$WORK/vacation.sieve" || fail "doveadm sieve put -a"
-docker exec "$INSTANCE-dovecot" doveadm sieve list -u alice@panel.test | grep -Eq '^vacation +ACTIVE' || fail "doveadm sieve put -a: vacation not ACTIVE"
+docker exec "$INSTANCE-dovecot" doveadm sieve list -u alice@panel.test | grep -E '^vacation +ACTIVE' >/dev/null || fail "doveadm sieve put -a: vacation not ACTIVE"
 docker exec "$INSTANCE-dovecot" doveadm sieve deactivate -u alice@panel.test || fail "doveadm sieve deactivate (2)"
 docker exec "$INSTANCE-dovecot" doveadm sieve delete -u alice@panel.test vacation || fail "doveadm sieve delete"
 [ -z "$(docker exec "$INSTANCE-dovecot" doveadm sieve list -u alice@panel.test)" ] || fail "doveadm sieve delete: script still listed"
@@ -441,8 +441,8 @@ step "security: postscreen on port 25, IP blocks (Dovecot + Postfix), app passwo
 pg() { docker exec -i "$INSTANCE-postgres" psql -v ON_ERROR_STOP=1 -qtA -U panel -d panel "$@"; }
 pq="$(docker exec "$INSTANCE-postfix" postconf -h postscreen_access_list)"
 grep -q 'cidr:/var/spool/postfix/panel/postscreen_access.cidr' <<<"$pq" || fail "postscreen_access_list without the panel list: $pq"
-docker exec "$INSTANCE-postfix" postconf -M smtp/inet | grep -q postscreen || fail "port 25 does not run postscreen"
-docker exec "$INSTANCE-postfix" postconf -M submission/inet | grep -q postscreen && fail "postscreen on submission"
+docker exec "$INSTANCE-postfix" postconf -M smtp/inet | grep postscreen >/dev/null || fail "port 25 does not run postscreen"
+docker exec "$INSTANCE-postfix" postconf -M submission/inet | grep postscreen >/dev/null && fail "postscreen on submission"
 docker exec "$INSTANCE-postfix" grep -qx "$GW/32 permit" /etc/postfix/postscreen_gateway.cidr || fail "the Docker gateway $GW is not allow-listed for postscreen"
 [ "$(docker exec "$INSTANCE-postfix" stat -c '%U %a' /var/spool/postfix/panel/relay_passwd)" = "root 600" ] || fail "relay_passwd is not root 0600"
 # A polite client on the mail network (not the gateway): waits for the final banner -> PASS NEW. A bot that talks
@@ -639,7 +639,7 @@ for _ in $(seq 1 30); do
 done
 [ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'quarantine test A' | wc -l)" = 1 ] || fail "released mail not delivered to alice"
 [ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject 'quarantine test B' | wc -l)" = 0 ] || fail "deleted mail was delivered"
-docker exec "$INSTANCE-rspamd" cat /var/lib/rspamd/dkim/quarantine-allow.map | grep -qx 'panel.test:friend@outside.test' || fail "allowlist map not written"
+docker exec "$INSTANCE-rspamd" cat /var/lib/rspamd/dkim/quarantine-allow.map | grep -x 'panel.test:friend@outside.test' >/dev/null || fail "allowlist map not written"
 sleep 6 # Rspamd checks file maps for changes every few seconds
 send_spam friend@outside.test "quarantine test C"
 for _ in $(seq 1 30); do
@@ -658,7 +658,7 @@ PY
 for _ in $(seq 1 30); do
   [ "$(docker exec "$INSTANCE-dovecot" doveadm search -u alice@panel.test mailbox INBOX subject smuggle | wc -l)" = 1 ] && break; sleep 1
 done
-docker exec "$INSTANCE-dovecot" doveadm fetch -u alice@panel.test hdr mailbox INBOX subject smuggle | grep -qi '^X-Panel-Quarantine' \
+docker exec "$INSTANCE-dovecot" doveadm fetch -u alice@panel.test hdr mailbox INBOX subject smuggle | grep -i '^X-Panel-Quarantine' >/dev/null \
   && fail "a smuggled X-Panel-Quarantine header was delivered"
 pass "an incoming X-Panel-Quarantine header is removed"
 
@@ -666,7 +666,7 @@ pass "an incoming X-Panel-Quarantine header is removed"
 step "outgoing limit per mailbox (Rspamd prefilter, map from the daemon, counters in mail-redis)"
 # TestRealStack wrote ratelimit.map with carol@panel.test 3:10. Start from zero counters for carol.
 docker exec "$INSTANCE-mail-redis" sh -c 'redis-cli --scan --pattern "prl:*carol@panel.test*" | xargs -r redis-cli del' >/dev/null
-docker exec "$INSTANCE-rspamd" cat /var/lib/rspamd/dkim/ratelimit.map | grep -qx 'carol@panel.test 3:10' || fail "ratelimit.map not written"
+docker exec "$INSTANCE-rspamd" cat /var/lib/rspamd/dkim/ratelimit.map | grep -x 'carol@panel.test 3:10' >/dev/null || fail "ratelimit.map not written"
 out="$(python3 -I - "$P587" "$CAROL_PW" <<'PY' 2>&1
 import smtplib, ssl, sys
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
@@ -725,7 +725,7 @@ for _ in $(seq 1 30); do
 done
 [ -n "$f" ] || fail "no TLS-RPT report file in $TLS_NEW"
 [ "$(docker exec "$INSTANCE-postfix" stat -c '%U %a' "$TLS_NEW")" = "dmarc 700" ] || fail "$TLS_NEW is not dmarc 0700"
-docker exec "$INSTANCE-postfix" find /var/spool/postfix/dmarc-reports/new -name "$(basename "$f")" | grep -q . && fail "TLS report landed in the DMARC directory"
+docker exec "$INSTANCE-postfix" find /var/spool/postfix/dmarc-reports/new -name "$(basename "$f")" | grep . >/dev/null && fail "TLS report landed in the DMARC directory"
 pass "TLS-RPT report stored as $(basename "$f") in tls-reports/new (owner dmarc), not with the DMARC reports"
 
 step "lists, shared mailbox, mailbox backup/restore (SFTP) and import (imapsync from a second Dovecot)"
@@ -791,9 +791,9 @@ INSERT INTO mail.imports (mailbox_id, status, dest_token_hash, dest_token_expire
   SELECT id, 'running', encode(sha256(convert_to(:'token', 'UTF8')), 'hex'), now() + interval '1 hour' FROM mail.mailboxes WHERE address = 'carol@panel.test';
 SQL
 docker exec -e PGPASSWORD="$DB_PASS" "$INSTANCE-postgres" psql -h 127.0.0.1 -U mail_reader -d panel -tAc \
-  "SELECT goto FROM mail.v_aliases WHERE address = 'team@panel.test'" | grep -qx 'alice@panel.test,carol@panel.test' || fail "list not in mail.v_aliases"
+  "SELECT goto FROM mail.v_aliases WHERE address = 'team@panel.test'" | grep -x 'alice@panel.test,carol@panel.test' >/dev/null || fail "list not in mail.v_aliases"
 docker exec -e PGPASSWORD="$DB_PASS" "$INSTANCE-postgres" psql -h 127.0.0.1 -U mail_reader -d panel -tAc \
-  "SELECT login FROM mail.v_senders WHERE sender = 'shared@panel.test' ORDER BY 1" | grep -qx 'alice@panel.test' || fail "shared mailbox member not in mail.v_senders"
+  "SELECT login FROM mail.v_senders WHERE sender = 'shared@panel.test' ORDER BY 1" | grep -x 'alice@panel.test' >/dev/null || fail "shared mailbox member not in mail.v_senders"
 pass "list team@ in v_aliases, alice may send as shared@ (v_senders), import token in v_import_logins"
 # Mail for the shared mailbox, and alice sends as shared@ (member with send_as).
 python3 -I - "$P25" "$P587" "$CERTDIR/$MAIL_HOSTNAME.crt" "$ALICE_PW" <<'PY' || fail "shared mailbox mail"
@@ -822,7 +822,7 @@ grep -q -- '--- PASS: TestRealStackFeatures' "$WORK/stack-features.log" || { cat
 grep -E '^\s+stack_features_test.go:[0-9]+: ' "$WORK/stack-features.log" | sed 's/^ *stack_features_test.go:[0-9]*: /  ok   daemon: /'
 
 # Members-only list: Rspamd reads lists.map (written by the daemon in the Go test above).
-docker exec "$INSTANCE-rspamd" cat /var/lib/rspamd/dkim/lists.map | grep -qx 'team@panel.test:alice@panel.test' || fail "lists.map not written"
+docker exec "$INSTANCE-rspamd" cat /var/lib/rspamd/dkim/lists.map | grep -x 'team@panel.test:alice@panel.test' >/dev/null || fail "lists.map not written"
 sleep 6 # Rspamd checks file maps for changes every few seconds
 out="$(python3 -I - "$P25" <<'PY' 2>&1
 import smtplib, sys

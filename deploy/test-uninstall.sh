@@ -77,12 +77,12 @@ exists() { [ -e "$PANEL_ROOT/$1" ]; }
 # Every docker list call must be filtered on both labels of the expected instance.
 lists_filtered() {
   ! grep -E '^docker (ps|network ls|volume ls|image ls)' "$W/calls.log" \
-    | grep -v -- "--filter label=panel.managed=true --filter label=panel.instance=$SHIM_INSTANCE" | grep -q .
+    | grep -v -- "--filter label=panel.managed=true --filter label=panel.instance=$SHIM_INSTANCE" | grep . >/dev/null
 }
 # Every docker rm only got ids returned by a filtered list (never the "foreign" ones).
 # Calls that change something.
 changes() { grep -cE '^docker ((network|volume|image) )?rm |^docker exec |^systemctl' "$W/calls.log"; }
-no_foreign() { ! grep -E '^docker ((network|volume|image) )?rm |^docker exec ' "$W/calls.log" | grep -qE 'foreign|ntp-pool|bridge'; }
+no_foreign() { ! grep -E '^docker ((network|volume|image) )?rm |^docker exec ' "$W/calls.log" | grep -E 'foreign|ntp-pool|bridge' >/dev/null; }
 
 echo "== dry-run changes nothing"
 setup

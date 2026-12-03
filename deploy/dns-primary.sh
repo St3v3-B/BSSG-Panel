@@ -90,7 +90,7 @@ profiles_without_dns() {
 port53_taken() {
   [ "${DNS_DRY_RUN:-0}" = 1 ] && return 1
   command -v ss >/dev/null 2>&1 || return 1
-  docker ps --filter name=^panel-dnsdist$ --filter status=running -q 2>/dev/null | grep -q . && return 1
+  docker ps --filter name=^panel-dnsdist$ --filter status=running -q 2>/dev/null | grep . >/dev/null && return 1
   local addr="${1:-0.0.0.0}" line
   while read -r line; do
     case "$line" in

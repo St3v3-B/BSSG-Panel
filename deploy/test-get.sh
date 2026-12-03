@@ -27,7 +27,7 @@ trap cleanup EXIT
 # ---------------------------------------------------------------- snapshot of the working tree (committed + modified + new)
 echo "== shellcheck"
 check "get.sh and deploy/test-get.sh" docker run --rm --label panel.test=true --label "panel.instance=$INSTANCE" \
-  -v "$SRC:/r:ro" koalaman/shellcheck:v0.11.0 -x /r/get.sh /r/deploy/test-get.sh
+  -v "$SRC:/r:ro" koalaman/shellcheck:v0.12.0 -x /r/get.sh /r/deploy/test-get.sh
 
 mkdir -p "$W/snap"
 # Files deleted in the working tree are still listed by ls-files; skip them.

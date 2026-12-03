@@ -157,7 +157,7 @@ grep -q 'PostgreSQL database dump complete' "$STAGE/postgres.sql" || die "the Po
 
 # Own DNS (docs/dns.md): the database pdns (zones, records, DNSSEC keys, TSIG keys) when it exists.
 # shellcheck disable=SC2016
-if docker exec "$PG_CONTAINER" sh -c 'exec psql -X -At -U "${POSTGRES_USER:-panel}" -d "${POSTGRES_DB:-panel}" -c "$1"' psql "select 1 from pg_database where datname = 'pdns'" | grep -qx 1; then
+if docker exec "$PG_CONTAINER" sh -c 'exec psql -X -At -U "${POSTGRES_USER:-panel}" -d "${POSTGRES_DB:-panel}" -c "$1"' psql "select 1 from pg_database where datname = 'pdns'" | grep -x 1 >/dev/null; then
   log "PostgreSQL: pg_dump of the DNS database pdns"
   # shellcheck disable=SC2016
   docker exec "$PG_CONTAINER" sh -c 'exec pg_dump -U "${POSTGRES_USER:-panel}" -d pdns --no-owner --no-privileges' > "$STAGE/pdns.sql" \

@@ -46,20 +46,20 @@ for f in "$REPO"/templates/game/*.yaml; do
 done
 docker run --rm "${LABELS[@]}" \
   -v "$DEPLOY:/deploy:ro" -v "$WORK/sc:/templates:ro" \
-  koalaman/shellcheck:v0.11.0 -x /deploy/install.sh /deploy/test.sh /deploy/join/join.sh /deploy/uninstall.sh /deploy/test-uninstall.sh \
+  koalaman/shellcheck:v0.12.0 -x /deploy/install.sh /deploy/test.sh /deploy/join/join.sh /deploy/uninstall.sh /deploy/test-uninstall.sh \
     /deploy/mail.sh /deploy/dns-primary.sh /deploy/dns.sh /deploy/test/mail-stack.sh /deploy/panel-env-apply.sh /deploy/test-prebuilt.sh \
     /deploy/panel-backup.sh /deploy/panel-restore.sh /deploy/test-panel-dr.sh /deploy/mail/postfix/dns-resolver.sh /deploy/rebrand-migrate.sh \
     /deploy/upgrade.sh /deploy/lib/progress.sh /deploy/lib/embed-progress.sh /deploy/test-progress.sh \
     /deploy/node-update.sh /deploy/lib/release-verify.sh /deploy/test-node-update.sh \
   || fail "shellcheck deploy/*.sh"
 pass "deploy/install.sh, deploy/test.sh, deploy/mail.sh, deploy/dns-primary.sh, deploy/test/mail-stack.sh, deploy/panel-env-apply.sh, deploy/test-prebuilt.sh, deploy/upgrade.sh, deploy/lib/progress.sh"
-docker run --rm "${LABELS[@]}" -v "$DEPLOY/mail:/mail:ro" koalaman/shellcheck:v0.11.0 -s sh \
+docker run --rm "${LABELS[@]}" -v "$DEPLOY/mail:/mail:ro" koalaman/shellcheck:v0.12.0 -s sh \
   /mail/tls.sh /mail/postfix/entrypoint.sh /mail/postfix/mail-reload.sh /mail/dovecot/entrypoint.sh /mail/dovecot/mail-reload.sh \
   /mail/rspamd/entrypoint.sh /mail/rspamd/mail-reload.sh || fail "shellcheck deploy/mail (POSIX sh)"
 pass "deploy/mail entrypoints and mail-reload (POSIX sh)"
 sc_files=()
 for f in "$WORK"/sc/*.sh; do sc_files+=("/templates/$(basename "$f")"); done
-docker run --rm "${LABELS[@]}" -v "$WORK/sc:/templates:ro" koalaman/shellcheck:v0.11.0 -s sh "${sc_files[@]}" \
+docker run --rm "${LABELS[@]}" -v "$WORK/sc:/templates:ro" koalaman/shellcheck:v0.12.0 -s sh "${sc_files[@]}" \
   || fail "shellcheck install scripts of templates"
 pass "install-scripts in templates/game (POSIX sh)"
 
@@ -84,8 +84,8 @@ step "rebrand-migrate.sh: signer identities, image prefix and registry, git remo
     && pass "no/invalid version: only the organisation" || fail "identities without version"
   for v in 0.8.0 0.9.1 0.9.2; do
     # No wildcards: every line is exactly release.yml on refs/heads/main of one of the three repositories.
-    release_signer_identities "$v" | grep -vxF -e "$ORG_ID" -e "$NEW_ID" -e "$OLD_ID" | grep -q . && fail "unexpected identity for $v"
-    release_signer_identities "$v" | grep -q -e '\*' -e 'php-images' -e 'refs/heads/dev' -e 'someone/' -e 'harbor-panel/BSSG' && fail "identity pattern for $v"
+    release_signer_identities "$v" | grep -vxF -e "$ORG_ID" -e "$NEW_ID" -e "$OLD_ID" | grep . >/dev/null && fail "unexpected identity for $v"
+    release_signer_identities "$v" | grep -e '\*' -e 'php-images' -e 'refs/heads/dev' -e 'someone/' -e 'harbor-panel/BSSG' >/dev/null && fail "identity pattern for $v"
   done
   pass "only the exact release.yml@refs/heads/main identities (no other organisation, repo, workflow or branch)"
 

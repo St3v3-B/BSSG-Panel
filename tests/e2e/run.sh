@@ -26,7 +26,7 @@ export PLAYWRIGHT_BROWSERS_PATH="$root/tests/e2e/.browsers"
 [ -d "$PLAYWRIGHT_BROWSERS_PATH" ] || (cd tests/e2e && pnpm exec playwright install chromium)
 
 export LD_LIBRARY_PATH="$root/tests/e2e/.libs/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-if ldd "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-*/*/chrome-headless-shell | grep -q 'not found'; then
+if ldd "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-*/*/chrome-headless-shell | grep 'not found' >/dev/null; then
   bash tests/e2e/setup-libs.sh
 fi
 

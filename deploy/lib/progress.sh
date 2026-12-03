@@ -849,7 +849,7 @@ pg__on_exit() {
       # without (a wrong value, a refused check), the message above is all there is.
       local run l
       run="$(awk '/^===== /{n=NR} END{print n+0}' "$PG_LOG")"
-      if tail -n +"$((run + 1))" "$PG_LOG" | grep -q '^--- '; then
+      if tail -n +"$((run + 1))" "$PG_LOG" | grep '^--- ' >/dev/null; then
         if [ "$PG_FANCY" = 1 ]; then
           printf '\n%sLast 20 lines of the log:%s\n' "$PG_B" "$PG_RST" >&2
           tail -n +"$((run + 1))" "$PG_LOG" | tail -n 20 | while IFS= read -r l; do printf '  %s| %s%s\n' "$PG_D" "$(pg__cut "$l" $((PG_W - 4)))" "$PG_RST"; done >&2

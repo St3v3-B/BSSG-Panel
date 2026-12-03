@@ -885,7 +885,7 @@ pg__on_exit() {
       # without (a wrong value, a refused check), the message above is all there is.
       local run l
       run="$(awk '/^===== /{n=NR} END{print n+0}' "$PG_LOG")"
-      if tail -n +"$((run + 1))" "$PG_LOG" | grep -q '^--- '; then
+      if tail -n +"$((run + 1))" "$PG_LOG" | grep '^--- ' >/dev/null; then
         if [ "$PG_FANCY" = 1 ]; then
           printf '\n%sLast 20 lines of the log:%s\n' "$PG_B" "$PG_RST" >&2
           tail -n +"$((run + 1))" "$PG_LOG" | tail -n 20 | while IFS= read -r l; do printf '  %s| %s%s\n' "$PG_D" "$(pg__cut "$l" $((PG_W - 4)))" "$PG_RST"; done >&2
@@ -1031,7 +1031,7 @@ MARKER="# managed by the panel join script"
 # ------------------------------------------------------------------ uninstall
 if [ "$UNINSTALL" = 1 ]; then
   [ "$DRY_RUN" = 1 ] || [ "$(id -u)" = 0 ] || die "run as root (sudo)"
-  if [ "$DRY_RUN" = 0 ] && command -v docker >/dev/null && docker ps -a --format '{{.Names}}' | grep -qx panel-web; then
+  if [ "$DRY_RUN" = 0 ] && command -v docker >/dev/null && docker ps -a --format '{{.Names}}' | grep -x panel-web >/dev/null; then
     die "this machine runs the panel itself (container panel-web): refusing to uninstall"
   fi
   { [ -f "$ENV_FILE" ] && grep -q "^$MARKER" "$ENV_FILE"; } || die "$ENV_FILE is missing or was not written by the join script: refusing to uninstall"
@@ -1371,7 +1371,7 @@ npm_local_check() {
 # ------------------------------------------------------------------ DNS
 pg_step "DNS ($NODE_DOMAIN -> $DNS_IP)"
 progress dns "waiting until $NODE_DOMAIN resolves to $DNS_IP"
-resolves() { getent ahostsv4 "$NODE_DOMAIN" 2>/dev/null | awk '{print $1}' | grep -qx "$DNS_IP"; }
+resolves() { getent ahostsv4 "$NODE_DOMAIN" 2>/dev/null | awk '{print $1}' | grep -x "$DNS_IP" >/dev/null; }
 if [ "$SKIP_WAIT" = 1 ] || [ "$DRY_RUN" = 1 ]; then
   log "(not waiting for DNS: $NODE_DOMAIN must point to $DNS_IP)"
   pg_skip "not waiting"
@@ -1409,7 +1409,7 @@ if [ -f "$ENV_FILE" ]; then MARIADB_PW="$(sed -n 's/^MARIADB_ROOT_PASSWORD=//p' 
 [ "$(envget DNS_SECONDARY)" = 1 ] && DNS_SEC=1
 [ -n "$IP6" ] || IP6="$(envget NODE_PUBLIC_IPV6)"
 DNS_BIND="$(envget DNS_BIND_ADDR)"
-if [ "$DNS_SEC" = 1 ] && [ -z "$DNS_BIND" ] && [ "$DRY_RUN" = 0 ] && command -v ss >/dev/null && ss -Hlnu 'sport = :53' 2>/dev/null | grep -q .; then
+if [ "$DNS_SEC" = 1 ] && [ -z "$DNS_BIND" ] && [ "$DRY_RUN" = 0 ] && command -v ss >/dev/null && ss -Hlnu 'sport = :53' 2>/dev/null | grep . >/dev/null; then
   DNS_BIND="$IP"; warn "port 53 is already in use on this machine (systemd-resolved?): the nameserver listens on $IP:53 only"
 fi
 if [ -z "$MARIADB_PW" ]; then
@@ -1478,7 +1478,7 @@ run systemctl enable panel-daemon.service
 run systemctl restart panel-daemon.service
 
 # Firewall: only when ufw is active, and only after asking (or with --yes).
-if [ "$UFW" != no ] && [ "$DRY_RUN" = 0 ] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
+if [ "$UFW" != no ] && [ "$DRY_RUN" = 0 ] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then
   if [ "$DNS_ONLY" = 1 ]; then PORTS=("$PUBLIC_PORT/tcp")                               # alleen de daemon (https) + 53 hieronder
   elif [ "$HTTP_MODE" = relay ] || [ "$HTTP_MODE" = npm ]; then PORTS=("$SFTP_PORT/tcp")   # relay: uitgaand; npm: 80/443 zijn van NPM
   elif [ "$SUPPORTS" = true ]; then PORTS=(80/tcp 443/tcp 443/udp "$SFTP_PORT/tcp"); else PORTS=("$PUBLIC_PORT/tcp" "$SFTP_PORT/tcp"); fi

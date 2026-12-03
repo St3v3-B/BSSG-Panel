@@ -1120,12 +1120,12 @@ start_all() {
 check_ports() {
   [ "$DRY_RUN" = 1 ] && return 0
   command -v ss >/dev/null || return 0
-  docker ps -q --filter name=^panel-caddy$ | grep -q . && return 0
+  docker ps -q --filter name=^panel-caddy$ | grep . >/dev/null && return 0
   local p
   [ "$NODE_ONLY" = 1 ] && [ "${VAL[HTTP_MODE]:-direct}" = relay ] && return 0   # relay: 80/443 mogen bezet zijn
   local web="80 443"; [ "${VAL[HTTP_MODE]:-direct}" = npm ] && web=""   # npm: 80/443 zijn van Nginx Proxy Manager
   for p in $web $([ "$NODE_ONLY" = 1 ] || echo 3000); do
-    if ss -Hltn "sport = :$p" | grep -q .; then warn "port $p is already in use; Caddy/panel may fail to start"; fi
+    if ss -Hltn "sport = :$p" | grep . >/dev/null; then warn "port $p is already in use; Caddy/panel may fail to start"; fi
   done
 }
 
@@ -1264,7 +1264,7 @@ collect_node_values() {
   fi
   validate DAEMON_TLS_PORT "${VAL[DAEMON_TLS_PORT]}" >/dev/null || die "DAEMON_TLS_PORT: not a port number"
   if [ "${VAL[DNS_SECONDARY]}" = 1 ] && [ -z "${VAL[DNS_BIND_ADDR]}" ] && [ "$DRY_RUN" = 0 ] && command -v ss >/dev/null \
-     && ss -Hlnu 'sport = :53' 2>/dev/null | grep -q .; then
+     && ss -Hlnu 'sport = :53' 2>/dev/null | grep . >/dev/null; then
     [ -n "${VAL[NODE_PUBLIC_IP]}" ] || die "port 53 is in use on this machine (systemd-resolved?): set NODE_PUBLIC_IP so the nameserver listens on that address only"
     VAL[DNS_BIND_ADDR]="${VAL[NODE_PUBLIC_IP]}"
     warn "port 53 is already in use on this machine: the nameserver listens on ${VAL[NODE_PUBLIC_IP]}:53 only (DNS_BIND_ADDR)"
@@ -1315,7 +1315,7 @@ start_node() {
   if [ "$dns" = 1 ]; then
     # Geen Caddy en geen MariaDB; Knot start de daemon zelf (deploy/dns.sh) zodra het panel hem kent.
     log "DNS-only node: no Caddy, no MariaDB; the daemon starts Knot DNS (deploy/dns.sh) once the panel knows the node"
-    if [ "$DRY_RUN" = 0 ] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    if [ "$DRY_RUN" = 0 ] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then
       local p
       for p in 53/udp 53/tcp "${VAL[DAEMON_TLS_PORT]}/tcp"; do run ufw allow "$p" >/dev/null; done
     fi
@@ -1328,7 +1328,7 @@ start_node() {
   else log "starting Caddy + MariaDB (docker compose up -d --build)"; fi
   compose_start
   # Firewall: alleen als ufw actief is.
-  if [ "$DRY_RUN" = 0 ] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
+  if [ "$DRY_RUN" = 0 ] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then
     local p ports=(80/tcp 443/tcp 443/udp "${VAL[SFTP_PORT]}/tcp")
     [ "${VAL[HTTP_MODE]}" = relay ] && ports=("${VAL[SFTP_PORT]}/tcp")   # HTTP(S) gaat uitgaand naar de relay-node
     [ "${VAL[HTTP_MODE]}" = npm ] && ports=("${VAL[SFTP_PORT]}/tcp")     # 80/443 zijn van Nginx Proxy Manager

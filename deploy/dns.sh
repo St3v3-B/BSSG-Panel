@@ -71,8 +71,8 @@ case "${1:-}" in
     [ -f "$CONF_DIR/knot.conf" ] || { echo "dns.sh: $CONF_DIR/knot.conf is missing (the daemon writes it with the settings from the panel)" >&2; exit 3; }
     # systemd-resolved holds 127.0.0.53:53, so 0.0.0.0:53 cannot be published: listen on the public IPv4 instead.
     if [ -z "$(envval DNS_BIND_ADDR)" ] && [ "${DNS_DRY_RUN:-0}" != 1 ] && command -v ss >/dev/null 2>&1 \
-       && ! docker ps --filter "name=^$CONTAINER$" --filter status=running -q 2>/dev/null | grep -q . \
-       && { ss -Hlnu 'sport = :53'; ss -Hlnt 'sport = :53'; } 2>/dev/null | grep -q .; then
+       && ! docker ps --filter "name=^$CONTAINER$" --filter status=running -q 2>/dev/null | grep . >/dev/null \
+       && { ss -Hlnu 'sport = :53'; ss -Hlnt 'sport = :53'; } 2>/dev/null | grep . >/dev/null; then
       ip4="$(envval NODE_PUBLIC_IP)"
       if [ -n "$ip4" ]; then
         echo "dns.sh: port 53 is in use on this machine (systemd-resolved?): listening on $ip4:53 only (DNS_BIND_ADDR)" >&2

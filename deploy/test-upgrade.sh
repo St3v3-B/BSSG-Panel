@@ -64,14 +64,14 @@ push 'touch deploy/UNHEALTHY' "unhealthy"
 "$UP" >"$W/out" 2>&1; rc=$?
 check "exit 1" test "$rc" = 1
 check "back at v1" test "$(head_of)" = "$V1"
-check "state rolled_back, health in error" test "$(status state)" = rolled_back && status error | grep -q "health check failed"
+check "state rolled_back, health in error" test "$(status state)" = rolled_back && status error | grep "health check failed" >/dev/null
 
 echo "== rollback itself fails"
 setup
 push 'echo x > app.txt' "x"
 ALWAYS_FAIL=1 "$UP" >"$W/out" 2>&1; rc=$?
 check "exit 1 and state failed" test "$rc" = 1 -a "$(status state)" = failed
-check "error mentions the rollback" status error | grep -q "rollback failed"
+check "error mentions the rollback" status error | grep "rollback failed" >/dev/null
 
 echo "== dirty checkout is refused"
 setup; V1="$(head_of)"
