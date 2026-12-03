@@ -112,11 +112,16 @@ export const test = base.extend<{ page: Page; pageErrors: string[]; consoleError
     // Alleen op echte pagina's: een iframe dat niet laadt (phpMyAdmin op /databases, buiten spec 11 niet aanwezig) is een
     // chrome-error-document, en daar gooit localStorage een SecurityError.
     await page.addInitScript(() => { if (location.protocol.startsWith("http")) localStorage.setItem("panel.sizeUnit", "MB"); });
-    // Scripts, stijlen en API-verzoeken van de pagina haalt Node op, niet Chromium: anders breekt zo'n ERR_NETWORK_CHANGED (zie
-    // hieronder) ook die af en blijft de pagina half geladen. Elk verzoek gaat precies een keer naar het panel; een echte fout
-    // (status 400 of hoger, server weg) blijft gewoon een fout. /api/events (stream) loopt niet via deze route.
+    // Scripts, stijlen en leesverzoeken (GET) van de pagina haalt Node op, niet Chromium: anders breekt zo'n ERR_NETWORK_CHANGED
+    // (zie hieronder) ook die af en blijft de pagina half geladen. maxRetries: opnieuw bij ECONNRESET (het panel sloot net een
+    // hergebruikte verbinding); veilig, want GET wijzigt niets. Schrijfverzoeken gaan ongewijzigd via Chromium. Een echte fout
+    // (status 400 of hoger, server weg) blijft een fout. /api/events (stream) loopt niet via deze route.
     await page.route((u) => u.href.startsWith(base0) && /^\/(_next\/static|api\/trpc)\//.test(u.pathname), async (route) => {
-      const response = await route.fetch({ timeout: 0, maxRedirects: 0 }).catch(() => null);
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch({ timeout: 0, maxRedirects: 0, maxRetries: 3 }).catch((e: unknown) => {
+        failed.push(`route.fetch ${String(e).slice(0, 200)}`);
+        return null;
+      });
       await (response ? route.fulfill({ response }) : route.abort()).catch(() => {}); // pagina al dicht
     });
     // Chromium breekt een navigatie af met ERR_NETWORK_CHANGED zodra Docker een interface aanmaakt (een
