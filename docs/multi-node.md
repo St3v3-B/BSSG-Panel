@@ -83,7 +83,10 @@ the ports you choose: game servers, SFTP, websites (80 and 443) and mail. It is 
 
 - Experimental: tested on one home router (KPN Box, SFTP). Game servers, websites and mail use the same code.
 - UPnP must be on in the router. If it is, other devices in the network can often open ports too.
-- A port closes again when you delete the server or turn the option off. Ports are requested for one hour and renewed. Some
+- The port of a game server is open while the server runs, starts, stops or sleeps, and closes about a minute after it goes off.
+- Behind a proxy on the same node, the main port of a Minecraft server stays closed. Extra ports (Bedrock, voice chat) still open.
+  With the proxy on another node the main port opens, because the proxy connects through it.
+- All ports close when you delete the server or turn the option off. Ports are requested for one hour and renewed. Some
   routers only support permanent rules; turn the option off before you uninstall a node behind such a router.
 - A rule made by someone else is never changed. The panel shows the port as already taken. If you
   forwarded it to this node yourself, that is fine.

@@ -7,6 +7,7 @@ export const upnpNl: typeof upnpEn = {
   unsupported: "De daemon op deze node is te oud. Werk eerst de node bij.",
   enable: "Poorten automatisch openen",
   kinds: { games: "Gameservers", sftp: "SFTP", web: "Websites (80 en 443)", mail: "Mail" },
+  gamesNote: "De poort van een gameserver is open als de server draait of slaapt. Staat de server achter een proxy op dezelfde node, dan blijft zijn hoofdpoort dicht.",
   mailNote: "Veel internetproviders blokkeren thuis mail op poort 25. Daar verandert UPnP niets aan.",
   security: "Staat UPnP aan in je router, dan kunnen andere apparaten in huis vaak ook poorten openen. Het panel opent nooit SSH, databases of zijn eigen beheerpoorten.",
   save: "Opslaan",

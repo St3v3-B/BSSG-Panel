@@ -164,6 +164,19 @@ func (m *Manager) proxyNetsOf(uuid string) []string {
 	return out
 }
 
+// BehindLocalProxy: server uuid is backend van een proxy die op deze node staat. Een proxy op een andere node staat hier niet
+// in de lijst (het panel geeft alleen de leden op de node van de proxy door).
+func (m *Manager) BehindLocalProxy(uuid string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for p, members := range m.proxyNets {
+		if _, ok := m.servers[p]; ok && slices.Contains(members, uuid) {
+			return true
+		}
+	}
+	return false
+}
+
 // ErrBadMember: een backend is onbekend op deze node, een website, of de proxy zelf.
 var ErrBadMember = errors.New("bad network member")
 

@@ -70,6 +70,7 @@ export function NodeUpnp({ node }: { node: Node }) {
                     <Checkbox checked={f[k]} onChange={(e) => set({ [k]: e.target.checked })} /> {m.kinds[k]}
                   </label>
                 ))}
+                {f.games && <p className="text-xs text-muted-foreground">{m.gamesNote}</p>}
                 {f.mail && <p className="text-xs text-muted-foreground">{m.mailNote}</p>}
                 <p className="text-xs text-muted-foreground">{m.security}</p>
               </div>

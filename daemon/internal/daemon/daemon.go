@@ -142,6 +142,7 @@ type Daemon struct {
 	relay  *relaySvc
 	npm    *npmSvc
 	upnp   *upnp.Service
+	upnpUp upnpUptime
 	dns    *dnsSvc
 	egress *egress.Firewall
 	cpu    metrics.CPUSampler

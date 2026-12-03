@@ -5,6 +5,7 @@ export const upnpEn = {
   unsupported: "The daemon on this node is too old. Update the node first.",
   enable: "Open ports automatically",
   kinds: { games: "Game servers", sftp: "SFTP", web: "Websites (80 and 443)", mail: "Mail" },
+  gamesNote: "The port of a game server is open while the server runs or sleeps. Behind a proxy on the same node, its main port stays closed.",
   mailNote: "Many home internet providers block mail on port 25. UPnP cannot change that.",
   security: "If UPnP is on in your router, other devices in your home can often open ports too. The panel never opens SSH, databases or its own management ports.",
   save: "Save",
