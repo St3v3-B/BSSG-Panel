@@ -231,8 +231,8 @@ check "the previous panel.env and state are kept aside" bash -c "ls '$ROOT_B/etc
 check "mariadb after the forced restore" test "$(docker exec "$MARIADB_CONTAINER" mariadb -uu_shop -pShopPassw0rd1234 -N -e 'select count(*) from site_shop.orders')" = 2
 
 echo "== shellcheck"
-if docker image inspect koalaman/shellcheck:stable >/dev/null 2>&1 || docker pull -q koalaman/shellcheck:stable >/dev/null 2>&1; then
-  docker run --rm --label panel.test=true --label "panel.instance=$INST" -v "$SRC/deploy:/deploy:ro" koalaman/shellcheck:stable -x \
+if docker image inspect koalaman/shellcheck:v0.11.0 >/dev/null 2>&1 || docker pull -q koalaman/shellcheck:v0.11.0 >/dev/null 2>&1; then
+  docker run --rm --label panel.test=true --label "panel.instance=$INST" -v "$SRC/deploy:/deploy:ro" koalaman/shellcheck:v0.11.0 -x \
     /deploy/panel-backup.sh /deploy/panel-restore.sh /deploy/test-panel-dr.sh /deploy/install.sh
   check "shellcheck panel-backup.sh, panel-restore.sh, test-panel-dr.sh, install.sh" test $? = 0
 fi
