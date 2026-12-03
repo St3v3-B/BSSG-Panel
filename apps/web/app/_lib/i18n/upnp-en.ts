@@ -18,6 +18,6 @@ export const upnpEn = {
   port: "Port",
   usedBy: "For",
   result: "In the router",
-  portState: { open: "Open", conflict: "Used by another device", error: "Failed", pending: "Waiting" },
+  portState: { open: "Open", conflict: "Already taken in the router. If you forwarded it to this node yourself, that is fine", error: "Failed", pending: "Waiting" },
   testNote: "Open here means: accepted by the router. Use the reachability test to check from the internet.",
 };

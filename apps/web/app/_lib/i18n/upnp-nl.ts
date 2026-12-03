@@ -20,6 +20,6 @@ export const upnpNl: typeof upnpEn = {
   port: "Poort",
   usedBy: "Voor",
   result: "In de router",
-  portState: { open: "Open", conflict: "In gebruik door een ander apparaat", error: "Mislukt", pending: "Wacht" },
+  portState: { open: "Open", conflict: "Al bezet in de router. Heb je de poort daar zelf naar deze node gezet, dan is dat goed", error: "Mislukt", pending: "Wacht" },
   testNote: "Open betekent hier: de router heeft het geaccepteerd. Controleer met de bereikbaarheidstest of het vanaf internet werkt.",
 };
