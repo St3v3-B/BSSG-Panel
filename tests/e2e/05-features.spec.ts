@@ -149,7 +149,7 @@ test("backups: create (local S3), then restore a deleted file", async ({ page, c
   await api.files.delete.mutate({ uuid, paths: ["/qa-marker.txt"] });
   await row.getByRole("button", { name: /Restore/ }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Yes, restore" }).click();
-  await expect(page.getByText("Restore started.").or(row.getByText("Restoring"))).toBeVisible();
+  await expect(page.getByText("Restore started.").or(row.getByText("Restoring")).first()).toBeVisible();
   await expect(row.getByText("Complete")).toBeVisible({ timeout: 3 * 60_000 });
   await waitFor("marker back", async () => (await api.files.read.query({ uuid, path: "/qa-marker.txt" })).content === "before-backup", 60_000);
 });
