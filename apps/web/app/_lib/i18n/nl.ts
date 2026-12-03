@@ -10,6 +10,7 @@ import { domainVerifyNl } from "./domain-verify-nl";
 import { activationNl } from "./activation-nl";
 import { problemHelpNl } from "./problem-help-nl";
 import { eggConvertNl } from "./egg-convert-nl";
+import { upnpNl } from "./upnp-nl";
 import { portCheckNl } from "./port-check-nl";
 import { dnsNl } from "./dns-nl";
 import { mailFromDnsNl } from "./mail-from-dns-nl";
@@ -3522,6 +3523,7 @@ export const nl: Dict = {
   bsec: backupSecurityNl,
   domainVerify: domainVerifyNl,
   activation: activationNl,
+  upnp: upnpNl,
   portCheck: portCheckNl,
   eggConvert: eggConvertNl,
   problemHelp: problemHelpNl,

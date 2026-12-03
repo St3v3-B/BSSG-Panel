@@ -39,6 +39,15 @@ const MOCK_HITS: s.ContentHit[] = [
 
 export type MockRole = "admin" | "user" | "pending" | "anonymous";
 
+const upnpMock = new Map<number, s.UpnpSettings>();
+const upnpMockOf = (id: number): s.NodeUpnpStatus => {
+  const settings = upnpMock.get(id) ?? { enabled: false, games: true, sftp: true, web: true, mail: false };
+  const on = settings.enabled;
+  return {
+    supported: true, settings, state: on ? "ok" : "off", error: null, lanIp: on ? "192.168.1.20" : null, gateway: on ? "192.168.1.1" : null, externalIp: on ? "203.0.113.10" : null, doubleNat: false, leftover: 0, checkedAt: on ? new Date() : null,
+    ports: on && settings.sftp ? [{ port: 2022, proto: "tcp", kind: "sftp", serverName: null, state: "open", error: null }] : [],
+  };
+};
 /** NPM-instellingen per node in de mock (zonder geheimen). */
 const npmMock = new Map<number, NonNullable<s.NodeNpmStatus["settings"]>>();
 function npmStatusOf(n: s.Node): s.NodeNpmStatus {
@@ -1268,6 +1277,11 @@ export function createMock(): Implementation {
           return dnsStatusOf(n);
         },
         checkDnsPort: () => ({ udp: true, tcp: true, error: null, checkedAt: new Date() }),
+        upnp: ({ input }) => upnpMockOf(input.id),
+        setUpnp: ({ input }) => {
+          upnpMock.set(input.id, input.settings);
+          return upnpMockOf(input.id);
+        },
         checkSftpPort: () => ({ vantage: { kind: "node", nodeName: "node2" }, unavailable: null, lanIp: "192.168.1.20", behindNat: true, ports: [{ port: 2022, protocol: "tcp", role: "sftp", label: null, state: "open", reason: null, host: "203.0.113.10", forwardTo: "192.168.1.20", latencyMs: 18 }], checkedAt: new Date() }),
       },
       allocations: {

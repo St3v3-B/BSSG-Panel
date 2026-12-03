@@ -24,6 +24,7 @@ import { useT } from "@/app/_lib/i18n";
 import { NodeHttpRelay } from "./node-relay";
 import { NodeMaintenance } from "./node-maintenance";
 import { NodeNpm } from "./node-npm";
+import { NodeUpnp } from "./node-upnp";
 import { NodeDns } from "./node-dns";
 import { NodeChecks, NodeDnsPreview } from "./node-checks";
 import { OutdatedBadge, OutdatedNotice } from "./version-notices";
@@ -474,6 +475,7 @@ export function NodeDetail({ id, onDeleted }: { id: number; onDeleted: () => voi
       {full && !d.isLocal && d.httpRelayNodeId === null && <NodeDomainSupport node={d} />}
       {full && d.httpMode !== "npm" && <NodeHttpRelay node={d} />}
       {full && <NodeNpm node={d} />}
+      {full && <NodeUpnp node={d} />}
       {full && <NodeSftpCheckCard nodeId={d.id} />}
       <NodeDns node={d} />
       {full && <NodeMaintenance node={d} />}

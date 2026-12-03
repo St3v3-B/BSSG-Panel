@@ -76,6 +76,20 @@ To make it a full node later, run `install.sh --node-only` again without `--dns-
 the node in the panel if you want websites on it. The other way round (a full node becomes DNS-only) works only without
 servers on it: move them first, then reinstall with `--dns-only`.
 
+## Nodes at home: opening ports with UPnP
+
+On **Admin, Nodes**, open a node and turn on **Open ports automatically**. The daemon then asks the home router to forward
+the ports you choose: game servers, SFTP, websites (80 and 443) and mail. It is off by default and not needed on a VPS.
+
+- UPnP must be on in the router. If it is, other devices in the network can often open ports too.
+- A port closes again when you delete the server or turn the option off. Ports are requested for one hour and renewed. Some
+  routers only support permanent rules; turn the option off before you uninstall a node behind such a router.
+- A rule made by someone else is never changed. The panel shows the port as used by another device.
+- SSH, databases, the Caddy admin port and the daemon port are never opened. DNS (port 53) is not opened either.
+- Only the default router of the machine is used. UPnP does not help behind a second router or when your provider shares one
+  address between customers, and it does not change the firewall of the machine.
+- "Open" means that the router accepted the rule. Use the reachability test to check from the internet.
+
 ## Transfers
 
 Open a server in **Admin, Servers** and choose **Move to node**. The panel:

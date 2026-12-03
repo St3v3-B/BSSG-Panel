@@ -346,6 +346,40 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /api/upnp:
+    get:
+      tags: [system]
+      operationId: getUpnp
+      summary: Poorten in de router van deze node (UPnP), instellingen en laatste uitkomst
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpnpStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [system]
+      operationId: setUpnp
+      summary: UPnP aan/uit en per soort (alleen node-token)
+      description: |
+        Standaard uit. De daemon bewaart de keuze (`$DATA_DIR/state/upnp.json`) en werkt de router op de achtergrond bij
+        (`state: working`). Alleen regels met de eigen omschrijving worden verlengd of verwijderd; een regel van iemand
+        anders geeft `conflict`. Poorten van beheer en databases gaan nooit open.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpnpSettings" }
+      responses:
+        "200":
+          description: Bewaard
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpnpStatus" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /api/update:
     post:
       tags: [system]
@@ -5314,6 +5348,40 @@ components:
               ssl_status: { type: string, enum: [pending, dns_wrong, issuing, active, failed] }
               ssl_error: { type: [string, "null"] }
 
+    UpnpSettings:
+      type: object
+      required: [enabled, games, sftp, web, mail]
+      properties:
+        enabled: { type: boolean }
+        games: { type: boolean }
+        sftp: { type: boolean }
+        web: { type: boolean }
+        mail: { type: boolean }
+    UpnpStatus:
+      type: object
+      required: [settings, state, double_nat, ports, leftover]
+      properties:
+        settings: { $ref: "#/components/schemas/UpnpSettings" }
+        state: { type: string, enum: ["off", working, ok, no_gateway, public_ip, error] }
+        error: { type: string }
+        lan_ip: { type: string }
+        gateway: { type: string }
+        external_ip: { type: string }
+        double_nat: { type: boolean, description: De router heeft zelf geen publiek adres (tweede router of CGNAT) }
+        leftover: { type: integer, description: Eigen regels die nog in de router staan terwijl UPnP uit staat }
+        checked_at: { type: string, format: date-time }
+        ports:
+          type: array
+          items:
+            type: object
+            required: [port, proto, kind, state]
+            properties:
+              port: { type: integer }
+              proto: { type: string, enum: [tcp, udp] }
+              kind: { type: string, enum: [game, sftp, web, mail] }
+              server_uuid: { type: string }
+              state: { type: string, enum: [open, conflict, error, pending] }
+              error: { type: string }
     NpmTestResult:
       type: object
       required: [state, proxy_hosts, managed_hosts]

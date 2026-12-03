@@ -81,6 +81,7 @@ type API struct {
 	panelBak PanelBackups
 	relay    Relay
 	npm      NPM
+	upnp     UPnP
 	dns      DNS
 	mail     Mail
 	pdns     PDNS
@@ -239,6 +240,8 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /api/relay/tunnel", a.relayTunnel)
 	mux.Handle("GET /api/dns", p(a.dnsState))
 	mux.Handle("POST /api/dns/refresh", p(a.dnsRefresh))
+	mux.Handle("GET /api/upnp", p(a.getUPnP))
+	mux.Handle("PUT /api/upnp", p(a.putUPnP))
 	mux.Handle("GET /api/npm", p(a.npmState))
 	mux.Handle("POST /api/npm/refresh", p(a.npmRefresh))
 	mux.Handle("POST /api/npm/test", p(a.npmTest))

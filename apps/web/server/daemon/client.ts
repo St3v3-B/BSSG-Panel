@@ -572,6 +572,12 @@ export class DaemonClient {
   dnsState(timeoutMs = 10_000) {
     return this.request<DaemonSchemas["DnsSecondaryState"]>("GET", "/api/dns", undefined, timeoutMs);
   }
+  upnp(timeoutMs?: number) {
+    return this.request<DaemonSchemas["UpnpStatus"]>("GET", "/api/upnp", undefined, timeoutMs);
+  }
+  setUpnp(body: DaemonSchemas["UpnpSettings"], timeoutMs?: number) {
+    return this.request<DaemonSchemas["UpnpStatus"]>("PUT", "/api/upnp", body, timeoutMs);
+  }
   npmRefresh(timeoutMs?: number) {
     return this.request<void>("POST", "/api/npm/refresh", undefined, timeoutMs);
   }

@@ -1412,6 +1412,9 @@ export const contract = {
       checkDnsPort: mutation("admin", byId, s.DnsPortCheck),
       /** SFTP-poort van de node van buitenaf testen (zelfde meting als servers.checkPorts). */
       checkSftpPort: mutation("admin", byId, s.PortCheckResult),
+      /** UPnP: poorten openen in de router van de node; de daemon bewaart de keuze. Daemon onbereikbaar: DAEMON_UNREACHABLE. */
+      upnp: query("admin", byId, s.NodeUpnpStatus),
+      setUpnp: mutation("admin", byId.extend({ settings: s.UpnpSettings }), s.NodeUpnpStatus),
     },
 
     /**

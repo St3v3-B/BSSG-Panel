@@ -164,6 +164,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/upnp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Poorten in de router van deze node (UPnP), instellingen en laatste uitkomst */
+        get: operations["getUpnp"];
+        /**
+         * UPnP aan/uit en per soort (alleen node-token)
+         * @description Standaard uit. De daemon bewaart de keuze (`$DATA_DIR/state/upnp.json`) en werkt de router op de achtergrond bij
+         *     (`state: working`). Alleen regels met de eigen omschrijving worden verlengd of verwijderd; een regel van iemand
+         *     anders geeft `conflict`. Poorten van beheer en databases gaan nooit open.
+         */
+        put: operations["setUpnp"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/update": {
         parameters: {
             query?: never;
@@ -4446,6 +4469,39 @@ export interface components {
                 ssl_error?: string | null;
             }[];
         };
+        UpnpSettings: {
+            enabled: boolean;
+            games: boolean;
+            sftp: boolean;
+            web: boolean;
+            mail: boolean;
+        };
+        UpnpStatus: {
+            settings: components["schemas"]["UpnpSettings"];
+            /** @enum {string} */
+            state: "off" | "working" | "ok" | "no_gateway" | "public_ip" | "error";
+            error?: string;
+            lan_ip?: string;
+            gateway?: string;
+            external_ip?: string;
+            /** @description De router heeft zelf geen publiek adres (tweede router of CGNAT) */
+            double_nat: boolean;
+            /** @description Eigen regels die nog in de router staan terwijl UPnP uit staat */
+            leftover: number;
+            /** Format: date-time */
+            checked_at?: string;
+            ports: {
+                port: number;
+                /** @enum {string} */
+                proto: "tcp" | "udp";
+                /** @enum {string} */
+                kind: "game" | "sftp" | "web" | "mail";
+                server_uuid?: string;
+                /** @enum {string} */
+                state: "open" | "conflict" | "error" | "pending";
+                error?: string;
+            }[];
+        };
         NpmTestResult: {
             /** @enum {string} */
             state: "unconfigured" | "ok" | "login_failed" | "unreachable" | "error";
@@ -4925,6 +4981,53 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    getUpnp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpnpStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    setUpnp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpnpSettings"];
+            };
+        };
+        responses: {
+            /** @description Bewaard */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpnpStatus"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
         };
     };
     updateDaemon: {

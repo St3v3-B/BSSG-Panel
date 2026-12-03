@@ -1,0 +1,23 @@
+/** English texts for UPnP (node page): opening ports in the home router. */
+export const upnpEn = {
+  title: "Open ports in the router (UPnP)",
+  intro: "For a node at home: the panel asks your router to open ports. Not needed on a VPS. UPnP must be on in the router.",
+  unsupported: "The daemon on this node is too old. Update the node first.",
+  enable: "Open ports automatically",
+  kinds: { games: "Game servers", sftp: "SFTP", web: "Websites (80 and 443)", mail: "Mail" },
+  mailNote: "Many home internet providers block mail on port 25. UPnP cannot change that.",
+  security: "If UPnP is on in your router, other devices in your home can often open ports too. The panel never opens SSH, databases or its own management ports.",
+  save: "Save",
+  saved: "Saved. The router is being updated.",
+  state: { off: "Off", working: "Working", ok: "On", no_gateway: "No router found", public_ip: "Not needed", error: "Error" },
+  noGateway: "No router with UPnP found. Turn on UPnP in the router and check the firewall of this machine.",
+  publicIp: "This machine has a public IP address, so there is no home router to configure.",
+  doubleNat: "Your router has no public IP address of its own. There may be a second router, or your provider shares one address between customers. Ports will probably stay unreachable.",
+  leftover: (n: number) => `${n} ports are still open in the router. The panel keeps trying to close them.`,
+  router: (gw: string, ext: string) => `Router ${gw}, internet address ${ext}`,
+  port: "Port",
+  usedBy: "For",
+  result: "In the router",
+  portState: { open: "Open", conflict: "Used by another device", error: "Failed", pending: "Waiting" },
+  testNote: "Open here means: accepted by the router. Use the reachability test to check from the internet.",
+};

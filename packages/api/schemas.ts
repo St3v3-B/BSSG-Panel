@@ -1372,6 +1372,25 @@ export const NodeDnsInput = z.object({
 });
 export type NodeDnsInput = z.infer<typeof NodeDnsInput>;
 
+/** Poorten automatisch openen in de thuisrouter van een node (UPnP). */
+export const UpnpSettings = z.object({ enabled: z.boolean(), games: z.boolean(), sftp: z.boolean(), web: z.boolean(), mail: z.boolean() });
+export type UpnpSettings = z.infer<typeof UpnpSettings>;
+export const NodeUpnpStatus = z.object({
+  /** false: de daemon op deze node is te oud (eerst bijwerken). */
+  supported: z.boolean(),
+  settings: UpnpSettings,
+  state: z.enum(["off", "working", "ok", "no_gateway", "public_ip", "error"]),
+  error: z.string().nullable(),
+  lanIp: z.string().nullable(),
+  gateway: z.string().nullable(),
+  externalIp: z.string().nullable(),
+  doubleNat: z.boolean(),
+  leftover: z.number().int(),
+  checkedAt: z.date().nullable(),
+  ports: z.array(z.object({ port: z.number().int(), proto: z.enum(["tcp", "udp"]), kind: z.enum(["game", "sftp", "web", "mail"]), serverName: z.string().nullable(), state: z.enum(["open", "conflict", "error", "pending"]), error: z.string().nullable() })),
+});
+export type NodeUpnpStatus = z.infer<typeof NodeUpnpStatus>;
+
 /** "Test verbinding": login bij NPM vanaf de node. */
 export const NpmTestResult = z.object({
   state: NpmState,

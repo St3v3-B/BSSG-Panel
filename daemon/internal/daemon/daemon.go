@@ -43,6 +43,7 @@ import (
 	"panel/daemon/internal/sftpd"
 	"panel/daemon/internal/tlscert"
 	"panel/daemon/internal/upgrade"
+	"panel/daemon/internal/upnp"
 	"panel/daemon/internal/webmail"
 	"panel/daemon/proxy"
 )
@@ -106,6 +107,10 @@ type Deps struct {
 	DNSConfGID    *int
 	DNSInterval   time.Duration
 	NPMOptions    proxy.NPMOptions
+	// UPnPDiscover, UPnPLanIP en UPnPInterval (tests): nep-router, eigen adres en hoe vaak op gewijzigde poorten gelet wordt.
+	UPnPDiscover func(ctx context.Context, lan string) (upnp.Gateway, error)
+	UPnPLanIP    func() string
+	UPnPInterval time.Duration
 	// DeployGitImage vervangt deploy.DefaultGitImage; DeployAllowHTTP staat http://-repo's toe (alleen tests).
 	DeployGitImage  string
 	DeployAllowHTTP bool
@@ -136,6 +141,7 @@ type Daemon struct {
 	sftp   *sftpd.Server
 	relay  *relaySvc
 	npm    *npmSvc
+	upnp   *upnp.Service
 	dns    *dnsSvc
 	egress *egress.Firewall
 	cpu    metrics.CPUSampler
@@ -255,6 +261,18 @@ func New(cfg config.Config, deps Deps) (*Daemon, error) {
 	d.routes.SetRelayed(d.relay.client.Active)
 	d.npm = newNPMSvc(d, npmRouter)
 	d.api.SetNPM(d.npm)
+	lanIP := deps.UPnPLanIP
+	if lanIP == nil {
+		lanIP = outboundIP
+	}
+	d.upnp, err = upnp.New(upnp.Config{
+		File: filepath.Join(cfg.DataDir, "state", "upnp.json"), ID: cfg.NodeDomain, Desired: d.upnpPorts, LanIP: lanIP,
+		Block: []int{cfg.DaemonPort}, Discover: deps.UPnPDiscover, Interval: deps.UPnPInterval, Log: deps.Log,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("upnp.json: %w", err)
+	}
+	d.api.SetUPnP(d.upnp)
 	// Secundaire nameserver: niet op de panelmachine zelf (daar draait de primaire).
 	if cfg.PanelRepoDir == "" || d.deps.DNSScriptPath != "" {
 		d.dns = newDNSSvc(d)
@@ -407,6 +425,11 @@ func (d *Daemon) Start(ctx context.Context) error {
 	go d.errorLoop()
 	d.wg.Add(1)
 	go d.relay.loop()
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		d.upnp.Loop(d.stop)
+	}()
 	if d.npm.router != nil {
 		d.wg.Add(1)
 		go d.npm.loop()

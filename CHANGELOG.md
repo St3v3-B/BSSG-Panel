@@ -6,6 +6,11 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+### Added
+
+- UPnP: a node at home can open ports in the router for game servers, SFTP, websites and mail. Off by default
+  (Admin, Nodes, a node).
+
 ## [0.13.1] - 2026-12-02
 
 ### Changed
