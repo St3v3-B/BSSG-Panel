@@ -81,10 +81,12 @@ servers on it: move them first, then reinstall with `--dns-only`.
 On **Admin, Nodes**, open a node and turn on **Open ports automatically**. The daemon then asks the home router to forward
 the ports you choose: game servers, SFTP, websites (80 and 443) and mail. It is off by default and not needed on a VPS.
 
+- Experimental: tested on one home router (KPN Box, SFTP). Game servers, websites and mail use the same code.
 - UPnP must be on in the router. If it is, other devices in the network can often open ports too.
 - A port closes again when you delete the server or turn the option off. Ports are requested for one hour and renewed. Some
   routers only support permanent rules; turn the option off before you uninstall a node behind such a router.
-- A rule made by someone else is never changed. The panel shows the port as used by another device.
+- A rule made by someone else is never changed. The panel shows the port as already taken. If you
+  forwarded it to this node yourself, that is fine.
 - SSH, databases, the Caddy admin port and the daemon port are never opened. DNS (port 53) is not opened either.
 - Only the default router of the machine is used. UPnP does not help behind a second router or when your provider shares one
   address between customers, and it does not change the firewall of the machine.
