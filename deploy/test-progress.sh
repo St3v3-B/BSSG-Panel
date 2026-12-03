@@ -323,12 +323,14 @@ env PATH="$W/curl4:$W/net:$PATH" FAKE_V4ROUTE=0 FAKE_NO_V4=1 bash "$W/curlcalls.
 check "PG_CURL: -4 with an IPv4 route, without -4 when there is none (fake curl)" bash -c "[ ! -e '$W/curl4.bad' ] && [ \"\$(wc -l < '$W/curl4.calls')\" = 2 ]"
 # Every curl call of the installer goes over IPv4: "${PG_CURL[@]}" or an explicit -4/-6. Exceptions, with their reason:
 #   deploy/panel-backup.sh: printed instructions (heredoc text), not a call;
+#   deploy/join/join.sh: the local check of our own Caddy on NPM_CADDY_ADDR (an address, no name lookup);
 #   get.sh: the command line in a message (sudo bash -c "$(curl ...)", "(curl | sudo bash with a newer sudo)").
 # shellcheck disable=SC2016 # literal command text to filter out, not expanded
 bare="$(cd "$SRC" && grep -nE '(^|[;&|(!]|\$\(|\bthen|\bdo|\belse)\s*curl\s' get.sh deploy/*.sh deploy/join/join.sh deploy/lib/*.sh deploy/images/*/*.sh deploy/dns/*.sh 2>/dev/null \
   | grep -vE 'curl -[46]\b' | grep -vE '^[^:]+:[0-9]+:\s*#' | grep -vE '^deploy/test' \
   | grep -vE '^deploy/panel-backup\.sh:[0-9]+:  curl -fsSL https://raw\.githubusercontent\.com/.*/get\.sh \| sudo bash -s -- --restore' \
   | grep -vF 'sudo bash -c \"\$(curl -fsSL $GET_SH_URL)\"' \
+  | grep -vF '"http://$addr/.well-known/panel-node/join-local-check-0000"' \
   | grep -vF '(curl | sudo bash with a newer sudo)' || true)"
 check "no curl without -4 in get.sh and deploy/ (besides the listed exceptions)" test -z "$bare"
 [ -z "$bare" ] || printf '    %s\n' "$bare" >&2

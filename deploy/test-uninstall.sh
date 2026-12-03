@@ -60,7 +60,7 @@ export PATH="$W/bin:$PATH" SHIM_LOG="$W/calls.log"
 
 setup() { # [instance]
   local inst="${1:-main}"
-  rm -rf "$W/root" "$W/calls.log" "$W/out"; : > "$W/calls.log"
+  rm -rf "${W:?}/root" "$W/calls.log" "$W/out"; : > "$W/calls.log"
   export PANEL_ROOT="$W/root" SHIM_INSTANCE="$inst"
   unset ENV_FILE
   mkdir -p "$PANEL_ROOT/etc/panel" "$PANEL_ROOT/etc/systemd/system" "$PANEL_ROOT/usr/local/bin" \
