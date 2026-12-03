@@ -6,6 +6,13 @@ All notable changes to Harbor Panel (called BSSG Panel up to 0.8.x) are document
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-03
+
+### Fixed
+
+- Installation and backup scripts: a search in the output of another command could very rarely give the wrong answer.
+- The panel showed 0.14.0 as not passed on GitHub: a new version of a script checker rejected existing scripts.
+
 ## [0.14.0] - 2026-12-03
 
 ### Added

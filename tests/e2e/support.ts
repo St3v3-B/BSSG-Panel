@@ -112,6 +112,12 @@ export const test = base.extend<{ page: Page; pageErrors: string[]; consoleError
     // Alleen op echte pagina's: een iframe dat niet laadt (phpMyAdmin op /databases, buiten spec 11 niet aanwezig) is een
     // chrome-error-document, en daar gooit localStorage een SecurityError.
     await page.addInitScript(() => { if (location.protocol.startsWith("http")) localStorage.setItem("panel.sizeUnit", "MB"); });
+    // Scripts en stijlen van de pagina haalt Node op, niet Chromium: anders breekt zo'n ERR_NETWORK_CHANGED (zie hieronder) ook
+    // die af en blijft de pagina half geladen. Een echte fout (status 400 of hoger, server weg) blijft gewoon een fout.
+    await page.route((u) => u.href.startsWith(base0) && u.pathname.startsWith("/_next/static/"), async (route) => {
+      const response = await route.fetch().catch(() => null);
+      await (response ? route.fulfill({ response }) : route.abort()).catch(() => {}); // pagina al dicht
+    });
     // Chromium breekt een navigatie af met ERR_NETWORK_CHANGED zodra Docker een interface aanmaakt (een
     // servercontainer die start, ook van andere agents op deze machine). Dat is geen fout van het panel: opnieuw.
     for (const k of ["goto", "reload"] as const) {
